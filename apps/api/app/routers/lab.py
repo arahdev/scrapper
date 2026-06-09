@@ -2,6 +2,7 @@ from typing import Any
 
 from fastapi import APIRouter, HTTPException
 
+from app.services.account_store import get_instagram_account, update_instagram_account_status
 from app.services.worker_client import (
     WorkerClientError,
     get_instagram_auth_status,
@@ -14,6 +15,26 @@ from app.services.worker_client import (
 router = APIRouter(prefix="/lab/instagram", tags=["lab"])
 
 
+def _preflight_account_session(account_id: str) -> None:
+    account = get_instagram_account(account_id)
+    if account is None:
+        raise HTTPException(status_code=404, detail="Instagram account not found")
+
+    try:
+        select_instagram_account(account.storage_state_path)
+        auth_status = get_instagram_auth_status("/auth/session/check")
+    except WorkerClientError as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+
+    session_status = str(auth_status.get("status") or "UNKNOWN_ERROR")
+    update_instagram_account_status(account.id, session_status=session_status)
+    if session_status != "VALID":
+        raise HTTPException(
+            status_code=409,
+            detail=f"Instagram session untuk account ini tidak valid: {session_status}",
+        )
+
+
 @router.get("/status")
 def lab_status() -> dict[str, Any]:
     try:
@@ -24,6 +45,10 @@ def lab_status() -> dict[str, Any]:
 
 @router.post("/open")
 def lab_open(payload: dict[str, Any]) -> dict[str, Any]:
+    account_id = str(payload.get("account_id") or "").strip()
+    if not account_id:
+        raise HTTPException(status_code=400, detail="account_id_required")
+    _preflight_account_session(account_id)
     try:
         return post_instagram_session_action("/session/open", payload)
     except WorkerClientError as exc:

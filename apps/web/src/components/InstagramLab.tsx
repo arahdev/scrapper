@@ -105,6 +105,7 @@ export default function InstagramLab({
   selectedAccountId,
   onSelectAccount,
 }: InstagramLabProps) {
+  const validAccounts = accounts.filter((account) => account.session_status === "VALID");
   const [targetUrl, setTargetUrl] = useState("https://www.instagram.com/");
   const [headless, setHeadless] = useState(true);
   const [status, setStatus] = useState("Belum ada halaman yang dibuka.");
@@ -183,7 +184,7 @@ export default function InstagramLab({
     }
     const data = await runAction(
       "Membuka halaman via Playwright dan memindai kandidat area...",
-      () => instagramLabOpen(targetUrl.trim(), headless, extractionMode),
+      () => instagramLabOpen(selectedAccountId, targetUrl.trim(), headless, extractionMode),
     );
     handlePreview(data);
     setStatus("Preview siap. Gunakan `Coba Tabel Lain` untuk pindah kandidat.");
@@ -397,13 +398,16 @@ export default function InstagramLab({
             onChange={(event) => void handleAccountChange(event.target.value)}
           >
             <option value="">Pilih account</option>
-            {accounts.map((account) => (
+            {validAccounts.map((account) => (
               <option key={account.id} value={account.id}>
                 {account.label}
                 {account.username ? ` (@${account.username})` : ""}
               </option>
             ))}
           </select>
+          {!validAccounts.length ? (
+            <span>Belum ada account dengan session VALID.</span>
+          ) : null}
         </label>
 
         <label className="field-block">
@@ -582,9 +586,9 @@ export default function InstagramLab({
             {preview?.url || "-"} | kandidat {preview?.candidate_count ?? 0}
           </p>
 
-          <div className="table-shell table-shell-tall">
+          <div className="table-shell table-shell-tall preview-table-shell">
             {preview?.columns?.length && preview?.rows?.length ? (
-              <table className="data-table">
+              <table className="data-table preview-data-table">
                 <thead>
                   <tr>
                     {preview.columns.map((column) => (

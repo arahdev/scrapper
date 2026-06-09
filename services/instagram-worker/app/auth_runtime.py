@@ -41,11 +41,12 @@ class InstagramAuthRuntime:
 
     @property
     def storage_state_file(self) -> Path:
-        return ROOT_DIR / "instagram_poc" / self.current_storage_state_path
+        return ROOT_DIR / self.current_storage_state_path
 
     def set_storage_state_path(self, storage_state_path: str) -> dict[str, Any]:
-        self.current_storage_state_path = storage_state_path
-        self.close_login_browser()
+        if self.current_storage_state_path != storage_state_path:
+            self.current_storage_state_path = storage_state_path
+            self.close_login_browser()
         return self.login_status_payload(status="ACCOUNT_SELECTED")
 
     def ensure_directories(self) -> None:
@@ -88,6 +89,10 @@ class InstagramAuthRuntime:
         return VALID
 
     def start_login(self) -> dict[str, Any]:
+        existing_session = self.check_saved_session()
+        if existing_session.get("status") == VALID:
+            return existing_session
+
         self.close_login_browser()
         self.ensure_directories()
         self.playwright = sync_playwright().start()
@@ -109,13 +114,17 @@ class InstagramAuthRuntime:
 
     def get_login_status(self) -> dict[str, Any]:
         if self.page is None:
-            return self.login_status_payload()
+            return self.check_saved_session()
         try:
             status = self.detect_page_status()
         except PlaywrightTimeoutError:
             status = NETWORK_TIMEOUT
         except Exception:
             status = UNKNOWN_ERROR
+        if status == VALID and self.context is not None:
+            self.context.storage_state(path=str(self.storage_state_file))
+            self.close_login_browser()
+            return self.login_status_payload(status=LOGIN_SESSION_SAVED)
         return self.login_status_payload(status=status)
 
     def save_login_session(self) -> dict[str, Any]:

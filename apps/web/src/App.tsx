@@ -60,6 +60,7 @@ export default function App() {
   const [targetUrl, setTargetUrl] = useState("https://www.instagram.com/");
   const [extractionMode, setExtractionMode] = useState<ExtractionMode>("generic");
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const validAccounts = accounts.filter((account) => account.session_status === "VALID");
 
   async function loadDashboard() {
     try {
@@ -71,11 +72,14 @@ export default function App() {
       setHealth(healthResponse);
       setJobs(jobsResponse.items);
       setAccounts(accountsResponse.items);
+      const nextValidAccounts = accountsResponse.items.filter(
+        (item) => item.session_status === "VALID",
+      );
       setSelectedAccountId((current) => {
-        if (current && accountsResponse.items.some((item) => item.id === current)) {
+        if (current && nextValidAccounts.some((item) => item.id === current)) {
           return current;
         }
-        return accountsResponse.items[0]?.id || "";
+        return nextValidAccounts[0]?.id || "";
       });
       setError(null);
     } catch (loadError) {
@@ -95,7 +99,7 @@ export default function App() {
         throw new Error("Pilih account Instagram sebelum menjalankan worker.");
       }
       await handleSelectAccount(selectedAccountId);
-      await createInstagramJob(targetUrl, extractionMode);
+      await createInstagramJob(selectedAccountId, targetUrl, extractionMode);
       await loadDashboard();
     } catch (submitError) {
       setError(submitError instanceof Error ? submitError.message : String(submitError));
@@ -260,13 +264,19 @@ export default function App() {
                       onChange={(event) => void handleSelectAccount(event.target.value)}
                     >
                       <option value="">Pilih account</option>
-                      {accounts.map((account) => (
+                      {validAccounts.map((account) => (
                         <option key={account.id} value={account.id}>
                           {account.label}
                           {account.username ? ` (@${account.username})` : ""}
                         </option>
                       ))}
                     </select>
+                    {!validAccounts.length ? (
+                      <p className="status-text small">
+                        Belum ada account dengan session VALID. Selesaikan login dulu di menu
+                        Instagram Auth.
+                      </p>
+                    ) : null}
                     <label htmlFor="job-extraction-mode">Extraction Mode</label>
                     <select
                       id="job-extraction-mode"

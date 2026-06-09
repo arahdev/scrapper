@@ -1,12 +1,10 @@
 import { FormEvent, useState } from "react";
 import {
   cancelInstagramLogin,
-  checkInstagramSavedSession,
   createInstagramAccount,
   deleteInstagramAccount,
   getInstagramLoginStatus,
   logoutInstagramSession,
-  saveInstagramLoginSession,
   startInstagramLogin,
   type InstagramAccount,
 } from "../lib/api";
@@ -26,7 +24,7 @@ export default function InstagramAuthPage({
 }: InstagramAuthPageProps) {
   const [label, setLabel] = useState("");
   const [username, setUsername] = useState("");
-  const [status, setStatus] = useState("Buat account Instagram lalu login manual per account.");
+  const [status, setStatus] = useState("Pilih account lalu login. Session valid akan dipakai otomatis, dan status account cukup dicek dari satu tombol.");
   const [busy, setBusy] = useState(false);
 
   async function withAccountAction(accountId: string, message: string, action: () => Promise<unknown>) {
@@ -124,6 +122,7 @@ export default function InstagramAuthPage({
         {accounts.length ? (
           accounts.map((account) => {
             const isSelected = account.id === selectedAccountId;
+            const isLoggedIn = account.session_status === "VALID";
             return (
               <article
                 key={account.id}
@@ -154,72 +153,55 @@ export default function InstagramAuthPage({
                   >
                     {isSelected ? "Selected" : "Pilih Account"}
                   </button>
-                  <button
-                    className="secondary"
-                    onClick={() =>
-                      void withAccountAction(account.id, "Membuka browser login manual...", () =>
-                        startInstagramLogin(account.id),
-                      )
-                    }
-                    disabled={busy}
-                  >
-                    Login
-                  </button>
-                  <button
-                    className="secondary"
-                    onClick={() =>
-                      void withAccountAction(account.id, "Memeriksa session account...", () =>
-                        checkInstagramSavedSession(account.id),
-                      )
-                    }
-                    disabled={busy}
-                  >
-                    Check Session
-                  </button>
-                  <button
-                    className="secondary"
-                    onClick={() =>
-                      void withAccountAction(account.id, "Mengecek status login manual...", () =>
-                        getInstagramLoginStatus(account.id),
-                      )
-                    }
-                    disabled={busy}
-                  >
-                    Check Login
-                  </button>
-                  <button
-                    className="secondary"
-                    onClick={() =>
-                      void withAccountAction(account.id, "Menyimpan session login...", () =>
-                        saveInstagramLoginSession(account.id),
-                      )
-                    }
-                    disabled={busy}
-                  >
-                    Save Session
-                  </button>
-                  <button
-                    className="secondary"
-                    onClick={() =>
-                      void withAccountAction(account.id, "Menutup browser login manual...", () =>
-                        cancelInstagramLogin(account.id),
-                      )
-                    }
-                    disabled={busy}
-                  >
-                    Cancel Login
-                  </button>
-                  <button
-                    className="secondary"
-                    onClick={() =>
-                      void withAccountAction(account.id, "Menghapus session account...", () =>
-                        logoutInstagramSession(account.id),
-                      )
-                    }
-                    disabled={busy}
-                  >
-                    Logout
-                  </button>
+                  {!isLoggedIn ? (
+                    <>
+                      <button
+                        className="secondary"
+                        onClick={() =>
+                          void withAccountAction(account.id, "Membuka browser login manual...", () =>
+                            startInstagramLogin(account.id),
+                          )
+                        }
+                        disabled={busy}
+                      >
+                        Login
+                      </button>
+                      <button
+                        className="secondary"
+                        onClick={() =>
+                          void withAccountAction(account.id, "Mengecek status login/session account...", () =>
+                            getInstagramLoginStatus(account.id),
+                          )
+                        }
+                        disabled={busy}
+                      >
+                        Cek Status
+                      </button>
+                      <button
+                        className="secondary"
+                        onClick={() =>
+                          void withAccountAction(account.id, "Menutup browser login manual...", () =>
+                            cancelInstagramLogin(account.id),
+                          )
+                        }
+                        disabled={busy}
+                      >
+                        Cancel Login
+                      </button>
+                    </>
+                  ) : (
+                    <button
+                      className="secondary"
+                      onClick={() =>
+                        void withAccountAction(account.id, "Menghapus session account...", () =>
+                          logoutInstagramSession(account.id),
+                        )
+                      }
+                      disabled={busy}
+                    >
+                      Logout
+                    </button>
+                  )}
                   <button
                     className="secondary"
                     onClick={() => void handleDeleteAccount(account.id)}

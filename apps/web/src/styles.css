@@ -430,6 +430,23 @@ select {
   table-layout: fixed;
 }
 
+.preview-table-shell {
+  overflow-x: auto;
+  overflow-y: auto;
+}
+
+.preview-data-table {
+  width: max-content;
+  min-width: 100%;
+  table-layout: auto;
+}
+
+.preview-data-table th,
+.preview-data-table td {
+  min-width: 180px;
+  white-space: nowrap;
+}
+
 th,
 td {
   text-align: left;

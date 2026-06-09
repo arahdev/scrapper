@@ -66,7 +66,11 @@ export function fetchJobs() {
   }>("/jobs");
 }
 
-export function createInstagramJob(targetUrl: string, extractionMode: ExtractionMode) {
+export function createInstagramJob(
+  accountId: string,
+  targetUrl: string,
+  extractionMode: ExtractionMode,
+) {
   return request<{
     job: {
       job_id: string;
@@ -89,6 +93,7 @@ export function createInstagramJob(targetUrl: string, extractionMode: Extraction
       "Content-Type": "application/json",
     },
     body: JSON.stringify({
+      account_id: accountId,
       service: "instagram",
       target_url: targetUrl,
       extraction_mode: extractionMode,
@@ -169,6 +174,7 @@ export function logoutInstagramSession(accountId: string) {
 }
 
 export function instagramLabOpen(
+  accountId: string,
   targetUrl: string,
   headless: boolean,
   extractionMode: ExtractionMode,
@@ -176,7 +182,12 @@ export function instagramLabOpen(
   return request<any>("/lab/instagram/open", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ url: targetUrl, headless, extraction_mode: extractionMode }),
+    body: JSON.stringify({
+      account_id: accountId,
+      url: targetUrl,
+      headless,
+      extraction_mode: extractionMode,
+    }),
   });
 }
 

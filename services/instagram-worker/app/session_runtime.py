@@ -24,7 +24,7 @@ from app.config import settings
 
 SESSION = BrowserTableSession(
     BrowserSessionSettings(
-        base_dir=ROOT_DIR / "instagram_poc",
+        base_dir=ROOT_DIR,
         storage_state_path=settings.storage_state_path,
         playwright_timeout_ms=settings.playwright_timeout_ms,
     )

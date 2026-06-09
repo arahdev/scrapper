@@ -10,6 +10,7 @@ ExtractionMode = Literal["generic", "instagram_profile_posts"]
 
 
 class JobCreateRequest(BaseModel):
+    account_id: UUID
     service: ServiceName
     target_url: HttpUrl
     extraction_mode: ExtractionMode = "generic"
