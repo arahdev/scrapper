@@ -1,0 +1,128 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>KawalData Scraper via Playwright</title>
+    <link rel="stylesheet" href="/styles.css">
+  </head>
+  <body>
+    <main class="layout">
+      <aside class="sidebar">
+        <div class="brand">
+          <p class="eyebrow">instagram_poc</p>
+          <h1>KawalData Playwright</h1>
+          <p class="intro">Flow lokal yang meniru `kawaldatascrapper`: buka halaman, pilih kandidat area/list, lalu lihat preview tabel hasil ekstraksi.</p>
+        </div>
+
+        <label class="field">
+          <span>Target URL</span>
+          <input id="targetUrl" type="text" placeholder="https://example.com">
+        </label>
+
+        <label class="field field-inline">
+          <input id="headlessMode" type="checkbox" checked>
+          <span>Jalankan headless</span>
+        </label>
+
+        <div class="button-grid">
+          <button id="openBtn" class="button button-primary" type="button">Buka Halaman</button>
+          <button id="refreshBtn" class="button" type="button">Refresh Preview</button>
+          <button id="prevTableBtn" class="button" type="button">Tabel Sebelumnya</button>
+          <button id="nextTableBtn" class="button" type="button">Coba Tabel Lain</button>
+        </div>
+
+        <div class="separator"></div>
+
+        <div class="panel-title">
+          <h2>Navigasi Halaman</h2>
+          <p>Cari kandidat tombol `next`, pilih salah satu, lalu klik untuk pindah halaman dan ekstrak ulang.</p>
+        </div>
+
+        <div class="button-grid">
+          <button id="findNextBtn" class="button" type="button">Temukan Tombol Next</button>
+          <select id="nextButtonSelect" class="select">
+            <option value="">Belum ada selector next</option>
+          </select>
+          <button id="applyNextBtn" class="button" type="button">Pakai Selector Next</button>
+          <button id="clickNextBtn" class="button" type="button">Klik Next</button>
+        </div>
+
+        <div class="separator"></div>
+
+        <div class="panel-title">
+          <h2>Scroll Otomatis</h2>
+          <p>Meniru mode scroll otomatis KawalData dengan jeda acak antara jeda minimum dan maksimum.</p>
+        </div>
+
+        <div class="delay-grid">
+          <label class="field">
+            <span>Jeda Min (detik)</span>
+            <input id="minDelay" type="number" min="0" step="0.1" value="10">
+          </label>
+          <label class="field">
+            <span>Jeda Max (detik)</span>
+            <input id="maxDelay" type="number" min="0" step="0.1" value="20">
+          </label>
+        </div>
+
+        <div class="button-grid">
+          <button id="startAutoScrollBtn" class="button" type="button">Mulai Scroll Otomatis</button>
+          <button id="stopAutoScrollBtn" class="button" type="button">Stop Scroll Otomatis</button>
+        </div>
+
+        <label class="field field-inline">
+          <input id="stopWhenStable" type="checkbox" checked>
+          <span>Stop saat data tidak bertambah</span>
+        </label>
+
+        <label class="field">
+          <span>Batas stagnan (putaran)</span>
+          <input id="stableRounds" type="number" min="1" step="1" value="5">
+        </label>
+
+        <div class="separator"></div>
+
+        <div class="status-block">
+          <p class="status-label">Status</p>
+          <p id="statusBanner" class="status-text">Belum ada halaman yang dibuka.</p>
+        </div>
+
+        <div class="status-block">
+          <p class="status-label">Ringkasan</p>
+          <div id="summaryBox" class="summary-box">Menunggu preview.</div>
+        </div>
+      </aside>
+
+      <section class="content">
+        <div class="content-top">
+          <div>
+            <p class="content-label">Preview Tabel</p>
+            <h2 id="pageTitle">Belum ada data</h2>
+            <p id="pageMeta" class="page-meta">Buka URL untuk mulai scan kandidat area.</p>
+          </div>
+        </div>
+
+        <section class="card">
+          <div class="table-shell">
+            <table id="resultTable" class="result-table">
+              <thead></thead>
+              <tbody></tbody>
+            </table>
+            <div id="emptyState" class="empty-state">Belum ada hasil preview.</div>
+          </div>
+        </section>
+
+        <section class="card">
+          <div class="raw-header">
+            <h3>Raw Row Preview</h3>
+            <p>Payload mentah per baris untuk membantu melihat field hasil ekstraksi.</p>
+          </div>
+          <pre id="rawOutput" class="raw-output">[]</pre>
+        </section>
+      </section>
+    </main>
+
+    <script src="/app.js"></script>
+  </body>
+  </html>

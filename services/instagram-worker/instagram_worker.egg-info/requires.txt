@@ -1,0 +1,6 @@
+fastapi<1.0.0,>=0.115.0
+uvicorn[standard]<1.0.0,>=0.30.0
+pydantic-settings<3.0.0,>=2.3.0
+playwright<2.0.0,>=1.46.0
+python-dotenv<2.0.0,>=1.0.1
+psycopg[binary]<4.0.0,>=3.2.0

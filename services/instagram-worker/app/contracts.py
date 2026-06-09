@@ -1,0 +1,24 @@
+from datetime import datetime
+from typing import Any, Literal
+from uuid import UUID
+
+from pydantic import BaseModel, HttpUrl
+
+JobStatus = Literal["queued", "running", "succeeded", "failed"]
+ExtractionMode = Literal["generic", "instagram_profile_posts"]
+
+
+class ScrapeJob(BaseModel):
+    job_id: UUID
+    service: Literal["instagram"]
+    target_url: HttpUrl
+    status: JobStatus
+    created_at: datetime
+    extraction_mode: ExtractionMode = "generic"
+
+
+class WorkerExecutionResult(BaseModel):
+    job_id: UUID
+    status: JobStatus
+    result: dict[str, Any] | None = None
+    error: str | None = None

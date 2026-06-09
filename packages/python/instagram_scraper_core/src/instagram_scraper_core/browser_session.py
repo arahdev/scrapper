@@ -1,0 +1,1084 @@
+import random
+import threading
+import time
+from collections import Counter
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any, Literal
+
+from playwright.sync_api import TimeoutError as PlaywrightTimeoutError
+from playwright.sync_api import sync_playwright
+
+ExtractionMode = Literal["generic", "instagram_profile_posts"]
+
+
+@dataclass(slots=True)
+class BrowserSessionSettings:
+    base_dir: Path
+    storage_state_path: str
+    playwright_timeout_ms: int = 30000
+    max_preview_rows: int = 50
+    max_candidates: int = 8
+    max_columns: int = 16
+
+
+class BrowserTableSession:
+    def __init__(self, settings: BrowserSessionSettings) -> None:
+        self.settings = settings
+        self._lock = threading.RLock()
+        self.current_storage_state_path = settings.storage_state_path
+        self.playwright = None
+        self.browser = None
+        self.context = None
+        self.page = None
+        self.url = ""
+        self.title = ""
+        self.headless = True
+        self.candidates: list[dict[str, Any]] = []
+        self.active_index = 0
+        self.next_button_selector = ""
+        self.last_scroll_result: dict[str, Any] | None = None
+        self.extraction_mode: ExtractionMode = "generic"
+        self._scan_script = self._build_scan_script()
+
+    def status(self) -> dict[str, Any]:
+        with self._lock:
+            return {
+                "has_page": self.page is not None,
+                "url": self.url,
+                "title": self.title,
+                "candidate_count": len(self.candidates),
+                "active_index": self.active_index,
+                "next_button_selector": self.next_button_selector,
+                "session_state_available": self.storage_state_file.exists(),
+                "extraction_mode": self.extraction_mode,
+                "storage_state_path": self.current_storage_state_path,
+            }
+
+    @property
+    def storage_state_file(self) -> Path:
+        return self.settings.base_dir / self.current_storage_state_path
+
+    def set_storage_state_path(self, storage_state_path: str) -> dict[str, Any]:
+        with self._lock:
+            self.current_storage_state_path = storage_state_path
+            if self.page is not None:
+                self.close()
+            return self.status()
+
+    def close(self) -> None:
+        with self._lock:
+            if self.context is not None:
+                self.context.close()
+            if self.browser is not None:
+                self.browser.close()
+            if self.playwright is not None:
+                self.playwright.stop()
+
+            self.playwright = None
+            self.browser = None
+            self.context = None
+            self.page = None
+            self.url = ""
+            self.title = ""
+            self.candidates = []
+            self.active_index = 0
+            self.next_button_selector = ""
+            self.last_scroll_result = None
+            self.extraction_mode = "generic"
+
+    def open(
+        self,
+        url: str,
+        headless: bool = True,
+        extraction_mode: ExtractionMode = "generic",
+    ) -> dict[str, Any]:
+        with self._lock:
+            self.close()
+            self.headless = headless
+            self.extraction_mode = _validate_extraction_mode(extraction_mode)
+            self.playwright = sync_playwright().start()
+            self.browser = self.playwright.chromium.launch(headless=headless)
+
+            if self.storage_state_file.exists():
+                self.context = self.browser.new_context(
+                    storage_state=str(self.storage_state_file)
+                )
+            else:
+                self.context = self.browser.new_context()
+
+            self.page = self.context.new_page()
+            self.page.set_default_timeout(self.settings.playwright_timeout_ms)
+            self.page.goto(url, wait_until="domcontentloaded")
+            self._wait_ready()
+            self.url = self.page.url
+            self.title = self.page.title()
+            self._scan_candidates()
+            return self.preview()
+
+    def set_extraction_mode(self, extraction_mode: ExtractionMode) -> dict[str, Any]:
+        with self._lock:
+            self.extraction_mode = _validate_extraction_mode(extraction_mode)
+            if self.page is None:
+                return {
+                    "extraction_mode": self.extraction_mode,
+                    "has_page": False,
+                }
+            return self.preview(scroll_into_view=False)
+
+    def next_candidate(self) -> dict[str, Any]:
+        with self._lock:
+            self._ensure_page()
+            if not self.candidates:
+                raise ValueError("Tidak ada kandidat area yang tersedia.")
+            self.active_index = (self.active_index + 1) % len(self.candidates)
+            return self.preview()
+
+    def previous_candidate(self) -> dict[str, Any]:
+        with self._lock:
+            self._ensure_page()
+            if not self.candidates:
+                raise ValueError("Tidak ada kandidat area yang tersedia.")
+            self.active_index = (self.active_index - 1) % len(self.candidates)
+            return self.preview()
+
+    def refresh(self) -> dict[str, Any]:
+        with self._lock:
+            self._ensure_page()
+            self._wait_ready()
+            self._scan_candidates(preferred_selector=self._active_selector())
+            return self.preview()
+
+    def preview(self, scroll_into_view: bool = True) -> dict[str, Any]:
+        with self._lock:
+            return self._preview_payload(scroll_into_view=scroll_into_view)
+
+    def find_next_buttons(self) -> dict[str, Any]:
+        with self._lock:
+            self._ensure_page()
+            buttons = self.page.evaluate(NEXT_BUTTON_SCRIPT)
+            return {"items": buttons, "selected": self.next_button_selector}
+
+    def set_next_button(self, selector: str) -> dict[str, Any]:
+        with self._lock:
+            self._ensure_page()
+            self.next_button_selector = selector
+            return {"selected": self.next_button_selector}
+
+    def click_next(self) -> dict[str, Any]:
+        with self._lock:
+            self._ensure_page()
+            if not self.next_button_selector:
+                raise ValueError("Selector tombol berikutnya belum dipilih.")
+
+            previous_url = self.page.url
+            self.page.locator(self.next_button_selector).first.click()
+            self._wait_ready()
+            self.url = self.page.url
+            self.title = self.page.title()
+            preferred_selector = self._active_selector()
+            if self.page.url == previous_url and preferred_selector:
+                try:
+                    self.page.locator(preferred_selector).first.scroll_into_view_if_needed()
+                except Exception:
+                    pass
+            self._scan_candidates(preferred_selector=preferred_selector)
+            return self.preview()
+
+    def scroll_once(self, min_delay: float = 1.0, max_delay: float = 2.0) -> dict[str, Any]:
+        with self._lock:
+            self._ensure_page()
+            delay_min = max(0.0, float(min_delay))
+            delay_max = max(delay_min, float(max_delay))
+            selector = self._active_selector()
+            self.last_scroll_result = self.page.evaluate(SCROLL_SCRIPT, selector)
+            if (self.last_scroll_result or {}).get("target") == "window":
+                try:
+                    self.page.mouse.wheel(0, 700)
+                except Exception:
+                    pass
+            time.sleep(random.uniform(delay_min, delay_max))
+            self._wait_ready()
+            self.url = self.page.url
+            self.title = self.page.title()
+            self._scan_candidates(preferred_selector=selector)
+            payload = self._preview_payload(scroll_into_view=False)
+            payload["scroll"] = {
+                "min_delay": delay_min,
+                "max_delay": delay_max,
+                **(self.last_scroll_result or {}),
+            }
+            return payload
+
+    def _wait_ready(self) -> None:
+        if self.page is None:
+            return
+        try:
+            self.page.wait_for_load_state(
+                "networkidle",
+                timeout=self.settings.playwright_timeout_ms,
+            )
+        except PlaywrightTimeoutError:
+            pass
+
+    def _ensure_page(self) -> None:
+        if self.page is None:
+            raise ValueError("Belum ada halaman yang dibuka.")
+
+    def _active_selector(self) -> str:
+        if not self.candidates:
+            return ""
+        if self.active_index >= len(self.candidates):
+            self.active_index = 0
+        return _clean_value(self.candidates[self.active_index].get("selector"))
+
+    def _scan_candidates(self, preferred_selector: str = "") -> None:
+        payload = self.page.evaluate(self._scan_script)
+        self.url = _clean_value(payload.get("url")) or self.page.url
+        self.title = _clean_value(payload.get("title")) or self.page.title()
+        self.candidates = payload.get("candidates", [])
+        if not self.candidates:
+            self.active_index = 0
+            return
+
+        if preferred_selector:
+            for index, candidate in enumerate(self.candidates):
+                if _clean_value(candidate.get("selector")) == preferred_selector:
+                    self.active_index = index
+                    break
+            else:
+                self.active_index = min(self.active_index, len(self.candidates) - 1)
+        else:
+            self.active_index = min(self.active_index, len(self.candidates) - 1)
+
+    def _preview_payload(self, scroll_into_view: bool = True) -> dict[str, Any]:
+        self._ensure_page()
+        if not self.candidates:
+            return {
+                "url": self.url,
+                "title": self.title,
+                "candidate_count": 0,
+                "active_index": 0,
+                "active_candidate": None,
+                "columns": [],
+                "rows": [],
+                "raw_rows": [],
+                "message": "Tidak ada area yang mirip tabel/list ditemukan di halaman ini.",
+            }
+
+        self.active_index = min(self.active_index, len(self.candidates) - 1)
+        active = dict(self.candidates[self.active_index])
+        selector = _clean_value(active.get("selector"))
+        activation = self.page.evaluate(
+            ACTIVATE_SCRIPT,
+            {"selector": selector, "scroll_into_view": scroll_into_view},
+        )
+        extracted = self.page.evaluate(EXTRACT_SCRIPT, selector)
+        raw_rows = extracted.get("rows", [])
+        normalized_rows = _normalize_rows(raw_rows, mode=self.extraction_mode)
+        columns, rows = _tabularize_rows(
+            normalized_rows,
+            max_columns=self.settings.max_columns,
+            max_preview_rows=self.settings.max_preview_rows,
+        )
+
+        active["activation"] = activation
+        return {
+            "url": self.url,
+            "title": self.title,
+            "candidate_count": len(self.candidates),
+            "active_index": self.active_index,
+            "active_candidate": active,
+            "columns": columns,
+            "rows": rows,
+            "raw_rows": normalized_rows[: self.settings.max_preview_rows],
+            "source_raw_rows": raw_rows[: self.settings.max_preview_rows],
+            "extracted_row_count": len(normalized_rows),
+            "source_row_count": len(raw_rows),
+            "next_button_selector": self.next_button_selector,
+            "headless": self.headless,
+            "scroll": self.last_scroll_result,
+            "extraction_mode": self.extraction_mode,
+        }
+
+    def _build_scan_script(self) -> str:
+        return SCAN_SCRIPT_TEMPLATE % self.settings.max_candidates
+
+
+def _clean_value(value: Any) -> str:
+    return str(value or "").strip()
+
+
+def _column_label(path: str) -> str:
+    source, _, suffix = path.partition(" ")
+    segments = [segment for segment in source.split("/") if segment]
+    leaf = segments[-1] if segments else source
+    bits = [bit for bit in leaf.split(".") if bit]
+    tag = bits[0] if bits else "value"
+    classes = bits[1:]
+
+    preferred = None
+    for class_name in reversed(classes):
+        normalized = class_name.replace("-", "_")
+        if normalized and not normalized.isdigit():
+            preferred = normalized
+            break
+
+    label = preferred or tag.replace("-", "_") or "value"
+    if suffix:
+        label = f"{label}_{suffix.strip().replace(' ', '_')}"
+    return label
+
+
+def _tabularize_rows(
+    rows: list[dict[str, str]],
+    *,
+    max_columns: int,
+    max_preview_rows: int,
+) -> tuple[list[str], list[list[str]]]:
+    if not rows:
+        return [], []
+
+    counts = Counter()
+    for row in rows:
+        counts.update(row.keys())
+
+    ordered_paths = [
+        path for path, _count in sorted(counts.items(), key=lambda item: (-item[1], item[0]))
+    ][:max_columns]
+
+    columns: list[str] = []
+    used_names: Counter[str] = Counter()
+    for path in ordered_paths:
+        base_name = _column_label(path)
+        used_names[base_name] += 1
+        column_name = (
+            base_name if used_names[base_name] == 1 else f"{base_name}_{used_names[base_name]}"
+        )
+        columns.append(column_name)
+
+    table_rows: list[list[str]] = []
+    for row in rows[:max_preview_rows]:
+        table_rows.append([row.get(path, "") for path in ordered_paths])
+
+    return columns, table_rows
+
+
+def _validate_extraction_mode(value: str) -> ExtractionMode:
+    normalized = str(value or "generic").strip().lower()
+    if normalized not in {"generic", "instagram_profile_posts"}:
+        raise ValueError(f"Unsupported extraction mode: {value}")
+    return normalized  # type: ignore[return-value]
+
+
+def _normalize_rows(
+    rows: list[dict[str, str]],
+    *,
+    mode: ExtractionMode,
+) -> list[dict[str, str]]:
+    if mode == "instagram_profile_posts":
+        return _normalize_instagram_profile_posts(rows)
+    return rows
+
+
+def _normalize_instagram_profile_posts(rows: list[dict[str, str]]) -> list[dict[str, str]]:
+    items: list[dict[str, str]] = []
+    seen_urls: set[str] = set()
+
+    for row in rows:
+        grouped: dict[str, dict[str, str]] = {}
+        for path, value in row.items():
+            base_path, suffix = _split_numeric_suffix(path)
+            bucket = grouped.setdefault(suffix, {})
+            bucket[base_path] = value
+
+        for suffix in sorted(grouped.keys(), key=_suffix_sort_key):
+            normalized = _normalize_instagram_profile_post_item(grouped[suffix])
+            post_url = normalized.get("post_url", "")
+            if not post_url or post_url in seen_urls:
+                continue
+            seen_urls.add(post_url)
+            items.append(normalized)
+
+    return items
+
+
+def _split_numeric_suffix(path: str) -> tuple[str, str]:
+    head, sep, tail = path.rpartition(" ")
+    if sep and tail.isdigit():
+        return head, tail
+    return path, "1"
+
+
+def _suffix_sort_key(value: str) -> tuple[int, str]:
+    return (int(value), value) if value.isdigit() else (1_000_000, value)
+
+
+def _normalize_instagram_profile_post_item(row: dict[str, str]) -> dict[str, str]:
+    post_url = ""
+    media_url = ""
+    media_type = ""
+    row_type = ""
+
+    for path, value in row.items():
+        lower_path = path.lower()
+        if lower_path.endswith(" href") and not post_url:
+            post_url = value
+            if "/reel/" in value:
+                row_type = "reel"
+            elif "/p/" in value:
+                row_type = "post"
+        elif lower_path.endswith(" src") and not media_url:
+            media_url = value
+        elif lower_path.endswith("/title") or lower_path.endswith(" title"):
+            media_type = value.lower()
+
+    if not media_type:
+        media_type = row_type or "unknown"
+
+    normalized: dict[str, str] = {
+        "post_url": post_url,
+        "media_url": media_url,
+        "media_type": media_type,
+    }
+    if row_type:
+        normalized["content_type"] = row_type
+    return normalized
+
+
+SCAN_SCRIPT_TEMPLATE = """
+(() => {
+  const EXCLUDED = new Set(["script", "style", "meta", "img", "svg", "noscript"]);
+
+  function cleanText(value) {
+    return (value || "").replace(/\\s+/g, " ").trim();
+  }
+
+  function validRowElement(element) {
+    if (!element || !(element instanceof Element)) {
+      return false;
+    }
+    if (EXCLUDED.has(element.tagName.toLowerCase())) {
+      return false;
+    }
+    return cleanText(element.innerText || element.textContent).length > 0;
+  }
+
+  function classNames(element) {
+    const raw = typeof element.className === "string"
+      ? element.className
+      : (element.getAttribute && element.getAttribute("class")) || "";
+    return raw
+      .split(/\\s+/)
+      .map((item) => item.trim())
+      .filter(Boolean)
+      .filter((item, index, all) => all.indexOf(item) === index);
+  }
+
+  function nthSelector(element) {
+    const parts = [];
+    let current = element;
+    while (current && current.tagName && current.tagName.toLowerCase() !== "html") {
+      const tagName = current.tagName.toLowerCase();
+      let index = 1;
+      let sibling = current;
+      while ((sibling = sibling.previousElementSibling)) {
+        if (sibling.tagName === current.tagName) {
+          index += 1;
+        }
+      }
+      parts.unshift(`${tagName}:nth-of-type(${index})`);
+      current = current.parentElement;
+      if (current && current.tagName && current.tagName.toLowerCase() === "body") {
+        parts.unshift("body");
+        break;
+      }
+    }
+    return parts.join(" > ");
+  }
+
+  function rowAnalysis(container) {
+    const children = Array.from(container.children).filter(validRowElement);
+    const comboCounts = new Map();
+
+    for (const child of children) {
+      const combo = classNames(child).sort().join(" ");
+      comboCounts.set(combo, (comboCounts.get(combo) || 0) + 1);
+    }
+
+    const threshold = Math.max(2, Math.floor(children.length / 2));
+    const commonCombos = Array.from(comboCounts.entries())
+      .filter(([combo, count]) => combo && count >= threshold)
+      .sort((left, right) => right[1] - left[1])
+      .map(([combo]) => combo);
+
+    let rows = children;
+    if (commonCombos.length) {
+      rows = children.filter((child) => {
+        const childCombo = classNames(child).sort().join(" ");
+        return commonCombos.includes(childCombo);
+      });
+    }
+
+    rows = rows.filter((row) => {
+      const text = cleanText(row.innerText || row.textContent);
+      return text.length > 0;
+    });
+
+    return {
+      rows,
+      rowSelector: rows.length ? nthSelector(rows[0]) : "",
+    };
+  }
+
+  function collectCandidates() {
+    const bodyArea = Math.max(window.innerWidth * window.innerHeight, 1);
+    const all = [];
+    const seen = new Set();
+
+    for (const element of Array.from(document.body.querySelectorAll("*"))) {
+      if (!(element instanceof Element)) {
+        continue;
+      }
+
+      const rect = element.getBoundingClientRect();
+      const area = Math.max(rect.width * rect.height, 0);
+      if (!area || area < bodyArea * 0.02) {
+        continue;
+      }
+
+      const analysis = rowAnalysis(element);
+      const rowCount = analysis.rows.length;
+      if (rowCount < 3) {
+        continue;
+      }
+
+      const selector = nthSelector(element);
+      if (!selector || seen.has(selector)) {
+        continue;
+      }
+      seen.add(selector);
+
+      const sampleTexts = analysis.rows
+        .slice(0, 3)
+        .map((row) => cleanText(row.innerText || row.textContent))
+        .filter(Boolean)
+        .map((text) => text.slice(0, 120));
+
+      const score = Math.round(area * rowCount * rowCount);
+      all.push({
+        selector,
+        row_selector: analysis.rowSelector,
+        row_count: rowCount,
+        area: Math.round(area),
+        score,
+        sample_texts: sampleTexts,
+      });
+    }
+
+    return all.sort((left, right) => right.score - left.score).slice(0, %d);
+  }
+
+  function ensureStyle() {
+    if (document.getElementById("pw-kawaldata-style")) {
+      return;
+    }
+    const style = document.createElement("style");
+    style.id = "pw-kawaldata-style";
+    style.textContent = `
+      .pw-kawaldata-active-table {
+        outline: 3px solid #10b981 !important;
+        outline-offset: 2px !important;
+      }
+      .pw-kawaldata-active-row {
+        background: rgba(16, 185, 129, 0.12) !important;
+      }
+    `;
+    document.head.appendChild(style);
+  }
+
+  function activate(selector) {
+    ensureStyle();
+    document.querySelectorAll(".pw-kawaldata-active-table").forEach((node) => {
+      node.classList.remove("pw-kawaldata-active-table");
+    });
+    document.querySelectorAll(".pw-kawaldata-active-row").forEach((node) => {
+      node.classList.remove("pw-kawaldata-active-row");
+    });
+
+    if (!selector) {
+      return { activated: false };
+    }
+
+    const container = document.querySelector(selector);
+    if (!container) {
+      return { activated: false };
+    }
+
+    const analysis = rowAnalysis(container);
+    container.classList.add("pw-kawaldata-active-table");
+    analysis.rows.forEach((row) => row.classList.add("pw-kawaldata-active-row"));
+    container.scrollIntoView({ block: "center", inline: "nearest" });
+
+    return {
+      activated: true,
+      row_count: analysis.rows.length,
+      row_selector: analysis.rowSelector,
+    };
+  }
+
+  return {
+    title: document.title || "",
+    url: location.href,
+    candidates: collectCandidates(),
+  };
+})()
+"""
+
+EXTRACT_SCRIPT = """
+(selector) => {
+  const EXCLUDED = new Set(["script", "style", "meta", "img", "svg", "noscript"]);
+
+  function cleanText(value) {
+    return (value || "").replace(/\\s+/g, " ").trim();
+  }
+
+  function ownText(element) {
+    const text = Array.from(element.childNodes)
+      .filter((node) => node.nodeType === Node.TEXT_NODE)
+      .map((node) => node.textContent || "")
+      .join(" ");
+    return cleanText(text);
+  }
+
+  function classNames(element) {
+    const raw = typeof element.className === "string"
+      ? element.className
+      : (element.getAttribute && element.getAttribute("class")) || "";
+    return raw
+      .split(/\\s+/)
+      .map((item) => item.trim())
+      .filter(Boolean)
+      .filter((item, index, all) => all.indexOf(item) === index)
+      .slice(0, 3);
+  }
+
+  function validRowElement(element) {
+    if (!element || !(element instanceof Element)) {
+      return false;
+    }
+    if (EXCLUDED.has(element.tagName.toLowerCase())) {
+      return false;
+    }
+    return cleanText(element.innerText || element.textContent).length > 0;
+  }
+
+  function rowAnalysis(container) {
+    const children = Array.from(container.children).filter(validRowElement);
+    const comboCounts = new Map();
+
+    for (const child of children) {
+      const combo = classNames(child).sort().join(" ");
+      comboCounts.set(combo, (comboCounts.get(combo) || 0) + 1);
+    }
+
+    const threshold = Math.max(2, Math.floor(children.length / 2));
+    const commonCombos = Array.from(comboCounts.entries())
+      .filter(([combo, count]) => combo && count >= threshold)
+      .sort((left, right) => right[1] - left[1])
+      .map(([combo]) => combo);
+
+    let rows = children;
+    if (commonCombos.length) {
+      rows = children.filter((child) => {
+        const childCombo = classNames(child).sort().join(" ");
+        return commonCombos.includes(childCombo);
+      });
+    }
+
+    return rows.filter(validRowElement);
+  }
+
+  function pushValue(target, baseKey, value) {
+    const text = cleanText(value);
+    if (!text) {
+      return;
+    }
+    let nextKey = baseKey;
+    let index = 2;
+    while (Object.prototype.hasOwnProperty.call(target, nextKey)) {
+      nextKey = `${baseKey} ${index}`;
+      index += 1;
+    }
+    target[nextKey] = text;
+  }
+
+  function walk(node, path, target) {
+    if (!(node instanceof Element)) {
+      return;
+    }
+
+    const segmentClasses = classNames(node).map((item) => `.${item}`).join("");
+    const segment = `${node.tagName.toLowerCase()}${segmentClasses}`;
+    const nextPath = path ? `${path}/${segment}` : `/${segment}`;
+
+    const text = ownText(node);
+    if (text) {
+      pushValue(target, nextPath, text);
+    }
+
+    const href = node.getAttribute("href");
+    if (href) {
+      pushValue(target, `${nextPath} href`, href);
+    }
+
+    const src = node.getAttribute("src");
+    if (src) {
+      pushValue(target, `${nextPath} src`, src);
+    }
+
+    Array.from(node.children).forEach((child) => walk(child, nextPath, target));
+  }
+
+  const container = document.querySelector(selector);
+  if (!container) {
+    return { rows: [], error: "candidate_not_found" };
+  }
+
+  const rows = rowAnalysis(container)
+    .map((row) => {
+      const item = {};
+      walk(row, "", item);
+      return item;
+    })
+    .filter((item) => Object.keys(item).length > 0);
+
+  return { rows };
+}
+"""
+
+ACTIVATE_SCRIPT = """
+(payload) => {
+  const selector = payload && payload.selector ? payload.selector : "";
+  const shouldScrollIntoView = Boolean(payload && payload.scroll_into_view);
+  const EXCLUDED = new Set(["script", "style", "meta", "img", "svg", "noscript"]);
+
+  function cleanText(value) {
+    return (value || "").replace(/\\s+/g, " ").trim();
+  }
+
+  function classNames(element) {
+    const raw = typeof element.className === "string"
+      ? element.className
+      : (element.getAttribute && element.getAttribute("class")) || "";
+    return raw
+      .split(/\\s+/)
+      .map((item) => item.trim())
+      .filter(Boolean)
+      .filter((item, index, all) => all.indexOf(item) === index);
+  }
+
+  function validRowElement(element) {
+    if (!element || !(element instanceof Element)) {
+      return false;
+    }
+    if (EXCLUDED.has(element.tagName.toLowerCase())) {
+      return false;
+    }
+    return cleanText(element.innerText || element.textContent).length > 0;
+  }
+
+  function rowAnalysis(container) {
+    const children = Array.from(container.children).filter(validRowElement);
+    const comboCounts = new Map();
+
+    for (const child of children) {
+      const combo = classNames(child).sort().join(" ");
+      comboCounts.set(combo, (comboCounts.get(combo) || 0) + 1);
+    }
+
+    const threshold = Math.max(2, Math.floor(children.length / 2));
+    const commonCombos = Array.from(comboCounts.entries())
+      .filter(([combo, count]) => combo && count >= threshold)
+      .sort((left, right) => right[1] - left[1])
+      .map(([combo]) => combo);
+
+    let rows = children;
+    if (commonCombos.length) {
+      rows = children.filter((child) => {
+        const childCombo = classNames(child).sort().join(" ");
+        return commonCombos.includes(childCombo);
+      });
+    }
+
+    return rows.filter(validRowElement);
+  }
+
+  if (!document.getElementById("pw-kawaldata-style")) {
+    const style = document.createElement("style");
+    style.id = "pw-kawaldata-style";
+    style.textContent = `
+      .pw-kawaldata-active-table {
+        outline: 3px solid #10b981 !important;
+        outline-offset: 2px !important;
+      }
+      .pw-kawaldata-active-row {
+        background: rgba(16, 185, 129, 0.12) !important;
+      }
+    `;
+    document.head.appendChild(style);
+  }
+
+  document.querySelectorAll(".pw-kawaldata-active-table").forEach((node) => {
+    node.classList.remove("pw-kawaldata-active-table");
+  });
+  document.querySelectorAll(".pw-kawaldata-active-row").forEach((node) => {
+    node.classList.remove("pw-kawaldata-active-row");
+  });
+
+  if (!selector) {
+    return { activated: false };
+  }
+
+  const container = document.querySelector(selector);
+  if (!container) {
+    return { activated: false };
+  }
+
+  const rows = rowAnalysis(container);
+  container.classList.add("pw-kawaldata-active-table");
+  rows.forEach((row) => row.classList.add("pw-kawaldata-active-row"));
+  if (shouldScrollIntoView) {
+    container.scrollIntoView({ block: "center", inline: "nearest" });
+  }
+
+  return {
+    activated: true,
+    row_count: rows.length,
+  };
+}
+"""
+
+NEXT_BUTTON_SCRIPT = """
+() => {
+  const candidates = [];
+  const seen = new Set();
+  const terms = ["next", "berikut", "selanjutnya", "more", "older", "lanjut"];
+
+  function selectorFor(element) {
+    const parts = [];
+    let current = element;
+    while (current && current.tagName && current.tagName.toLowerCase() !== "html") {
+      const tagName = current.tagName.toLowerCase();
+      let index = 1;
+      let sibling = current;
+      while ((sibling = sibling.previousElementSibling)) {
+        if (sibling.tagName === current.tagName) {
+          index += 1;
+        }
+      }
+      parts.unshift(`${tagName}:nth-of-type(${index})`);
+      current = current.parentElement;
+      if (current && current.tagName && current.tagName.toLowerCase() === "body") {
+        parts.unshift("body");
+        break;
+      }
+    }
+    return parts.join(" > ");
+  }
+
+  for (const element of Array.from(document.querySelectorAll("a, button"))) {
+    const text = (element.innerText || element.textContent || "").replace(/\\s+/g, " ").trim();
+    if (!text) {
+      continue;
+    }
+    const lower = text.toLowerCase();
+    if (!terms.some((term) => lower.includes(term))) {
+      continue;
+    }
+    const selector = selectorFor(element);
+    if (!selector || seen.has(selector)) {
+      continue;
+    }
+    seen.add(selector);
+    candidates.push({
+      selector,
+      text: text.slice(0, 120),
+    });
+  }
+
+  return candidates.slice(0, 10);
+}
+"""
+
+SCROLL_SCRIPT = """
+(async (selector) => {
+  const EXCLUDED = new Set(["script", "style", "meta", "img", "svg", "noscript"]);
+
+  function cleanText(value) {
+    return (value || "").replace(/\\s+/g, " ").trim();
+  }
+
+  function classNames(element) {
+    const raw = typeof element.className === "string"
+      ? element.className
+      : (element.getAttribute && element.getAttribute("class")) || "";
+    return raw
+      .split(/\\s+/)
+      .map((item) => item.trim())
+      .filter(Boolean)
+      .filter((item, index, all) => all.indexOf(item) === index);
+  }
+
+  function validRowElement(element) {
+    if (!element || !(element instanceof Element)) {
+      return false;
+    }
+    if (EXCLUDED.has(element.tagName.toLowerCase())) {
+      return false;
+    }
+    return cleanText(element.innerText || element.textContent).length > 0;
+  }
+
+  function rowAnalysis(container) {
+    const children = Array.from(container.children).filter(validRowElement);
+    const comboCounts = new Map();
+
+    for (const child of children) {
+      const combo = classNames(child).sort().join(" ");
+      comboCounts.set(combo, (comboCounts.get(combo) || 0) + 1);
+    }
+
+    const threshold = Math.max(2, Math.floor(children.length / 2));
+    const commonCombos = Array.from(comboCounts.entries())
+      .filter(([combo, count]) => combo && count >= threshold)
+      .sort((left, right) => right[1] - left[1])
+      .map(([combo]) => combo);
+
+    let rows = children;
+    if (commonCombos.length) {
+      rows = children.filter((child) => {
+        const childCombo = classNames(child).sort().join(" ");
+        return commonCombos.includes(childCombo);
+      });
+    }
+
+    return rows.filter(validRowElement);
+  }
+
+  function isScrollable(node) {
+    if (!node || !(node instanceof Element)) {
+      return false;
+    }
+    const style = window.getComputedStyle(node);
+    const overflowY = style.overflowY || "";
+    return (
+      ["auto", "scroll", "overlay"].includes(overflowY) &&
+      node.scrollHeight > node.clientHeight + 20
+    );
+  }
+
+  function delay(ms) {
+    return new Promise((resolve) => setTimeout(resolve, ms));
+  }
+
+  let container = selector ? document.querySelector(selector) : null;
+  const rows = container ? rowAnalysis(container) : [];
+  const lastRow = rows.length ? rows[rows.length - 1] : null;
+  let scrollNode = container;
+
+  while (scrollNode && scrollNode !== document.body) {
+    if (isScrollable(scrollNode)) {
+      break;
+    }
+    scrollNode = scrollNode.parentElement;
+  }
+
+  if (!scrollNode) {
+    scrollNode = document.scrollingElement || document.documentElement || document.body;
+  }
+
+  const isWindowScroll =
+    scrollNode === document.scrollingElement ||
+    scrollNode === document.documentElement ||
+    scrollNode === document.body;
+
+  const beforeRowCount = rows.length;
+  const beforeTop = isWindowScroll ? window.scrollY : scrollNode.scrollTop;
+  const viewportHeight = isWindowScroll ? window.innerHeight : scrollNode.clientHeight;
+  const delta = Math.max(600, Math.floor(viewportHeight * 0.9));
+  const beforeScrollHeight = scrollNode.scrollHeight;
+  let currentTop = beforeTop;
+  let afterRowCount = beforeRowCount;
+  let attempts = 0;
+
+  for (let index = 0; index < 4; index += 1) {
+    attempts += 1;
+    if (isWindowScroll) {
+      window.scrollBy(0, delta);
+    } else {
+      scrollNode.scrollTop = scrollNode.scrollTop + delta;
+    }
+
+    await delay(350);
+    currentTop = isWindowScroll ? window.scrollY : scrollNode.scrollTop;
+    afterRowCount = container ? rowAnalysis(container).length : 0;
+
+    if (afterRowCount > beforeRowCount) {
+      break;
+    }
+
+    if (currentTop <= beforeTop && index > 0) {
+      break;
+    }
+
+    const nextMaxTop = isWindowScroll
+      ? Math.max(0, scrollNode.scrollHeight - window.innerHeight)
+      : Math.max(0, scrollNode.scrollHeight - scrollNode.clientHeight);
+    if (currentTop >= nextMaxTop) {
+      break;
+    }
+  }
+
+  let afterScrollHeight = scrollNode.scrollHeight;
+  const afterTop = currentTop;
+  let maxTop = isWindowScroll
+    ? Math.max(0, scrollNode.scrollHeight - window.innerHeight)
+    : Math.max(0, scrollNode.scrollHeight - scrollNode.clientHeight);
+  let waitedForGrowth = false;
+
+  if (afterTop >= maxTop || afterRowCount <= beforeRowCount) {
+    waitedForGrowth = true;
+    for (let index = 0; index < 8; index += 1) {
+      await delay(300);
+      afterRowCount = container ? rowAnalysis(container).length : 0;
+      afterScrollHeight = scrollNode.scrollHeight;
+      maxTop = isWindowScroll
+        ? Math.max(0, scrollNode.scrollHeight - window.innerHeight)
+        : Math.max(0, scrollNode.scrollHeight - scrollNode.clientHeight);
+
+      if (afterRowCount > beforeRowCount || afterScrollHeight > beforeScrollHeight) {
+        currentTop = isWindowScroll ? window.scrollY : scrollNode.scrollTop;
+        break;
+      }
+    }
+  }
+
+  return {
+    target: isWindowScroll ? "window" : scrollNode.tagName.toLowerCase(),
+    target_class: !isWindowScroll ? ((scrollNode.getAttribute && scrollNode.getAttribute("class")) || "") : "",
+    used_last_row: Boolean(lastRow),
+    row_count_before: beforeRowCount,
+    row_count_after: afterRowCount,
+    attempts,
+    waited_for_growth: waitedForGrowth,
+    scroll_height_before: beforeScrollHeight,
+    scroll_height_after: afterScrollHeight,
+    before_top: beforeTop,
+    after_top: currentTop,
+    moved: currentTop > beforeTop,
+    reached_end: currentTop >= maxTop && afterRowCount <= beforeRowCount && afterScrollHeight <= beforeScrollHeight,
+    max_top: maxTop,
+  };
+})
+"""
