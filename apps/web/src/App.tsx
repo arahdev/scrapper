@@ -206,7 +206,7 @@ export default function App() {
             onClick={() => setActivePage("instagram-auth")}
           >
             <span className="nav-kicker">02</span>
-            <span>Instagram Auth</span>
+            <span>{platformLabel(activePlatform)} Auth</span>
           </button>
           <button
             type="button"
@@ -214,7 +214,7 @@ export default function App() {
             onClick={() => setActivePage("instagram-lab")}
           >
             <span className="nav-kicker">03</span>
-            <span>Instagram Lab</span>
+            <span>{platformLabel(activePlatform)} Lab</span>
           </button>
           <button
             type="button"
@@ -222,7 +222,7 @@ export default function App() {
             onClick={() => setActivePage("instagram-targets")}
           >
             <span className="nav-kicker">04</span>
-            <span>Instagram Targets</span>
+            <span>{platformLabel(activePlatform)} Targets</span>
           </button>
         </nav>
 
