@@ -253,6 +253,7 @@ export default function App() {
           </div>
           <div className="topbar-actions">
             <select
+              className="platform-select"
               value={activePlatform}
               onChange={(event) => setActivePlatform(event.target.value as PlatformName)}
             >

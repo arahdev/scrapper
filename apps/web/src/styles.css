@@ -172,6 +172,25 @@ textarea {
 .topbar-actions {
   display: flex;
   gap: 12px;
+  align-items: center;
+}
+
+.platform-select {
+  min-width: 180px;
+  height: 46px;
+  padding: 0 44px 0 16px;
+  border: 1px solid rgba(29, 107, 79, 0.16);
+  border-radius: 999px;
+  background-color: rgba(255, 255, 255, 0.82);
+  color: var(--accent-ink);
+  font-weight: 600;
+  box-shadow: 0 10px 24px rgba(25, 44, 32, 0.06);
+}
+
+.platform-select:focus {
+  outline: 2px solid rgba(29, 107, 79, 0.2);
+  outline-offset: 2px;
+  border-color: rgba(29, 107, 79, 0.3);
 }
 
 .ghost-button,
@@ -334,6 +353,8 @@ textarea {
 
 select {
   appearance: none;
+  -webkit-appearance: none;
+  -moz-appearance: none;
   background-image:
     linear-gradient(45deg, transparent 50%, var(--accent-ink) 50%),
     linear-gradient(135deg, var(--accent-ink) 50%, transparent 50%);
@@ -343,6 +364,31 @@ select {
   background-size: 6px 6px, 6px 6px;
   background-repeat: no-repeat;
   padding-right: 42px;
+  transition: border-color 140ms ease, box-shadow 140ms ease, background-color 140ms ease;
+}
+
+select:hover {
+  border-color: var(--line-strong);
+  background-color: rgba(255, 255, 255, 0.92);
+}
+
+select:focus {
+  outline: 2px solid rgba(29, 107, 79, 0.16);
+  outline-offset: 2px;
+  border-color: rgba(29, 107, 79, 0.28);
+  box-shadow: 0 0 0 4px rgba(29, 107, 79, 0.06);
+}
+
+select option {
+  color: var(--text);
+  background-color: #f8faf6;
+}
+
+select option:checked,
+select option:hover,
+select option:focus {
+  color: #fff;
+  background: var(--accent);
 }
 
 .actions {
