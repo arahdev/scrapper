@@ -1,4 +1,5 @@
 import random
+import re
 import threading
 import time
 from collections import Counter
@@ -9,7 +10,11 @@ from typing import Any, Literal
 from playwright.sync_api import TimeoutError as PlaywrightTimeoutError
 from playwright.sync_api import sync_playwright
 
-ExtractionMode = Literal["generic", "instagram_profile_posts"]
+ExtractionMode = Literal[
+    "generic",
+    "instagram_profile_posts",
+    "instagram_post_captions",
+]
 
 
 @dataclass(slots=True)
@@ -89,7 +94,6 @@ class BrowserTableSession:
             self.last_scroll_result = None
             self.extraction_mode = "generic"
             self.current_extraction_profile = None
-
     def open(
         self,
         url: str,
@@ -264,6 +268,8 @@ class BrowserTableSession:
 
     def _preview_payload(self, scroll_into_view: bool = True) -> dict[str, Any]:
         self._ensure_page()
+        if self.extraction_mode == "instagram_post_captions":
+            return self._instagram_post_caption_preview()
         if not self.candidates:
             return {
                 "url": self.url,
@@ -318,6 +324,80 @@ class BrowserTableSession:
     def _build_scan_script(self) -> str:
         return SCAN_SCRIPT_TEMPLATE % self.settings.max_candidates
 
+    def _instagram_post_caption_preview(self) -> dict[str, Any]:
+        self._ensure_page()
+        caption = ""
+        username = ""
+        likes = ""
+        comments = ""
+        posted_at = ""
+        hashtags = ""
+        try:
+            og_description = _clean_value(
+                self.page.locator("meta[property='og:description']").first.get_attribute("content")
+            )
+            if og_description:
+                parsed = _parse_instagram_post_metadata(og_description)
+                username = parsed.get("username", "")
+                likes = parsed.get("likes", "")
+                comments = parsed.get("comments", "")
+                posted_at = parsed.get("posted_at", "")
+                hashtags = parsed.get("hashtags", "")
+                caption = parsed.get("caption", "")
+
+            if not caption:
+                raw_caption = self.page.evaluate(CAPTION_EXTRACT_SCRIPT)
+                caption = _clean_value(raw_caption)
+        except Exception:
+            caption = ""
+
+        post_url = _clean_value(self.page.url)
+        content_type = _detect_instagram_content_type(post_url)
+        row = {
+            "post_url": post_url,
+            "caption": caption,
+            "content_type": content_type,
+        }
+        if username:
+            row["username"] = username
+        if likes:
+            row["likes"] = likes
+        if comments:
+            row["comments"] = comments
+        if posted_at:
+            row["posted_at"] = posted_at
+        if hashtags:
+            row["hashtags"] = hashtags
+
+        normalized_rows = [row]
+        columns, rows, column_paths = _tabularize_rows(
+            normalized_rows,
+            max_columns=self.settings.max_columns,
+            max_preview_rows=self.settings.max_preview_rows,
+            selected_columns=(self.current_extraction_profile or {}).get("columns"),
+        )
+
+        active = dict(self.candidates[self.active_index]) if self.candidates else None
+        return {
+            "url": self.url,
+            "title": self.title,
+            "candidate_count": len(self.candidates),
+            "active_index": self.active_index,
+            "active_candidate": active,
+            "columns": columns,
+            "column_paths": column_paths,
+            "rows": rows,
+            "raw_rows": normalized_rows,
+            "source_raw_rows": [],
+            "extracted_row_count": len(normalized_rows),
+            "source_row_count": 1,
+            "next_button_selector": self.next_button_selector,
+            "headless": self.headless,
+            "scroll": self.last_scroll_result,
+            "extraction_mode": self.extraction_mode,
+            "extraction_profile": self.current_extraction_profile,
+        }
+
 
 def _clean_value(value: Any) -> str:
     return str(value or "").strip()
@@ -345,7 +425,7 @@ def _column_label(path: str) -> str:
 
 
 def _tabularize_rows(
-    rows: list[dict[str, str]],
+    rows: list[dict[str, Any]],
     *,
     max_columns: int,
     max_preview_rows: int,
@@ -386,14 +466,18 @@ def _tabularize_rows(
 
     table_rows: list[list[str]] = []
     for row in rows[:max_preview_rows]:
-        table_rows.append([row.get(path, "") for path in ordered_paths])
+        table_rows.append([_stringify_cell_value(row.get(path, "")) for path in ordered_paths])
 
     return columns, table_rows, ordered_paths
 
 
 def _validate_extraction_mode(value: str) -> ExtractionMode:
     normalized = str(value or "generic").strip().lower()
-    if normalized not in {"generic", "instagram_profile_posts"}:
+    if normalized not in {
+        "generic",
+        "instagram_profile_posts",
+        "instagram_post_captions",
+    }:
         raise ValueError(f"Unsupported extraction mode: {value}")
     return normalized  # type: ignore[return-value]
 
@@ -446,6 +530,7 @@ def _normalize_instagram_profile_post_item(row: dict[str, str]) -> dict[str, str
     media_url = ""
     media_type = ""
     row_type = ""
+    username = ""
 
     for path, value in row.items():
         lower_path = path.lower()
@@ -459,6 +544,8 @@ def _normalize_instagram_profile_post_item(row: dict[str, str]) -> dict[str, str
             media_url = value
         elif lower_path.endswith("/title") or lower_path.endswith(" title"):
             media_type = value.lower()
+        elif not username and "/span" in lower_path and value.startswith("@"):
+            username = value.lstrip("@")
 
     if not media_type:
         media_type = row_type or "unknown"
@@ -470,7 +557,137 @@ def _normalize_instagram_profile_post_item(row: dict[str, str]) -> dict[str, str
     }
     if row_type:
         normalized["content_type"] = row_type
+    if username:
+        normalized["username"] = username
     return normalized
+
+
+def _parse_instagram_caption_text(value: str, username: str = "") -> str:
+    text = _clean_value(value)
+    if not text:
+        return ""
+
+    text = re.sub(
+        r"^[\d.,]+\s*[KMB]?\s+likes?,\s*[\d.,]+\s*[KMB]?\s+comments?\s*-\s*",
+        "",
+        text,
+        flags=re.IGNORECASE,
+    )
+    if username:
+        escaped_username = re.escape(username.lstrip("@"))
+        text = re.sub(
+            rf"^{escaped_username}\s+on\s+[^:]+:\s*",
+            "",
+            text,
+            flags=re.IGNORECASE,
+        )
+    elif ": " in text:
+        text = text.split(": ", 1)[1]
+
+    text = text.strip()
+    if text.startswith('"') and text.endswith('".'):
+        text = text[1:-2].strip()
+    elif text.startswith('"') and text.endswith('"'):
+        text = text[1:-1].strip()
+
+    return text.strip()
+
+
+def _parse_instagram_caption_username(value: str) -> str:
+    text = _clean_value(value)
+    if not text:
+        return ""
+    match = re.search(r"-\s*([A-Za-z0-9._]+)\s+on\s+", text)
+    if not match:
+        return ""
+    return _clean_value(match.group(1)).lstrip("@")
+
+
+def _parse_instagram_post_metadata(value: str) -> dict[str, Any]:
+    text = _clean_value(value)
+    if not text:
+        return {
+            "username": "",
+            "likes": "",
+            "comments": "",
+            "posted_at": "",
+            "hashtags": "",
+            "caption": "",
+        }
+
+    username = _parse_instagram_caption_username(text)
+    likes = ""
+    comments = ""
+    posted_at = ""
+
+    engagement_match = re.search(
+        r"^(?P<likes>[\d.,]+\s*[KMB]?)\s+likes?,\s*(?P<comments>[\d.,]+\s*[KMB]?)\s+comments?\s*-\s*",
+        text,
+        flags=re.IGNORECASE,
+    )
+    if engagement_match:
+        likes = _clean_value(engagement_match.group("likes"))
+        comments = _clean_value(engagement_match.group("comments"))
+
+    date_match = re.search(
+        r"\bon\s+(?P<posted_at>[^:]+):\s*",
+        text,
+        flags=re.IGNORECASE,
+    )
+    if date_match:
+        posted_at = _clean_value(date_match.group("posted_at"))
+
+    caption = _parse_instagram_caption_text(text, username)
+    hashtags_list = list(dict.fromkeys(re.findall(r"#[^\s#]+", caption)))
+    hashtags = " ".join(hashtags_list)
+
+    return {
+        "username": username,
+        "likes": likes,
+        "comments": comments,
+        "posted_at": posted_at,
+        "hashtags": hashtags,
+        "hashtags_list": hashtags_list,
+        "caption": caption,
+    }
+
+
+def _stringify_cell_value(value: Any) -> str:
+    if value is None:
+        return ""
+    if isinstance(value, list):
+        return ", ".join(_clean_value(item) for item in value if _clean_value(item))
+    return str(value)
+
+
+def _detect_instagram_content_type(post_url: str) -> str:
+    if "/reel/" in post_url:
+        return "reel"
+    if "/p/" in post_url:
+        return "post"
+    return "unknown"
+
+
+CAPTION_EXTRACT_SCRIPT = """
+() => {
+  const clean = (value) => (value || "").replace(/\\s+/g, " ").trim();
+  const selectors = [
+    "article h1",
+    "article ul h1",
+    "main h1",
+  ];
+
+  for (const selector of selectors) {
+    const node = document.querySelector(selector);
+    const text = clean(node && node.textContent);
+    if (text) {
+      return text;
+    }
+  }
+
+  return "";
+}
+"""
 
 
 SCAN_SCRIPT_TEMPLATE = """

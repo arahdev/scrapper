@@ -6,7 +6,11 @@ from pydantic import BaseModel
 
 from app.schemas.platforms import PlatformName
 
-ExtractionMode = Literal["generic", "instagram_profile_posts"]
+ExtractionMode = Literal[
+    "generic",
+    "instagram_profile_posts",
+    "instagram_post_captions",
+]
 
 
 class ExtractionConfigColumn(BaseModel):

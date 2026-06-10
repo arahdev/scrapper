@@ -66,6 +66,16 @@ function platformLabel(platform: PlatformName) {
   return "Instagram";
 }
 
+function extractionModeLabel(mode: ExtractionMode) {
+  if (mode === "instagram_profile_posts") {
+    return "Instagram Profile Posts";
+  }
+  if (mode === "instagram_post_captions") {
+    return "Instagram Post Captions";
+  }
+  return "Generic";
+}
+
 export default function App() {
   const [activePlatform, setActivePlatform] = useState<PlatformName>("instagram");
   const [activePage, setActivePage] = useState<PageId>("running-jobs");
@@ -375,6 +385,9 @@ export default function App() {
                       <option value="instagram_profile_posts">
                         Instagram Profile Posts
                       </option>
+                      <option value="instagram_post_captions">
+                        Instagram Post Captions
+                      </option>
                     </select>
                     <div className="actions">
                       <button type="submit" disabled={isSubmitting}>
@@ -413,7 +426,7 @@ export default function App() {
                       </div>
                       <div className="briefing-row">
                         <span>Mode</span>
-                        <strong>{latestJob.extraction_mode}</strong>
+                        <strong>{extractionModeLabel(latestJob.extraction_mode)}</strong>
                       </div>
                       <div className="briefing-row">
                         <span>Updated</span>
@@ -476,7 +489,7 @@ export default function App() {
                               </span>
                             </td>
                             <td className="target-cell">{job.target_url}</td>
-                            <td>{job.extraction_mode}</td>
+                            <td>{extractionModeLabel(job.extraction_mode)}</td>
                             <td>{formatDate(job.updated_at || job.created_at)}</td>
                             <td>
                               {job.error ? (

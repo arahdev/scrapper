@@ -1,5 +1,8 @@
 const API_BASE_URL = import.meta.env.VITE_API_BASE_URL ?? "http://localhost:8000";
-export type ExtractionMode = "generic" | "instagram_profile_posts";
+export type ExtractionMode =
+  | "generic"
+  | "instagram_profile_posts"
+  | "instagram_post_captions";
 export type PlatformName = "instagram" | "twitter" | "threads";
 export type SocialAccountStatus =
   | "SESSION_NOT_FOUND"

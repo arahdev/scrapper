@@ -77,6 +77,10 @@ type ColumnDraft = {
   enabled: boolean;
 };
 
+function usesTargetAccount(mode: ExtractionMode) {
+  return mode === "instagram_profile_posts";
+}
+
 function renderSummary(data: PreviewPayload | null) {
   if (!data || !data.active_candidate) {
     return data?.message || "Belum ada kandidat aktif.";
@@ -234,7 +238,7 @@ export default function PlatformLab({
 
   async function openPage() {
     const resolvedTargetUrl =
-      extractionMode === "instagram_profile_posts"
+      usesTargetAccount(extractionMode)
         ? selectedTarget?.target_url || ""
         : targetUrl.trim();
     if (!resolvedTargetUrl) {
@@ -552,7 +556,7 @@ export default function PlatformLab({
           ) : null}
         </label>
 
-        {extractionMode === "instagram_profile_posts" ? (
+        {usesTargetAccount(extractionMode) ? (
           <label className="field-block">
             <span>Target Account</span>
             <select
@@ -579,7 +583,7 @@ export default function PlatformLab({
           </label>
         )}
 
-        {extractionMode === "instagram_profile_posts" && selectedTarget ? (
+        {usesTargetAccount(extractionMode) && selectedTarget ? (
           <div className="status-card">
             <p className="status-label">Target Profile</p>
             <p className="status-text small">@{selectedTarget.username}</p>
@@ -606,6 +610,9 @@ export default function PlatformLab({
           >
             <option value="generic">Generic</option>
             <option value="instagram_profile_posts">Instagram Profile Posts</option>
+            <option value="instagram_post_captions">
+              Instagram Post Captions
+            </option>
           </select>
         </label>
 
