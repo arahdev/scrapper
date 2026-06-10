@@ -553,6 +553,28 @@ th {
   margin-bottom: 14px;
 }
 
+.column-config-list {
+  display: grid;
+  gap: 10px;
+  margin-bottom: 14px;
+}
+
+.column-config-row {
+  display: grid;
+  grid-template-columns: 20px minmax(0, 1fr);
+  gap: 10px;
+  align-items: center;
+}
+
+.column-config-row input[type="checkbox"] {
+  margin: 0;
+}
+
+.column-config-row input[type="text"],
+.column-config-row input:not([type]) {
+  width: 100%;
+}
+
 .button-span-two {
   grid-column: 1 / -1;
 }

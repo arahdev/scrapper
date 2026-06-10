@@ -25,6 +25,31 @@ export type InstagramAccount = {
   updated_at: string;
 };
 
+export type InstagramTargetAccount = {
+  id: string;
+  label: string;
+  username: string;
+  target_url: string;
+  created_at: string;
+  updated_at: string;
+};
+
+export type InstagramExtractionConfigColumn = {
+  source_path: string;
+  label: string;
+};
+
+export type InstagramExtractionConfig = {
+  id: string;
+  name: string;
+  extraction_mode: ExtractionMode;
+  candidate_selector: string;
+  next_button_selector: string | null;
+  columns: InstagramExtractionConfigColumn[];
+  created_at: string;
+  updated_at: string;
+};
+
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const response = await fetch(`${API_BASE_URL}${path}`, init);
   if (!response.ok) {
@@ -70,6 +95,7 @@ export function createInstagramJob(
   accountId: string,
   targetUrl: string,
   extractionMode: ExtractionMode,
+  extractionConfigId?: string,
 ) {
   return request<{
     job: {
@@ -94,6 +120,7 @@ export function createInstagramJob(
     },
     body: JSON.stringify({
       account_id: accountId,
+      extraction_config_id: extractionConfigId || null,
       service: "instagram",
       target_url: targetUrl,
       extraction_mode: extractionMode,
@@ -116,6 +143,48 @@ export function getInstagramLabStatus() {
 
 export function listInstagramAccounts() {
   return request<{ items: InstagramAccount[] }>("/instagram-accounts");
+}
+
+export function listInstagramTargetAccounts() {
+  return request<{ items: InstagramTargetAccount[] }>("/instagram-target-accounts");
+}
+
+export function listInstagramExtractionConfigs() {
+  return request<{ items: InstagramExtractionConfig[] }>("/instagram-extraction-configs");
+}
+
+export function createInstagramExtractionConfig(payload: {
+  name: string;
+  extraction_mode: ExtractionMode;
+  candidate_selector: string;
+  next_button_selector?: string | null;
+  columns: InstagramExtractionConfigColumn[];
+}) {
+  return request<InstagramExtractionConfig>("/instagram-extraction-configs", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+}
+
+export function deleteInstagramExtractionConfig(configId: string) {
+  return request<{ deleted: boolean }>(`/instagram-extraction-configs/${configId}`, {
+    method: "DELETE",
+  });
+}
+
+export function createInstagramTargetAccount(label: string, username: string) {
+  return request<InstagramTargetAccount>("/instagram-target-accounts", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ label, username }),
+  });
+}
+
+export function deleteInstagramTargetAccount(targetAccountId: string) {
+  return request<{ deleted: boolean }>(`/instagram-target-accounts/${targetAccountId}`, {
+    method: "DELETE",
+  });
 }
 
 export function createInstagramAccount(label: string, username?: string) {
@@ -178,12 +247,14 @@ export function instagramLabOpen(
   targetUrl: string,
   headless: boolean,
   extractionMode: ExtractionMode,
+  extractionConfigId?: string,
 ) {
   return request<any>("/lab/instagram/open", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({
       account_id: accountId,
+      extraction_config_id: extractionConfigId || null,
       url: targetUrl,
       headless,
       extraction_mode: extractionMode,

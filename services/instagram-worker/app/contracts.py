@@ -15,6 +15,7 @@ class ScrapeJob(BaseModel):
     status: JobStatus
     created_at: datetime
     extraction_mode: ExtractionMode = "generic"
+    extraction_profile: dict[str, Any] | None = None
 
 
 class WorkerExecutionResult(BaseModel):

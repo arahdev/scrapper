@@ -5,11 +5,16 @@ import {
   fetchJobs,
   type ExtractionMode,
   listInstagramAccounts,
+  listInstagramExtractionConfigs,
+  listInstagramTargetAccounts,
   selectInstagramAccount,
   type InstagramAccount,
+  type InstagramExtractionConfig,
+  type InstagramTargetAccount,
 } from "./lib/api";
 import InstagramAuthPage from "./components/InstagramAuthPage";
 import InstagramLab from "./components/InstagramLab";
+import InstagramTargetAccountsPage from "./components/InstagramTargetAccountsPage";
 
 type HealthState = {
   status: string;
@@ -32,7 +37,7 @@ type JobSummary = {
   extraction_mode: ExtractionMode;
 };
 
-type PageId = "running-jobs" | "instagram-auth" | "instagram-lab";
+type PageId = "running-jobs" | "instagram-auth" | "instagram-targets" | "instagram-lab";
 
 function formatDate(value: string | null) {
   if (!value) {
@@ -55,7 +60,10 @@ export default function App() {
   const [health, setHealth] = useState<HealthState | null>(null);
   const [jobs, setJobs] = useState<JobSummary[]>([]);
   const [accounts, setAccounts] = useState<InstagramAccount[]>([]);
+  const [targetAccounts, setTargetAccounts] = useState<InstagramTargetAccount[]>([]);
+  const [extractionConfigs, setExtractionConfigs] = useState<InstagramExtractionConfig[]>([]);
   const [selectedAccountId, setSelectedAccountId] = useState("");
+  const [selectedExtractionConfigId, setSelectedExtractionConfigId] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [targetUrl, setTargetUrl] = useState("https://www.instagram.com/");
   const [extractionMode, setExtractionMode] = useState<ExtractionMode>("generic");
@@ -64,14 +72,24 @@ export default function App() {
 
   async function loadDashboard() {
     try {
-      const [healthResponse, jobsResponse, accountsResponse] = await Promise.all([
+      const [
+        healthResponse,
+        jobsResponse,
+        accountsResponse,
+        targetAccountsResponse,
+        extractionConfigsResponse,
+      ] = await Promise.all([
         fetchHealth(),
         fetchJobs(),
         listInstagramAccounts(),
+        listInstagramTargetAccounts(),
+        listInstagramExtractionConfigs(),
       ]);
       setHealth(healthResponse);
       setJobs(jobsResponse.items);
       setAccounts(accountsResponse.items);
+      setTargetAccounts(targetAccountsResponse.items);
+      setExtractionConfigs(extractionConfigsResponse.items);
       const nextValidAccounts = accountsResponse.items.filter(
         (item) => item.session_status === "VALID",
       );
@@ -91,6 +109,20 @@ export default function App() {
     void loadDashboard();
   }, []);
 
+  useEffect(() => {
+    if (
+      selectedExtractionConfigId &&
+      extractionConfigs.some(
+        (config) =>
+          config.id === selectedExtractionConfigId &&
+          config.extraction_mode === extractionMode,
+      )
+    ) {
+      return;
+    }
+    setSelectedExtractionConfigId("");
+  }, [extractionConfigs, extractionMode, selectedExtractionConfigId]);
+
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setIsSubmitting(true);
@@ -99,7 +131,12 @@ export default function App() {
         throw new Error("Pilih account Instagram sebelum menjalankan worker.");
       }
       await handleSelectAccount(selectedAccountId);
-      await createInstagramJob(selectedAccountId, targetUrl, extractionMode);
+      await createInstagramJob(
+        selectedAccountId,
+        targetUrl,
+        extractionMode,
+        selectedExtractionConfigId || undefined,
+      );
       await loadDashboard();
     } catch (submitError) {
       setError(submitError instanceof Error ? submitError.message : String(submitError));
@@ -164,6 +201,14 @@ export default function App() {
             <span className="nav-kicker">03</span>
             <span>Instagram Lab</span>
           </button>
+          <button
+            type="button"
+            className={`nav-item ${activePage === "instagram-targets" ? "active" : ""}`}
+            onClick={() => setActivePage("instagram-targets")}
+          >
+            <span className="nav-kicker">04</span>
+            <span>Instagram Targets</span>
+          </button>
         </nav>
 
         <div className="sidebar-foot">
@@ -186,6 +231,8 @@ export default function App() {
                 ? "Operational Scraping Workspace"
                 : activePage === "instagram-auth"
                   ? "Instagram Account Authentication"
+                : activePage === "instagram-targets"
+                  ? "Instagram Target Account Registry"
                 : "Instagram Direct Scraping Lab"}
             </h2>
           </div>
@@ -277,6 +324,21 @@ export default function App() {
                         Instagram Auth.
                       </p>
                     ) : null}
+                    <label htmlFor="job-extraction-config">Extraction Config</label>
+                    <select
+                      id="job-extraction-config"
+                      value={selectedExtractionConfigId}
+                      onChange={(event) => setSelectedExtractionConfigId(event.target.value)}
+                    >
+                      <option value="">Tanpa config tersimpan</option>
+                      {extractionConfigs
+                        .filter((config) => config.extraction_mode === extractionMode)
+                        .map((config) => (
+                          <option key={config.id} value={config.id}>
+                            {config.name}
+                          </option>
+                        ))}
+                    </select>
                     <label htmlFor="job-extraction-mode">Extraction Mode</label>
                     <select
                       id="job-extraction-mode"
@@ -435,6 +497,23 @@ export default function App() {
               onRefreshAccounts={loadDashboard}
             />
           </section>
+        ) : activePage === "instagram-targets" ? (
+          <section className="workspace-section">
+            <div className="section-heading">
+              <div>
+                <p className="mini-label">Targets</p>
+                <h3>Profile target registry</h3>
+              </div>
+              <p className="section-copy">
+                Kelola daftar account target Instagram yang akan dipakai sebagai sumber dropdown di mode profile posts.
+              </p>
+            </div>
+
+            <InstagramTargetAccountsPage
+              targets={targetAccounts}
+              onRefreshTargets={loadDashboard}
+            />
+          </section>
         ) : (
           <section className="workspace-section">
             <div className="section-heading">
@@ -449,8 +528,11 @@ export default function App() {
 
             <InstagramLab
               accounts={accounts}
+              extractionConfigs={extractionConfigs}
+              targets={targetAccounts}
               selectedAccountId={selectedAccountId}
               onSelectAccount={handleSelectAccount}
+              onRefreshConfigs={loadDashboard}
             />
           </section>
         )}

@@ -1,7 +1,11 @@
 import { useEffect, useRef, useState } from "react";
 import {
+  createInstagramExtractionConfig,
+  deleteInstagramExtractionConfig,
   type ExtractionMode,
   type InstagramAccount,
+  type InstagramExtractionConfig,
+  type InstagramTargetAccount,
   findInstagramNextButtons,
   getInstagramLabStatus,
   instagramLabClickNext,
@@ -29,6 +33,7 @@ type PreviewPayload = {
   active_index?: number;
   active_candidate?: Candidate | null;
   columns?: string[];
+  column_paths?: string[];
   rows?: string[][];
   raw_rows?: Array<Record<string, string>>;
   extracted_row_count?: number;
@@ -36,6 +41,7 @@ type PreviewPayload = {
   scroll?: Record<string, unknown> | null;
   extraction_mode?: ExtractionMode;
   source_row_count?: number;
+  next_button_selector?: string;
 };
 
 type NextButtonResult = {
@@ -56,8 +62,17 @@ type SessionStatus = {
 
 type InstagramLabProps = {
   accounts: InstagramAccount[];
+  extractionConfigs: InstagramExtractionConfig[];
+  targets: InstagramTargetAccount[];
   selectedAccountId: string;
   onSelectAccount: (accountId: string) => Promise<void>;
+  onRefreshConfigs: () => Promise<void>;
+};
+
+type ColumnDraft = {
+  sourcePath: string;
+  label: string;
+  enabled: boolean;
 };
 
 function renderSummary(data: PreviewPayload | null) {
@@ -102,11 +117,18 @@ function renderSummary(data: PreviewPayload | null) {
 
 export default function InstagramLab({
   accounts,
+  extractionConfigs,
+  targets,
   selectedAccountId,
   onSelectAccount,
+  onRefreshConfigs,
 }: InstagramLabProps) {
   const validAccounts = accounts.filter((account) => account.session_status === "VALID");
   const [targetUrl, setTargetUrl] = useState("https://www.instagram.com/");
+  const [selectedTargetId, setSelectedTargetId] = useState("");
+  const [selectedExtractionConfigId, setSelectedExtractionConfigId] = useState("");
+  const [configName, setConfigName] = useState("");
+  const [columnDrafts, setColumnDrafts] = useState<ColumnDraft[]>([]);
   const [headless, setHeadless] = useState(true);
   const [status, setStatus] = useState("Belum ada halaman yang dibuka.");
   const [extractionMode, setExtractionMode] = useState<ExtractionMode>("generic");
@@ -123,6 +145,10 @@ export default function InstagramLab({
   const autoScrollRef = useRef(false);
 
   const selectedAccount = accounts.find((item) => item.id === selectedAccountId) || null;
+  const selectedTarget = targets.find((item) => item.id === selectedTargetId) || null;
+  const filteredExtractionConfigs = extractionConfigs.filter(
+    (config) => config.extraction_mode === extractionMode,
+  );
 
   useEffect(() => {
     async function loadStatus() {
@@ -137,6 +163,23 @@ export default function InstagramLab({
 
     void loadStatus();
   }, []);
+
+  useEffect(() => {
+    if (selectedTargetId && targets.some((target) => target.id === selectedTargetId)) {
+      return;
+    }
+    setSelectedTargetId(targets[0]?.id || "");
+  }, [selectedTargetId, targets]);
+
+  useEffect(() => {
+    if (
+      selectedExtractionConfigId &&
+      filteredExtractionConfigs.some((config) => config.id === selectedExtractionConfigId)
+    ) {
+      return;
+    }
+    setSelectedExtractionConfigId("");
+  }, [filteredExtractionConfigs, selectedExtractionConfigId]);
 
   function handlePreview(data: PreviewPayload) {
     setPreview(data);
@@ -155,6 +198,15 @@ export default function InstagramLab({
     );
     if (data.extraction_mode) {
       setExtractionMode(data.extraction_mode);
+    }
+    const nextColumns = (data.columns || []).map((label, index) => ({
+      sourcePath: data.column_paths?.[index] || "",
+      label,
+      enabled: true,
+    }));
+    setColumnDrafts(nextColumns.filter((item) => item.sourcePath));
+    if (data.active_candidate?.selector) {
+      setConfigName((current) => current || `Config ${data.active_index ?? 0}`);
     }
   }
 
@@ -178,13 +230,24 @@ export default function InstagramLab({
   }
 
   async function openPage() {
-    if (!targetUrl.trim()) {
+    const resolvedTargetUrl =
+      extractionMode === "instagram_profile_posts"
+        ? selectedTarget?.target_url || ""
+        : targetUrl.trim();
+    if (!resolvedTargetUrl) {
       setStatus("Target URL wajib diisi.");
       return;
     }
     const data = await runAction(
       "Membuka halaman via Playwright dan memindai kandidat area...",
-      () => instagramLabOpen(selectedAccountId, targetUrl.trim(), headless, extractionMode),
+      () =>
+        instagramLabOpen(
+          selectedAccountId,
+          resolvedTargetUrl,
+          headless,
+          extractionMode,
+          selectedExtractionConfigId || undefined,
+        ),
     );
     handlePreview(data);
     setStatus("Preview siap. Gunakan `Coba Tabel Lain` untuk pindah kandidat.");
@@ -380,6 +443,79 @@ export default function InstagramLab({
     }
   }
 
+  function updateColumnDraft(index: number, changes: Partial<ColumnDraft>) {
+    setColumnDrafts((current) =>
+      current.map((item, itemIndex) =>
+        itemIndex === index
+          ? {
+              ...item,
+              ...changes,
+            }
+          : item,
+      ),
+    );
+  }
+
+  async function saveExtractionConfig() {
+    const candidateSelector = preview?.active_candidate?.selector || "";
+    const columns = columnDrafts
+      .filter((item) => item.enabled && item.sourcePath && item.label.trim())
+      .map((item) => ({
+        source_path: item.sourcePath,
+        label: item.label.trim(),
+      }));
+
+    if (!candidateSelector) {
+      setStatus("Buka preview dan pilih kandidat tabel dulu sebelum menyimpan config.");
+      return;
+    }
+    if (!configName.trim()) {
+      setStatus("Nama config wajib diisi.");
+      return;
+    }
+    if (!columns.length) {
+      setStatus("Pilih minimal satu kolom untuk config.");
+      return;
+    }
+
+    setBusy(true);
+    setStatus("Menyimpan extraction config...");
+    try {
+      await createInstagramExtractionConfig({
+        name: configName,
+        extraction_mode: extractionMode,
+        candidate_selector: candidateSelector,
+        next_button_selector: preview?.next_button_selector || selectedNext || null,
+        columns,
+      });
+      await onRefreshConfigs();
+      setStatus("Extraction config berhasil disimpan.");
+    } catch (error) {
+      setStatus(error instanceof Error ? error.message : String(error));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function deleteSelectedConfig() {
+    if (!selectedExtractionConfigId) {
+      setStatus("Pilih config yang ingin dihapus.");
+      return;
+    }
+    setBusy(true);
+    setStatus("Menghapus extraction config...");
+    try {
+      await deleteInstagramExtractionConfig(selectedExtractionConfigId);
+      await onRefreshConfigs();
+      setSelectedExtractionConfigId("");
+      setStatus("Extraction config dihapus.");
+    } catch (error) {
+      setStatus(error instanceof Error ? error.message : String(error));
+    } finally {
+      setBusy(false);
+    }
+  }
+
   return (
     <section className="lab-shell">
       <div className="lab-sidebar panel">
@@ -410,15 +546,40 @@ export default function InstagramLab({
           ) : null}
         </label>
 
-        <label className="field-block">
-          <span>Target URL</span>
-          <input
-            type="url"
-            value={targetUrl}
-            onChange={(event) => setTargetUrl(event.target.value)}
-            placeholder="https://example.com"
-          />
-        </label>
+        {extractionMode === "instagram_profile_posts" ? (
+          <label className="field-block">
+            <span>Target Account</span>
+            <select
+              value={selectedTargetId}
+              onChange={(event) => setSelectedTargetId(event.target.value)}
+            >
+              <option value="">Pilih target account</option>
+              {targets.map((target) => (
+                <option key={target.id} value={target.id}>
+                  {target.label} (@{target.username})
+                </option>
+              ))}
+            </select>
+          </label>
+        ) : (
+          <label className="field-block">
+            <span>Target URL</span>
+            <input
+              type="url"
+              value={targetUrl}
+              onChange={(event) => setTargetUrl(event.target.value)}
+              placeholder="https://example.com"
+            />
+          </label>
+        )}
+
+        {extractionMode === "instagram_profile_posts" && selectedTarget ? (
+          <div className="status-card">
+            <p className="status-label">Target Profile</p>
+            <p className="status-text small">@{selectedTarget.username}</p>
+            <p className="status-text small">{selectedTarget.target_url}</p>
+          </div>
+        ) : null}
 
         <label className="check-row">
           <input
@@ -439,6 +600,21 @@ export default function InstagramLab({
           >
             <option value="generic">Generic</option>
             <option value="instagram_profile_posts">Instagram Profile Posts</option>
+          </select>
+        </label>
+
+        <label className="field-block">
+          <span>Extraction Config</span>
+          <select
+            value={selectedExtractionConfigId}
+            onChange={(event) => setSelectedExtractionConfigId(event.target.value)}
+          >
+            <option value="">Tanpa config tersimpan</option>
+            {filteredExtractionConfigs.map((config) => (
+              <option key={config.id} value={config.id}>
+                {config.name}
+              </option>
+            ))}
           </select>
         </label>
 
@@ -466,6 +642,59 @@ export default function InstagramLab({
           </button>
           <button className="secondary" onClick={() => void changeCandidate("next")} disabled={busy || autoScrollRunning}>
             Coba Tabel Lain
+          </button>
+        </div>
+
+        <div className="separator-line" />
+
+        <div className="section-copy">
+          <h3>Extraction Config</h3>
+          <p>Simpan selector kandidat dan kolom hasil preview agar bisa dipakai ulang.</p>
+        </div>
+
+        <label className="field-block">
+          <span>Nama Config</span>
+          <input
+            value={configName}
+            onChange={(event) => setConfigName(event.target.value)}
+            placeholder="Mis. Profile Posts Default"
+          />
+        </label>
+
+        <div className="column-config-list">
+          {columnDrafts.length ? (
+            columnDrafts.map((column, index) => (
+              <div className="column-config-row" key={column.sourcePath}>
+                <input
+                  type="checkbox"
+                  checked={column.enabled}
+                  onChange={(event) => updateColumnDraft(index, { enabled: event.target.checked })}
+                />
+                <input
+                  value={column.label}
+                  onChange={(event) => updateColumnDraft(index, { label: event.target.value })}
+                />
+              </div>
+            ))
+          ) : (
+            <p className="status-text small">Kolom akan muncul setelah preview tabel tersedia.</p>
+          )}
+        </div>
+
+        <div className="button-grid-two">
+          <button
+            className="secondary"
+            onClick={() => void saveExtractionConfig()}
+            disabled={busy || autoScrollRunning}
+          >
+            Simpan Config
+          </button>
+          <button
+            className="secondary"
+            onClick={() => void deleteSelectedConfig()}
+            disabled={busy || autoScrollRunning || !selectedExtractionConfigId}
+          >
+            Hapus Config
           </button>
         </div>
 

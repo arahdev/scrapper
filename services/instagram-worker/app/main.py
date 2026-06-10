@@ -31,8 +31,14 @@ def session_open(payload: dict[str, Any]) -> dict[str, Any]:
         raise HTTPException(status_code=400, detail="url_required")
     headless = bool(payload.get("headless", True))
     extraction_mode = str(payload.get("extraction_mode") or "generic")
+    extraction_profile = payload.get("extraction_profile")
     try:
-        return SESSION.open(url, headless=headless, extraction_mode=extraction_mode)
+        return SESSION.open(
+            url,
+            headless=headless,
+            extraction_mode=extraction_mode,
+            extraction_profile=extraction_profile,
+        )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
@@ -131,6 +137,7 @@ def execute_job(job: ScrapeJob) -> WorkerExecutionResult:
             str(job.target_url),
             headless=True,
             extraction_mode=job.extraction_mode,
+            extraction_profile=job.extraction_profile,
         )
         return WorkerExecutionResult(
             job_id=job.job_id,

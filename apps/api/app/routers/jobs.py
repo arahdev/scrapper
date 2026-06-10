@@ -6,6 +6,7 @@ from app.schemas.jobs import (
     JobListResponse,
 )
 from app.services.account_store import get_instagram_account, update_instagram_account_status
+from app.services.extraction_config_store import get_extraction_config
 from app.services.job_store import job_store
 from app.services.worker_client import (
     WorkerClientError,
@@ -15,6 +16,16 @@ from app.services.worker_client import (
 )
 
 router = APIRouter(prefix="/jobs", tags=["jobs"])
+
+
+def _build_extraction_profile_payload(extraction_config) -> dict[str, object]:
+    return {
+        "name": extraction_config.name,
+        "extraction_mode": extraction_config.extraction_mode,
+        "candidate_selector": extraction_config.candidate_selector,
+        "next_button_selector": extraction_config.next_button_selector,
+        "columns": [column.model_dump() for column in extraction_config.columns],
+    }
 
 
 @router.get("", response_model=JobListResponse)
@@ -27,6 +38,13 @@ def create_job(payload: JobCreateRequest) -> JobExecutionResponse:
     account = get_instagram_account(payload.account_id)
     if account is None:
         raise HTTPException(status_code=404, detail="Instagram account not found")
+    extraction_config = None
+    if payload.extraction_config_id is not None:
+        extraction_config = get_extraction_config(payload.extraction_config_id)
+        if extraction_config is None:
+            raise HTTPException(status_code=404, detail="Instagram extraction config not found")
+        if extraction_config.extraction_mode != payload.extraction_mode:
+            raise HTTPException(status_code=400, detail="Extraction config mode mismatch")
 
     try:
         select_instagram_account(account.storage_state_path)
@@ -59,6 +77,11 @@ def create_job(payload: JobCreateRequest) -> JobExecutionResponse:
                 "status": "running",
                 "created_at": job.created_at.isoformat(),
                 "extraction_mode": job.extraction_mode,
+                "extraction_profile": (
+                    _build_extraction_profile_payload(extraction_config)
+                    if extraction_config
+                    else None
+                ),
             }
         )
     except WorkerClientError as exc:

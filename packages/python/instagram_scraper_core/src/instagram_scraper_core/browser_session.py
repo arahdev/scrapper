@@ -39,6 +39,7 @@ class BrowserTableSession:
         self.next_button_selector = ""
         self.last_scroll_result: dict[str, Any] | None = None
         self.extraction_mode: ExtractionMode = "generic"
+        self.current_extraction_profile: dict[str, Any] | None = None
         self._scan_script = self._build_scan_script()
 
     def status(self) -> dict[str, Any]:
@@ -53,6 +54,7 @@ class BrowserTableSession:
                 "session_state_available": self.storage_state_file.exists(),
                 "extraction_mode": self.extraction_mode,
                 "storage_state_path": self.current_storage_state_path,
+                "has_extraction_profile": self.current_extraction_profile is not None,
             }
 
     @property
@@ -86,17 +88,23 @@ class BrowserTableSession:
             self.next_button_selector = ""
             self.last_scroll_result = None
             self.extraction_mode = "generic"
+            self.current_extraction_profile = None
 
     def open(
         self,
         url: str,
         headless: bool = True,
         extraction_mode: ExtractionMode = "generic",
+        extraction_profile: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
         with self._lock:
             self.close()
             self.headless = headless
             self.extraction_mode = _validate_extraction_mode(extraction_mode)
+            self.current_extraction_profile = extraction_profile or None
+            self.next_button_selector = _clean_value(
+                (self.current_extraction_profile or {}).get("next_button_selector")
+            )
             self.playwright = sync_playwright().start()
             self.browser = self.playwright.chromium.launch(headless=headless)
 
@@ -113,7 +121,10 @@ class BrowserTableSession:
             self._wait_ready()
             self.url = self.page.url
             self.title = self.page.title()
-            self._scan_candidates()
+            preferred_selector = _clean_value(
+                (self.current_extraction_profile or {}).get("candidate_selector")
+            )
+            self._scan_candidates(preferred_selector=preferred_selector)
             return self.preview()
 
     def set_extraction_mode(self, extraction_mode: ExtractionMode) -> dict[str, Any]:
@@ -276,10 +287,11 @@ class BrowserTableSession:
         extracted = self.page.evaluate(EXTRACT_SCRIPT, selector)
         raw_rows = extracted.get("rows", [])
         normalized_rows = _normalize_rows(raw_rows, mode=self.extraction_mode)
-        columns, rows = _tabularize_rows(
+        columns, rows, column_paths = _tabularize_rows(
             normalized_rows,
             max_columns=self.settings.max_columns,
             max_preview_rows=self.settings.max_preview_rows,
+            selected_columns=(self.current_extraction_profile or {}).get("columns"),
         )
 
         active["activation"] = activation
@@ -290,6 +302,7 @@ class BrowserTableSession:
             "active_index": self.active_index,
             "active_candidate": active,
             "columns": columns,
+            "column_paths": column_paths,
             "rows": rows,
             "raw_rows": normalized_rows[: self.settings.max_preview_rows],
             "source_raw_rows": raw_rows[: self.settings.max_preview_rows],
@@ -299,6 +312,7 @@ class BrowserTableSession:
             "headless": self.headless,
             "scroll": self.last_scroll_result,
             "extraction_mode": self.extraction_mode,
+            "extraction_profile": self.current_extraction_profile,
         }
 
     def _build_scan_script(self) -> str:
@@ -335,33 +349,46 @@ def _tabularize_rows(
     *,
     max_columns: int,
     max_preview_rows: int,
-) -> tuple[list[str], list[list[str]]]:
+    selected_columns: list[dict[str, str]] | None = None,
+) -> tuple[list[str], list[list[str]], list[str]]:
     if not rows:
-        return [], []
+        return [], [], []
 
     counts = Counter()
     for row in rows:
         counts.update(row.keys())
 
-    ordered_paths = [
-        path for path, _count in sorted(counts.items(), key=lambda item: (-item[1], item[0]))
-    ][:max_columns]
+    if selected_columns:
+        ordered_paths = [
+            _clean_value(item.get("source_path"))
+            for item in selected_columns
+            if _clean_value(item.get("source_path"))
+        ][:max_columns]
+        columns = [
+            _clean_value(item.get("label")) or _column_label(_clean_value(item.get("source_path")))
+            for item in selected_columns
+            if _clean_value(item.get("source_path"))
+        ][:max_columns]
+    else:
+        ordered_paths = [
+            path for path, _count in sorted(counts.items(), key=lambda item: (-item[1], item[0]))
+        ][:max_columns]
 
-    columns: list[str] = []
-    used_names: Counter[str] = Counter()
-    for path in ordered_paths:
-        base_name = _column_label(path)
-        used_names[base_name] += 1
-        column_name = (
-            base_name if used_names[base_name] == 1 else f"{base_name}_{used_names[base_name]}"
-        )
-        columns.append(column_name)
+        columns = []
+        used_names: Counter[str] = Counter()
+        for path in ordered_paths:
+            base_name = _column_label(path)
+            used_names[base_name] += 1
+            column_name = (
+                base_name if used_names[base_name] == 1 else f"{base_name}_{used_names[base_name]}"
+            )
+            columns.append(column_name)
 
     table_rows: list[list[str]] = []
     for row in rows[:max_preview_rows]:
         table_rows.append([row.get(path, "") for path in ordered_paths])
 
-    return columns, table_rows
+    return columns, table_rows, ordered_paths
 
 
 def _validate_extraction_mode(value: str) -> ExtractionMode:

@@ -38,4 +38,30 @@ def initialize_database() -> None:
                 )
                 """
             )
+            cursor.execute(
+                """
+                create table if not exists instagram_target_accounts (
+                    id uuid primary key,
+                    label text not null,
+                    username text not null unique,
+                    target_url text not null unique,
+                    created_at timestamptz not null,
+                    updated_at timestamptz not null
+                )
+                """
+            )
+            cursor.execute(
+                """
+                create table if not exists instagram_extraction_configs (
+                    id uuid primary key,
+                    name text not null,
+                    extraction_mode text not null,
+                    candidate_selector text not null,
+                    columns_json text not null,
+                    next_button_selector text,
+                    created_at timestamptz not null,
+                    updated_at timestamptz not null
+                )
+                """
+            )
         connection.commit()
