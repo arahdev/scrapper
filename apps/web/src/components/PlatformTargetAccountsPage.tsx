@@ -1,22 +1,22 @@
 import { FormEvent, useState } from "react";
 import {
-  createInstagramTargetAccount,
-  deleteInstagramTargetAccount,
+  createPlatformTargetAccount,
+  deletePlatformTargetAccount,
   type PlatformName,
-  type InstagramTargetAccount,
+  type SocialTargetAccount,
 } from "../lib/api";
 
-type InstagramTargetAccountsPageProps = {
+type PlatformTargetAccountsPageProps = {
   platform: PlatformName;
-  targets: InstagramTargetAccount[];
+  targets: SocialTargetAccount[];
   onRefreshTargets: () => Promise<void>;
 };
 
-export default function InstagramTargetAccountsPage({
+export default function PlatformTargetAccountsPage({
   platform,
   targets,
   onRefreshTargets,
-}: InstagramTargetAccountsPageProps) {
+}: PlatformTargetAccountsPageProps) {
   const [label, setLabel] = useState("");
   const [username, setUsername] = useState("");
   const [status, setStatus] = useState("Daftarkan target account untuk platform aktif.");
@@ -31,7 +31,7 @@ export default function InstagramTargetAccountsPage({
     setBusy(true);
     setStatus("Menyimpan target account...");
     try {
-      await createInstagramTargetAccount(platform, label, username);
+      await createPlatformTargetAccount(platform, label, username);
       await onRefreshTargets();
       setLabel("");
       setUsername("");
@@ -47,7 +47,7 @@ export default function InstagramTargetAccountsPage({
     setBusy(true);
     setStatus("Menghapus target account...");
     try {
-      await deleteInstagramTargetAccount(platform, targetAccountId);
+      await deletePlatformTargetAccount(platform, targetAccountId);
       await onRefreshTargets();
       setStatus("Target account dihapus.");
     } catch (error) {

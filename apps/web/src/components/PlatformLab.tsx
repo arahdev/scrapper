@@ -1,22 +1,22 @@
 import { useEffect, useRef, useState } from "react";
 import {
-  createInstagramExtractionConfig,
-  deleteInstagramExtractionConfig,
+  createExtractionConfig,
+  deleteExtractionConfig,
   type ExtractionMode,
-  type InstagramAccount,
-  type InstagramExtractionConfig,
-  type InstagramTargetAccount,
+  type SocialAccount,
+  type ExtractionConfig,
+  type SocialTargetAccount,
   type PlatformName,
-  findInstagramNextButtons,
-  getInstagramLabStatus,
-  instagramLabClickNext,
-  instagramLabClose,
-  instagramLabOpen,
-  instagramLabRefresh,
-  instagramLabScrollOnce,
-  setInstagramExtractionMode,
-  setInstagramNextButton,
-  switchInstagramCandidate,
+  findPlatformNextButtons,
+  getPlatformLabStatus,
+  clickPlatformNext,
+  closePlatformLab,
+  openPlatformLab,
+  refreshPlatformLab,
+  scrollPlatformLabOnce,
+  setPlatformExtractionMode,
+  setPlatformNextButton,
+  switchPlatformCandidate,
 } from "../lib/api";
 
 type Candidate = {
@@ -61,11 +61,11 @@ type SessionStatus = {
   extraction_mode: ExtractionMode;
 };
 
-type InstagramLabProps = {
-  accounts: InstagramAccount[];
+type PlatformLabProps = {
+  accounts: SocialAccount[];
   platform: PlatformName;
-  extractionConfigs: InstagramExtractionConfig[];
-  targets: InstagramTargetAccount[];
+  extractionConfigs: ExtractionConfig[];
+  targets: SocialTargetAccount[];
   selectedAccountId: string;
   onSelectAccount: (accountId: string) => Promise<void>;
   onRefreshConfigs: () => Promise<void>;
@@ -117,7 +117,7 @@ function renderSummary(data: PreviewPayload | null) {
   return lines.join("\n");
 }
 
-export default function InstagramLab({
+export default function PlatformLab({
   accounts,
   platform,
   extractionConfigs,
@@ -125,7 +125,7 @@ export default function InstagramLab({
   selectedAccountId,
   onSelectAccount,
   onRefreshConfigs,
-}: InstagramLabProps) {
+}: PlatformLabProps) {
   const validAccounts = accounts.filter((account) => account.session_status === "VALID");
   const [targetUrl, setTargetUrl] = useState("https://www.instagram.com/");
   const [selectedTargetId, setSelectedTargetId] = useState("");
@@ -156,7 +156,7 @@ export default function InstagramLab({
   useEffect(() => {
     async function loadStatus() {
       try {
-        const data = await getInstagramLabStatus(platform);
+        const data = await getPlatformLabStatus(platform);
         setSessionStatus(data);
         setExtractionMode(data.extraction_mode);
       } catch {
@@ -244,7 +244,7 @@ export default function InstagramLab({
     const data = await runAction(
       "Membuka halaman via Playwright dan memindai kandidat area...",
       () =>
-        instagramLabOpen(
+        openPlatformLab(
           platform,
           selectedAccountId,
           resolvedTargetUrl,
@@ -259,7 +259,7 @@ export default function InstagramLab({
 
   async function refreshPreview() {
     const data = await runAction("Mengambil ulang preview dari halaman aktif...", () =>
-      instagramLabRefresh(platform),
+      refreshPlatformLab(platform),
     );
     handlePreview(data);
     setStatus("Preview berhasil diperbarui.");
@@ -268,7 +268,7 @@ export default function InstagramLab({
   async function changeCandidate(direction: "next" | "prev") {
     const path = direction === "next" ? "next-table" : "prev-table";
     const data = await runAction("Memindahkan kandidat area...", () =>
-      switchInstagramCandidate(platform, path),
+      switchPlatformCandidate(platform, path),
     );
     handlePreview(data);
     setStatus("Kandidat area diperbarui.");
@@ -276,7 +276,7 @@ export default function InstagramLab({
 
   async function loadNextButtons() {
     const data = (await runAction("Mencari kandidat tombol next di halaman...", () =>
-      findInstagramNextButtons(platform),
+      findPlatformNextButtons(platform),
     )) as NextButtonResult;
     setNextButtons(data.items ?? []);
     setSelectedNext(data.selected ?? "");
@@ -289,14 +289,14 @@ export default function InstagramLab({
       return;
     }
     await runAction("Menyimpan selector next aktif...", () =>
-      setInstagramNextButton(platform, selectedNext),
+      setPlatformNextButton(platform, selectedNext),
     );
     setStatus("Selector next aktif sudah disimpan.");
   }
 
   async function clickNext() {
     const data = await runAction("Mengklik tombol next lalu memindai ulang kandidat...", () =>
-      instagramLabClickNext(platform),
+      clickPlatformNext(platform),
     );
     handlePreview(data);
     setStatus("Halaman berikutnya berhasil dibuka.");
@@ -319,7 +319,7 @@ export default function InstagramLab({
   }
 
   async function scrollOnce() {
-    const data = await instagramLabScrollOnce(
+    const data = await scrollPlatformLabOnce(
       platform,
       parseDelay(minDelay, 1),
       Math.max(parseDelay(minDelay, 1), parseDelay(maxDelay, 2)),
@@ -396,7 +396,7 @@ export default function InstagramLab({
   }
 
   async function closeSession() {
-    await runAction("Menutup session worker...", () => instagramLabClose(platform));
+    await runAction("Menutup session worker...", () => closePlatformLab(platform));
     setPreview(null);
     setNextButtons([]);
     setSelectedNext("");
@@ -421,7 +421,7 @@ export default function InstagramLab({
       return;
     }
     const data = await runAction("Mengubah extraction mode...", () =>
-      setInstagramExtractionMode(platform, nextMode),
+      setPlatformExtractionMode(platform, nextMode),
     );
     handlePreview(data);
     setStatus("Extraction mode diperbarui.");
@@ -435,7 +435,7 @@ export default function InstagramLab({
     setStatus("Memilih account Instagram aktif...");
     try {
       await onSelectAccount(accountId);
-      const session = await getInstagramLabStatus(platform).catch(() => null);
+      const session = await getPlatformLabStatus(platform).catch(() => null);
       if (session) {
         setSessionStatus(session);
       }
@@ -486,7 +486,7 @@ export default function InstagramLab({
     setBusy(true);
     setStatus("Menyimpan extraction config...");
     try {
-      await createInstagramExtractionConfig({
+      await createExtractionConfig({
         platform,
         name: configName,
         extraction_mode: extractionMode,
@@ -511,7 +511,7 @@ export default function InstagramLab({
     setBusy(true);
     setStatus("Menghapus extraction config...");
     try {
-      await deleteInstagramExtractionConfig(platform, selectedExtractionConfigId);
+      await deleteExtractionConfig(platform, selectedExtractionConfigId);
       await onRefreshConfigs();
       setSelectedExtractionConfigId("");
       setStatus("Extraction config dihapus.");
