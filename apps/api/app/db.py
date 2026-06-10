@@ -27,6 +27,7 @@ def initialize_database() -> None:
                 """
                 create table if not exists instagram_accounts (
                     id uuid primary key,
+                    platform text not null default 'instagram',
                     account_key text not null unique,
                     label text not null,
                     username text,
@@ -39,9 +40,16 @@ def initialize_database() -> None:
                 """
             )
             cursor.execute(
+                "alter table instagram_accounts add column if not exists platform text not null default 'instagram'"
+            )
+            cursor.execute(
+                "update instagram_accounts set platform = 'instagram' where coalesce(platform, '') = ''"
+            )
+            cursor.execute(
                 """
                 create table if not exists instagram_target_accounts (
                     id uuid primary key,
+                    platform text not null default 'instagram',
                     label text not null,
                     username text not null unique,
                     target_url text not null unique,
@@ -51,9 +59,16 @@ def initialize_database() -> None:
                 """
             )
             cursor.execute(
+                "alter table instagram_target_accounts add column if not exists platform text not null default 'instagram'"
+            )
+            cursor.execute(
+                "update instagram_target_accounts set platform = 'instagram' where coalesce(platform, '') = ''"
+            )
+            cursor.execute(
                 """
                 create table if not exists instagram_extraction_configs (
                     id uuid primary key,
+                    platform text not null default 'instagram',
                     name text not null,
                     extraction_mode text not null,
                     candidate_selector text not null,
@@ -63,5 +78,11 @@ def initialize_database() -> None:
                     updated_at timestamptz not null
                 )
                 """
+            )
+            cursor.execute(
+                "alter table instagram_extraction_configs add column if not exists platform text not null default 'instagram'"
+            )
+            cursor.execute(
+                "update instagram_extraction_configs set platform = 'instagram' where coalesce(platform, '') = ''"
             )
         connection.commit()

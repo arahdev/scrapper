@@ -4,71 +4,80 @@ from uuid import UUID, uuid4
 
 from app.db import db_connection
 from app.schemas.accounts import InstagramAccountResponse
+from app.schemas.platforms import PlatformName
 
 
 def _row_to_account(row: tuple[Any, ...]) -> InstagramAccountResponse:
     return InstagramAccountResponse(
         id=row[0],
-        account_key=row[1],
-        label=row[2],
-        username=row[3],
-        storage_state_path=row[4],
-        session_status=row[5],
-        last_checked_at=row[6],
-        created_at=row[7],
-        updated_at=row[8],
+        platform=row[1],
+        account_key=row[2],
+        label=row[3],
+        username=row[4],
+        storage_state_path=row[5],
+        session_status=row[6],
+        last_checked_at=row[7],
+        created_at=row[8],
+        updated_at=row[9],
     )
 
 
-def list_instagram_accounts() -> list[InstagramAccountResponse]:
+def list_instagram_accounts(platform: PlatformName = "instagram") -> list[InstagramAccountResponse]:
     with db_connection() as connection:
         with connection.cursor() as cursor:
             cursor.execute(
                 """
-                select id, account_key, label, username, storage_state_path, session_status,
+                select id, platform, account_key, label, username, storage_state_path, session_status,
                        last_checked_at, created_at, updated_at
                 from instagram_accounts
+                where platform = %s
                 order by created_at asc
-                """
+                """,
+                (platform,),
             )
             return [_row_to_account(row) for row in cursor.fetchall()]
 
 
-def get_instagram_account(account_id: UUID) -> InstagramAccountResponse | None:
+def get_instagram_account(account_id: UUID, platform: PlatformName = "instagram") -> InstagramAccountResponse | None:
     with db_connection() as connection:
         with connection.cursor() as cursor:
             cursor.execute(
                 """
-                select id, account_key, label, username, storage_state_path, session_status,
+                select id, platform, account_key, label, username, storage_state_path, session_status,
                        last_checked_at, created_at, updated_at
                 from instagram_accounts
-                where id = %s
+                where id = %s and platform = %s
                 """,
-                (account_id,),
+                (account_id, platform),
             )
             row = cursor.fetchone()
     return _row_to_account(row) if row else None
 
 
-def create_instagram_account(label: str, username: str | None) -> InstagramAccountResponse:
+def create_instagram_account(
+    label: str,
+    username: str | None,
+    platform: PlatformName = "instagram",
+) -> InstagramAccountResponse:
     account_id = uuid4()
     timestamp = datetime.now(UTC)
     account_key = str(account_id)
-    storage_state_path = f"storage/instagram/accounts/{account_key}/storage_state.json"
+    storage_state_path = f"storage/{platform}/accounts/{account_key}/storage_state.json"
 
     with db_connection() as connection:
         with connection.cursor() as cursor:
             cursor.execute(
                 """
                 insert into instagram_accounts (
-                    id, account_key, label, username, storage_state_path, session_status,
+                    id, platform, account_key, label, username, storage_state_path, session_status,
                     last_checked_at, created_at, updated_at
-                ) values (%s, %s, %s, %s, %s, %s, %s, %s, %s)
-                returning id, account_key, label, username, storage_state_path, session_status,
+                ) values (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                returning id, platform, account_key, label, username, storage_state_path, session_status,
                           last_checked_at, created_at, updated_at
                 """,
                 (
                     account_id,
+                    platform,
                     account_key,
                     label.strip(),
                     (username or "").strip() or None,
@@ -85,8 +94,14 @@ def create_instagram_account(label: str, username: str | None) -> InstagramAccou
     return _row_to_account(row)
 
 
-def update_instagram_account(account_id: UUID, *, label: str | None, username: str | None) -> InstagramAccountResponse | None:
-    existing = get_instagram_account(account_id)
+def update_instagram_account(
+    account_id: UUID,
+    *,
+    label: str | None,
+    username: str | None,
+    platform: PlatformName = "instagram",
+) -> InstagramAccountResponse | None:
+    existing = get_instagram_account(account_id, platform)
     if existing is None:
         return None
 
@@ -102,11 +117,11 @@ def update_instagram_account(account_id: UUID, *, label: str | None, username: s
                 set label = %s,
                     username = %s,
                     updated_at = %s
-                where id = %s
-                returning id, account_key, label, username, storage_state_path, session_status,
+                where id = %s and platform = %s
+                returning id, platform, account_key, label, username, storage_state_path, session_status,
                           last_checked_at, created_at, updated_at
                 """,
-                (next_label, next_username, timestamp, account_id),
+                (next_label, next_username, timestamp, account_id, platform),
             )
             row = cursor.fetchone()
         connection.commit()
@@ -114,16 +129,24 @@ def update_instagram_account(account_id: UUID, *, label: str | None, username: s
     return _row_to_account(row) if row else None
 
 
-def delete_instagram_account(account_id: UUID) -> bool:
+def delete_instagram_account(account_id: UUID, platform: PlatformName = "instagram") -> bool:
     with db_connection() as connection:
         with connection.cursor() as cursor:
-            cursor.execute("delete from instagram_accounts where id = %s", (account_id,))
+            cursor.execute(
+                "delete from instagram_accounts where id = %s and platform = %s",
+                (account_id, platform),
+            )
             deleted = cursor.rowcount > 0
         connection.commit()
     return deleted
 
 
-def update_instagram_account_status(account_id: UUID, *, session_status: str) -> InstagramAccountResponse | None:
+def update_instagram_account_status(
+    account_id: UUID,
+    *,
+    session_status: str,
+    platform: PlatformName = "instagram",
+) -> InstagramAccountResponse | None:
     timestamp = datetime.now(UTC)
     with db_connection() as connection:
         with connection.cursor() as cursor:
@@ -133,11 +156,11 @@ def update_instagram_account_status(account_id: UUID, *, session_status: str) ->
                 set session_status = %s,
                     last_checked_at = %s,
                     updated_at = %s
-                where id = %s
-                returning id, account_key, label, username, storage_state_path, session_status,
+                where id = %s and platform = %s
+                returning id, platform, account_key, label, username, storage_state_path, session_status,
                           last_checked_at, created_at, updated_at
                 """,
-                (session_status, timestamp, timestamp, account_id),
+                (session_status, timestamp, timestamp, account_id, platform),
             )
             row = cursor.fetchone()
         connection.commit()

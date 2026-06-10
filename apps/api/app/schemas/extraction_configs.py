@@ -4,6 +4,8 @@ from uuid import UUID
 
 from pydantic import BaseModel
 
+from app.schemas.platforms import PlatformName
+
 ExtractionMode = Literal["generic", "instagram_profile_posts"]
 
 
@@ -13,6 +15,7 @@ class ExtractionConfigColumn(BaseModel):
 
 
 class ExtractionConfigCreateRequest(BaseModel):
+    platform: PlatformName = "instagram"
     name: str
     extraction_mode: ExtractionMode
     candidate_selector: str
@@ -22,6 +25,7 @@ class ExtractionConfigCreateRequest(BaseModel):
 
 class ExtractionConfigResponse(BaseModel):
     id: UUID
+    platform: PlatformName = "instagram"
     name: str
     extraction_mode: ExtractionMode
     candidate_selector: str

@@ -1,6 +1,6 @@
 # Instagram Worker
 
-Worker ini akan mengambil alih concern scraping dari `instagram_poc`.
+Worker ini menangani concern scraping Instagram untuk dashboard dan API internal.
 
 ## Scope
 
@@ -15,7 +15,6 @@ Worker ini akan mengambil alih concern scraping dari `instagram_poc`.
 - serve dashboard
 - auth frontend
 
-## Catatan Migrasi
+## Catatan
 
-Implementasi pertama sebaiknya mengekstrak logic domain dari `instagram_poc/web_app.py` ke modul service yang bisa dipanggil dari worker runtime.
-
+Worker ini sekarang menjadi implementasi aktif untuk auth, session, preview lab, dan job execution Instagram.

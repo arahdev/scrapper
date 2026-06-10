@@ -1,20 +1,21 @@
 import { FormEvent, useEffect, useMemo, useState } from "react";
 import {
-  createInstagramJob,
+  createPlatformJob,
   fetchHealth,
   fetchJobs,
   type ExtractionMode,
-  listInstagramAccounts,
-  listInstagramExtractionConfigs,
-  listInstagramTargetAccounts,
-  selectInstagramAccount,
-  type InstagramAccount,
-  type InstagramExtractionConfig,
-  type InstagramTargetAccount,
+  type PlatformName,
+  listPlatformAccounts,
+  listExtractionConfigs,
+  listPlatformTargetAccounts,
+  selectPlatformAccount,
+  type SocialAccount,
+  type ExtractionConfig,
+  type SocialTargetAccount,
 } from "./lib/api";
-import InstagramAuthPage from "./components/InstagramAuthPage";
-import InstagramLab from "./components/InstagramLab";
-import InstagramTargetAccountsPage from "./components/InstagramTargetAccountsPage";
+import PlatformAccountsPage from "./components/PlatformAccountsPage";
+import PlatformLab from "./components/PlatformLab";
+import PlatformTargetAccountsPage from "./components/PlatformTargetAccountsPage";
 
 type HealthState = {
   status: string;
@@ -55,13 +56,24 @@ function formatDate(value: string | null) {
   }).format(date);
 }
 
+function platformLabel(platform: PlatformName) {
+  if (platform === "twitter") {
+    return "Twitter / X";
+  }
+  if (platform === "threads") {
+    return "Threads";
+  }
+  return "Instagram";
+}
+
 export default function App() {
+  const [activePlatform, setActivePlatform] = useState<PlatformName>("instagram");
   const [activePage, setActivePage] = useState<PageId>("running-jobs");
   const [health, setHealth] = useState<HealthState | null>(null);
   const [jobs, setJobs] = useState<JobSummary[]>([]);
-  const [accounts, setAccounts] = useState<InstagramAccount[]>([]);
-  const [targetAccounts, setTargetAccounts] = useState<InstagramTargetAccount[]>([]);
-  const [extractionConfigs, setExtractionConfigs] = useState<InstagramExtractionConfig[]>([]);
+  const [accounts, setAccounts] = useState<SocialAccount[]>([]);
+  const [targetAccounts, setTargetAccounts] = useState<SocialTargetAccount[]>([]);
+  const [extractionConfigs, setExtractionConfigs] = useState<ExtractionConfig[]>([]);
   const [selectedAccountId, setSelectedAccountId] = useState("");
   const [selectedExtractionConfigId, setSelectedExtractionConfigId] = useState("");
   const [error, setError] = useState<string | null>(null);
@@ -81,9 +93,9 @@ export default function App() {
       ] = await Promise.all([
         fetchHealth(),
         fetchJobs(),
-        listInstagramAccounts(),
-        listInstagramTargetAccounts(),
-        listInstagramExtractionConfigs(),
+        listPlatformAccounts(activePlatform),
+        listPlatformTargetAccounts(activePlatform),
+        listExtractionConfigs(activePlatform),
       ]);
       setHealth(healthResponse);
       setJobs(jobsResponse.items);
@@ -107,7 +119,7 @@ export default function App() {
 
   useEffect(() => {
     void loadDashboard();
-  }, []);
+  }, [activePlatform]);
 
   useEffect(() => {
     if (
@@ -131,7 +143,8 @@ export default function App() {
         throw new Error("Pilih account Instagram sebelum menjalankan worker.");
       }
       await handleSelectAccount(selectedAccountId);
-      await createInstagramJob(
+      await createPlatformJob(
+        activePlatform,
         selectedAccountId,
         targetUrl,
         extractionMode,
@@ -150,20 +163,22 @@ export default function App() {
       setSelectedAccountId("");
       return;
     }
-    await selectInstagramAccount(accountId);
+    await selectPlatformAccount(activePlatform, accountId);
     setSelectedAccountId(accountId);
   }
 
+  const visibleJobs = jobs.filter((job) => job.service === activePlatform);
+
   const stats = useMemo(() => {
-    const queued = jobs.filter((job) => job.status === "queued").length;
-    const running = jobs.filter((job) => job.status === "running").length;
-    const succeeded = jobs.filter((job) => job.status === "succeeded").length;
-    const failed = jobs.filter((job) => job.status === "failed").length;
+    const queued = visibleJobs.filter((job) => job.status === "queued").length;
+    const running = visibleJobs.filter((job) => job.status === "running").length;
+    const succeeded = visibleJobs.filter((job) => job.status === "succeeded").length;
+    const failed = visibleJobs.filter((job) => job.status === "failed").length;
 
     return { queued, running, succeeded, failed };
-  }, [jobs]);
+  }, [visibleJobs]);
 
-  const latestJob = jobs[0] ?? null;
+  const latestJob = visibleJobs[0] ?? null;
 
   return (
     <div className="dashboard-shell">
@@ -228,15 +243,23 @@ export default function App() {
             <p className="mini-label">Analytics Dashboard</p>
             <h2 className="topbar-title">
               {activePage === "running-jobs"
-                ? "Operational Scraping Workspace"
+                ? `${platformLabel(activePlatform)} Operational Workspace`
                 : activePage === "instagram-auth"
-                  ? "Instagram Account Authentication"
+                  ? `${platformLabel(activePlatform)} Account Authentication`
                 : activePage === "instagram-targets"
-                  ? "Instagram Target Account Registry"
-                : "Instagram Direct Scraping Lab"}
+                  ? `${platformLabel(activePlatform)} Target Account Registry`
+                : `${platformLabel(activePlatform)} Direct Scraping Lab`}
             </h2>
           </div>
           <div className="topbar-actions">
+            <select
+              value={activePlatform}
+              onChange={(event) => setActivePlatform(event.target.value as PlatformName)}
+            >
+              <option value="instagram">Instagram</option>
+              <option value="twitter">Twitter / X</option>
+              <option value="threads">Threads</option>
+            </select>
             {activePage !== "instagram-lab" ? (
               <button className="ghost-button" type="button" onClick={() => void loadDashboard()}>
                 Refresh Data
@@ -429,7 +452,7 @@ export default function App() {
                   </div>
                 </div>
 
-                {jobs.length ? (
+                {visibleJobs.length ? (
                   <div className="table-wrap jobs-table-wrap">
                     <table className="data-table">
                       <thead>
@@ -443,7 +466,7 @@ export default function App() {
                         </tr>
                       </thead>
                       <tbody>
-                        {jobs.map((job) => (
+                        {visibleJobs.map((job) => (
                           <tr key={job.job_id}>
                             <td>{job.service}</td>
                             <td>
@@ -483,15 +506,16 @@ export default function App() {
             <div className="section-heading">
               <div>
                 <p className="mini-label">Accounts</p>
-                <h3>Multi-account Instagram auth</h3>
+                <h3>Multi-account auth</h3>
               </div>
               <p className="section-copy">
-                Setiap account memiliki storage state sendiri di database dan bisa dipakai ulang di lab scraping.
+                Setiap account memiliki storage state sendiri di database dan bisa dipakai ulang di lab scraping sesuai platform aktif.
               </p>
             </div>
 
-            <InstagramAuthPage
+            <PlatformAccountsPage
               accounts={accounts}
+              platform={activePlatform}
               selectedAccountId={selectedAccountId}
               onSelectAccount={handleSelectAccount}
               onRefreshAccounts={loadDashboard}
@@ -505,11 +529,12 @@ export default function App() {
                 <h3>Profile target registry</h3>
               </div>
               <p className="section-copy">
-                Kelola daftar account target Instagram yang akan dipakai sebagai sumber dropdown di mode profile posts.
+                Kelola daftar account target untuk platform aktif yang akan dipakai sebagai sumber dropdown di mode profile posts.
               </p>
             </div>
 
-            <InstagramTargetAccountsPage
+            <PlatformTargetAccountsPage
+              platform={activePlatform}
               targets={targetAccounts}
               onRefreshTargets={loadDashboard}
             />
@@ -522,12 +547,13 @@ export default function App() {
                 <h3>Interactive scraping workspace</h3>
               </div>
               <p className="section-copy">
-                Halaman ini khusus untuk eksperimen selector, pagination, dan preview hasil ekstraksi Instagram.
+                Halaman ini khusus untuk eksperimen selector, pagination, dan preview hasil ekstraksi pada platform aktif.
               </p>
             </div>
 
-            <InstagramLab
+            <PlatformLab
               accounts={accounts}
+              platform={activePlatform}
               extractionConfigs={extractionConfigs}
               targets={targetAccounts}
               selectedAccountId={selectedAccountId}

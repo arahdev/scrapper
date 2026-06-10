@@ -10,9 +10,9 @@ from app.services.extraction_config_store import get_extraction_config
 from app.services.job_store import job_store
 from app.services.worker_client import (
     WorkerClientError,
-    execute_instagram_job,
-    get_instagram_auth_status,
-    select_instagram_account,
+    execute_platform_job,
+    get_platform_auth_status,
+    select_platform_account,
 )
 
 router = APIRouter(prefix="/jobs", tags=["jobs"])
@@ -40,20 +40,20 @@ def create_job(payload: JobCreateRequest) -> JobExecutionResponse:
         raise HTTPException(status_code=404, detail="Instagram account not found")
     extraction_config = None
     if payload.extraction_config_id is not None:
-        extraction_config = get_extraction_config(payload.extraction_config_id)
+        extraction_config = get_extraction_config(payload.extraction_config_id, account.platform)
         if extraction_config is None:
             raise HTTPException(status_code=404, detail="Instagram extraction config not found")
         if extraction_config.extraction_mode != payload.extraction_mode:
             raise HTTPException(status_code=400, detail="Extraction config mode mismatch")
 
     try:
-        select_instagram_account(account.storage_state_path)
-        auth_status = get_instagram_auth_status("/auth/session/check")
+        select_platform_account(account.platform, account.storage_state_path)
+        auth_status = get_platform_auth_status(account.platform, "/auth/session/check")
     except WorkerClientError as exc:
         raise HTTPException(status_code=502, detail=str(exc)) from exc
 
     session_status = str(auth_status.get("status") or "UNKNOWN_ERROR")
-    update_instagram_account_status(account.id, session_status=session_status)
+    update_instagram_account_status(account.id, session_status=session_status, platform=account.platform)
     if session_status != "VALID":
         raise HTTPException(
             status_code=409,
@@ -68,7 +68,8 @@ def create_job(payload: JobCreateRequest) -> JobExecutionResponse:
     job_store.update(job.job_id, status="running")
 
     try:
-        worker_result = execute_instagram_job(
+        worker_result = execute_platform_job(
+            account.platform,
             {
                 "job_id": str(job.job_id),
                 "account_id": str(payload.account_id),

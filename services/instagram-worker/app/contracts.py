@@ -10,7 +10,7 @@ ExtractionMode = Literal["generic", "instagram_profile_posts"]
 
 class ScrapeJob(BaseModel):
     job_id: UUID
-    service: Literal["instagram"]
+    service: Literal["instagram", "twitter", "threads"]
     target_url: HttpUrl
     status: JobStatus
     created_at: datetime

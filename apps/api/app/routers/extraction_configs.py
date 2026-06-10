@@ -2,6 +2,7 @@ from uuid import UUID
 
 from fastapi import APIRouter, HTTPException
 
+from app.schemas.platforms import PlatformName
 from app.schemas.extraction_configs import (
     ExtractionConfigCreateRequest,
     ExtractionConfigListResponse,
@@ -17,14 +18,15 @@ router = APIRouter(prefix="/instagram-extraction-configs", tags=["instagram-extr
 
 
 @router.get("", response_model=ExtractionConfigListResponse)
-def list_configs() -> ExtractionConfigListResponse:
-    return ExtractionConfigListResponse(items=list_extraction_configs())
+def list_configs(platform: PlatformName = "instagram") -> ExtractionConfigListResponse:
+    return ExtractionConfigListResponse(items=list_extraction_configs(platform))
 
 
 @router.post("", response_model=ExtractionConfigResponse)
 def create_config(payload: ExtractionConfigCreateRequest) -> ExtractionConfigResponse:
     try:
         return create_extraction_config(
+            platform=payload.platform,
             name=payload.name,
             extraction_mode=payload.extraction_mode,
             candidate_selector=payload.candidate_selector,
@@ -36,8 +38,8 @@ def create_config(payload: ExtractionConfigCreateRequest) -> ExtractionConfigRes
 
 
 @router.delete("/{config_id}")
-def remove_config(config_id: UUID) -> dict[str, bool]:
-    deleted = delete_extraction_config(config_id)
+def remove_config(config_id: UUID, platform: PlatformName = "instagram") -> dict[str, bool]:
+    deleted = delete_extraction_config(config_id, platform)
     if not deleted:
         raise HTTPException(status_code=404, detail="Instagram extraction config not found")
     return {"deleted": True}

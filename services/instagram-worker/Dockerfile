@@ -7,7 +7,6 @@ RUN pip install --no-cache-dir .
 
 COPY services/instagram-worker/app ./app
 COPY packages ./packages
-COPY instagram_poc ./instagram_poc
 
 EXPOSE 8010
 

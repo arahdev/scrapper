@@ -4,6 +4,8 @@ from uuid import UUID
 
 from pydantic import BaseModel
 
+from app.schemas.platforms import PlatformName
+
 AccountStatus = Literal[
     "SESSION_NOT_FOUND",
     "NEED_RELOGIN",
@@ -20,6 +22,7 @@ AccountStatus = Literal[
 
 
 class InstagramAccountCreateRequest(BaseModel):
+    platform: PlatformName = "instagram"
     label: str
     username: str | None = None
 
@@ -31,6 +34,7 @@ class InstagramAccountUpdateRequest(BaseModel):
 
 class InstagramAccountResponse(BaseModel):
     id: UUID
+    platform: PlatformName = "instagram"
     account_key: str
     label: str
     username: str | None = None

@@ -4,6 +4,7 @@ from typing import Any
 from uuid import UUID, uuid4
 
 from app.db import db_connection
+from app.schemas.platforms import PlatformName
 from app.schemas.extraction_configs import (
     ExtractionConfigColumn,
     ExtractionConfigResponse,
@@ -12,45 +13,51 @@ from app.schemas.extraction_configs import (
 
 
 def _row_to_extraction_config(row: tuple[Any, ...]) -> ExtractionConfigResponse:
-    raw_columns = row[4]
+    raw_columns = row[5]
     column_items = json.loads(raw_columns) if isinstance(raw_columns, str) else list(raw_columns)
     return ExtractionConfigResponse(
         id=row[0],
-        name=row[1],
-        extraction_mode=row[2],
-        candidate_selector=row[3],
+        platform=row[1],
+        name=row[2],
+        extraction_mode=row[3],
+        candidate_selector=row[4],
         columns=[ExtractionConfigColumn(**item) for item in column_items],
-        next_button_selector=row[5],
-        created_at=row[6],
-        updated_at=row[7],
+        next_button_selector=row[6],
+        created_at=row[7],
+        updated_at=row[8],
     )
 
 
-def list_extraction_configs() -> list[ExtractionConfigResponse]:
+def list_extraction_configs(platform: PlatformName = "instagram") -> list[ExtractionConfigResponse]:
     with db_connection() as connection:
         with connection.cursor() as cursor:
             cursor.execute(
                 """
-                select id, name, extraction_mode, candidate_selector, columns_json,
+                select id, platform, name, extraction_mode, candidate_selector, columns_json,
                        next_button_selector, created_at, updated_at
                 from instagram_extraction_configs
+                where platform = %s
                 order by created_at asc
-                """
+                """,
+                (platform,),
             )
             return [_row_to_extraction_config(row) for row in cursor.fetchall()]
 
 
-def get_extraction_config(config_id: UUID) -> ExtractionConfigResponse | None:
+def get_extraction_config(
+    config_id: UUID,
+    platform: PlatformName = "instagram",
+) -> ExtractionConfigResponse | None:
     with db_connection() as connection:
         with connection.cursor() as cursor:
             cursor.execute(
                 """
-                select id, name, extraction_mode, candidate_selector, columns_json,
+                select id, platform, name, extraction_mode, candidate_selector, columns_json,
                        next_button_selector, created_at, updated_at
                 from instagram_extraction_configs
-                where id = %s
+                where id = %s and platform = %s
                 """,
-                (config_id,),
+                (config_id, platform),
             )
             row = cursor.fetchone()
     return _row_to_extraction_config(row) if row else None
@@ -58,6 +65,7 @@ def get_extraction_config(config_id: UUID) -> ExtractionConfigResponse | None:
 
 def create_extraction_config(
     *,
+    platform: PlatformName = "instagram",
     name: str,
     extraction_mode: ExtractionMode,
     candidate_selector: str,
@@ -89,14 +97,15 @@ def create_extraction_config(
             cursor.execute(
                 """
                 insert into instagram_extraction_configs (
-                    id, name, extraction_mode, candidate_selector, columns_json,
+                    id, platform, name, extraction_mode, candidate_selector, columns_json,
                     next_button_selector, created_at, updated_at
-                ) values (%s, %s, %s, %s, %s, %s, %s, %s)
-                returning id, name, extraction_mode, candidate_selector, columns_json,
+                ) values (%s, %s, %s, %s, %s, %s, %s, %s, %s)
+                returning id, platform, name, extraction_mode, candidate_selector, columns_json,
                           next_button_selector, created_at, updated_at
                 """,
                 (
                     uuid4(),
+                    platform,
                     cleaned_name,
                     extraction_mode,
                     cleaned_selector,
@@ -111,12 +120,12 @@ def create_extraction_config(
     return _row_to_extraction_config(row)
 
 
-def delete_extraction_config(config_id: UUID) -> bool:
+def delete_extraction_config(config_id: UUID, platform: PlatformName = "instagram") -> bool:
     with db_connection() as connection:
         with connection.cursor() as cursor:
             cursor.execute(
-                "delete from instagram_extraction_configs where id = %s",
-                (config_id,),
+                "delete from instagram_extraction_configs where id = %s and platform = %s",
+                (config_id, platform),
             )
             deleted = cursor.rowcount > 0
         connection.commit()

@@ -6,6 +6,7 @@ import {
   type InstagramAccount,
   type InstagramExtractionConfig,
   type InstagramTargetAccount,
+  type PlatformName,
   findInstagramNextButtons,
   getInstagramLabStatus,
   instagramLabClickNext,
@@ -62,6 +63,7 @@ type SessionStatus = {
 
 type InstagramLabProps = {
   accounts: InstagramAccount[];
+  platform: PlatformName;
   extractionConfigs: InstagramExtractionConfig[];
   targets: InstagramTargetAccount[];
   selectedAccountId: string;
@@ -117,6 +119,7 @@ function renderSummary(data: PreviewPayload | null) {
 
 export default function InstagramLab({
   accounts,
+  platform,
   extractionConfigs,
   targets,
   selectedAccountId,
@@ -153,7 +156,7 @@ export default function InstagramLab({
   useEffect(() => {
     async function loadStatus() {
       try {
-        const data = await getInstagramLabStatus();
+        const data = await getInstagramLabStatus(platform);
         setSessionStatus(data);
         setExtractionMode(data.extraction_mode);
       } catch {
@@ -162,7 +165,7 @@ export default function InstagramLab({
     }
 
     void loadStatus();
-  }, []);
+  }, [platform]);
 
   useEffect(() => {
     if (selectedTargetId && targets.some((target) => target.id === selectedTargetId)) {
@@ -242,6 +245,7 @@ export default function InstagramLab({
       "Membuka halaman via Playwright dan memindai kandidat area...",
       () =>
         instagramLabOpen(
+          platform,
           selectedAccountId,
           resolvedTargetUrl,
           headless,
@@ -255,7 +259,7 @@ export default function InstagramLab({
 
   async function refreshPreview() {
     const data = await runAction("Mengambil ulang preview dari halaman aktif...", () =>
-      instagramLabRefresh(),
+      instagramLabRefresh(platform),
     );
     handlePreview(data);
     setStatus("Preview berhasil diperbarui.");
@@ -264,7 +268,7 @@ export default function InstagramLab({
   async function changeCandidate(direction: "next" | "prev") {
     const path = direction === "next" ? "next-table" : "prev-table";
     const data = await runAction("Memindahkan kandidat area...", () =>
-      switchInstagramCandidate(path),
+      switchInstagramCandidate(platform, path),
     );
     handlePreview(data);
     setStatus("Kandidat area diperbarui.");
@@ -272,7 +276,7 @@ export default function InstagramLab({
 
   async function loadNextButtons() {
     const data = (await runAction("Mencari kandidat tombol next di halaman...", () =>
-      findInstagramNextButtons(),
+      findInstagramNextButtons(platform),
     )) as NextButtonResult;
     setNextButtons(data.items ?? []);
     setSelectedNext(data.selected ?? "");
@@ -285,14 +289,14 @@ export default function InstagramLab({
       return;
     }
     await runAction("Menyimpan selector next aktif...", () =>
-      setInstagramNextButton(selectedNext),
+      setInstagramNextButton(platform, selectedNext),
     );
     setStatus("Selector next aktif sudah disimpan.");
   }
 
   async function clickNext() {
     const data = await runAction("Mengklik tombol next lalu memindai ulang kandidat...", () =>
-      instagramLabClickNext(),
+      instagramLabClickNext(platform),
     );
     handlePreview(data);
     setStatus("Halaman berikutnya berhasil dibuka.");
@@ -316,6 +320,7 @@ export default function InstagramLab({
 
   async function scrollOnce() {
     const data = await instagramLabScrollOnce(
+      platform,
       parseDelay(minDelay, 1),
       Math.max(parseDelay(minDelay, 1), parseDelay(maxDelay, 2)),
     );
@@ -391,7 +396,7 @@ export default function InstagramLab({
   }
 
   async function closeSession() {
-    await runAction("Menutup session worker...", () => instagramLabClose());
+    await runAction("Menutup session worker...", () => instagramLabClose(platform));
     setPreview(null);
     setNextButtons([]);
     setSelectedNext("");
@@ -416,7 +421,7 @@ export default function InstagramLab({
       return;
     }
     const data = await runAction("Mengubah extraction mode...", () =>
-      setInstagramExtractionMode(nextMode),
+      setInstagramExtractionMode(platform, nextMode),
     );
     handlePreview(data);
     setStatus("Extraction mode diperbarui.");
@@ -430,7 +435,7 @@ export default function InstagramLab({
     setStatus("Memilih account Instagram aktif...");
     try {
       await onSelectAccount(accountId);
-      const session = await getInstagramLabStatus().catch(() => null);
+      const session = await getInstagramLabStatus(platform).catch(() => null);
       if (session) {
         setSessionStatus(session);
       }
@@ -482,6 +487,7 @@ export default function InstagramLab({
     setStatus("Menyimpan extraction config...");
     try {
       await createInstagramExtractionConfig({
+        platform,
         name: configName,
         extraction_mode: extractionMode,
         candidate_selector: candidateSelector,
@@ -505,7 +511,7 @@ export default function InstagramLab({
     setBusy(true);
     setStatus("Menghapus extraction config...");
     try {
-      await deleteInstagramExtractionConfig(selectedExtractionConfigId);
+      await deleteInstagramExtractionConfig(platform, selectedExtractionConfigId);
       await onRefreshConfigs();
       setSelectedExtractionConfigId("");
       setStatus("Extraction config dihapus.");
