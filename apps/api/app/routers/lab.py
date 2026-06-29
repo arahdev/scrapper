@@ -3,15 +3,16 @@ from uuid import UUID
 
 from fastapi import APIRouter, HTTPException
 
+from app.schemas.platforms import PlatformName
 from app.services.account_store import get_instagram_account, update_instagram_account_status
 from app.services.extraction_config_store import get_extraction_config
 from app.services.worker_client import (
     WorkerClientError,
-    get_instagram_auth_status,
-    get_instagram_session_status,
-    post_instagram_auth_action,
-    post_instagram_session_action,
-    select_instagram_account,
+    get_platform_auth_status,
+    get_platform_session_status,
+    post_platform_auth_action,
+    post_platform_session_action,
+    select_platform_account,
 )
 
 router = APIRouter(prefix="/lab/instagram", tags=["lab"])
@@ -27,24 +28,24 @@ def _build_extraction_profile_payload(config) -> dict[str, object]:
     }
 
 
-def _preflight_account_session(account_id: str) -> None:
+def _preflight_account_session(account_id: str, platform: PlatformName = "instagram") -> None:
     try:
         parsed_account_id = UUID(account_id)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail="account_id_invalid") from exc
 
-    account = get_instagram_account(parsed_account_id)
+    account = get_instagram_account(parsed_account_id, platform)
     if account is None:
         raise HTTPException(status_code=404, detail="Instagram account not found")
 
     try:
-        select_instagram_account(account.storage_state_path)
-        auth_status = get_instagram_auth_status("/auth/session/check")
+        select_platform_account(account.platform, account.storage_state_path)
+        auth_status = get_platform_auth_status(account.platform, "/auth/session/check")
     except WorkerClientError as exc:
         raise HTTPException(status_code=502, detail=str(exc)) from exc
 
     session_status = str(auth_status.get("status") or "UNKNOWN_ERROR")
-    update_instagram_account_status(account.id, session_status=session_status)
+    update_instagram_account_status(account.id, session_status=session_status, platform=account.platform)
     if session_status != "VALID":
         raise HTTPException(
             status_code=409,
@@ -53,23 +54,24 @@ def _preflight_account_session(account_id: str) -> None:
 
 
 @router.get("/status")
-def lab_status() -> dict[str, Any]:
+def lab_status(platform: PlatformName = "instagram") -> dict[str, Any]:
     try:
-        return get_instagram_session_status()
+        return get_platform_session_status(platform)
     except WorkerClientError as exc:
         raise HTTPException(status_code=502, detail=str(exc)) from exc
 
 
 @router.post("/open")
 def lab_open(payload: dict[str, Any]) -> dict[str, Any]:
+    platform = str(payload.get("platform") or "instagram")
     account_id = str(payload.get("account_id") or "").strip()
     if not account_id:
         raise HTTPException(status_code=400, detail="account_id_required")
-    _preflight_account_session(account_id)
+    _preflight_account_session(account_id, platform)
     extraction_config_id = str(payload.get("extraction_config_id") or "").strip()
     if extraction_config_id:
         try:
-            config = get_extraction_config(UUID(extraction_config_id))
+            config = get_extraction_config(UUID(extraction_config_id), platform)
         except ValueError as exc:
             raise HTTPException(status_code=400, detail="extraction_config_id_invalid") from exc
         if config is None:
@@ -82,79 +84,82 @@ def lab_open(payload: dict[str, Any]) -> dict[str, Any]:
             "extraction_profile": _build_extraction_profile_payload(config),
         }
     try:
-        return post_instagram_session_action("/session/open", payload)
+        return post_platform_session_action(platform, "/session/open", payload)
     except WorkerClientError as exc:
         raise HTTPException(status_code=502, detail=str(exc)) from exc
 
 
 @router.post("/refresh")
-def lab_refresh() -> dict[str, Any]:
+def lab_refresh(platform: PlatformName = "instagram") -> dict[str, Any]:
     try:
-        return post_instagram_session_action("/session/refresh")
+        return post_platform_session_action(platform, "/session/refresh")
     except WorkerClientError as exc:
         raise HTTPException(status_code=502, detail=str(exc)) from exc
 
 
 @router.post("/next-table")
-def lab_next_table() -> dict[str, Any]:
+def lab_next_table(platform: PlatformName = "instagram") -> dict[str, Any]:
     try:
-        return post_instagram_session_action("/session/next-table")
+        return post_platform_session_action(platform, "/session/next-table")
     except WorkerClientError as exc:
         raise HTTPException(status_code=502, detail=str(exc)) from exc
 
 
 @router.post("/prev-table")
-def lab_prev_table() -> dict[str, Any]:
+def lab_prev_table(platform: PlatformName = "instagram") -> dict[str, Any]:
     try:
-        return post_instagram_session_action("/session/prev-table")
+        return post_platform_session_action(platform, "/session/prev-table")
     except WorkerClientError as exc:
         raise HTTPException(status_code=502, detail=str(exc)) from exc
 
 
 @router.post("/find-next-buttons")
-def lab_find_next_buttons() -> dict[str, Any]:
+def lab_find_next_buttons(platform: PlatformName = "instagram") -> dict[str, Any]:
     try:
-        return post_instagram_session_action("/session/find-next-buttons")
+        return post_platform_session_action(platform, "/session/find-next-buttons")
     except WorkerClientError as exc:
         raise HTTPException(status_code=502, detail=str(exc)) from exc
 
 
 @router.post("/set-next-button")
 def lab_set_next_button(payload: dict[str, Any]) -> dict[str, Any]:
+    platform = str(payload.get("platform") or "instagram")
     try:
-        return post_instagram_session_action("/session/set-next-button", payload)
+        return post_platform_session_action(platform, "/session/set-next-button", payload)
     except WorkerClientError as exc:
         raise HTTPException(status_code=502, detail=str(exc)) from exc
 
 
 @router.post("/click-next")
-def lab_click_next() -> dict[str, Any]:
+def lab_click_next(platform: PlatformName = "instagram") -> dict[str, Any]:
     try:
-        return post_instagram_session_action("/session/click-next")
+        return post_platform_session_action(platform, "/session/click-next")
     except WorkerClientError as exc:
         raise HTTPException(status_code=502, detail=str(exc)) from exc
 
 
 @router.post("/scroll-once")
 def lab_scroll_once(payload: dict[str, Any]) -> dict[str, Any]:
+    platform = str(payload.get("platform") or "instagram")
     try:
-        return post_instagram_session_action("/session/scroll-once", payload)
+        return post_platform_session_action(platform, "/session/scroll-once", payload)
     except WorkerClientError as exc:
         raise HTTPException(status_code=502, detail=str(exc)) from exc
 
 
 @router.post("/close")
-def lab_close() -> dict[str, Any]:
+def lab_close(platform: PlatformName = "instagram") -> dict[str, Any]:
     try:
-        return post_instagram_session_action("/session/close")
+        return post_platform_session_action(platform, "/session/close")
     except WorkerClientError as exc:
         raise HTTPException(status_code=502, detail=str(exc)) from exc
 
 
 @router.post("/set-extraction-mode")
 def lab_set_extraction_mode(payload: dict[str, Any]) -> dict[str, Any]:
+    platform = str(payload.get("platform") or "instagram")
     try:
-        return post_instagram_session_action("/session/set-extraction-mode", payload)
+        return post_platform_session_action(platform, "/session/set-extraction-mode", payload)
     except WorkerClientError as exc:
         raise HTTPException(status_code=502, detail=str(exc)) from exc
 
@@ -164,55 +169,56 @@ def lab_select_account(payload: dict[str, Any]) -> dict[str, Any]:
     storage_state_path = str(payload.get("storage_state_path") or "").strip()
     if not storage_state_path:
         raise HTTPException(status_code=400, detail="storage_state_path_required")
+    platform = str(payload.get("platform") or "instagram")
     try:
-        return select_instagram_account(storage_state_path)
+        return select_platform_account(platform, storage_state_path)
     except WorkerClientError as exc:
         raise HTTPException(status_code=502, detail=str(exc)) from exc
 
 
 @router.post("/auth/login/start")
-def lab_auth_login_start() -> dict[str, Any]:
+def lab_auth_login_start(platform: PlatformName = "instagram") -> dict[str, Any]:
     try:
-        return post_instagram_auth_action("/auth/login/start")
+        return post_platform_auth_action(platform, "/auth/login/start")
     except WorkerClientError as exc:
         raise HTTPException(status_code=502, detail=str(exc)) from exc
 
 
 @router.get("/auth/login/status")
-def lab_auth_login_status() -> dict[str, Any]:
+def lab_auth_login_status(platform: PlatformName = "instagram") -> dict[str, Any]:
     try:
-        return get_instagram_auth_status("/auth/login/status")
+        return get_platform_auth_status(platform, "/auth/login/status")
     except WorkerClientError as exc:
         raise HTTPException(status_code=502, detail=str(exc)) from exc
 
 
 @router.post("/auth/login/save")
-def lab_auth_login_save() -> dict[str, Any]:
+def lab_auth_login_save(platform: PlatformName = "instagram") -> dict[str, Any]:
     try:
-        return post_instagram_auth_action("/auth/login/save")
+        return post_platform_auth_action(platform, "/auth/login/save")
     except WorkerClientError as exc:
         raise HTTPException(status_code=502, detail=str(exc)) from exc
 
 
 @router.post("/auth/login/cancel")
-def lab_auth_login_cancel() -> dict[str, Any]:
+def lab_auth_login_cancel(platform: PlatformName = "instagram") -> dict[str, Any]:
     try:
-        return post_instagram_auth_action("/auth/login/cancel")
+        return post_platform_auth_action(platform, "/auth/login/cancel")
     except WorkerClientError as exc:
         raise HTTPException(status_code=502, detail=str(exc)) from exc
 
 
 @router.get("/auth/session/check")
-def lab_auth_session_check() -> dict[str, Any]:
+def lab_auth_session_check(platform: PlatformName = "instagram") -> dict[str, Any]:
     try:
-        return get_instagram_auth_status("/auth/session/check")
+        return get_platform_auth_status(platform, "/auth/session/check")
     except WorkerClientError as exc:
         raise HTTPException(status_code=502, detail=str(exc)) from exc
 
 
 @router.post("/auth/logout")
-def lab_auth_logout() -> dict[str, Any]:
+def lab_auth_logout(platform: PlatformName = "instagram") -> dict[str, Any]:
     try:
-        return post_instagram_auth_action("/auth/logout")
+        return post_platform_auth_action(platform, "/auth/logout")
     except WorkerClientError as exc:
         raise HTTPException(status_code=502, detail=str(exc)) from exc

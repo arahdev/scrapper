@@ -4,9 +4,15 @@ from uuid import UUID
 
 from pydantic import BaseModel, HttpUrl
 
+from app.schemas.platforms import PlatformName
+
 JobStatus = Literal["queued", "running", "succeeded", "failed"]
-ServiceName = Literal["instagram"]
-ExtractionMode = Literal["generic", "instagram_profile_posts"]
+ServiceName = PlatformName
+ExtractionMode = Literal[
+    "generic",
+    "instagram_profile_posts",
+    "instagram_post_captions",
+]
 
 
 class JobCreateRequest(BaseModel):

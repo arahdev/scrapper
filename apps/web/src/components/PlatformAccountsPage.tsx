@@ -1,27 +1,30 @@
 import { FormEvent, useState } from "react";
 import {
-  cancelInstagramLogin,
-  createInstagramAccount,
-  deleteInstagramAccount,
-  getInstagramLoginStatus,
-  logoutInstagramSession,
-  startInstagramLogin,
-  type InstagramAccount,
+  cancelPlatformLogin,
+  createPlatformAccount,
+  deletePlatformAccount,
+  getPlatformLoginStatus,
+  logoutPlatformSession,
+  startPlatformLogin,
+  type PlatformName,
+  type SocialAccount,
 } from "../lib/api";
 
-type InstagramAuthPageProps = {
-  accounts: InstagramAccount[];
+type PlatformAccountsPageProps = {
+  accounts: SocialAccount[];
+  platform: PlatformName;
   selectedAccountId: string;
   onSelectAccount: (accountId: string) => Promise<void>;
   onRefreshAccounts: () => Promise<void>;
 };
 
-export default function InstagramAuthPage({
+export default function PlatformAccountsPage({
   accounts,
+  platform,
   selectedAccountId,
   onSelectAccount,
   onRefreshAccounts,
-}: InstagramAuthPageProps) {
+}: PlatformAccountsPageProps) {
   const [label, setLabel] = useState("");
   const [username, setUsername] = useState("");
   const [status, setStatus] = useState("Pilih account lalu login. Session valid akan dipakai otomatis, dan status account cukup dicek dari satu tombol.");
@@ -49,14 +52,14 @@ export default function InstagramAuthPage({
       return;
     }
     setBusy(true);
-    setStatus("Membuat account Instagram baru...");
+    setStatus("Membuat account baru...");
     try {
-      const account = await createInstagramAccount(label, username);
+      const account = await createPlatformAccount(platform, label, username);
       await onRefreshAccounts();
       await onSelectAccount(account.id);
       setLabel("");
       setUsername("");
-      setStatus("Account Instagram berhasil dibuat.");
+      setStatus("Account berhasil dibuat.");
     } catch (error) {
       setStatus(error instanceof Error ? error.message : String(error));
     } finally {
@@ -66,11 +69,11 @@ export default function InstagramAuthPage({
 
   async function handleDeleteAccount(accountId: string) {
     setBusy(true);
-    setStatus("Menghapus account Instagram...");
+    setStatus("Menghapus account...");
     try {
-      await deleteInstagramAccount(accountId);
+      await deletePlatformAccount(platform, accountId);
       await onRefreshAccounts();
-      setStatus("Account Instagram dihapus.");
+      setStatus("Account dihapus.");
     } catch (error) {
       setStatus(error instanceof Error ? error.message : String(error));
     } finally {
@@ -83,7 +86,7 @@ export default function InstagramAuthPage({
       <article className="panel accounts-create-panel">
         <div className="panel-header">
           <div>
-            <p className="mini-label">Instagram Auth</p>
+            <p className="mini-label">Social Auth</p>
             <h3>Tambah account baru</h3>
           </div>
         </div>
@@ -159,7 +162,7 @@ export default function InstagramAuthPage({
                         className="secondary"
                         onClick={() =>
                           void withAccountAction(account.id, "Membuka browser login manual...", () =>
-                            startInstagramLogin(account.id),
+                            startPlatformLogin(platform, account.id),
                           )
                         }
                         disabled={busy}
@@ -170,7 +173,7 @@ export default function InstagramAuthPage({
                         className="secondary"
                         onClick={() =>
                           void withAccountAction(account.id, "Mengecek status login/session account...", () =>
-                            getInstagramLoginStatus(account.id),
+                            getPlatformLoginStatus(platform, account.id),
                           )
                         }
                         disabled={busy}
@@ -181,7 +184,7 @@ export default function InstagramAuthPage({
                         className="secondary"
                         onClick={() =>
                           void withAccountAction(account.id, "Menutup browser login manual...", () =>
-                            cancelInstagramLogin(account.id),
+                            cancelPlatformLogin(platform, account.id),
                           )
                         }
                         disabled={busy}
@@ -194,7 +197,7 @@ export default function InstagramAuthPage({
                       className="secondary"
                       onClick={() =>
                         void withAccountAction(account.id, "Menghapus session account...", () =>
-                          logoutInstagramSession(account.id),
+                          logoutPlatformSession(platform, account.id),
                         )
                       }
                       disabled={busy}
@@ -215,7 +218,7 @@ export default function InstagramAuthPage({
           })
         ) : (
           <article className="panel">
-            <p className="empty-copy">Belum ada account Instagram di database.</p>
+            <p className="empty-copy">Belum ada account untuk platform ini.</p>
           </article>
         )}
       </section>

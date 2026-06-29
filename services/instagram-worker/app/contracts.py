@@ -5,12 +5,16 @@ from uuid import UUID
 from pydantic import BaseModel, HttpUrl
 
 JobStatus = Literal["queued", "running", "succeeded", "failed"]
-ExtractionMode = Literal["generic", "instagram_profile_posts"]
+ExtractionMode = Literal[
+    "generic",
+    "instagram_profile_posts",
+    "instagram_post_captions",
+]
 
 
 class ScrapeJob(BaseModel):
     job_id: UUID
-    service: Literal["instagram"]
+    service: Literal["instagram", "twitter", "threads"]
     target_url: HttpUrl
     status: JobStatus
     created_at: datetime

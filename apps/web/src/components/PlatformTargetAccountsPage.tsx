@@ -1,22 +1,25 @@
 import { FormEvent, useState } from "react";
 import {
-  createInstagramTargetAccount,
-  deleteInstagramTargetAccount,
-  type InstagramTargetAccount,
+  createPlatformTargetAccount,
+  deletePlatformTargetAccount,
+  type PlatformName,
+  type SocialTargetAccount,
 } from "../lib/api";
 
-type InstagramTargetAccountsPageProps = {
-  targets: InstagramTargetAccount[];
+type PlatformTargetAccountsPageProps = {
+  platform: PlatformName;
+  targets: SocialTargetAccount[];
   onRefreshTargets: () => Promise<void>;
 };
 
-export default function InstagramTargetAccountsPage({
+export default function PlatformTargetAccountsPage({
+  platform,
   targets,
   onRefreshTargets,
-}: InstagramTargetAccountsPageProps) {
+}: PlatformTargetAccountsPageProps) {
   const [label, setLabel] = useState("");
   const [username, setUsername] = useState("");
-  const [status, setStatus] = useState("Daftarkan target account Instagram untuk mode profile posts.");
+  const [status, setStatus] = useState("Daftarkan target account untuk platform aktif.");
   const [busy, setBusy] = useState(false);
 
   async function handleCreateTarget(event: FormEvent<HTMLFormElement>) {
@@ -26,9 +29,9 @@ export default function InstagramTargetAccountsPage({
       return;
     }
     setBusy(true);
-    setStatus("Menyimpan target account Instagram...");
+    setStatus("Menyimpan target account...");
     try {
-      await createInstagramTargetAccount(label, username);
+      await createPlatformTargetAccount(platform, label, username);
       await onRefreshTargets();
       setLabel("");
       setUsername("");
@@ -42,9 +45,9 @@ export default function InstagramTargetAccountsPage({
 
   async function handleDeleteTarget(targetAccountId: string) {
     setBusy(true);
-    setStatus("Menghapus target account Instagram...");
+    setStatus("Menghapus target account...");
     try {
-      await deleteInstagramTargetAccount(targetAccountId);
+      await deletePlatformTargetAccount(platform, targetAccountId);
       await onRefreshTargets();
       setStatus("Target account dihapus.");
     } catch (error) {
@@ -59,7 +62,7 @@ export default function InstagramTargetAccountsPage({
       <article className="panel accounts-create-panel">
         <div className="panel-header">
           <div>
-            <p className="mini-label">Instagram Targets</p>
+            <p className="mini-label">Social Targets</p>
             <h3>Tambah target account</h3>
           </div>
         </div>
@@ -124,7 +127,7 @@ export default function InstagramTargetAccountsPage({
           ))
         ) : (
           <article className="panel">
-            <p className="empty-copy">Belum ada target account Instagram.</p>
+            <p className="empty-copy">Belum ada target account untuk platform ini.</p>
           </article>
         )}
       </section>
