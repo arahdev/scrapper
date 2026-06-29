@@ -68,6 +68,8 @@ class BrowserTableSession:
 
     def set_storage_state_path(self, storage_state_path: str) -> dict[str, Any]:
         with self._lock:
+            if self.current_storage_state_path == storage_state_path:
+                return self.status()
             self.current_storage_state_path = storage_state_path
             if self.page is not None:
                 self.close()
@@ -887,6 +889,40 @@ EXTRACT_SCRIPT = """
     return (value || "").replace(/\\s+/g, " ").trim();
   }
 
+  function shouldIgnoreText(value) {
+    const text = cleanText(value);
+    if (!text) {
+      return true;
+    }
+
+    const normalized = text
+      .toLowerCase()
+      .replace(/[·•]/g, " ")
+      .replace(/\\s+/g, " ")
+      .trim();
+
+    if (normalized === "edited") {
+      return true;
+    }
+    if (normalized === "reply") {
+      return true;
+    }
+    if (normalized === "like") {
+      return true;
+    }
+    if (normalized === "verified") {
+      return true;
+    }
+    if (normalized === "see translation") {
+      return true;
+    }
+    if (/^view all \\d+ repl(?:y|ies)$/i.test(normalized)) {
+      return true;
+    }
+
+    return false;
+  }
+
   function ownText(element) {
     const text = Array.from(element.childNodes)
       .filter((node) => node.nodeType === Node.TEXT_NODE)
@@ -946,6 +982,9 @@ EXTRACT_SCRIPT = """
   function pushValue(target, baseKey, value) {
     const text = cleanText(value);
     if (!text) {
+      return;
+    }
+    if (shouldIgnoreText(text)) {
       return;
     }
     let nextKey = baseKey;
