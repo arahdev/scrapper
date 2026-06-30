@@ -17,6 +17,8 @@ import {
   setPlatformExtractionMode,
   setPlatformNextButton,
   switchPlatformCandidate,
+  listExtractionFieldOptions,
+  type ExtractionFieldOption,
 } from "../lib/api";
 import { Button } from "./ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "./ui/card";
@@ -82,34 +84,6 @@ type ColumnDraft = {
   enabled: boolean;
 };
 
-type ExtractionFieldOption = {
-  table: "social_contents" | "social_comments";
-  value: string;
-  label: string;
-};
-
-const EXTRACTION_FIELD_OPTIONS: ExtractionFieldOption[] = [
-  { table: "social_contents", value: "external_id", label: "External ID" },
-  { table: "social_contents", value: "shortcode", label: "Shortcode" },
-  { table: "social_contents", value: "content_url", label: "Content URL" },
-  { table: "social_contents", value: "content_type", label: "Content Type" },
-  { table: "social_contents", value: "media_type", label: "Media Type" },
-  { table: "social_contents", value: "author_username", label: "Author Username" },
-  { table: "social_contents", value: "caption", label: "Caption" },
-  { table: "social_contents", value: "like_count", label: "Like Count" },
-  { table: "social_contents", value: "comment_count", label: "Comment Count" },
-  { table: "social_contents", value: "share_count", label: "Share Count" },
-  { table: "social_contents", value: "view_count", label: "View Count" },
-  { table: "social_contents", value: "published_at", label: "Published At" },
-  { table: "social_comments", value: "comment_external_id", label: "Comment External ID" },
-  { table: "social_comments", value: "parent_comment_id", label: "Parent Comment ID" },
-  { table: "social_comments", value: "username", label: "Username" },
-  { table: "social_comments", value: "comment_text", label: "Comment Text" },
-  { table: "social_comments", value: "like_count", label: "Like Count" },
-  { table: "social_comments", value: "reply_count", label: "Reply Count" },
-  { table: "social_comments", value: "commented_at", label: "Commented At" },
-];
-
 const EXTRACTION_FIELD_GROUPS: Array<{
   table: ExtractionFieldOption["table"];
   title: string;
@@ -122,14 +96,18 @@ function normalizeFieldKey(value: string) {
   return value.trim().toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_+|_+$/g, "");
 }
 
-function resolveFieldOptionValue(sourcePath: string, fallbackLabel: string) {
+function resolveFieldOptionValue(
+  options: ExtractionFieldOption[],
+  sourcePath: string,
+  fallbackLabel: string,
+) {
   const normalizedCandidates = [fallbackLabel, sourcePath]
     .map(normalizeFieldKey)
     .filter(Boolean);
   for (const candidate of normalizedCandidates) {
-    const option = EXTRACTION_FIELD_OPTIONS.find((item) => item.value === candidate);
+    const option = options.find((item) => item.column === candidate);
     if (option) {
-      return option.value;
+      return option.column;
     }
   }
   return "";
@@ -195,6 +173,7 @@ export default function PlatformLab({
   const [configName, setConfigName] = useState("");
   const [columnDrafts, setColumnDrafts] = useState<ColumnDraft[]>([]);
   const [headless, setHeadless] = useState(true);
+  const [extractionFieldOptions, setExtractionFieldOptions] = useState<ExtractionFieldOption[]>([]);
   const [status, setStatus] = useState("Belum ada halaman yang dibuka.");
   const [extractionMode, setExtractionMode] = useState<ExtractionMode>("generic");
   const [preview, setPreview] = useState<PreviewPayload | null>(null);
@@ -230,6 +209,19 @@ export default function PlatformLab({
   }, [platform]);
 
   useEffect(() => {
+    async function loadFieldOptions() {
+      try {
+        const data = await listExtractionFieldOptions(platform);
+        setExtractionFieldOptions(data.items);
+      } catch {
+        setExtractionFieldOptions([]);
+      }
+    }
+
+    void loadFieldOptions();
+  }, [platform]);
+
+  useEffect(() => {
     if (selectedTargetId && targets.some((target) => target.id === selectedTargetId)) {
       return;
     }
@@ -245,6 +237,22 @@ export default function PlatformLab({
     }
     setSelectedExtractionConfigId("");
   }, [filteredExtractionConfigs, selectedExtractionConfigId]);
+
+  useEffect(() => {
+    if (!extractionFieldOptions.length || !columnDrafts.length) {
+      return;
+    }
+    setColumnDrafts((current) =>
+      current.map((item) =>
+        item.label
+          ? item
+          : {
+              ...item,
+              label: resolveFieldOptionValue(extractionFieldOptions, item.sourcePath, item.label),
+            },
+      ),
+    );
+  }, [columnDrafts.length, extractionFieldOptions]);
 
   function handlePreview(data: PreviewPayload) {
     setPreview(data);
@@ -266,7 +274,7 @@ export default function PlatformLab({
     }
     const nextColumns = (data.columns || []).map((label, index) => ({
       sourcePath: data.column_paths?.[index] || "",
-      label: resolveFieldOptionValue(data.column_paths?.[index] || "", label),
+      label: resolveFieldOptionValue(extractionFieldOptions, data.column_paths?.[index] || "", label),
       enabled: true,
     }));
     setColumnDrafts(nextColumns.filter((item) => item.sourcePath));
@@ -765,11 +773,11 @@ export default function PlatformLab({
                       <option value="">Pilih field tujuan</option>
                       {EXTRACTION_FIELD_GROUPS.map((group) => (
                         <optgroup key={group.table} label={group.title}>
-                          {EXTRACTION_FIELD_OPTIONS.filter(
+                          {extractionFieldOptions.filter(
                             (item) => item.table === group.table,
                           ).map((item) => (
-                            <option key={`${item.table}.${item.value}`} value={item.value}>
-                              {item.label} ({item.value})
+                            <option key={`${item.table}.${item.column}`} value={item.column}>
+                              {item.label} ({item.column})
                             </option>
                           ))}
                         </optgroup>

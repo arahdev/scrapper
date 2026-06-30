@@ -57,6 +57,12 @@ export type ExtractionConfig = {
   updated_at: string;
 };
 
+export type ExtractionFieldOption = {
+  table: "social_contents" | "social_comments";
+  column: string;
+  label: string;
+};
+
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const response = await fetch(`${API_BASE_URL}${path}`, init);
   if (!response.ok) {
@@ -167,6 +173,12 @@ export function listPlatformTargetAccounts(platform: PlatformName) {
 export function listExtractionConfigs(platform: PlatformName) {
   return request<{ items: ExtractionConfig[] }>(
     withPlatform("/instagram-extraction-configs", platform),
+  );
+}
+
+export function listExtractionFieldOptions(platform: PlatformName) {
+  return request<{ items: ExtractionFieldOption[] }>(
+    withPlatform("/instagram-extraction-configs/field-options", platform),
   );
 }
 

@@ -8,11 +8,13 @@ from app.schemas.extraction_configs import (
     ExtractionConfigListResponse,
     ExtractionConfigResponse,
 )
+from app.schemas.extraction_fields import ExtractionFieldOptionListResponse
 from app.services.extraction_config_store import (
     create_extraction_config,
     delete_extraction_config,
     list_extraction_configs,
 )
+from app.services.extraction_field_store import list_extraction_fields
 
 router = APIRouter(prefix="/instagram-extraction-configs", tags=["instagram-extraction-configs"])
 
@@ -20,6 +22,11 @@ router = APIRouter(prefix="/instagram-extraction-configs", tags=["instagram-extr
 @router.get("", response_model=ExtractionConfigListResponse)
 def list_configs(platform: PlatformName = "instagram") -> ExtractionConfigListResponse:
     return ExtractionConfigListResponse(items=list_extraction_configs(platform))
+
+
+@router.get("/field-options", response_model=ExtractionFieldOptionListResponse)
+def list_field_options(platform: PlatformName = "instagram") -> ExtractionFieldOptionListResponse:
+    return ExtractionFieldOptionListResponse(items=list_extraction_fields())
 
 
 @router.post("", response_model=ExtractionConfigResponse)
