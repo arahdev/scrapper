@@ -94,38 +94,38 @@ export default function PlatformAccountsPage({
           </div>
         </CardHeader>
 
-        <form className="job-form" onSubmit={handleCreateAccount}>
-          <label className="grid gap-2" htmlFor="account-label">
-            <span>Label</span>
-            <Input
-              id="account-label"
-              value={label}
-              onChange={(event) => setLabel(event.target.value)}
-              placeholder="Mis. Narasi Main"
-            />
-          </label>
+        <CardContent className="space-y-4 pt-0">
+          <form className="job-form" onSubmit={handleCreateAccount}>
+            <label className="grid gap-2" htmlFor="account-label">
+              <span>Label</span>
+              <Input
+                id="account-label"
+                value={label}
+                onChange={(event) => setLabel(event.target.value)}
+                placeholder="Mis. Narasi Main"
+              />
+            </label>
 
-          <label className="grid gap-2" htmlFor="account-username">
-            <span>Username</span>
-            <Input
-              id="account-username"
-              value={username}
-              onChange={(event) => setUsername(event.target.value)}
-              placeholder="narasinewsroom"
-            />
-          </label>
+            <label className="grid gap-2" htmlFor="account-username">
+              <span>Username</span>
+              <Input
+                id="account-username"
+                value={username}
+                onChange={(event) => setUsername(event.target.value)}
+                placeholder="narasinewsroom"
+              />
+            </label>
 
-          <div className="actions">
-            <Button type="submit" disabled={busy}>
-              Tambah Account
-            </Button>
-            <Button type="button" variant="secondary" onClick={() => void onRefreshAccounts()}>
-              Refresh Accounts
-            </Button>
-          </div>
-        </form>
+            <div className="actions">
+              <Button type="submit" disabled={busy}>
+                Tambah Account
+              </Button>
+              <Button type="button" variant="secondary" onClick={() => void onRefreshAccounts()}>
+                Refresh Accounts
+              </Button>
+            </div>
+          </form>
 
-        <CardContent className="px-0 pb-0 pt-4">
           <p className="status-text">{status}</p>
         </CardContent>
       </Card>

@@ -80,6 +80,19 @@ function extractionModeLabel(mode: ExtractionMode) {
   return "Generic";
 }
 
+function pageTitle(page: PageId, platform: PlatformName) {
+  if (page === "running-jobs") {
+    return `${platformLabel(platform)} Operational Workspace`;
+  }
+  if (page === "instagram-auth") {
+    return `${platformLabel(platform)} Account Session Manager`;
+  }
+  if (page === "instagram-targets") {
+    return `${platformLabel(platform)} Target Account Registry`;
+  }
+  return `${platformLabel(platform)} Direct Scraping Lab`;
+}
+
 export default function App() {
   const [activePlatform, setActivePlatform] = useState<PlatformName>("instagram");
   const [activePage, setActivePage] = useState<PageId>("running-jobs");
@@ -154,7 +167,7 @@ export default function App() {
     setIsSubmitting(true);
     try {
       if (!selectedAccountId) {
-        throw new Error("Pilih account Instagram sebelum menjalankan worker.");
+        throw new Error(`Pilih account ${platformLabel(activePlatform)} sebelum menjalankan worker.`);
       }
       await handleSelectAccount(selectedAccountId);
       await createPlatformJob(
@@ -256,13 +269,7 @@ export default function App() {
           <div>
             <p className="mini-label">Analytics Dashboard</p>
             <h2 className="m-0 text-[1.8rem] leading-none sm:text-[2.2rem] lg:text-[clamp(1.8rem,4vw,2.8rem)]">
-              {activePage === "running-jobs"
-                ? `${platformLabel(activePlatform)} Operational Workspace`
-                : activePage === "instagram-auth"
-                  ? `${platformLabel(activePlatform)} Account Authentication`
-                : activePage === "instagram-targets"
-                  ? `${platformLabel(activePlatform)} Target Account Registry`
-                : `${platformLabel(activePlatform)} Direct Scraping Lab`}
+              {pageTitle(activePage, activePlatform)}
             </h2>
           </div>
           <div className="flex items-center gap-3">
@@ -546,10 +553,10 @@ export default function App() {
             <div className="mb-4 flex flex-col items-stretch justify-between gap-5 lg:flex-row lg:items-end">
               <div>
                 <p className="mini-label">Accounts</p>
-                <h3 className="m-0">Multi-account auth</h3>
+                <h3 className="m-0">Multi-account session control</h3>
               </div>
               <p className="section-copy">
-                Setiap account memiliki storage state sendiri di database dan bisa dipakai ulang di lab scraping sesuai platform aktif.
+                Kelola login, session state, dan pemilihan account aktif untuk platform yang sedang dipakai.
               </p>
             </div>
 

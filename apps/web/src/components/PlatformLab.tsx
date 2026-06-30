@@ -92,6 +92,16 @@ const EXTRACTION_FIELD_GROUPS: Array<{
   { table: "social_comments", title: "social_comments" },
 ];
 
+function platformDisplayLabel(platform: PlatformName) {
+  if (platform === "twitter") {
+    return "Twitter / X";
+  }
+  if (platform === "threads") {
+    return "Threads";
+  }
+  return "Instagram";
+}
+
 function normalizeFieldKey(value: string) {
   return value.trim().toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_+|_+$/g, "");
 }
@@ -288,7 +298,7 @@ export default function PlatformLab({
     setStatus(message);
     try {
       if (!selectedAccountId) {
-        throw new Error("Pilih account Instagram terlebih dulu.");
+        throw new Error(`Pilih account ${platformDisplayLabel(platform)} terlebih dulu.`);
       }
       await onSelectAccount(selectedAccountId);
       const result = await action();
@@ -597,14 +607,14 @@ export default function PlatformLab({
       <div className="lab-sidebar panel">
         <div className="lab-header">
           <p className="eyebrow">Lab</p>
-          <h2>Instagram Direct Scraping</h2>
+          <h2>{platformDisplayLabel(platform)} Direct Scraping</h2>
           <p className="lede compact">
-            Eksperimen selector, pagination, dan preview hasil ekstraksi dengan account Instagram yang dipilih dari registry.
+            Eksperimen selector, pagination, dan preview hasil ekstraksi dengan account aktif dari registry platform.
           </p>
         </div>
 
         <label className="grid gap-2">
-          <span className="text-sm text-[var(--muted)]">Instagram Account</span>
+          <span className="text-sm text-[var(--muted)]">{platformDisplayLabel(platform)} Account</span>
           <Select
             value={selectedAccountId}
             onChange={(event) => void handleAccountChange(event.target.value)}
