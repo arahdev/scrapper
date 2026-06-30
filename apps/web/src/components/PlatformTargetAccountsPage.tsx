@@ -70,38 +70,37 @@ export default function PlatformTargetAccountsPage({
           </div>
         </CardHeader>
 
-        <form className="job-form" onSubmit={handleCreateTarget}>
-          <label className="grid gap-2" htmlFor="target-label">
-            <span>Label</span>
-            <Input
-              id="target-label"
-              value={label}
-              onChange={(event) => setLabel(event.target.value)}
-              placeholder="Mis. Narasi"
-            />
-          </label>
+        <CardContent className="space-y-4 pt-0">
+          <form className="job-form" onSubmit={handleCreateTarget}>
+            <label className="grid gap-2" htmlFor="target-label">
+              <span>Label</span>
+              <Input
+                id="target-label"
+                value={label}
+                onChange={(event) => setLabel(event.target.value)}
+                placeholder="Mis. Narasi"
+              />
+            </label>
 
-          <label className="grid gap-2" htmlFor="target-username">
-            <span>Username</span>
-            <Input
-              id="target-username"
-              value={username}
-              onChange={(event) => setUsername(event.target.value)}
-              placeholder="narasinewsroom"
-            />
-          </label>
+            <label className="grid gap-2" htmlFor="target-username">
+              <span>Username</span>
+              <Input
+                id="target-username"
+                value={username}
+                onChange={(event) => setUsername(event.target.value)}
+                placeholder="narasinewsroom"
+              />
+            </label>
 
-          <div className="actions">
-            <Button type="submit" disabled={busy}>
-              Tambah Target
-            </Button>
-            <Button type="button" variant="secondary" onClick={() => void onRefreshTargets()}>
-              Refresh Targets
-            </Button>
-          </div>
-        </form>
-
-        <CardContent className="px-0 pb-0 pt-4">
+            <div className="actions">
+              <Button type="submit" disabled={busy}>
+                Tambah Target
+              </Button>
+              <Button type="button" variant="secondary" onClick={() => void onRefreshTargets()}>
+                Refresh Targets
+              </Button>
+            </div>
+          </form>
           <p className="status-text">{status}</p>
         </CardContent>
       </Card>
