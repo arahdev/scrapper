@@ -18,6 +18,10 @@ import {
   setPlatformNextButton,
   switchPlatformCandidate,
 } from "../lib/api";
+import { Button } from "./ui/button";
+import { Checkbox } from "./ui/checkbox";
+import { Input } from "./ui/input";
+import { Select } from "./ui/select";
 
 type Candidate = {
   selector?: string;
@@ -76,6 +80,59 @@ type ColumnDraft = {
   label: string;
   enabled: boolean;
 };
+
+type ExtractionFieldOption = {
+  table: "social_contents" | "social_comments";
+  value: string;
+  label: string;
+};
+
+const EXTRACTION_FIELD_OPTIONS: ExtractionFieldOption[] = [
+  { table: "social_contents", value: "external_id", label: "External ID" },
+  { table: "social_contents", value: "shortcode", label: "Shortcode" },
+  { table: "social_contents", value: "content_url", label: "Content URL" },
+  { table: "social_contents", value: "content_type", label: "Content Type" },
+  { table: "social_contents", value: "media_type", label: "Media Type" },
+  { table: "social_contents", value: "author_username", label: "Author Username" },
+  { table: "social_contents", value: "caption", label: "Caption" },
+  { table: "social_contents", value: "like_count", label: "Like Count" },
+  { table: "social_contents", value: "comment_count", label: "Comment Count" },
+  { table: "social_contents", value: "share_count", label: "Share Count" },
+  { table: "social_contents", value: "view_count", label: "View Count" },
+  { table: "social_contents", value: "published_at", label: "Published At" },
+  { table: "social_comments", value: "comment_external_id", label: "Comment External ID" },
+  { table: "social_comments", value: "parent_comment_id", label: "Parent Comment ID" },
+  { table: "social_comments", value: "username", label: "Username" },
+  { table: "social_comments", value: "comment_text", label: "Comment Text" },
+  { table: "social_comments", value: "like_count", label: "Like Count" },
+  { table: "social_comments", value: "reply_count", label: "Reply Count" },
+  { table: "social_comments", value: "commented_at", label: "Commented At" },
+];
+
+const EXTRACTION_FIELD_GROUPS: Array<{
+  table: ExtractionFieldOption["table"];
+  title: string;
+}> = [
+  { table: "social_contents", title: "social_contents" },
+  { table: "social_comments", title: "social_comments" },
+];
+
+function normalizeFieldKey(value: string) {
+  return value.trim().toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_+|_+$/g, "");
+}
+
+function resolveFieldOptionValue(sourcePath: string, fallbackLabel: string) {
+  const normalizedCandidates = [fallbackLabel, sourcePath]
+    .map(normalizeFieldKey)
+    .filter(Boolean);
+  for (const candidate of normalizedCandidates) {
+    const option = EXTRACTION_FIELD_OPTIONS.find((item) => item.value === candidate);
+    if (option) {
+      return option.value;
+    }
+  }
+  return "";
+}
 
 function usesTargetAccount(mode: ExtractionMode) {
   return mode === "instagram_profile_posts";
@@ -208,7 +265,7 @@ export default function PlatformLab({
     }
     const nextColumns = (data.columns || []).map((label, index) => ({
       sourcePath: data.column_paths?.[index] || "",
-      label,
+      label: resolveFieldOptionValue(data.column_paths?.[index] || "", label),
       enabled: true,
     }));
     setColumnDrafts(nextColumns.filter((item) => item.sourcePath));
@@ -662,12 +719,12 @@ export default function PlatformLab({
 
         <div className="section-copy">
           <h3>Extraction Config</h3>
-          <p>Simpan selector kandidat dan kolom hasil preview agar bisa dipakai ulang.</p>
+          <p>Pilih field tujuan dari tabel `social_contents` atau `social_comments` agar mapping ke database lebih rapi.</p>
         </div>
 
         <label className="field-block">
           <span>Nama Config</span>
-          <input
+          <Input
             value={configName}
             onChange={(event) => setConfigName(event.target.value)}
             placeholder="Mis. Profile Posts Default"
@@ -678,15 +735,30 @@ export default function PlatformLab({
           {columnDrafts.length ? (
             columnDrafts.map((column, index) => (
               <div className="column-config-row" key={column.sourcePath}>
-                <input
-                  type="checkbox"
+                <Checkbox
+                  className="column-config-check"
                   checked={column.enabled}
                   onChange={(event) => updateColumnDraft(index, { enabled: event.target.checked })}
                 />
-                <input
+                <Input className="column-config-source" value={column.sourcePath} readOnly />
+                <Select
+                  className="column-config-select"
                   value={column.label}
                   onChange={(event) => updateColumnDraft(index, { label: event.target.value })}
-                />
+                >
+                  <option value="">Pilih field tujuan</option>
+                  {EXTRACTION_FIELD_GROUPS.map((group) => (
+                    <optgroup key={group.table} label={group.title}>
+                      {EXTRACTION_FIELD_OPTIONS.filter((item) => item.table === group.table).map(
+                        (item) => (
+                          <option key={`${item.table}.${item.value}`} value={item.value}>
+                            {item.label} ({item.value})
+                          </option>
+                        ),
+                      )}
+                    </optgroup>
+                  ))}
+                </Select>
               </div>
             ))
           ) : (
@@ -695,20 +767,20 @@ export default function PlatformLab({
         </div>
 
         <div className="button-grid-two">
-          <button
-            className="secondary"
+          <Button
+            variant="secondary"
             onClick={() => void saveExtractionConfig()}
             disabled={busy || autoScrollRunning}
           >
             Simpan Config
-          </button>
-          <button
-            className="secondary"
+          </Button>
+          <Button
+            variant="secondary"
             onClick={() => void deleteSelectedConfig()}
             disabled={busy || autoScrollRunning || !selectedExtractionConfigId}
           >
             Hapus Config
-          </button>
+          </Button>
         </div>
 
         <div className="separator-line" />
