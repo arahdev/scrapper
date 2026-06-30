@@ -89,6 +89,21 @@ function pageTitle(page: PageId, platform: PlatformName, platforms: SocialPlatfo
   return `${platformLabel(platform, platforms)} Direct Scraping Lab`;
 }
 
+function extractionConfigOptionLabel(
+  config: ExtractionConfig,
+  configs: ExtractionConfig[],
+) {
+  const duplicateCount = configs.filter(
+    (item) =>
+      item.extraction_mode === config.extraction_mode &&
+      item.name.trim().toLowerCase() === config.name.trim().toLowerCase(),
+  ).length;
+  if (duplicateCount <= 1) {
+    return config.name;
+  }
+  return `${config.name} (${formatDate(config.created_at)})`;
+}
+
 export default function App() {
   const [activePlatform, setActivePlatform] = useState<PlatformName>("instagram");
   const [activePage, setActivePage] = useState<PageId>("running-jobs");
@@ -442,7 +457,7 @@ export default function App() {
                             .filter((config) => config.extraction_mode === extractionMode)
                             .map((config) => (
                               <option key={config.id} value={config.id}>
-                                {config.name}
+                                {extractionConfigOptionLabel(config, extractionConfigs)}
                               </option>
                             ))}
                         </Select>

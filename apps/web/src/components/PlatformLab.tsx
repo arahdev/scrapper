@@ -127,6 +127,32 @@ function usesTargetAccount(mode: ExtractionMode) {
   return mode === "instagram_profile_posts";
 }
 
+function formatConfigTimestamp(value: string) {
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) {
+    return value;
+  }
+  return new Intl.DateTimeFormat("id-ID", {
+    dateStyle: "medium",
+    timeStyle: "short",
+  }).format(date);
+}
+
+function extractionConfigOptionLabel(
+  config: ExtractionConfig,
+  configs: ExtractionConfig[],
+) {
+  const duplicateCount = configs.filter(
+    (item) =>
+      item.extraction_mode === config.extraction_mode &&
+      item.name.trim().toLowerCase() === config.name.trim().toLowerCase(),
+  ).length;
+  if (duplicateCount <= 1) {
+    return config.name;
+  }
+  return `${config.name} (${formatConfigTimestamp(config.created_at)})`;
+}
+
 function renderSummary(data: PreviewPayload | null) {
   if (!data || !data.active_candidate) {
     return data?.message || "Belum ada kandidat aktif.";
@@ -702,7 +728,7 @@ export default function PlatformLab({
             <option value="">Tanpa config tersimpan</option>
             {filteredExtractionConfigs.map((config) => (
               <option key={config.id} value={config.id}>
-                {config.name}
+                {extractionConfigOptionLabel(config, filteredExtractionConfigs)}
               </option>
             ))}
           </Select>

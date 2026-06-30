@@ -39,7 +39,7 @@ def list_extraction_configs(platform: PlatformName = "instagram") -> list[Extrac
                        next_button_selector, created_at, updated_at
                 from social_extraction_configs
                 where platform = %s
-                order by created_at asc
+                order by lower(trim(name)) asc, created_at asc
                 """,
                 (platform,),
             )
@@ -98,6 +98,21 @@ def create_extraction_config(
     timestamp = datetime.now(UTC)
     with db_connection() as connection:
         with connection.cursor() as cursor:
+            cursor.execute(
+                """
+                select 1
+                from social_extraction_configs
+                where platform = %s
+                  and extraction_mode = %s
+                  and lower(trim(name)) = lower(trim(%s))
+                limit 1
+                """,
+                (platform, extraction_mode, cleaned_name),
+            )
+            if cursor.fetchone():
+                raise ValueError(
+                    "Nama extraction config sudah dipakai untuk extraction mode ini."
+                )
             cursor.execute(
                 """
                 insert into social_extraction_configs (
