@@ -4,6 +4,7 @@ import {
   fetchHealth,
   fetchJobs,
   type ExtractionMode,
+  listSocialPlatforms,
   type PlatformName,
   listPlatformAccounts,
   listExtractionConfigs,
@@ -11,6 +12,7 @@ import {
   selectPlatformAccount,
   type SocialAccount,
   type ExtractionConfig,
+  type SocialPlatform,
   type SocialTargetAccount,
 } from "./lib/api";
 import PlatformAccountsPage from "./components/PlatformAccountsPage";
@@ -60,14 +62,8 @@ function formatDate(value: string | null) {
   }).format(date);
 }
 
-function platformLabel(platform: PlatformName) {
-  if (platform === "twitter") {
-    return "Twitter / X";
-  }
-  if (platform === "threads") {
-    return "Threads";
-  }
-  return "Instagram";
+function platformLabel(platform: PlatformName, platforms: SocialPlatform[]) {
+  return platforms.find((item) => item.name === platform)?.display_name || platform;
 }
 
 function extractionModeLabel(mode: ExtractionMode) {
@@ -80,22 +76,23 @@ function extractionModeLabel(mode: ExtractionMode) {
   return "Generic";
 }
 
-function pageTitle(page: PageId, platform: PlatformName) {
+function pageTitle(page: PageId, platform: PlatformName, platforms: SocialPlatform[]) {
   if (page === "running-jobs") {
-    return `${platformLabel(platform)} Operational Workspace`;
+    return `${platformLabel(platform, platforms)} Operational Workspace`;
   }
   if (page === "instagram-auth") {
-    return `${platformLabel(platform)} Account Session Manager`;
+    return `${platformLabel(platform, platforms)} Account Session Manager`;
   }
   if (page === "instagram-targets") {
-    return `${platformLabel(platform)} Target Account Registry`;
+    return `${platformLabel(platform, platforms)} Target Account Registry`;
   }
-  return `${platformLabel(platform)} Direct Scraping Lab`;
+  return `${platformLabel(platform, platforms)} Direct Scraping Lab`;
 }
 
 export default function App() {
   const [activePlatform, setActivePlatform] = useState<PlatformName>("instagram");
   const [activePage, setActivePage] = useState<PageId>("running-jobs");
+  const [platforms, setPlatforms] = useState<SocialPlatform[]>([]);
   const [health, setHealth] = useState<HealthState | null>(null);
   const [jobs, setJobs] = useState<JobSummary[]>([]);
   const [accounts, setAccounts] = useState<SocialAccount[]>([]);
@@ -108,24 +105,28 @@ export default function App() {
   const [extractionMode, setExtractionMode] = useState<ExtractionMode>("generic");
   const [isSubmitting, setIsSubmitting] = useState(false);
   const validAccounts = accounts.filter((account) => account.session_status === "VALID");
+  const activePlatformItem = platforms.find((item) => item.name === activePlatform) || null;
 
   async function loadDashboard() {
     try {
       const [
         healthResponse,
         jobsResponse,
+        platformsResponse,
         accountsResponse,
         targetAccountsResponse,
         extractionConfigsResponse,
       ] = await Promise.all([
         fetchHealth(),
         fetchJobs(),
+        listSocialPlatforms(),
         listPlatformAccounts(activePlatform),
         listPlatformTargetAccounts(activePlatform),
         listExtractionConfigs(activePlatform),
       ]);
       setHealth(healthResponse);
       setJobs(jobsResponse.items);
+      setPlatforms(platformsResponse.items);
       setAccounts(accountsResponse.items);
       setTargetAccounts(targetAccountsResponse.items);
       setExtractionConfigs(extractionConfigsResponse.items);
@@ -149,6 +150,22 @@ export default function App() {
   }, [activePlatform]);
 
   useEffect(() => {
+    if (!platforms.length) {
+      return;
+    }
+    if (!platforms.some((item) => item.name === activePlatform)) {
+      setActivePlatform(platforms[0].name);
+    }
+  }, [activePlatform, platforms]);
+
+  useEffect(() => {
+    if (!activePlatformItem || targetUrl.trim()) {
+      return;
+    }
+    setTargetUrl(`${activePlatformItem.base_url}/`);
+  }, [activePlatformItem, targetUrl]);
+
+  useEffect(() => {
     if (
       selectedExtractionConfigId &&
       extractionConfigs.some(
@@ -167,7 +184,9 @@ export default function App() {
     setIsSubmitting(true);
     try {
       if (!selectedAccountId) {
-        throw new Error(`Pilih account ${platformLabel(activePlatform)} sebelum menjalankan worker.`);
+        throw new Error(
+          `Pilih account ${platformLabel(activePlatform, platforms)} sebelum menjalankan worker.`,
+        );
       }
       await handleSelectAccount(selectedAccountId);
       await createPlatformJob(
@@ -233,7 +252,7 @@ export default function App() {
             onClick={() => setActivePage("instagram-auth")}
           >
             <span className="nav-kicker">02</span>
-            <span>{platformLabel(activePlatform)} Auth</span>
+            <span>{platformLabel(activePlatform, platforms)} Auth</span>
           </button>
           <button
             type="button"
@@ -241,7 +260,7 @@ export default function App() {
             onClick={() => setActivePage("instagram-lab")}
           >
             <span className="nav-kicker">03</span>
-            <span>{platformLabel(activePlatform)} Lab</span>
+            <span>{platformLabel(activePlatform, platforms)} Lab</span>
           </button>
           <button
             type="button"
@@ -249,7 +268,7 @@ export default function App() {
             onClick={() => setActivePage("instagram-targets")}
           >
             <span className="nav-kicker">04</span>
-            <span>{platformLabel(activePlatform)} Targets</span>
+            <span>{platformLabel(activePlatform, platforms)} Targets</span>
           </button>
         </nav>
 
@@ -269,7 +288,7 @@ export default function App() {
           <div>
             <p className="mini-label">Analytics Dashboard</p>
             <h2 className="m-0 text-[1.8rem] leading-none sm:text-[2.2rem] lg:text-[clamp(1.8rem,4vw,2.8rem)]">
-              {pageTitle(activePage, activePlatform)}
+              {pageTitle(activePage, activePlatform, platforms)}
             </h2>
           </div>
           <div className="flex items-center gap-3">
@@ -278,9 +297,11 @@ export default function App() {
               value={activePlatform}
               onChange={(event) => setActivePlatform(event.target.value as PlatformName)}
             >
-              <option value="instagram">Instagram</option>
-              <option value="twitter">Twitter / X</option>
-              <option value="threads">Threads</option>
+              {platforms.map((platform) => (
+                <option key={platform.name} value={platform.name}>
+                  {platform.display_name}
+                </option>
+              ))}
             </Select>
             {activePage !== "instagram-lab" ? (
               <Button variant="secondary" type="button" onClick={() => void loadDashboard()}>
@@ -339,7 +360,7 @@ export default function App() {
                   <CardHeader className="panel-header">
                     <div>
                       <p className="mini-label">Command Center</p>
-                      <CardTitle>Run Instagram Worker</CardTitle>
+                      <CardTitle>Run {platformLabel(activePlatform, platforms)} Worker</CardTitle>
                     </div>
                     <span className="status-chip online">
                       {health?.status || "loading"}
@@ -356,12 +377,12 @@ export default function App() {
                           type="url"
                           value={targetUrl}
                           onChange={(event) => setTargetUrl(event.target.value)}
-                          placeholder="https://www.instagram.com/..."
+                          placeholder={`${activePlatformItem?.base_url || "https://example.com"}/...`}
                           required
                         />
                       </label>
                       <label className="grid gap-2" htmlFor="job-account-id">
-                        <span>Instagram Account</span>
+                        <span>{platformLabel(activePlatform, platforms)} Account</span>
                         <Select
                           id="job-account-id"
                           value={selectedAccountId}

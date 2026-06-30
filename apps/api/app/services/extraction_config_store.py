@@ -10,6 +10,7 @@ from app.schemas.extraction_configs import (
     ExtractionConfigResponse,
     ExtractionMode,
 )
+from app.services.platform_store import require_social_platform
 
 
 def _row_to_extraction_config(row: tuple[Any, ...]) -> ExtractionConfigResponse:
@@ -29,6 +30,7 @@ def _row_to_extraction_config(row: tuple[Any, ...]) -> ExtractionConfigResponse:
 
 
 def list_extraction_configs(platform: PlatformName = "instagram") -> list[ExtractionConfigResponse]:
+    require_social_platform(platform)
     with db_connection() as connection:
         with connection.cursor() as cursor:
             cursor.execute(
@@ -48,6 +50,7 @@ def get_extraction_config(
     config_id: UUID,
     platform: PlatformName = "instagram",
 ) -> ExtractionConfigResponse | None:
+    require_social_platform(platform)
     with db_connection() as connection:
         with connection.cursor() as cursor:
             cursor.execute(
@@ -72,6 +75,7 @@ def create_extraction_config(
     columns: list[dict[str, str]],
     next_button_selector: str | None,
 ) -> ExtractionConfigResponse:
+    require_social_platform(platform)
     cleaned_name = name.strip()
     cleaned_selector = candidate_selector.strip()
     cleaned_columns = [
@@ -121,6 +125,7 @@ def create_extraction_config(
 
 
 def delete_extraction_config(config_id: UUID, platform: PlatformName = "instagram") -> bool:
+    require_social_platform(platform)
     with db_connection() as connection:
         with connection.cursor() as cursor:
             cursor.execute(

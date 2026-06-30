@@ -3,7 +3,16 @@ export type ExtractionMode =
   | "generic"
   | "instagram_profile_posts"
   | "instagram_post_captions";
-export type PlatformName = "instagram" | "twitter" | "threads";
+export type PlatformName = string;
+export type SocialPlatform = {
+  name: string;
+  display_name: string;
+  base_url: string;
+  worker_url: string;
+  is_active: boolean;
+  created_at: string;
+  updated_at: string;
+};
 export type SocialAccountStatus =
   | "SESSION_NOT_FOUND"
   | "NEED_RELOGIN"
@@ -87,6 +96,12 @@ function withPlatform(path: string, platform: PlatformName) {
 
 export function fetchHealth() {
   return request<{ status: string; environment: string }>("/health");
+}
+
+export function listSocialPlatforms(activeOnly = true) {
+  return request<{ items: SocialPlatform[] }>(
+    `/social-platforms?active_only=${activeOnly ? "true" : "false"}`,
+  );
 }
 
 export function fetchJobs() {

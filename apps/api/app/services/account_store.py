@@ -5,6 +5,7 @@ from uuid import UUID, uuid4
 from app.db import db_connection
 from app.schemas.accounts import SocialAccountResponse
 from app.schemas.platforms import PlatformName
+from app.services.platform_store import require_social_platform
 
 
 def _row_to_account(row: tuple[Any, ...]) -> SocialAccountResponse:
@@ -23,6 +24,7 @@ def _row_to_account(row: tuple[Any, ...]) -> SocialAccountResponse:
 
 
 def list_social_accounts(platform: PlatformName = "instagram") -> list[SocialAccountResponse]:
+    require_social_platform(platform)
     with db_connection() as connection:
         with connection.cursor() as cursor:
             cursor.execute(
@@ -39,6 +41,7 @@ def list_social_accounts(platform: PlatformName = "instagram") -> list[SocialAcc
 
 
 def get_social_account(account_id: UUID, platform: PlatformName = "instagram") -> SocialAccountResponse | None:
+    require_social_platform(platform)
     with db_connection() as connection:
         with connection.cursor() as cursor:
             cursor.execute(
@@ -59,6 +62,7 @@ def create_social_account(
     username: str | None,
     platform: PlatformName = "instagram",
 ) -> SocialAccountResponse:
+    require_social_platform(platform)
     account_id = uuid4()
     timestamp = datetime.now(UTC)
     account_key = str(account_id)
@@ -101,6 +105,7 @@ def update_social_account(
     username: str | None,
     platform: PlatformName = "instagram",
 ) -> SocialAccountResponse | None:
+    require_social_platform(platform)
     existing = get_social_account(account_id, platform)
     if existing is None:
         return None
@@ -130,6 +135,7 @@ def update_social_account(
 
 
 def delete_social_account(account_id: UUID, platform: PlatformName = "instagram") -> bool:
+    require_social_platform(platform)
     with db_connection() as connection:
         with connection.cursor() as cursor:
             cursor.execute(
@@ -147,6 +153,7 @@ def update_social_account_status(
     session_status: str,
     platform: PlatformName = "instagram",
 ) -> SocialAccountResponse | None:
+    require_social_platform(platform)
     timestamp = datetime.now(UTC)
     with db_connection() as connection:
         with connection.cursor() as cursor:

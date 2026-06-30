@@ -29,12 +29,18 @@ router = APIRouter(prefix="/social-accounts", tags=["social-accounts"])
 
 @router.get("", response_model=SocialAccountListResponse)
 def list_accounts(platform: PlatformName = "instagram") -> SocialAccountListResponse:
-    return SocialAccountListResponse(items=list_social_accounts(platform))
+    try:
+        return SocialAccountListResponse(items=list_social_accounts(platform))
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
 @router.post("", response_model=SocialAccountResponse)
 def create_account(payload: SocialAccountCreateRequest) -> SocialAccountResponse:
-    return create_social_account(payload.label, payload.username, payload.platform)
+    try:
+        return create_social_account(payload.label, payload.username, payload.platform)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
 @router.patch("/{account_id}", response_model=SocialAccountResponse)
@@ -43,12 +49,15 @@ def patch_account(
     payload: SocialAccountUpdateRequest,
     platform: PlatformName = "instagram",
 ) -> SocialAccountResponse:
-    account = update_social_account(
-        account_id,
-        label=payload.label,
-        username=payload.username,
-        platform=platform,
-    )
+    try:
+        account = update_social_account(
+            account_id,
+            label=payload.label,
+            username=payload.username,
+            platform=platform,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
     if account is None:
         raise HTTPException(status_code=404, detail="Social account not found")
     return account
@@ -56,14 +65,20 @@ def patch_account(
 
 @router.delete("/{account_id}")
 def remove_account(account_id: UUID, platform: PlatformName = "instagram") -> dict[str, bool]:
-    deleted = delete_social_account(account_id, platform)
+    try:
+        deleted = delete_social_account(account_id, platform)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
     if not deleted:
         raise HTTPException(status_code=404, detail="Social account not found")
     return {"deleted": True}
 
 
 def _get_required_account(account_id: UUID, platform: PlatformName = "instagram") -> SocialAccountResponse:
-    account = get_social_account(account_id, platform)
+    try:
+        account = get_social_account(account_id, platform)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
     if account is None:
         raise HTTPException(status_code=404, detail="Social account not found")
     return account

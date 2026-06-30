@@ -15,18 +15,26 @@ from app.services.extraction_config_store import (
     list_extraction_configs,
 )
 from app.services.extraction_field_store import list_extraction_fields
+from app.services.platform_store import require_social_platform
 
 router = APIRouter(prefix="/social-extraction-configs", tags=["social-extraction-configs"])
 
 
 @router.get("", response_model=ExtractionConfigListResponse)
 def list_configs(platform: PlatformName = "instagram") -> ExtractionConfigListResponse:
-    return ExtractionConfigListResponse(items=list_extraction_configs(platform))
+    try:
+        return ExtractionConfigListResponse(items=list_extraction_configs(platform))
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
 @router.get("/field-options", response_model=ExtractionFieldOptionListResponse)
 def list_field_options(platform: PlatformName = "instagram") -> ExtractionFieldOptionListResponse:
-    return ExtractionFieldOptionListResponse(items=list_extraction_fields())
+    try:
+        require_social_platform(platform)
+        return ExtractionFieldOptionListResponse(items=list_extraction_fields())
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
 @router.post("", response_model=ExtractionConfigResponse)
@@ -46,7 +54,10 @@ def create_config(payload: ExtractionConfigCreateRequest) -> ExtractionConfigRes
 
 @router.delete("/{config_id}")
 def remove_config(config_id: UUID, platform: PlatformName = "instagram") -> dict[str, bool]:
-    deleted = delete_extraction_config(config_id, platform)
+    try:
+        deleted = delete_extraction_config(config_id, platform)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
     if not deleted:
         raise HTTPException(status_code=404, detail="Social extraction config not found")
     return {"deleted": True}

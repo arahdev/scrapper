@@ -20,7 +20,10 @@ router = APIRouter(prefix="/social-target-accounts", tags=["social-target-accoun
 
 @router.get("", response_model=SocialTargetAccountListResponse)
 def list_target_accounts(platform: PlatformName = "instagram") -> SocialTargetAccountListResponse:
-    return SocialTargetAccountListResponse(items=list_social_target_accounts(platform))
+    try:
+        return SocialTargetAccountListResponse(items=list_social_target_accounts(platform))
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
 @router.post("", response_model=SocialTargetAccountResponse)
@@ -40,7 +43,10 @@ def remove_target_account(
     target_account_id: UUID,
     platform: PlatformName = "instagram",
 ) -> dict[str, bool]:
-    deleted = delete_social_target_account(target_account_id, platform)
+    try:
+        deleted = delete_social_target_account(target_account_id, platform)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
     if not deleted:
         raise HTTPException(status_code=404, detail="Social target account not found")
     return {"deleted": True}

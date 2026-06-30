@@ -5,6 +5,7 @@ from uuid import UUID, uuid4
 from app.db import db_connection
 from app.schemas.platforms import PlatformName
 from app.schemas.targets import SocialTargetAccountResponse
+from app.services.platform_store import require_social_platform
 
 
 def _row_to_target_account(row: tuple[Any, ...]) -> SocialTargetAccountResponse:
@@ -27,17 +28,14 @@ def _normalize_username(username: str) -> str:
 
 
 def _build_target_url(platform: PlatformName, username: str) -> str:
-    base_urls = {
-        "instagram": "https://www.instagram.com",
-        "twitter": "https://x.com",
-        "threads": "https://www.threads.net",
-    }
-    return f"{base_urls[platform]}/{username}/"
+    platform_item = require_social_platform(platform)
+    return f"{platform_item.base_url.rstrip('/')}/{username}/"
 
 
 def list_social_target_accounts(
     platform: PlatformName = "instagram",
 ) -> list[SocialTargetAccountResponse]:
+    require_social_platform(platform)
     with db_connection() as connection:
         with connection.cursor() as cursor:
             cursor.execute(
@@ -58,6 +56,7 @@ def create_social_target_account(
     platform: PlatformName = "instagram",
 ) -> SocialTargetAccountResponse:
     timestamp = datetime.now(UTC)
+    require_social_platform(platform)
     normalized_username = _normalize_username(username)
     cleaned_label = label.strip() or normalized_username
     target_url = _build_target_url(platform, normalized_username)
@@ -91,6 +90,7 @@ def delete_social_target_account(
     target_account_id: UUID,
     platform: PlatformName = "instagram",
 ) -> bool:
+    require_social_platform(platform)
     with db_connection() as connection:
         with connection.cursor() as cursor:
             cursor.execute(

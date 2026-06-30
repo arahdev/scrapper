@@ -35,7 +35,10 @@ def list_jobs() -> JobListResponse:
 
 @router.post("", response_model=JobExecutionResponse)
 def create_job(payload: JobCreateRequest) -> JobExecutionResponse:
-    account = get_social_account(payload.account_id)
+    try:
+        account = get_social_account(payload.account_id, payload.service)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
     if account is None:
         raise HTTPException(status_code=404, detail="Social account not found")
     extraction_config = None

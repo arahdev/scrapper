@@ -34,7 +34,10 @@ def _preflight_account_session(account_id: str, platform: PlatformName = "instag
     except ValueError as exc:
         raise HTTPException(status_code=400, detail="account_id_invalid") from exc
 
-    account = get_social_account(parsed_account_id, platform)
+    try:
+        account = get_social_account(parsed_account_id, platform)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
     if account is None:
         raise HTTPException(status_code=404, detail="Social account not found")
 
