@@ -324,6 +324,10 @@ select option:focus {
   max-height: min(58vh, 720px);
 }
 
+.targets-table-wrap {
+  max-height: min(58vh, 680px);
+}
+
 .table-shell-tall {
   max-height: min(58vh, 760px);
 }
@@ -372,6 +376,15 @@ th {
 
 .target-cell {
   min-width: 240px;
+}
+
+.target-url-cell {
+  min-width: 280px;
+}
+
+.target-action-cell {
+  width: 120px;
+  white-space: nowrap;
 }
 
 .status-failed {

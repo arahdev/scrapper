@@ -105,36 +105,52 @@ export default function PlatformTargetAccountsPage({
         </CardContent>
       </Card>
 
-      <section className="accounts-grid">
+      <section>
         {targets.length ? (
-          targets.map((target) => (
-            <Card key={target.id} className="account-card">
-              <CardHeader className="panel-header">
-                <div>
-                  <p className="mini-label">Target</p>
-                  <CardTitle>{target.label}</CardTitle>
-                </div>
-              </CardHeader>
+          <Card>
+            <CardHeader className="panel-header">
+              <div>
+                <p className="mini-label">Target List</p>
+                <CardTitle>
+                  {platform === "instagram" ? "Daftar target Instagram" : "Daftar target"}
+                </CardTitle>
+              </div>
+            </CardHeader>
 
-              <CardContent className="pt-0">
-                <div className="account-meta">
-                  <p className="status-text small">Username: @{target.username}</p>
-                  <p className="status-text small">URL: {target.target_url}</p>
-                </div>
-
-                <div className="actions">
-                  <Button
-                    type="button"
-                    variant="secondary"
-                    onClick={() => void handleDeleteTarget(target.id)}
-                    disabled={busy}
-                  >
-                    Hapus Target
-                  </Button>
-                </div>
-              </CardContent>
-            </Card>
-          ))
+            <CardContent className="pt-0">
+              <div className="table-wrap targets-table-wrap">
+                <table className="data-table">
+                  <thead>
+                    <tr>
+                      <th>Label</th>
+                      <th>Username</th>
+                      <th>URL</th>
+                      <th>Aksi</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {targets.map((target) => (
+                      <tr key={target.id}>
+                        <td>{target.label || target.username}</td>
+                        <td>@{target.username}</td>
+                        <td className="target-url-cell">{target.target_url}</td>
+                        <td className="target-action-cell">
+                          <Button
+                            type="button"
+                            variant="secondary"
+                            onClick={() => void handleDeleteTarget(target.id)}
+                            disabled={busy}
+                          >
+                            Hapus
+                          </Button>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </CardContent>
+          </Card>
         ) : (
           <Card>
             <CardContent className="p-6">
