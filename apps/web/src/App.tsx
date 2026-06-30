@@ -16,6 +16,10 @@ import {
 import PlatformAccountsPage from "./components/PlatformAccountsPage";
 import PlatformLab from "./components/PlatformLab";
 import PlatformTargetAccountsPage from "./components/PlatformTargetAccountsPage";
+import { Button } from "./components/ui/button";
+import { Card, CardContent, CardHeader, CardTitle } from "./components/ui/card";
+import { Input } from "./components/ui/input";
+import { Select } from "./components/ui/select";
 
 type HealthState = {
   status: string;
@@ -262,7 +266,7 @@ export default function App() {
             </h2>
           </div>
           <div className="topbar-actions">
-            <select
+            <Select
               className="platform-select"
               value={activePlatform}
               onChange={(event) => setActivePlatform(event.target.value as PlatformName)}
@@ -270,11 +274,11 @@ export default function App() {
               <option value="instagram">Instagram</option>
               <option value="twitter">Twitter / X</option>
               <option value="threads">Threads</option>
-            </select>
+            </Select>
             {activePage !== "instagram-lab" ? (
-              <button className="ghost-button" type="button" onClick={() => void loadDashboard()}>
+              <Button variant="secondary" type="button" onClick={() => void loadDashboard()}>
                 Refresh Data
-              </button>
+              </Button>
             ) : null}
           </div>
         </header>
@@ -293,157 +297,177 @@ export default function App() {
               </div>
 
               <div className="metric-grid">
-                <article className="metric-card">
-                  <p className="metric-label">Queued</p>
-                  <p className="metric-value">{stats.queued}</p>
-                  <p className="metric-foot">Menunggu dieksekusi</p>
-                </article>
-                <article className="metric-card">
-                  <p className="metric-label">Running</p>
-                  <p className="metric-value">{stats.running}</p>
-                  <p className="metric-foot">Sedang diproses worker</p>
-                </article>
-                <article className="metric-card">
-                  <p className="metric-label">Succeeded</p>
-                  <p className="metric-value">{stats.succeeded}</p>
-                  <p className="metric-foot">Run berhasil</p>
-                </article>
-                <article className="metric-card alert">
-                  <p className="metric-label">Failed</p>
-                  <p className="metric-value">{stats.failed}</p>
-                  <p className="metric-foot">Perlu investigasi</p>
-                </article>
+                <Card className="metric-card">
+                  <CardContent className="p-5">
+                    <p className="metric-label">Queued</p>
+                    <p className="metric-value">{stats.queued}</p>
+                    <p className="metric-foot">Menunggu dieksekusi</p>
+                  </CardContent>
+                </Card>
+                <Card className="metric-card">
+                  <CardContent className="p-5">
+                    <p className="metric-label">Running</p>
+                    <p className="metric-value">{stats.running}</p>
+                    <p className="metric-foot">Sedang diproses worker</p>
+                  </CardContent>
+                </Card>
+                <Card className="metric-card">
+                  <CardContent className="p-5">
+                    <p className="metric-label">Succeeded</p>
+                    <p className="metric-value">{stats.succeeded}</p>
+                    <p className="metric-foot">Run berhasil</p>
+                  </CardContent>
+                </Card>
+                <Card className="metric-card alert">
+                  <CardContent className="p-5">
+                    <p className="metric-label">Failed</p>
+                    <p className="metric-value">{stats.failed}</p>
+                    <p className="metric-foot">Perlu investigasi</p>
+                  </CardContent>
+                </Card>
               </div>
 
               <div className="overview-grid">
-                <article className="panel command-panel">
-                  <div className="panel-header">
+                <Card className="command-panel">
+                  <CardHeader className="panel-header">
                     <div>
                       <p className="mini-label">Command Center</p>
-                      <h3>Run Instagram Worker</h3>
+                      <CardTitle>Run Instagram Worker</CardTitle>
                     </div>
                     <span className="status-chip online">
                       {health?.status || "loading"}
                     </span>
-                  </div>
+                  </CardHeader>
 
-                  <form className="job-form" onSubmit={handleSubmit}>
-                    <label htmlFor="target-url">Target URL</label>
-                    <input
-                      id="target-url"
-                      name="target-url"
-                      type="url"
-                      value={targetUrl}
-                      onChange={(event) => setTargetUrl(event.target.value)}
-                      placeholder="https://www.instagram.com/..."
-                      required
-                    />
-                    <label htmlFor="job-account-id">Instagram Account</label>
-                    <select
-                      id="job-account-id"
-                      value={selectedAccountId}
-                      onChange={(event) => void handleSelectAccount(event.target.value)}
-                    >
-                      <option value="">Pilih account</option>
-                      {validAccounts.map((account) => (
-                        <option key={account.id} value={account.id}>
-                          {account.label}
-                          {account.username ? ` (@${account.username})` : ""}
-                        </option>
-                      ))}
-                    </select>
-                    {!validAccounts.length ? (
-                      <p className="status-text small">
-                        Belum ada account dengan session VALID. Selesaikan login dulu di menu
-                        Instagram Auth.
-                      </p>
-                    ) : null}
-                    <label htmlFor="job-extraction-config">Extraction Config</label>
-                    <select
-                      id="job-extraction-config"
-                      value={selectedExtractionConfigId}
-                      onChange={(event) => setSelectedExtractionConfigId(event.target.value)}
-                    >
-                      <option value="">Tanpa config tersimpan</option>
-                      {extractionConfigs
-                        .filter((config) => config.extraction_mode === extractionMode)
-                        .map((config) => (
-                          <option key={config.id} value={config.id}>
-                            {config.name}
+                  <CardContent className="pt-0">
+                    <form className="job-form" onSubmit={handleSubmit}>
+                      <label className="grid gap-2" htmlFor="target-url">
+                        <span>Target URL</span>
+                        <Input
+                          id="target-url"
+                          name="target-url"
+                          type="url"
+                          value={targetUrl}
+                          onChange={(event) => setTargetUrl(event.target.value)}
+                          placeholder="https://www.instagram.com/..."
+                          required
+                        />
+                      </label>
+                      <label className="grid gap-2" htmlFor="job-account-id">
+                        <span>Instagram Account</span>
+                        <Select
+                          id="job-account-id"
+                          value={selectedAccountId}
+                          onChange={(event) => void handleSelectAccount(event.target.value)}
+                        >
+                          <option value="">Pilih account</option>
+                          {validAccounts.map((account) => (
+                            <option key={account.id} value={account.id}>
+                              {account.label}
+                              {account.username ? ` (@${account.username})` : ""}
+                            </option>
+                          ))}
+                        </Select>
+                      </label>
+                      {!validAccounts.length ? (
+                        <p className="status-text small">
+                          Belum ada account dengan session VALID. Selesaikan login dulu di menu
+                          Instagram Auth.
+                        </p>
+                      ) : null}
+                      <label className="grid gap-2" htmlFor="job-extraction-config">
+                        <span>Extraction Config</span>
+                        <Select
+                          id="job-extraction-config"
+                          value={selectedExtractionConfigId}
+                          onChange={(event) => setSelectedExtractionConfigId(event.target.value)}
+                        >
+                          <option value="">Tanpa config tersimpan</option>
+                          {extractionConfigs
+                            .filter((config) => config.extraction_mode === extractionMode)
+                            .map((config) => (
+                              <option key={config.id} value={config.id}>
+                                {config.name}
+                              </option>
+                            ))}
+                        </Select>
+                      </label>
+                      <label className="grid gap-2" htmlFor="job-extraction-mode">
+                        <span>Extraction Mode</span>
+                        <Select
+                          id="job-extraction-mode"
+                          value={extractionMode}
+                          onChange={(event) =>
+                            setExtractionMode(event.target.value as ExtractionMode)
+                          }
+                        >
+                          <option value="generic">Generic</option>
+                          <option value="instagram_profile_posts">
+                            Instagram Profile Posts
                           </option>
-                        ))}
-                    </select>
-                    <label htmlFor="job-extraction-mode">Extraction Mode</label>
-                    <select
-                      id="job-extraction-mode"
-                      value={extractionMode}
-                      onChange={(event) =>
-                        setExtractionMode(event.target.value as ExtractionMode)
-                      }
-                    >
-                      <option value="generic">Generic</option>
-                      <option value="instagram_profile_posts">
-                        Instagram Profile Posts
-                      </option>
-                      <option value="instagram_post_captions">
-                        Instagram Post Captions
-                      </option>
-                    </select>
-                    <div className="actions">
-                      <button type="submit" disabled={isSubmitting}>
-                        {isSubmitting ? "Running..." : "Run Worker"}
-                      </button>
-                      <button
-                        type="button"
-                        className="secondary"
-                        onClick={() => void loadDashboard()}
-                      >
-                        Sync
-                      </button>
-                    </div>
-                  </form>
-                </article>
+                          <option value="instagram_post_captions">
+                            Instagram Post Captions
+                          </option>
+                        </Select>
+                      </label>
+                      <div className="actions">
+                        <Button type="submit" disabled={isSubmitting}>
+                          {isSubmitting ? "Running..." : "Run Worker"}
+                        </Button>
+                        <Button
+                          type="button"
+                          variant="secondary"
+                          onClick={() => void loadDashboard()}
+                        >
+                          Sync
+                        </Button>
+                      </div>
+                    </form>
+                  </CardContent>
+                </Card>
 
-                <article className="panel briefing-panel">
-                  <div className="panel-header">
+                <Card className="briefing-panel">
+                  <CardHeader className="panel-header">
                     <div>
                       <p className="mini-label">Briefing</p>
-                      <h3>Latest execution</h3>
+                      <CardTitle>Latest execution</CardTitle>
                     </div>
-                  </div>
+                  </CardHeader>
 
-                  {latestJob ? (
-                    <div className="briefing-content">
-                      <div className="briefing-row">
-                        <span>Status</span>
-                        <strong className={`status-pill status-${latestJob.status}`}>
-                          {latestJob.status}
-                        </strong>
+                  <CardContent className="pt-0">
+                    {latestJob ? (
+                      <div className="briefing-content">
+                        <div className="briefing-row">
+                          <span>Status</span>
+                          <strong className={`status-pill status-${latestJob.status}`}>
+                            {latestJob.status}
+                          </strong>
+                        </div>
+                        <div className="briefing-row">
+                          <span>Target</span>
+                          <strong>{latestJob.target_url}</strong>
+                        </div>
+                        <div className="briefing-row">
+                          <span>Mode</span>
+                          <strong>{extractionModeLabel(latestJob.extraction_mode)}</strong>
+                        </div>
+                        <div className="briefing-row">
+                          <span>Updated</span>
+                          <strong>{formatDate(latestJob.updated_at || latestJob.created_at)}</strong>
+                        </div>
+                        <div className="briefing-note">
+                          {latestJob.error
+                            ? latestJob.error
+                            : latestJob.result
+                              ? `${latestJob.result.title || "Untitled"} | kandidat ${latestJob.result.candidate_count ?? 0} | rows ${latestJob.result.extracted_row_count ?? 0}`
+                              : "Belum ada payload hasil."}
+                        </div>
                       </div>
-                      <div className="briefing-row">
-                        <span>Target</span>
-                        <strong>{latestJob.target_url}</strong>
-                      </div>
-                      <div className="briefing-row">
-                        <span>Mode</span>
-                        <strong>{extractionModeLabel(latestJob.extraction_mode)}</strong>
-                      </div>
-                      <div className="briefing-row">
-                        <span>Updated</span>
-                        <strong>{formatDate(latestJob.updated_at || latestJob.created_at)}</strong>
-                      </div>
-                      <div className="briefing-note">
-                        {latestJob.error
-                          ? latestJob.error
-                          : latestJob.result
-                            ? `${latestJob.result.title || "Untitled"} | kandidat ${latestJob.result.candidate_count ?? 0} | rows ${latestJob.result.extracted_row_count ?? 0}`
-                            : "Belum ada payload hasil."}
-                      </div>
-                    </div>
-                  ) : (
-                    <p className="empty-copy">Belum ada eksekusi yang tercatat.</p>
-                  )}
-                </article>
+                    ) : (
+                      <p className="empty-copy">Belum ada eksekusi yang tercatat.</p>
+                    )}
+                  </CardContent>
+                </Card>
               </div>
             </section>
 
@@ -458,61 +482,63 @@ export default function App() {
                 </p>
               </div>
 
-              <article className="panel">
-                <div className="panel-header">
+              <Card>
+                <CardHeader className="panel-header">
                   <div>
                     <p className="mini-label">Recent Jobs</p>
-                    <h3>Worker activity log</h3>
+                    <CardTitle>Worker activity log</CardTitle>
                   </div>
-                </div>
+                </CardHeader>
 
-                {visibleJobs.length ? (
-                  <div className="table-wrap jobs-table-wrap">
-                    <table className="data-table">
-                      <thead>
-                        <tr>
-                          <th>Service</th>
-                          <th>Status</th>
-                          <th>Target</th>
-                          <th>Mode</th>
-                          <th>Updated</th>
-                          <th>Result</th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {visibleJobs.map((job) => (
-                          <tr key={job.job_id}>
-                            <td>{job.service}</td>
-                            <td>
-                              <span className={`status-pill status-${job.status}`}>
-                                {job.status}
-                              </span>
-                            </td>
-                            <td className="target-cell">{job.target_url}</td>
-                            <td>{extractionModeLabel(job.extraction_mode)}</td>
-                            <td>{formatDate(job.updated_at || job.created_at)}</td>
-                            <td>
-                              {job.error ? (
-                                <span className="status-failed">{job.error}</span>
-                              ) : job.result ? (
-                                <span>
-                                  {job.result.title || "Untitled"} | kandidat{" "}
-                                  {job.result.candidate_count ?? 0} | rows{" "}
-                                  {job.result.extracted_row_count ?? 0}
-                                </span>
-                              ) : (
-                                <span className="status-muted">No result yet</span>
-                              )}
-                            </td>
+                <CardContent className="pt-0">
+                  {visibleJobs.length ? (
+                    <div className="table-wrap jobs-table-wrap">
+                      <table className="data-table">
+                        <thead>
+                          <tr>
+                            <th>Service</th>
+                            <th>Status</th>
+                            <th>Target</th>
+                            <th>Mode</th>
+                            <th>Updated</th>
+                            <th>Result</th>
                           </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                  </div>
-                ) : (
-                  <p className="empty-copy">No jobs yet.</p>
-                )}
-              </article>
+                        </thead>
+                        <tbody>
+                          {visibleJobs.map((job) => (
+                            <tr key={job.job_id}>
+                              <td>{job.service}</td>
+                              <td>
+                                <span className={`status-pill status-${job.status}`}>
+                                  {job.status}
+                                </span>
+                              </td>
+                              <td className="target-cell">{job.target_url}</td>
+                              <td>{extractionModeLabel(job.extraction_mode)}</td>
+                              <td>{formatDate(job.updated_at || job.created_at)}</td>
+                              <td>
+                                {job.error ? (
+                                  <span className="status-failed">{job.error}</span>
+                                ) : job.result ? (
+                                  <span>
+                                    {job.result.title || "Untitled"} | kandidat{" "}
+                                    {job.result.candidate_count ?? 0} | rows{" "}
+                                    {job.result.extracted_row_count ?? 0}
+                                  </span>
+                                ) : (
+                                  <span className="status-muted">No result yet</span>
+                                )}
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  ) : (
+                    <p className="empty-copy">No jobs yet.</p>
+                  )}
+                </CardContent>
+              </Card>
             </section>
           </>
         ) : activePage === "instagram-auth" ? (
