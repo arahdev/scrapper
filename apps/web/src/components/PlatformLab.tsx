@@ -918,48 +918,53 @@ export default function PlatformLab({
       </div>
 
       <div className="lab-content">
-        <article className="panel preview-panel">
-          <p className="content-label">Preview Tabel</p>
-          <h3 className="content-title">{preview?.title || "Belum ada data"}</h3>
-          <p className="page-meta">
-            {preview?.url || "-"} | kandidat {preview?.candidate_count ?? 0}
-          </p>
-
-          <div className="table-shell table-shell-tall preview-table-shell">
-            {preview?.columns?.length && preview?.rows?.length ? (
-              <table className="data-table preview-data-table">
-                <thead>
-                  <tr>
-                    {preview.columns.map((column) => (
-                      <th key={column}>{column}</th>
-                    ))}
-                  </tr>
-                </thead>
-                <tbody>
-                  {preview.rows.map((row, rowIndex) => (
-                    <tr key={`${rowIndex}-${row.join("|")}`}>
-                      {row.map((value, cellIndex) => (
-                        <td key={`${rowIndex}-${cellIndex}`}>{value || ""}</td>
+        <Card className="preview-panel">
+          <CardHeader className="gap-2">
+            <p className="content-label">Preview Tabel</p>
+            <CardTitle className="content-title">{preview?.title || "Belum ada data"}</CardTitle>
+            <p className="page-meta">
+              {preview?.url || "-"} | kandidat {preview?.candidate_count ?? 0}
+            </p>
+          </CardHeader>
+          <CardContent className="pt-0">
+            <div className="table-shell table-shell-tall preview-table-shell">
+              {preview?.columns?.length && preview?.rows?.length ? (
+                <table className="data-table preview-data-table">
+                  <thead>
+                    <tr>
+                      {preview.columns.map((column) => (
+                        <th key={column}>{column}</th>
                       ))}
                     </tr>
-                  ))}
-                </tbody>
-              </table>
-            ) : (
-              <div className="empty-state">Belum ada hasil preview.</div>
-            )}
-          </div>
-        </article>
+                  </thead>
+                  <tbody>
+                    {preview.rows.map((row, rowIndex) => (
+                      <tr key={`${rowIndex}-${row.join("|")}`}>
+                        {row.map((value, cellIndex) => (
+                          <td key={`${rowIndex}-${cellIndex}`}>{value || ""}</td>
+                        ))}
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              ) : (
+                <div className="empty-state">Belum ada hasil preview.</div>
+              )}
+            </div>
+          </CardContent>
+        </Card>
 
-        <article className="panel raw-panel">
-          <div className="raw-header">
-            <h3>Raw Row Preview</h3>
+        <Card className="raw-panel">
+          <CardHeader className="raw-header">
+            <CardTitle>Raw Row Preview</CardTitle>
             <p>Payload mentah per baris untuk melihat field hasil ekstraksi.</p>
-          </div>
-          <pre className="raw-output raw-output-tall">
-            {JSON.stringify(preview?.raw_rows || [], null, 2)}
-          </pre>
-        </article>
+          </CardHeader>
+          <CardContent className="pt-0">
+            <pre className="raw-output raw-output-tall">
+              {JSON.stringify(preview?.raw_rows || [], null, 2)}
+            </pre>
+          </CardContent>
+        </Card>
       </div>
     </section>
   );

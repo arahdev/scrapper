@@ -195,8 +195,8 @@ export default function App() {
   const latestJob = visibleJobs[0] ?? null;
 
   return (
-    <div className="dashboard-shell">
-      <aside className="sidebar-frame">
+    <div className="grid min-h-screen lg:grid-cols-[288px_minmax(0,1fr)]">
+      <aside className="top-0 flex h-auto flex-col gap-6 border-b border-white/10 bg-[linear-gradient(180deg,rgba(18,44,34,0.97)_0%,rgba(19,57,43,0.96)_100%)] px-[22px] py-7 text-[#eef5ef] lg:sticky lg:h-screen lg:border-b-0 lg:border-r lg:border-r-white/10">
         <div className="sidebar-brand">
           <p className="eyebrow">KawalData</p>
           <h1>Ops Console</h1>
@@ -240,7 +240,7 @@ export default function App() {
           </button>
         </nav>
 
-        <div className="sidebar-foot">
+        <div className="mt-auto rounded-[20px] border border-white/10 bg-white/5 p-4">
           <p className="mini-label">API</p>
           <p className="sidebar-metric">
             {health?.status === "ok" ? "Healthy" : "Unknown"}
@@ -251,11 +251,11 @@ export default function App() {
         </div>
       </aside>
 
-      <main className="workspace">
-        <header className="topbar">
+      <main className="px-4 pb-8 pt-4 sm:px-[18px] sm:pb-10 sm:pt-5 lg:px-7 lg:pb-12 lg:pt-6">
+        <header className="mb-6 flex flex-col items-stretch justify-between gap-4 lg:flex-row lg:items-start">
           <div>
             <p className="mini-label">Analytics Dashboard</p>
-            <h2 className="topbar-title">
+            <h2 className="m-0 text-[1.8rem] leading-none sm:text-[2.2rem] lg:text-[clamp(1.8rem,4vw,2.8rem)]">
               {activePage === "running-jobs"
                 ? `${platformLabel(activePlatform)} Operational Workspace`
                 : activePage === "instagram-auth"
@@ -265,9 +265,9 @@ export default function App() {
                 : `${platformLabel(activePlatform)} Direct Scraping Lab`}
             </h2>
           </div>
-          <div className="topbar-actions">
+          <div className="flex items-center gap-3">
             <Select
-              className="platform-select"
+              className="min-w-[180px] rounded-full border-[rgba(29,107,79,0.16)] bg-white/80 font-semibold text-[var(--accent-ink)] shadow-[0_10px_24px_rgba(25,44,32,0.06)]"
               value={activePlatform}
               onChange={(event) => setActivePlatform(event.target.value as PlatformName)}
             >
@@ -285,11 +285,11 @@ export default function App() {
 
         {activePage === "running-jobs" ? (
           <>
-            <section className="workspace-section">
-              <div className="section-heading">
+            <section className="mb-7">
+              <div className="mb-4 flex flex-col items-stretch justify-between gap-5 lg:flex-row lg:items-end">
                 <div>
                   <p className="mini-label">Overview</p>
-                  <h3>Pipeline status and run control</h3>
+                  <h3 className="m-0">Pipeline status and run control</h3>
                 </div>
                 <p className="section-copy">
                   Halaman ini fokus ke job execution, health API, dan riwayat hasil run worker.
@@ -471,11 +471,11 @@ export default function App() {
               </div>
             </section>
 
-            <section className="workspace-section">
-              <div className="section-heading">
+            <section className="mb-7">
+              <div className="mb-4 flex flex-col items-stretch justify-between gap-5 lg:flex-row lg:items-end">
                 <div>
                   <p className="mini-label">Jobs</p>
-                  <h3>Execution history</h3>
+                  <h3 className="m-0">Execution history</h3>
                 </div>
                 <p className="section-copy">
                   Ringkasan run dari API sebelum dipersist ke PostgreSQL.
@@ -542,11 +542,11 @@ export default function App() {
             </section>
           </>
         ) : activePage === "instagram-auth" ? (
-          <section className="workspace-section">
-            <div className="section-heading">
+          <section className="mb-7">
+            <div className="mb-4 flex flex-col items-stretch justify-between gap-5 lg:flex-row lg:items-end">
               <div>
                 <p className="mini-label">Accounts</p>
-                <h3>Multi-account auth</h3>
+                <h3 className="m-0">Multi-account auth</h3>
               </div>
               <p className="section-copy">
                 Setiap account memiliki storage state sendiri di database dan bisa dipakai ulang di lab scraping sesuai platform aktif.
@@ -562,11 +562,11 @@ export default function App() {
             />
           </section>
         ) : activePage === "instagram-targets" ? (
-          <section className="workspace-section">
-            <div className="section-heading">
+          <section className="mb-7">
+            <div className="mb-4 flex flex-col items-stretch justify-between gap-5 lg:flex-row lg:items-end">
               <div>
                 <p className="mini-label">Targets</p>
-                <h3>Profile target registry</h3>
+                <h3 className="m-0">Profile target registry</h3>
               </div>
               <p className="section-copy">
                 Kelola daftar account target untuk platform aktif yang akan dipakai sebagai sumber dropdown di mode profile posts.
@@ -580,11 +580,11 @@ export default function App() {
             />
           </section>
         ) : (
-          <section className="workspace-section">
-            <div className="section-heading">
+          <section className="mb-7">
+            <div className="mb-4 flex flex-col items-stretch justify-between gap-5 lg:flex-row lg:items-end">
               <div>
                 <p className="mini-label">Lab</p>
-                <h3>Interactive scraping workspace</h3>
+                <h3 className="m-0">Interactive scraping workspace</h3>
               </div>
               <p className="section-copy">
                 Halaman ini khusus untuk eksperimen selector, pagination, dan preview hasil ekstraksi pada platform aktif.
