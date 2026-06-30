@@ -4,11 +4,11 @@ from uuid import UUID, uuid4
 
 from app.db import db_connection
 from app.schemas.platforms import PlatformName
-from app.schemas.targets import InstagramTargetAccountResponse
+from app.schemas.targets import SocialTargetAccountResponse
 
 
-def _row_to_target_account(row: tuple[Any, ...]) -> InstagramTargetAccountResponse:
-    return InstagramTargetAccountResponse(
+def _row_to_target_account(row: tuple[Any, ...]) -> SocialTargetAccountResponse:
+    return SocialTargetAccountResponse(
         id=row[0],
         platform=row[1],
         label=row[2],
@@ -35,9 +35,9 @@ def _build_target_url(platform: PlatformName, username: str) -> str:
     return f"{base_urls[platform]}/{username}/"
 
 
-def list_instagram_target_accounts(
+def list_social_target_accounts(
     platform: PlatformName = "instagram",
-) -> list[InstagramTargetAccountResponse]:
+) -> list[SocialTargetAccountResponse]:
     with db_connection() as connection:
         with connection.cursor() as cursor:
             cursor.execute(
@@ -52,11 +52,11 @@ def list_instagram_target_accounts(
             return [_row_to_target_account(row) for row in cursor.fetchall()]
 
 
-def create_instagram_target_account(
+def create_social_target_account(
     label: str,
     username: str,
     platform: PlatformName = "instagram",
-) -> InstagramTargetAccountResponse:
+) -> SocialTargetAccountResponse:
     timestamp = datetime.now(UTC)
     normalized_username = _normalize_username(username)
     cleaned_label = label.strip() or normalized_username
@@ -87,7 +87,7 @@ def create_instagram_target_account(
     return _row_to_target_account(row)
 
 
-def delete_instagram_target_account(
+def delete_social_target_account(
     target_account_id: UUID,
     platform: PlatformName = "instagram",
 ) -> bool:

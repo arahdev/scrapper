@@ -21,18 +21,18 @@ AccountStatus = Literal[
 ]
 
 
-class InstagramAccountCreateRequest(BaseModel):
+class SocialAccountCreateRequest(BaseModel):
     platform: PlatformName = "instagram"
     label: str
     username: str | None = None
 
 
-class InstagramAccountUpdateRequest(BaseModel):
+class SocialAccountUpdateRequest(BaseModel):
     label: str | None = None
     username: str | None = None
 
 
-class InstagramAccountResponse(BaseModel):
+class SocialAccountResponse(BaseModel):
     id: UUID
     platform: PlatformName = "instagram"
     account_key: str
@@ -45,9 +45,9 @@ class InstagramAccountResponse(BaseModel):
     updated_at: datetime
 
 
-class InstagramAccountListResponse(BaseModel):
-    items: list[InstagramAccountResponse]
+class SocialAccountListResponse(BaseModel):
+    items: list[SocialAccountResponse]
 
 
-class InstagramAccountSelectRequest(BaseModel):
+class SocialAccountSelectRequest(BaseModel):
     account_id: UUID

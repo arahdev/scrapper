@@ -4,7 +4,7 @@ from uuid import UUID
 from fastapi import APIRouter, HTTPException
 
 from app.schemas.platforms import PlatformName
-from app.services.account_store import get_instagram_account, update_instagram_account_status
+from app.services.account_store import get_social_account, update_social_account_status
 from app.services.extraction_config_store import get_extraction_config
 from app.services.worker_client import (
     WorkerClientError,
@@ -34,9 +34,9 @@ def _preflight_account_session(account_id: str, platform: PlatformName = "instag
     except ValueError as exc:
         raise HTTPException(status_code=400, detail="account_id_invalid") from exc
 
-    account = get_instagram_account(parsed_account_id, platform)
+    account = get_social_account(parsed_account_id, platform)
     if account is None:
-        raise HTTPException(status_code=404, detail="Instagram account not found")
+        raise HTTPException(status_code=404, detail="Social account not found")
 
     try:
         select_platform_account(account.platform, account.storage_state_path)
@@ -45,11 +45,11 @@ def _preflight_account_session(account_id: str, platform: PlatformName = "instag
         raise HTTPException(status_code=502, detail=str(exc)) from exc
 
     session_status = str(auth_status.get("status") or "UNKNOWN_ERROR")
-    update_instagram_account_status(account.id, session_status=session_status, platform=account.platform)
+    update_social_account_status(account.id, session_status=session_status, platform=account.platform)
     if session_status != "VALID":
         raise HTTPException(
             status_code=409,
-            detail=f"Instagram session untuk account ini tidak valid: {session_status}",
+            detail=f"Session untuk social account ini tidak valid: {session_status}",
         )
 
 
@@ -75,7 +75,7 @@ def lab_open(payload: dict[str, Any]) -> dict[str, Any]:
         except ValueError as exc:
             raise HTTPException(status_code=400, detail="extraction_config_id_invalid") from exc
         if config is None:
-            raise HTTPException(status_code=404, detail="Instagram extraction config not found")
+            raise HTTPException(status_code=404, detail="Social extraction config not found")
         requested_mode = str(payload.get("extraction_mode") or "generic")
         if config.extraction_mode != requested_mode:
             raise HTTPException(status_code=400, detail="Extraction config mode mismatch")

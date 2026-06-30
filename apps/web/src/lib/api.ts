@@ -161,24 +161,24 @@ export function getPlatformLabStatus(platform: PlatformName) {
 }
 
 export function listPlatformAccounts(platform: PlatformName) {
-  return request<{ items: SocialAccount[] }>(withPlatform("/instagram-accounts", platform));
+  return request<{ items: SocialAccount[] }>(withPlatform("/social-accounts", platform));
 }
 
 export function listPlatformTargetAccounts(platform: PlatformName) {
   return request<{ items: SocialTargetAccount[] }>(
-    withPlatform("/instagram-target-accounts", platform),
+    withPlatform("/social-target-accounts", platform),
   );
 }
 
 export function listExtractionConfigs(platform: PlatformName) {
   return request<{ items: ExtractionConfig[] }>(
-    withPlatform("/instagram-extraction-configs", platform),
+    withPlatform("/social-extraction-configs", platform),
   );
 }
 
 export function listExtractionFieldOptions(platform: PlatformName) {
   return request<{ items: ExtractionFieldOption[] }>(
-    withPlatform("/instagram-extraction-configs/field-options", platform),
+    withPlatform("/social-extraction-configs/field-options", platform),
   );
 }
 
@@ -190,7 +190,7 @@ export function createExtractionConfig(payload: {
   next_button_selector?: string | null;
   columns: ExtractionConfigColumn[];
 }) {
-  return request<ExtractionConfig>("/instagram-extraction-configs", {
+  return request<ExtractionConfig>("/social-extraction-configs", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(payload),
@@ -198,7 +198,7 @@ export function createExtractionConfig(payload: {
 }
 
 export function deleteExtractionConfig(platform: PlatformName, configId: string) {
-  return request<{ deleted: boolean }>(withPlatform(`/instagram-extraction-configs/${configId}`, platform), {
+  return request<{ deleted: boolean }>(withPlatform(`/social-extraction-configs/${configId}`, platform), {
     method: "DELETE",
   });
 }
@@ -208,7 +208,7 @@ export function createPlatformTargetAccount(
   label: string,
   username: string,
 ) {
-  return request<SocialTargetAccount>("/instagram-target-accounts", {
+  return request<SocialTargetAccount>("/social-target-accounts", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ platform, label, username }),
@@ -220,7 +220,7 @@ export function deletePlatformTargetAccount(
   targetAccountId: string,
 ) {
   return request<{ deleted: boolean }>(
-    withPlatform(`/instagram-target-accounts/${targetAccountId}`, platform),
+    withPlatform(`/social-target-accounts/${targetAccountId}`, platform),
     {
     method: "DELETE",
     },
@@ -232,7 +232,7 @@ export function createPlatformAccount(
   label: string,
   username?: string,
 ) {
-  return request<SocialAccount>("/instagram-accounts", {
+  return request<SocialAccount>("/social-accounts", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({
@@ -244,45 +244,45 @@ export function createPlatformAccount(
 }
 
 export function deletePlatformAccount(platform: PlatformName, accountId: string) {
-  return request<{ deleted: boolean }>(withPlatform(`/instagram-accounts/${accountId}`, platform), {
+  return request<{ deleted: boolean }>(withPlatform(`/social-accounts/${accountId}`, platform), {
     method: "DELETE",
   });
 }
 
 export function selectPlatformAccount(platform: PlatformName, accountId: string) {
-  return request<any>(withPlatform(`/instagram-accounts/${accountId}/select`, platform), {
+  return request<any>(withPlatform(`/social-accounts/${accountId}/select`, platform), {
     method: "POST",
   });
 }
 
 export function startPlatformLogin(platform: PlatformName, accountId: string) {
-  return request<any>(withPlatform(`/instagram-accounts/${accountId}/auth/login/start`, platform), {
+  return request<any>(withPlatform(`/social-accounts/${accountId}/auth/login/start`, platform), {
     method: "POST",
   });
 }
 
 export function getPlatformLoginStatus(platform: PlatformName, accountId: string) {
-  return request<any>(withPlatform(`/instagram-accounts/${accountId}/auth/login/status`, platform));
+  return request<any>(withPlatform(`/social-accounts/${accountId}/auth/login/status`, platform));
 }
 
-export function saveInstagramLoginSession(accountId: string) {
-  return request<any>(`/instagram-accounts/${accountId}/auth/login/save`, {
+export function savePlatformLoginSession(accountId: string) {
+  return request<any>(`/social-accounts/${accountId}/auth/login/save`, {
     method: "POST",
   });
 }
 
 export function cancelPlatformLogin(platform: PlatformName, accountId: string) {
-  return request<any>(withPlatform(`/instagram-accounts/${accountId}/auth/login/cancel`, platform), {
+  return request<any>(withPlatform(`/social-accounts/${accountId}/auth/login/cancel`, platform), {
     method: "POST",
   });
 }
 
-export function checkInstagramSavedSession(accountId: string) {
-  return request<any>(`/instagram-accounts/${accountId}/auth/session/check`);
+export function checkPlatformSavedSession(accountId: string) {
+  return request<any>(`/social-accounts/${accountId}/auth/session/check`);
 }
 
 export function logoutPlatformSession(platform: PlatformName, accountId: string) {
-  return request<any>(withPlatform(`/instagram-accounts/${accountId}/auth/logout`, platform), {
+  return request<any>(withPlatform(`/social-accounts/${accountId}/auth/logout`, platform), {
     method: "POST",
   });
 }

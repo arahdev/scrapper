@@ -16,7 +16,7 @@ from app.services.extraction_config_store import (
 )
 from app.services.extraction_field_store import list_extraction_fields
 
-router = APIRouter(prefix="/instagram-extraction-configs", tags=["instagram-extraction-configs"])
+router = APIRouter(prefix="/social-extraction-configs", tags=["social-extraction-configs"])
 
 
 @router.get("", response_model=ExtractionConfigListResponse)
@@ -48,5 +48,5 @@ def create_config(payload: ExtractionConfigCreateRequest) -> ExtractionConfigRes
 def remove_config(config_id: UUID, platform: PlatformName = "instagram") -> dict[str, bool]:
     deleted = delete_extraction_config(config_id, platform)
     if not deleted:
-        raise HTTPException(status_code=404, detail="Instagram extraction config not found")
+        raise HTTPException(status_code=404, detail="Social extraction config not found")
     return {"deleted": True}

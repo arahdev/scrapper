@@ -3,19 +3,19 @@ from uuid import UUID
 from fastapi import APIRouter, HTTPException
 
 from app.schemas.accounts import (
-    InstagramAccountCreateRequest,
-    InstagramAccountListResponse,
-    InstagramAccountResponse,
-    InstagramAccountUpdateRequest,
+    SocialAccountCreateRequest,
+    SocialAccountListResponse,
+    SocialAccountResponse,
+    SocialAccountUpdateRequest,
 )
 from app.schemas.platforms import PlatformName
 from app.services.account_store import (
-    create_instagram_account,
-    delete_instagram_account,
-    get_instagram_account,
-    list_instagram_accounts,
-    update_instagram_account,
-    update_instagram_account_status,
+    create_social_account,
+    delete_social_account,
+    get_social_account,
+    list_social_accounts,
+    update_social_account,
+    update_social_account_status,
 )
 from app.services.worker_client import (
     WorkerClientError,
@@ -24,52 +24,52 @@ from app.services.worker_client import (
     select_platform_account,
 )
 
-router = APIRouter(prefix="/instagram-accounts", tags=["instagram-accounts"])
+router = APIRouter(prefix="/social-accounts", tags=["social-accounts"])
 
 
-@router.get("", response_model=InstagramAccountListResponse)
-def list_accounts(platform: PlatformName = "instagram") -> InstagramAccountListResponse:
-    return InstagramAccountListResponse(items=list_instagram_accounts(platform))
+@router.get("", response_model=SocialAccountListResponse)
+def list_accounts(platform: PlatformName = "instagram") -> SocialAccountListResponse:
+    return SocialAccountListResponse(items=list_social_accounts(platform))
 
 
-@router.post("", response_model=InstagramAccountResponse)
-def create_account(payload: InstagramAccountCreateRequest) -> InstagramAccountResponse:
-    return create_instagram_account(payload.label, payload.username, payload.platform)
+@router.post("", response_model=SocialAccountResponse)
+def create_account(payload: SocialAccountCreateRequest) -> SocialAccountResponse:
+    return create_social_account(payload.label, payload.username, payload.platform)
 
 
-@router.patch("/{account_id}", response_model=InstagramAccountResponse)
+@router.patch("/{account_id}", response_model=SocialAccountResponse)
 def patch_account(
     account_id: UUID,
-    payload: InstagramAccountUpdateRequest,
+    payload: SocialAccountUpdateRequest,
     platform: PlatformName = "instagram",
-) -> InstagramAccountResponse:
-    account = update_instagram_account(
+) -> SocialAccountResponse:
+    account = update_social_account(
         account_id,
         label=payload.label,
         username=payload.username,
         platform=platform,
     )
     if account is None:
-        raise HTTPException(status_code=404, detail="Instagram account not found")
+        raise HTTPException(status_code=404, detail="Social account not found")
     return account
 
 
 @router.delete("/{account_id}")
 def remove_account(account_id: UUID, platform: PlatformName = "instagram") -> dict[str, bool]:
-    deleted = delete_instagram_account(account_id, platform)
+    deleted = delete_social_account(account_id, platform)
     if not deleted:
-        raise HTTPException(status_code=404, detail="Instagram account not found")
+        raise HTTPException(status_code=404, detail="Social account not found")
     return {"deleted": True}
 
 
-def _get_required_account(account_id: UUID, platform: PlatformName = "instagram") -> InstagramAccountResponse:
-    account = get_instagram_account(account_id, platform)
+def _get_required_account(account_id: UUID, platform: PlatformName = "instagram") -> SocialAccountResponse:
+    account = get_social_account(account_id, platform)
     if account is None:
-        raise HTTPException(status_code=404, detail="Instagram account not found")
+        raise HTTPException(status_code=404, detail="Social account not found")
     return account
 
 
-def _select_account_for_worker(account: InstagramAccountResponse) -> None:
+def _select_account_for_worker(account: SocialAccountResponse) -> None:
     select_platform_account(account.platform, account.storage_state_path)
 
 
@@ -77,11 +77,11 @@ def _update_account_from_auth_status(
     account_id: UUID,
     payload: dict[str, object],
     platform: PlatformName = "instagram",
-) -> InstagramAccountResponse:
+) -> SocialAccountResponse:
     session_status = str(payload.get("status") or "UNKNOWN_ERROR")
-    updated = update_instagram_account_status(account_id, session_status=session_status, platform=platform)
+    updated = update_social_account_status(account_id, session_status=session_status, platform=platform)
     if updated is None:
-        raise HTTPException(status_code=404, detail="Instagram account not found")
+        raise HTTPException(status_code=404, detail="Social account not found")
     return updated
 
 

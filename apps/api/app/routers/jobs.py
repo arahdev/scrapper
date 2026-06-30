@@ -5,7 +5,7 @@ from app.schemas.jobs import (
     JobExecutionResponse,
     JobListResponse,
 )
-from app.services.account_store import get_instagram_account, update_instagram_account_status
+from app.services.account_store import get_social_account, update_social_account_status
 from app.services.extraction_config_store import get_extraction_config
 from app.services.job_store import job_store
 from app.services.worker_client import (
@@ -35,14 +35,14 @@ def list_jobs() -> JobListResponse:
 
 @router.post("", response_model=JobExecutionResponse)
 def create_job(payload: JobCreateRequest) -> JobExecutionResponse:
-    account = get_instagram_account(payload.account_id)
+    account = get_social_account(payload.account_id)
     if account is None:
-        raise HTTPException(status_code=404, detail="Instagram account not found")
+        raise HTTPException(status_code=404, detail="Social account not found")
     extraction_config = None
     if payload.extraction_config_id is not None:
         extraction_config = get_extraction_config(payload.extraction_config_id, account.platform)
         if extraction_config is None:
-            raise HTTPException(status_code=404, detail="Instagram extraction config not found")
+            raise HTTPException(status_code=404, detail="Social extraction config not found")
         if extraction_config.extraction_mode != payload.extraction_mode:
             raise HTTPException(status_code=400, detail="Extraction config mode mismatch")
 
@@ -53,11 +53,11 @@ def create_job(payload: JobCreateRequest) -> JobExecutionResponse:
         raise HTTPException(status_code=502, detail=str(exc)) from exc
 
     session_status = str(auth_status.get("status") or "UNKNOWN_ERROR")
-    update_instagram_account_status(account.id, session_status=session_status, platform=account.platform)
+    update_social_account_status(account.id, session_status=session_status, platform=account.platform)
     if session_status != "VALID":
         raise HTTPException(
             status_code=409,
-            detail=f"Instagram session untuk account ini tidak valid: {session_status}",
+            detail=f"Session untuk social account ini tidak valid: {session_status}",
         )
 
     job = job_store.create(
