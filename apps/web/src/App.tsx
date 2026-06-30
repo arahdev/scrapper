@@ -92,6 +92,7 @@ function pageTitle(page: PageId, platform: PlatformName, platforms: SocialPlatfo
 export default function App() {
   const [activePlatform, setActivePlatform] = useState<PlatformName>("instagram");
   const [activePage, setActivePage] = useState<PageId>("running-jobs");
+  const [isSidebarCollapsed, setIsSidebarCollapsed] = useState(false);
   const [platforms, setPlatforms] = useState<SocialPlatform[]>([]);
   const [health, setHealth] = useState<HealthState | null>(null);
   const [jobs, setJobs] = useState<JobSummary[]>([]);
@@ -227,14 +228,36 @@ export default function App() {
   const latestJob = visibleJobs[0] ?? null;
 
   return (
-    <div className="grid min-h-screen lg:grid-cols-[288px_minmax(0,1fr)]">
-      <aside className="top-0 flex h-auto flex-col gap-6 border-b border-white/10 bg-[linear-gradient(180deg,rgba(18,44,34,0.97)_0%,rgba(19,57,43,0.96)_100%)] px-[22px] py-7 text-[#eef5ef] lg:sticky lg:h-screen lg:border-b-0 lg:border-r lg:border-r-white/10">
-        <div className="sidebar-brand">
-          <p className="eyebrow">KawalData</p>
-          <h1>Ops Console</h1>
-          <p className="sidebar-copy">
-            Dashboard operasional untuk orchestrasi scraping, monitoring worker, dan lab eksplorasi extractor.
-          </p>
+    <div
+      className={`app-shell grid min-h-screen ${
+        isSidebarCollapsed
+          ? "lg:grid-cols-[96px_minmax(0,1fr)]"
+          : "lg:grid-cols-[288px_minmax(0,1fr)]"
+      }`}
+    >
+      <aside
+        className={`app-sidebar top-0 flex h-auto flex-col gap-6 border-b border-white/10 bg-[linear-gradient(180deg,rgba(18,44,34,0.97)_0%,rgba(19,57,43,0.96)_100%)] px-[22px] py-7 text-[#eef5ef] lg:sticky lg:h-screen lg:border-b-0 lg:border-r lg:border-r-white/10 ${
+          isSidebarCollapsed ? "sidebar-collapsed" : ""
+        }`}
+      >
+        <div className="sidebar-header">
+          <div className="sidebar-brand">
+            <p className="eyebrow">KawalData</p>
+            <h1>Ops Console</h1>
+            <p className="sidebar-copy">
+              Dashboard operasional untuk orchestrasi scraping, monitoring worker, dan lab eksplorasi extractor.
+            </p>
+          </div>
+          <button
+            type="button"
+            className="sidebar-toggle"
+            onClick={() => setIsSidebarCollapsed((current) => !current)}
+            aria-label={isSidebarCollapsed ? "Expand left sidebar" : "Collapse left sidebar"}
+            aria-pressed={isSidebarCollapsed}
+            title={isSidebarCollapsed ? "Expand sidebar" : "Collapse sidebar"}
+          >
+            {isSidebarCollapsed ? ">" : "<"}
+          </button>
         </div>
 
         <nav className="sidebar-nav" aria-label="Primary">
@@ -242,37 +265,41 @@ export default function App() {
             type="button"
             className={`nav-item ${activePage === "running-jobs" ? "active" : ""}`}
             onClick={() => setActivePage("running-jobs")}
+            title="Running Jobs"
           >
             <span className="nav-kicker">01</span>
-            <span>Running Jobs</span>
+            <span className="nav-label">Running Jobs</span>
           </button>
           <button
             type="button"
             className={`nav-item ${activePage === "instagram-auth" ? "active" : ""}`}
             onClick={() => setActivePage("instagram-auth")}
+            title={`${platformLabel(activePlatform, platforms)} Auth`}
           >
             <span className="nav-kicker">02</span>
-            <span>{platformLabel(activePlatform, platforms)} Auth</span>
+            <span className="nav-label">{platformLabel(activePlatform, platforms)} Auth</span>
           </button>
           <button
             type="button"
             className={`nav-item ${activePage === "instagram-lab" ? "active" : ""}`}
             onClick={() => setActivePage("instagram-lab")}
+            title={`${platformLabel(activePlatform, platforms)} Lab`}
           >
             <span className="nav-kicker">03</span>
-            <span>{platformLabel(activePlatform, platforms)} Lab</span>
+            <span className="nav-label">{platformLabel(activePlatform, platforms)} Lab</span>
           </button>
           <button
             type="button"
             className={`nav-item ${activePage === "instagram-targets" ? "active" : ""}`}
             onClick={() => setActivePage("instagram-targets")}
+            title={`${platformLabel(activePlatform, platforms)} Targets`}
           >
             <span className="nav-kicker">04</span>
-            <span>{platformLabel(activePlatform, platforms)} Targets</span>
+            <span className="nav-label">{platformLabel(activePlatform, platforms)} Targets</span>
           </button>
         </nav>
 
-        <div className="mt-auto rounded-[20px] border border-white/10 bg-white/5 p-4">
+        <div className="sidebar-status mt-auto rounded-[20px] border border-white/10 bg-white/5 p-4">
           <p className="mini-label">API</p>
           <p className="sidebar-metric">
             {health?.status === "ok" ? "Healthy" : "Unknown"}

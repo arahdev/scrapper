@@ -59,6 +59,34 @@ textarea {
   line-height: 1.6;
 }
 
+.sidebar-header {
+  display: flex;
+  align-items: start;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.sidebar-toggle {
+  display: none;
+  align-items: center;
+  justify-content: center;
+  width: 40px;
+  height: 40px;
+  flex-shrink: 0;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.08);
+  color: #eef5ef;
+  cursor: pointer;
+  transition: background 140ms ease, border-color 140ms ease, transform 140ms ease;
+}
+
+.sidebar-toggle:hover {
+  background: rgba(154, 210, 188, 0.16);
+  border-color: rgba(154, 210, 188, 0.24);
+  transform: translateY(-1px);
+}
+
 .eyebrow,
 .mini-label,
 .status-label,
@@ -111,8 +139,13 @@ textarea {
 }
 
 .nav-kicker {
+  flex-shrink: 0;
   color: rgba(255, 255, 255, 0.46);
   font-variant-numeric: tabular-nums;
+}
+
+.nav-label {
+  min-width: 0;
 }
 
 .sidebar-metric {
@@ -535,6 +568,58 @@ th {
   border-radius: 16px;
   color: var(--muted);
   text-align: center;
+}
+
+@media (min-width: 1024px) {
+  .sidebar-toggle {
+    display: inline-flex;
+  }
+
+  .app-sidebar {
+    transition: padding 160ms ease;
+  }
+
+  .app-shell.sidebar-collapsed .app-sidebar,
+  .app-sidebar.sidebar-collapsed {
+    padding-left: 14px;
+    padding-right: 14px;
+  }
+
+  .app-shell.sidebar-collapsed .sidebar-brand,
+  .app-sidebar.sidebar-collapsed .sidebar-brand,
+  .app-shell.sidebar-collapsed .sidebar-status,
+  .app-sidebar.sidebar-collapsed .sidebar-status {
+    display: none;
+  }
+
+  .app-shell.sidebar-collapsed .sidebar-header,
+  .app-sidebar.sidebar-collapsed .sidebar-header {
+    justify-content: center;
+  }
+
+  .app-shell.sidebar-collapsed .sidebar-nav,
+  .app-sidebar.sidebar-collapsed .sidebar-nav {
+    justify-items: center;
+  }
+
+  .app-shell.sidebar-collapsed .nav-item,
+  .app-sidebar.sidebar-collapsed .nav-item {
+    justify-content: center;
+    padding-left: 0;
+    padding-right: 0;
+  }
+
+  .app-shell.sidebar-collapsed .nav-item:hover,
+  .app-shell.sidebar-collapsed .nav-item.active,
+  .app-sidebar.sidebar-collapsed .nav-item:hover,
+  .app-sidebar.sidebar-collapsed .nav-item.active {
+    transform: none;
+  }
+
+  .app-shell.sidebar-collapsed .nav-label,
+  .app-sidebar.sidebar-collapsed .nav-label {
+    display: none;
+  }
 }
 
 @media (max-width: 1180px) {
