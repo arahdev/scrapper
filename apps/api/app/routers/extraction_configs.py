@@ -12,6 +12,7 @@ from app.schemas.extraction_fields import ExtractionFieldOptionListResponse
 from app.services.extraction_config_store import (
     create_extraction_config,
     delete_extraction_config,
+    update_extraction_config,
     list_extraction_configs,
 )
 from app.services.extraction_field_store import list_extraction_fields
@@ -50,6 +51,28 @@ def create_config(payload: ExtractionConfigCreateRequest) -> ExtractionConfigRes
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.put("/{config_id}", response_model=ExtractionConfigResponse)
+def update_config(
+    config_id: UUID,
+    payload: ExtractionConfigCreateRequest,
+) -> ExtractionConfigResponse:
+    try:
+        updated = update_extraction_config(
+            config_id,
+            platform=payload.platform,
+            name=payload.name,
+            extraction_mode=payload.extraction_mode,
+            candidate_selector=payload.candidate_selector,
+            columns=[item.model_dump() for item in payload.columns],
+            next_button_selector=payload.next_button_selector,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    if updated is None:
+        raise HTTPException(status_code=404, detail="Social extraction config not found")
+    return updated
 
 
 @router.delete("/{config_id}")
