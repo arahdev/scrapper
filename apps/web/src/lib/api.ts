@@ -212,6 +212,24 @@ export function createExtractionConfig(payload: {
   });
 }
 
+export function updateExtractionConfig(
+  configId: string,
+  payload: {
+    platform: PlatformName;
+    name: string;
+    extraction_mode: ExtractionMode;
+    candidate_selector: string;
+    next_button_selector?: string | null;
+    columns: ExtractionConfigColumn[];
+  },
+) {
+  return request<ExtractionConfig>(`/social-extraction-configs/${configId}`, {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+}
+
 export function deleteExtractionConfig(platform: PlatformName, configId: string) {
   return request<{ deleted: boolean }>(withPlatform(`/social-extraction-configs/${configId}`, platform), {
     method: "DELETE",

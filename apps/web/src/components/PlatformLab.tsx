@@ -19,6 +19,7 @@ import {
   switchPlatformCandidate,
   listExtractionFieldOptions,
   type ExtractionFieldOption,
+  updateExtractionConfig,
 } from "../lib/api";
 import { Button } from "./ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "./ui/card";
@@ -229,6 +230,9 @@ export default function PlatformLab({
   const filteredExtractionConfigs = extractionConfigs.filter(
     (config) => config.extraction_mode === extractionMode,
   );
+  const selectedExtractionConfig =
+    filteredExtractionConfigs.find((config) => config.id === selectedExtractionConfigId) || null;
+  const isSavedConfigSelected = Boolean(selectedExtractionConfig);
 
   useEffect(() => {
     async function loadStatus() {
@@ -275,6 +279,21 @@ export default function PlatformLab({
   }, [filteredExtractionConfigs, selectedExtractionConfigId]);
 
   useEffect(() => {
+    if (selectedExtractionConfig) {
+      setConfigName(selectedExtractionConfig.name);
+      setColumnDrafts(
+        selectedExtractionConfig.columns.map((column) => ({
+          sourcePath: column.source_path,
+          label: column.label,
+          enabled: true,
+        })),
+      );
+      return;
+    }
+    setConfigName("");
+  }, [selectedExtractionConfig]);
+
+  useEffect(() => {
     if (!extractionFieldOptions.length || !columnDrafts.length) {
       return;
     }
@@ -308,14 +327,20 @@ export default function PlatformLab({
     if (data.extraction_mode) {
       setExtractionMode(data.extraction_mode);
     }
-    const nextColumns = (data.columns || []).map((label, index) => ({
-      sourcePath: data.column_paths?.[index] || "",
-      label: resolveFieldOptionValue(extractionFieldOptions, data.column_paths?.[index] || "", label),
-      enabled: true,
-    }));
-    setColumnDrafts(nextColumns.filter((item) => item.sourcePath));
-    if (data.active_candidate?.selector) {
-      setConfigName((current) => current || `Config ${data.active_index ?? 0}`);
+    if (!selectedExtractionConfigId) {
+      const nextColumns = (data.columns || []).map((label, index) => ({
+        sourcePath: data.column_paths?.[index] || "",
+        label: resolveFieldOptionValue(
+          extractionFieldOptions,
+          data.column_paths?.[index] || "",
+          label,
+        ),
+        enabled: true,
+      }));
+      setColumnDrafts(nextColumns.filter((item) => item.sourcePath));
+      if (data.active_candidate?.selector) {
+        setConfigName((current) => current || `Config ${data.active_index ?? 0}`);
+      }
     }
   }
 
@@ -592,16 +617,31 @@ export default function PlatformLab({
     setBusy(true);
     setStatus("Menyimpan extraction config...");
     try {
-      await createExtractionConfig({
-        platform,
-        name: configName,
-        extraction_mode: extractionMode,
-        candidate_selector: candidateSelector,
-        next_button_selector: preview?.next_button_selector || selectedNext || null,
-        columns,
-      });
+      if (selectedExtractionConfigId) {
+        await updateExtractionConfig(selectedExtractionConfigId, {
+          platform,
+          name: configName,
+          extraction_mode: extractionMode,
+          candidate_selector: candidateSelector,
+          next_button_selector: preview?.next_button_selector || selectedNext || null,
+          columns,
+        });
+      } else {
+        await createExtractionConfig({
+          platform,
+          name: configName,
+          extraction_mode: extractionMode,
+          candidate_selector: candidateSelector,
+          next_button_selector: preview?.next_button_selector || selectedNext || null,
+          columns,
+        });
+      }
       await onRefreshConfigs();
-      setStatus("Extraction config berhasil disimpan.");
+      setStatus(
+        selectedExtractionConfigId
+          ? "Extraction config berhasil diperbarui."
+          : "Extraction config berhasil disimpan.",
+      );
     } catch (error) {
       setStatus(error instanceof Error ? error.message : String(error));
     } finally {
@@ -780,6 +820,7 @@ export default function PlatformLab({
                 value={configName}
                 onChange={(event) => setConfigName(event.target.value)}
                 placeholder="Mis. Profile Posts Default"
+                readOnly={isSavedConfigSelected}
               />
             </label>
 
@@ -828,21 +869,23 @@ export default function PlatformLab({
               )}
             </div>
 
-            <div className="grid grid-cols-2 gap-3">
+            <div className={`grid gap-3 ${isSavedConfigSelected ? "grid-cols-2" : "grid-cols-1"}`}>
               <Button
                 variant="secondary"
                 onClick={() => void saveExtractionConfig()}
                 disabled={busy || autoScrollRunning}
               >
-                Simpan Config
+                {isSavedConfigSelected ? "Update Config" : "Simpan Config"}
               </Button>
-              <Button
-                variant="secondary"
-                onClick={() => void deleteSelectedConfig()}
-                disabled={busy || autoScrollRunning || !selectedExtractionConfigId}
-              >
-                Hapus Config
-              </Button>
+              {isSavedConfigSelected ? (
+                <Button
+                  variant="secondary"
+                  onClick={() => void deleteSelectedConfig()}
+                  disabled={busy || autoScrollRunning}
+                >
+                  Hapus Config
+                </Button>
+              ) : null}
             </div>
           </CardContent>
         </Card>
