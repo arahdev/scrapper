@@ -35,7 +35,7 @@ def list_extraction_configs(platform: PlatformName = "instagram") -> list[Extrac
                 """
                 select id, platform, name, extraction_mode, candidate_selector, columns_json,
                        next_button_selector, created_at, updated_at
-                from instagram_extraction_configs
+                from social_extraction_configs
                 where platform = %s
                 order by created_at asc
                 """,
@@ -54,7 +54,7 @@ def get_extraction_config(
                 """
                 select id, platform, name, extraction_mode, candidate_selector, columns_json,
                        next_button_selector, created_at, updated_at
-                from instagram_extraction_configs
+                from social_extraction_configs
                 where id = %s and platform = %s
                 """,
                 (config_id, platform),
@@ -96,7 +96,7 @@ def create_extraction_config(
         with connection.cursor() as cursor:
             cursor.execute(
                 """
-                insert into instagram_extraction_configs (
+                insert into social_extraction_configs (
                     id, platform, name, extraction_mode, candidate_selector, columns_json,
                     next_button_selector, created_at, updated_at
                 ) values (%s, %s, %s, %s, %s, %s, %s, %s, %s)
@@ -124,7 +124,7 @@ def delete_extraction_config(config_id: UUID, platform: PlatformName = "instagra
     with db_connection() as connection:
         with connection.cursor() as cursor:
             cursor.execute(
-                "delete from instagram_extraction_configs where id = %s and platform = %s",
+                "delete from social_extraction_configs where id = %s and platform = %s",
                 (config_id, platform),
             )
             deleted = cursor.rowcount > 0

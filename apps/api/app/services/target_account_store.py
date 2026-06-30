@@ -43,7 +43,7 @@ def list_instagram_target_accounts(
             cursor.execute(
                 """
                 select id, platform, label, username, target_url, created_at, updated_at
-                from instagram_target_accounts
+                from social_target_accounts
                 where platform = %s
                 order by created_at asc
                 """,
@@ -66,7 +66,7 @@ def create_instagram_target_account(
         with connection.cursor() as cursor:
             cursor.execute(
                 """
-                insert into instagram_target_accounts (
+                insert into social_target_accounts (
                     id, platform, label, username, target_url, created_at, updated_at
                 ) values (%s, %s, %s, %s, %s, %s, %s)
                 returning id, platform, label, username, target_url, created_at, updated_at
@@ -94,7 +94,7 @@ def delete_instagram_target_account(
     with db_connection() as connection:
         with connection.cursor() as cursor:
             cursor.execute(
-                "delete from instagram_target_accounts where id = %s and platform = %s",
+                "delete from social_target_accounts where id = %s and platform = %s",
                 (target_account_id, platform),
             )
             deleted = cursor.rowcount > 0

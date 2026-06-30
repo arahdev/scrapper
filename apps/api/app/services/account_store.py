@@ -29,7 +29,7 @@ def list_instagram_accounts(platform: PlatformName = "instagram") -> list[Instag
                 """
                 select id, platform, account_key, label, username, storage_state_path, session_status,
                        last_checked_at, created_at, updated_at
-                from instagram_accounts
+                from social_source_accounts
                 where platform = %s
                 order by created_at asc
                 """,
@@ -45,7 +45,7 @@ def get_instagram_account(account_id: UUID, platform: PlatformName = "instagram"
                 """
                 select id, platform, account_key, label, username, storage_state_path, session_status,
                        last_checked_at, created_at, updated_at
-                from instagram_accounts
+                from social_source_accounts
                 where id = %s and platform = %s
                 """,
                 (account_id, platform),
@@ -68,7 +68,7 @@ def create_instagram_account(
         with connection.cursor() as cursor:
             cursor.execute(
                 """
-                insert into instagram_accounts (
+                insert into social_source_accounts (
                     id, platform, account_key, label, username, storage_state_path, session_status,
                     last_checked_at, created_at, updated_at
                 ) values (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
@@ -113,7 +113,7 @@ def update_instagram_account(
         with connection.cursor() as cursor:
             cursor.execute(
                 """
-                update instagram_accounts
+                update social_source_accounts
                 set label = %s,
                     username = %s,
                     updated_at = %s
@@ -133,7 +133,7 @@ def delete_instagram_account(account_id: UUID, platform: PlatformName = "instagr
     with db_connection() as connection:
         with connection.cursor() as cursor:
             cursor.execute(
-                "delete from instagram_accounts where id = %s and platform = %s",
+                "delete from social_source_accounts where id = %s and platform = %s",
                 (account_id, platform),
             )
             deleted = cursor.rowcount > 0
@@ -152,7 +152,7 @@ def update_instagram_account_status(
         with connection.cursor() as cursor:
             cursor.execute(
                 """
-                update instagram_accounts
+                update social_source_accounts
                 set session_status = %s,
                     last_checked_at = %s,
                     updated_at = %s
