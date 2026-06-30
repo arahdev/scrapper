@@ -19,6 +19,7 @@ import {
   switchPlatformCandidate,
 } from "../lib/api";
 import { Button } from "./ui/button";
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "./ui/card";
 import { Checkbox } from "./ui/checkbox";
 import { Input } from "./ui/input";
 import { Select } from "./ui/select";
@@ -594,9 +595,9 @@ export default function PlatformLab({
           </p>
         </div>
 
-        <label className="field-block">
-          <span>Instagram Account</span>
-          <select
+        <label className="grid gap-2">
+          <span className="text-sm text-[var(--muted)]">Instagram Account</span>
+          <Select
             value={selectedAccountId}
             onChange={(event) => void handleAccountChange(event.target.value)}
           >
@@ -607,16 +608,16 @@ export default function PlatformLab({
                 {account.username ? ` (@${account.username})` : ""}
               </option>
             ))}
-          </select>
+          </Select>
           {!validAccounts.length ? (
-            <span>Belum ada account dengan session VALID.</span>
+            <span className="text-sm text-[var(--muted)]">Belum ada account dengan session VALID.</span>
           ) : null}
         </label>
 
         {usesTargetAccount(extractionMode) ? (
-          <label className="field-block">
-            <span>Target Account</span>
-            <select
+          <label className="grid gap-2">
+            <span className="text-sm text-[var(--muted)]">Target Account</span>
+            <Select
               value={selectedTargetId}
               onChange={(event) => setSelectedTargetId(event.target.value)}
             >
@@ -626,12 +627,12 @@ export default function PlatformLab({
                   {target.label} (@{target.username})
                 </option>
               ))}
-            </select>
+            </Select>
           </label>
         ) : (
-          <label className="field-block">
-            <span>Target URL</span>
-            <input
+          <label className="grid gap-2">
+            <span className="text-sm text-[var(--muted)]">Target URL</span>
+            <Input
               type="url"
               value={targetUrl}
               onChange={(event) => setTargetUrl(event.target.value)}
@@ -641,25 +642,26 @@ export default function PlatformLab({
         )}
 
         {usesTargetAccount(extractionMode) && selectedTarget ? (
-          <div className="status-card">
-            <p className="status-label">Target Profile</p>
-            <p className="status-text small">@{selectedTarget.username}</p>
-            <p className="status-text small">{selectedTarget.target_url}</p>
-          </div>
+          <Card className="border-[rgba(29,107,79,0.08)] bg-white/70 shadow-none">
+            <CardContent className="grid gap-2 p-4">
+              <p className="status-label">Target Profile</p>
+              <p className="text-sm text-[var(--muted)]">@{selectedTarget.username}</p>
+              <p className="text-sm text-[var(--muted)]">{selectedTarget.target_url}</p>
+            </CardContent>
+          </Card>
         ) : null}
 
-        <label className="check-row">
-          <input
-            type="checkbox"
+        <label className="flex items-center gap-3 rounded-2xl border border-[rgba(29,107,79,0.08)] bg-white/65 px-4 py-3">
+          <Checkbox
             checked={headless}
             onChange={(event) => setHeadless(event.target.checked)}
           />
-          <span>Jalankan headless</span>
+          <span className="text-sm font-medium text-[var(--accent-ink)]">Jalankan headless</span>
         </label>
 
-        <label className="field-block">
-          <span>Extraction Mode</span>
-          <select
+        <label className="grid gap-2">
+          <span className="text-sm text-[var(--muted)]">Extraction Mode</span>
+          <Select
             value={extractionMode}
             onChange={(event) =>
               void changeExtractionMode(event.target.value as ExtractionMode)
@@ -670,12 +672,12 @@ export default function PlatformLab({
             <option value="instagram_post_captions">
               Instagram Post Captions
             </option>
-          </select>
+          </Select>
         </label>
 
-        <label className="field-block">
-          <span>Extraction Config</span>
-          <select
+        <label className="grid gap-2">
+          <span className="text-sm text-[var(--muted)]">Extraction Config</span>
+          <Select
             value={selectedExtractionConfigId}
             onChange={(event) => setSelectedExtractionConfigId(event.target.value)}
           >
@@ -685,103 +687,121 @@ export default function PlatformLab({
                 {config.name}
               </option>
             ))}
-          </select>
+          </Select>
         </label>
 
-        <div className="status-card">
-          <p className="status-label">Account</p>
-          <p className="status-text small">
-            {selectedAccount
-              ? `${selectedAccount.label}${selectedAccount.username ? ` (@${selectedAccount.username})` : ""}`
-              : "Belum ada account dipilih"}
-          </p>
-          <p className="status-text small">
-            Session status: {selectedAccount?.session_status || "UNKNOWN"}
-          </p>
-        </div>
+        <Card className="border-[rgba(29,107,79,0.08)] bg-white/70 shadow-none">
+          <CardContent className="grid gap-2 p-4">
+            <p className="status-label">Account</p>
+            <p className="text-sm text-[var(--muted)]">
+              {selectedAccount
+                ? `${selectedAccount.label}${selectedAccount.username ? ` (@${selectedAccount.username})` : ""}`
+                : "Belum ada account dipilih"}
+            </p>
+            <p className="text-sm text-[var(--muted)]">
+              Session status: {selectedAccount?.session_status || "UNKNOWN"}
+            </p>
+          </CardContent>
+        </Card>
 
         <div className="button-grid-two">
-          <button onClick={() => void openPage()} disabled={busy || autoScrollRunning}>
+          <Button onClick={() => void openPage()} disabled={busy || autoScrollRunning}>
             Buka Halaman
-          </button>
-          <button className="secondary" onClick={() => void refreshPreview()} disabled={busy || autoScrollRunning}>
+          </Button>
+          <Button variant="secondary" onClick={() => void refreshPreview()} disabled={busy || autoScrollRunning}>
             Refresh Preview
-          </button>
-          <button className="secondary" onClick={() => void changeCandidate("prev")} disabled={busy || autoScrollRunning}>
+          </Button>
+          <Button variant="secondary" onClick={() => void changeCandidate("prev")} disabled={busy || autoScrollRunning}>
             Tabel Sebelumnya
-          </button>
-          <button className="secondary" onClick={() => void changeCandidate("next")} disabled={busy || autoScrollRunning}>
+          </Button>
+          <Button variant="secondary" onClick={() => void changeCandidate("next")} disabled={busy || autoScrollRunning}>
             Coba Tabel Lain
-          </button>
+          </Button>
         </div>
 
         <div className="separator-line" />
 
-        <div className="section-copy">
-          <h3>Extraction Config</h3>
-          <p>Pilih field tujuan dari tabel `social_contents` atau `social_comments` agar mapping ke database lebih rapi.</p>
-        </div>
+        <Card className="border-[rgba(29,107,79,0.08)] bg-white/70 shadow-none">
+          <CardHeader className="gap-2 p-5">
+            <CardTitle className="text-base">Extraction Config</CardTitle>
+            <CardDescription>
+              Pilih field tujuan dari tabel `social_contents` atau `social_comments`
+              agar mapping ke database lebih rapi.
+            </CardDescription>
+          </CardHeader>
+          <CardContent className="space-y-4 p-5 pt-0">
+            <label className="grid gap-2">
+              <span className="text-sm text-[var(--muted)]">Nama Config</span>
+              <Input
+                value={configName}
+                onChange={(event) => setConfigName(event.target.value)}
+                placeholder="Mis. Profile Posts Default"
+              />
+            </label>
 
-        <label className="field-block">
-          <span>Nama Config</span>
-          <Input
-            value={configName}
-            onChange={(event) => setConfigName(event.target.value)}
-            placeholder="Mis. Profile Posts Default"
-          />
-        </label>
+            <div className="grid gap-3 rounded-3xl border border-[rgba(29,107,79,0.08)] bg-[rgba(255,255,255,0.78)] p-3">
+              {columnDrafts.length ? (
+                columnDrafts.map((column, index) => (
+                  <div
+                    className="grid grid-cols-[20px_minmax(0,0.95fr)_minmax(0,1.35fr)] items-center gap-3"
+                    key={column.sourcePath}
+                  >
+                    <Checkbox
+                      checked={column.enabled}
+                      onChange={(event) =>
+                        updateColumnDraft(index, { enabled: event.target.checked })
+                      }
+                    />
+                    <Input
+                      className="h-11 border-[rgba(29,107,79,0.14)] bg-[rgba(216,236,227,0.32)] font-mono text-[13px] text-[var(--accent-ink)]"
+                      value={column.sourcePath}
+                      readOnly
+                    />
+                    <Select
+                      className="h-11 border-[rgba(29,107,79,0.14)] bg-white text-sm"
+                      value={column.label}
+                      onChange={(event) => updateColumnDraft(index, { label: event.target.value })}
+                    >
+                      <option value="">Pilih field tujuan</option>
+                      {EXTRACTION_FIELD_GROUPS.map((group) => (
+                        <optgroup key={group.table} label={group.title}>
+                          {EXTRACTION_FIELD_OPTIONS.filter(
+                            (item) => item.table === group.table,
+                          ).map((item) => (
+                            <option key={`${item.table}.${item.value}`} value={item.value}>
+                              {item.label} ({item.value})
+                            </option>
+                          ))}
+                        </optgroup>
+                      ))}
+                    </Select>
+                  </div>
+                ))
+              ) : (
+                <p className="text-sm text-[var(--muted)]">
+                  Kolom akan muncul setelah preview tabel tersedia.
+                </p>
+              )}
+            </div>
 
-        <div className="column-config-list">
-          {columnDrafts.length ? (
-            columnDrafts.map((column, index) => (
-              <div className="column-config-row" key={column.sourcePath}>
-                <Checkbox
-                  className="column-config-check"
-                  checked={column.enabled}
-                  onChange={(event) => updateColumnDraft(index, { enabled: event.target.checked })}
-                />
-                <Input className="column-config-source" value={column.sourcePath} readOnly />
-                <Select
-                  className="column-config-select"
-                  value={column.label}
-                  onChange={(event) => updateColumnDraft(index, { label: event.target.value })}
-                >
-                  <option value="">Pilih field tujuan</option>
-                  {EXTRACTION_FIELD_GROUPS.map((group) => (
-                    <optgroup key={group.table} label={group.title}>
-                      {EXTRACTION_FIELD_OPTIONS.filter((item) => item.table === group.table).map(
-                        (item) => (
-                          <option key={`${item.table}.${item.value}`} value={item.value}>
-                            {item.label} ({item.value})
-                          </option>
-                        ),
-                      )}
-                    </optgroup>
-                  ))}
-                </Select>
-              </div>
-            ))
-          ) : (
-            <p className="status-text small">Kolom akan muncul setelah preview tabel tersedia.</p>
-          )}
-        </div>
-
-        <div className="button-grid-two">
-          <Button
-            variant="secondary"
-            onClick={() => void saveExtractionConfig()}
-            disabled={busy || autoScrollRunning}
-          >
-            Simpan Config
-          </Button>
-          <Button
-            variant="secondary"
-            onClick={() => void deleteSelectedConfig()}
-            disabled={busy || autoScrollRunning || !selectedExtractionConfigId}
-          >
-            Hapus Config
-          </Button>
-        </div>
+            <div className="grid grid-cols-2 gap-3">
+              <Button
+                variant="secondary"
+                onClick={() => void saveExtractionConfig()}
+                disabled={busy || autoScrollRunning}
+              >
+                Simpan Config
+              </Button>
+              <Button
+                variant="secondary"
+                onClick={() => void deleteSelectedConfig()}
+                disabled={busy || autoScrollRunning || !selectedExtractionConfigId}
+              >
+                Hapus Config
+              </Button>
+            </div>
+          </CardContent>
+        </Card>
 
         <div className="separator-line" />
 
@@ -791,10 +811,10 @@ export default function PlatformLab({
         </div>
 
         <div className="button-grid-two">
-          <button className="secondary" onClick={() => void loadNextButtons()} disabled={busy || autoScrollRunning}>
+          <Button variant="secondary" onClick={() => void loadNextButtons()} disabled={busy || autoScrollRunning}>
             Temukan Tombol Next
-          </button>
-          <select value={selectedNext} onChange={(event) => setSelectedNext(event.target.value)}>
+          </Button>
+          <Select value={selectedNext} onChange={(event) => setSelectedNext(event.target.value)}>
             <option value="">
               {nextButtons.length ? "Pilih selector next" : "Belum ada selector next"}
             </option>
@@ -806,13 +826,13 @@ export default function PlatformLab({
                 </option>
               );
             })}
-          </select>
-          <button className="secondary" onClick={() => void applyNextButton()} disabled={busy || autoScrollRunning}>
+          </Select>
+          <Button variant="secondary" onClick={() => void applyNextButton()} disabled={busy || autoScrollRunning}>
             Pakai Selector Next
-          </button>
-          <button className="secondary" onClick={() => void clickNext()} disabled={busy || autoScrollRunning}>
+          </Button>
+          <Button variant="secondary" onClick={() => void clickNext()} disabled={busy || autoScrollRunning}>
             Klik Next
-          </button>
+          </Button>
         </div>
 
         <div className="separator-line" />
@@ -823,73 +843,78 @@ export default function PlatformLab({
         </div>
 
         <div className="delay-grid">
-          <label className="field-block">
-            <span>Jeda Min (detik)</span>
-            <input value={minDelay} onChange={(event) => setMinDelay(event.target.value)} />
+          <label className="grid gap-2">
+            <span className="text-sm text-[var(--muted)]">Jeda Min (detik)</span>
+            <Input value={minDelay} onChange={(event) => setMinDelay(event.target.value)} />
           </label>
-          <label className="field-block">
-            <span>Jeda Max (detik)</span>
-            <input value={maxDelay} onChange={(event) => setMaxDelay(event.target.value)} />
+          <label className="grid gap-2">
+            <span className="text-sm text-[var(--muted)]">Jeda Max (detik)</span>
+            <Input value={maxDelay} onChange={(event) => setMaxDelay(event.target.value)} />
           </label>
         </div>
 
         <div className="button-grid-two">
-          <button onClick={() => void startAutoScroll()} disabled={busy || autoScrollRunning}>
+          <Button onClick={() => void startAutoScroll()} disabled={busy || autoScrollRunning}>
             Mulai Scroll Otomatis
-          </button>
-          <button
-            className="secondary"
+          </Button>
+          <Button
+            variant="secondary"
             onClick={stopAutoScroll}
             disabled={!autoScrollRunning}
           >
             Stop Scroll Otomatis
-          </button>
+          </Button>
         </div>
 
-        <label className="check-row">
-          <input
-            type="checkbox"
+        <label className="flex items-center gap-3 rounded-2xl border border-[rgba(29,107,79,0.08)] bg-white/65 px-4 py-3">
+          <Checkbox
             checked={stopWhenStable}
             onChange={(event) => setStopWhenStable(event.target.checked)}
           />
-          <span>Stop saat data tidak bertambah</span>
+          <span className="text-sm font-medium text-[var(--accent-ink)]">Stop saat data tidak bertambah</span>
         </label>
 
-        <label className="field-block">
-          <span>Batas stagnan (putaran)</span>
-          <input
+        <label className="grid gap-2">
+          <span className="text-sm text-[var(--muted)]">Batas stagnan (putaran)</span>
+          <Input
             value={stableRoundsLimit}
             onChange={(event) => setStableRoundsLimit(event.target.value)}
           />
         </label>
 
         <div className="button-grid-two">
-          <button className="secondary button-span-two" onClick={() => void closeSession()} disabled={busy || autoScrollRunning}>
+          <Button variant="secondary" className="col-span-2" onClick={() => void closeSession()} disabled={busy || autoScrollRunning}>
             Tutup Session
-          </button>
+          </Button>
         </div>
 
         <div className="separator-line" />
 
-        <div className="status-card">
-          <p className="status-label">Status</p>
-          <p className="status-text">{status}</p>
-        </div>
+        <Card className="border-[rgba(29,107,79,0.08)] bg-white/70 shadow-none">
+          <CardContent className="grid gap-2 p-4">
+            <p className="status-label">Status</p>
+            <p className="status-text">{status}</p>
+          </CardContent>
+        </Card>
 
-        <div className="status-card">
-          <p className="status-label">Ringkasan</p>
-          <pre className="summary-box">{renderSummary(preview)}</pre>
-        </div>
+        <Card className="border-[rgba(29,107,79,0.08)] bg-white/70 shadow-none">
+          <CardContent className="grid gap-2 p-4">
+            <p className="status-label">Ringkasan</p>
+            <pre className="summary-box">{renderSummary(preview)}</pre>
+          </CardContent>
+        </Card>
 
-        <div className="status-card">
-          <p className="status-label">Session</p>
-          <p className="status-text small">
-            {sessionStatus?.session_state_available
-              ? "Storage state tersedia"
-              : "Storage state belum tersedia"}
-          </p>
-          <p className="status-text small">Mode: {extractionMode}</p>
-        </div>
+        <Card className="border-[rgba(29,107,79,0.08)] bg-white/70 shadow-none">
+          <CardContent className="grid gap-2 p-4">
+            <p className="status-label">Session</p>
+            <p className="text-sm text-[var(--muted)]">
+              {sessionStatus?.session_state_available
+                ? "Storage state tersedia"
+                : "Storage state belum tersedia"}
+            </p>
+            <p className="text-sm text-[var(--muted)]">Mode: {extractionMode}</p>
+          </CardContent>
+        </Card>
       </div>
 
       <div className="lab-content">

@@ -236,7 +236,6 @@ textarea {
 .page-meta,
 .status-text,
 .sidebar-subtle,
-.field-block span,
 .job-form label,
 .section-copy p,
 .raw-header p {
@@ -332,20 +331,13 @@ textarea {
   color: var(--danger);
 }
 
-.job-form,
-.field-block {
-  display: grid;
-  gap: 8px;
-}
-
 .job-form {
+  display: grid;
   gap: 12px;
 }
 
 .job-form input,
 .job-form select,
-.field-block input,
-.field-block select,
 .button-grid-two select {
   width: 100%;
   padding: 14px 16px;
@@ -589,84 +581,11 @@ th {
   font-size: 0.97rem;
 }
 
-.check-row {
-  display: flex;
-  gap: 10px;
-  align-items: center;
-  margin: 0 0 14px;
-}
-
 .button-grid-two {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 12px;
   margin-bottom: 14px;
-}
-
-.column-config-list {
-  display: grid;
-  gap: 10px;
-  margin-bottom: 14px;
-  padding: 14px;
-  border: 1px solid rgba(29, 107, 79, 0.08);
-  border-radius: 20px;
-  background: linear-gradient(180deg, rgba(255, 255, 255, 0.72), rgba(251, 252, 248, 0.96));
-}
-
-.column-config-row {
-  display: grid;
-  grid-template-columns: 24px minmax(0, 1fr) minmax(0, 1fr);
-  gap: 12px;
-  align-items: center;
-  padding: 2px 0;
-}
-
-.column-config-check,
-.column-config-row input[type="checkbox"] {
-  margin: 0;
-  accent-color: var(--accent);
-  justify-self: center;
-}
-
-.column-config-row input[type="text"],
-.column-config-row input:not([type]),
-.column-config-row select {
-  width: 100%;
-}
-
-.column-config-source,
-.column-config-select {
-  min-height: 52px;
-  border-radius: 12px;
-}
-
-.column-config-source {
-  border: 1px solid rgba(29, 107, 79, 0.16);
-  background: linear-gradient(180deg, rgba(216, 236, 227, 0.44), rgba(242, 247, 243, 0.9));
-  color: var(--accent-ink);
-  font-family: "IBM Plex Mono", "SFMono-Regular", monospace;
-  font-size: 0.9rem;
-  text-align: left;
-}
-
-.column-config-source:focus {
-  outline: none;
-}
-
-.column-config-select {
-  border: 1px solid rgba(29, 107, 79, 0.18);
-  background-color: rgba(255, 255, 255, 0.92);
-  box-shadow: 0 6px 16px rgba(25, 44, 32, 0.05);
-}
-
-.column-config-select:focus,
-.column-config-source:focus-visible {
-  border-color: rgba(29, 107, 79, 0.36);
-  box-shadow: 0 0 0 3px rgba(29, 107, 79, 0.12);
-}
-
-.button-span-two {
-  grid-column: 1 / -1;
 }
 
 .status-valid,
@@ -700,10 +619,6 @@ th {
   height: 1px;
   margin: 20px 0;
   background: var(--line);
-}
-
-.status-card {
-  margin-top: 14px;
 }
 
 .summary-box,
