@@ -2,7 +2,6 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from app.config import settings
-from app.db import initialize_database
 from app.routers.accounts import router as accounts_router
 from app.routers.extraction_configs import router as extraction_configs_router
 from app.routers.health import router as health_router
@@ -19,8 +18,6 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
-
-initialize_database()
 
 app.include_router(accounts_router)
 app.include_router(extraction_configs_router)
