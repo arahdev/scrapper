@@ -493,6 +493,8 @@ def _resolve_selected_column_transform(
     label = _clean_value(selected_column.get("label")).lower()
     if label in {"published_at", "commented_at"}:
         return _normalize_datetime_value
+    if label == "like_count":
+        return _normalize_count_value
     return None
 
 
@@ -505,6 +507,41 @@ def _normalize_datetime_value(value: Any) -> str:
     if parsed is None:
         return text
     return parsed.strftime("%Y-%m-%d %H:%M:%S")
+
+
+def _normalize_count_value(value: Any) -> str:
+    text = _clean_value(value)
+    if not text:
+        return ""
+
+    lowered = text.lower()
+    lowered = re.sub(r"\blikes?\b", "", lowered, flags=re.IGNORECASE)
+    lowered = re.sub(r"\s+", "", lowered)
+    if not lowered:
+        return ""
+
+    match = re.fullmatch(r"(?P<number>\d+(?:[.,]\d+)?)(?P<suffix>[kmb])?", lowered)
+    if not match:
+        digits_only = re.sub(r"[^\d]", "", lowered)
+        return digits_only or text
+
+    number_text = match.group("number").replace(",", ".")
+    try:
+        number = float(number_text)
+    except ValueError:
+        return text
+
+    suffix = match.group("suffix")
+    multiplier = 1
+    if suffix == "k":
+        multiplier = 1_000
+    elif suffix == "m":
+        multiplier = 1_000_000
+    elif suffix == "b":
+        multiplier = 1_000_000_000
+
+    normalized = int(number * multiplier)
+    return str(normalized)
 
 
 def _parse_datetime_value(value: str) -> datetime | None:
