@@ -10,14 +10,25 @@ import {
   findPlatformNextButtons,
   getPlatformLabStatus,
   clickPlatformNext,
-  closePlatformLab,
   openPlatformLab,
   refreshPlatformLab,
+  restartPlatformLabBrowser,
   scrollPlatformLabOnce,
   setPlatformExtractionMode,
+  setPlatformExtractionProfile,
   setPlatformNextButton,
+  startPlatformLabBrowser,
+  stopPlatformLabBrowser,
   switchPlatformCandidate,
+  listExtractionFieldOptions,
+  type ExtractionFieldOption,
+  updateExtractionConfig,
 } from "../lib/api";
+import { Button } from "./ui/button";
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "./ui/card";
+import { Checkbox } from "./ui/checkbox";
+import { Input } from "./ui/input";
+import { Select } from "./ui/select";
 
 type Candidate = {
   selector?: string;
@@ -43,6 +54,7 @@ type PreviewPayload = {
   extraction_mode?: ExtractionMode;
   source_row_count?: number;
   next_button_selector?: string;
+  headless?: boolean;
 };
 
 type NextButtonResult = {
@@ -51,6 +63,8 @@ type NextButtonResult = {
 };
 
 type SessionStatus = {
+  has_browser: boolean;
+  has_context: boolean;
   has_page: boolean;
   url: string;
   title: string;
@@ -59,6 +73,7 @@ type SessionStatus = {
   next_button_selector: string;
   session_state_available: boolean;
   extraction_mode: ExtractionMode;
+  headless: boolean;
 };
 
 type PlatformLabProps = {
@@ -77,8 +92,73 @@ type ColumnDraft = {
   enabled: boolean;
 };
 
+const EXTRACTION_FIELD_GROUPS: Array<{
+  table: ExtractionFieldOption["table"];
+  title: string;
+}> = [
+  { table: "social_contents", title: "social_contents" },
+  { table: "social_comments", title: "social_comments" },
+];
+
+function platformDisplayLabel(platform: PlatformName) {
+  if (platform === "twitter") {
+    return "Twitter / X";
+  }
+  if (platform === "threads") {
+    return "Threads";
+  }
+  return "Instagram";
+}
+
+function normalizeFieldKey(value: string) {
+  return value.trim().toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_+|_+$/g, "");
+}
+
+function resolveFieldOptionValue(
+  options: ExtractionFieldOption[],
+  sourcePath: string,
+  fallbackLabel: string,
+) {
+  const normalizedCandidates = [fallbackLabel, sourcePath]
+    .map(normalizeFieldKey)
+    .filter(Boolean);
+  for (const candidate of normalizedCandidates) {
+    const option = options.find((item) => item.column === candidate);
+    if (option) {
+      return option.column;
+    }
+  }
+  return "";
+}
+
 function usesTargetAccount(mode: ExtractionMode) {
   return mode === "instagram_profile_posts";
+}
+
+function formatConfigTimestamp(value: string) {
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) {
+    return value;
+  }
+  return new Intl.DateTimeFormat("id-ID", {
+    dateStyle: "medium",
+    timeStyle: "short",
+  }).format(date);
+}
+
+function extractionConfigOptionLabel(
+  config: ExtractionConfig,
+  configs: ExtractionConfig[],
+) {
+  const duplicateCount = configs.filter(
+    (item) =>
+      item.extraction_mode === config.extraction_mode &&
+      item.name.trim().toLowerCase() === config.name.trim().toLowerCase(),
+  ).length;
+  if (duplicateCount <= 1) {
+    return config.name;
+  }
+  return `${config.name} (${formatConfigTimestamp(config.created_at)})`;
 }
 
 function renderSummary(data: PreviewPayload | null) {
@@ -137,6 +217,7 @@ export default function PlatformLab({
   const [configName, setConfigName] = useState("");
   const [columnDrafts, setColumnDrafts] = useState<ColumnDraft[]>([]);
   const [headless, setHeadless] = useState(true);
+  const [extractionFieldOptions, setExtractionFieldOptions] = useState<ExtractionFieldOption[]>([]);
   const [status, setStatus] = useState("Belum ada halaman yang dibuka.");
   const [extractionMode, setExtractionMode] = useState<ExtractionMode>("generic");
   const [preview, setPreview] = useState<PreviewPayload | null>(null);
@@ -156,6 +237,9 @@ export default function PlatformLab({
   const filteredExtractionConfigs = extractionConfigs.filter(
     (config) => config.extraction_mode === extractionMode,
   );
+  const selectedExtractionConfig =
+    filteredExtractionConfigs.find((config) => config.id === selectedExtractionConfigId) || null;
+  const isSavedConfigSelected = Boolean(selectedExtractionConfig);
 
   useEffect(() => {
     async function loadStatus() {
@@ -163,12 +247,26 @@ export default function PlatformLab({
         const data = await getPlatformLabStatus(platform);
         setSessionStatus(data);
         setExtractionMode(data.extraction_mode);
+        setHeadless(data.headless);
       } catch {
         // Lab can still render if worker is down.
       }
     }
 
     void loadStatus();
+  }, [platform]);
+
+  useEffect(() => {
+    async function loadFieldOptions() {
+      try {
+        const data = await listExtractionFieldOptions(platform);
+        setExtractionFieldOptions(data.items);
+      } catch {
+        setExtractionFieldOptions([]);
+      }
+    }
+
+    void loadFieldOptions();
   }, [platform]);
 
   useEffect(() => {
@@ -188,32 +286,100 @@ export default function PlatformLab({
     setSelectedExtractionConfigId("");
   }, [filteredExtractionConfigs, selectedExtractionConfigId]);
 
+  useEffect(() => {
+    async function applySelectedConfig() {
+      if (!sessionStatus?.has_page) {
+        return;
+      }
+      try {
+        setBusy(true);
+        setStatus("Menerapkan extraction config ke session aktif...");
+        const data = await setPlatformExtractionProfile(
+          platform,
+          selectedExtractionConfigId || undefined,
+        );
+        handlePreview(data);
+        setStatus(
+          selectedExtractionConfigId
+            ? "Extraction config aktif berhasil diterapkan."
+            : "Extraction config dilepas dari session aktif.",
+        );
+      } catch (error) {
+        setStatus(error instanceof Error ? error.message : String(error));
+      } finally {
+        setBusy(false);
+      }
+    }
+
+    void applySelectedConfig();
+  }, [platform, selectedExtractionConfigId, sessionStatus?.has_page]);
+
+  useEffect(() => {
+    if (selectedExtractionConfig) {
+      setConfigName(selectedExtractionConfig.name);
+      setColumnDrafts(
+        selectedExtractionConfig.columns.map((column) => ({
+          sourcePath: column.source_path,
+          label: column.label,
+          enabled: true,
+        })),
+      );
+      return;
+    }
+    setConfigName("");
+  }, [selectedExtractionConfig]);
+
+  useEffect(() => {
+    if (!extractionFieldOptions.length || !columnDrafts.length) {
+      return;
+    }
+    setColumnDrafts((current) =>
+      current.map((item) =>
+        item.label
+          ? item
+          : {
+              ...item,
+              label: resolveFieldOptionValue(extractionFieldOptions, item.sourcePath, item.label),
+            },
+      ),
+    );
+  }, [columnDrafts.length, extractionFieldOptions]);
+
   function handlePreview(data: PreviewPayload) {
     setPreview(data);
     setSessionStatus((current) =>
       current
         ? {
             ...current,
+            has_browser: true,
+            has_context: true,
             has_page: Boolean(data.url),
             url: data.url || current.url,
             title: data.title || current.title,
             candidate_count: data.candidate_count ?? current.candidate_count,
             active_index: data.active_index ?? current.active_index,
             extraction_mode: data.extraction_mode ?? current.extraction_mode,
+            headless: Boolean(data.headless ?? current.headless),
           }
         : current,
     );
     if (data.extraction_mode) {
       setExtractionMode(data.extraction_mode);
     }
-    const nextColumns = (data.columns || []).map((label, index) => ({
-      sourcePath: data.column_paths?.[index] || "",
-      label,
-      enabled: true,
-    }));
-    setColumnDrafts(nextColumns.filter((item) => item.sourcePath));
-    if (data.active_candidate?.selector) {
-      setConfigName((current) => current || `Config ${data.active_index ?? 0}`);
+    if (!selectedExtractionConfigId) {
+      const nextColumns = (data.columns || []).map((label, index) => ({
+        sourcePath: data.column_paths?.[index] || "",
+        label: resolveFieldOptionValue(
+          extractionFieldOptions,
+          data.column_paths?.[index] || "",
+          label,
+        ),
+        enabled: true,
+      }));
+      setColumnDrafts(nextColumns.filter((item) => item.sourcePath));
+      if (data.active_candidate?.selector) {
+        setConfigName((current) => current || `Config ${data.active_index ?? 0}`);
+      }
     }
   }
 
@@ -222,7 +388,7 @@ export default function PlatformLab({
     setStatus(message);
     try {
       if (!selectedAccountId) {
-        throw new Error("Pilih account Instagram terlebih dulu.");
+        throw new Error(`Pilih account ${platformDisplayLabel(platform)} terlebih dulu.`);
       }
       await onSelectAccount(selectedAccountId);
       const result = await action();
@@ -237,6 +403,10 @@ export default function PlatformLab({
   }
 
   async function openPage() {
+    if (!sessionStatus?.has_browser) {
+      setStatus("Start Chromium dulu sebelum menjalankan flow.");
+      return;
+    }
     const resolvedTargetUrl =
       usesTargetAccount(extractionMode)
         ? selectedTarget?.target_url || ""
@@ -246,19 +416,68 @@ export default function PlatformLab({
       return;
     }
     const data = await runAction(
-      "Membuka halaman via Playwright dan memindai kandidat area...",
+      "Menjalankan flow scraping dan memindai kandidat area...",
       () =>
         openPlatformLab(
           platform,
           selectedAccountId,
           resolvedTargetUrl,
-          headless,
+          sessionStatus.headless,
           extractionMode,
           selectedExtractionConfigId || undefined,
         ),
     );
     handlePreview(data);
-    setStatus("Preview siap. Gunakan `Coba Tabel Lain` untuk pindah kandidat.");
+    setStatus("Flow siap. Gunakan `Coba Tabel Lain` untuk pindah kandidat.");
+  }
+
+  async function startChromium() {
+    if (!selectedAccountId) {
+      setStatus(`Pilih account ${platformDisplayLabel(platform)} terlebih dulu.`);
+      return;
+    }
+    const data = await runAction("Menjalankan Chromium untuk lab...", () =>
+      startPlatformLabBrowser(platform, selectedAccountId, headless),
+    );
+    setSessionStatus(data);
+    setHeadless(Boolean(data.headless));
+    setStatus(`Chromium aktif (${headless ? "headless" : "headed"}).`);
+  }
+
+  async function restartChromium() {
+    if (!selectedAccountId) {
+      setStatus(`Pilih account ${platformDisplayLabel(platform)} terlebih dulu.`);
+      return;
+    }
+    const data = await runAction("Merestart Chromium untuk lab...", () =>
+      restartPlatformLabBrowser(platform, selectedAccountId, headless),
+    );
+    setPreview(null);
+    setNextButtons([]);
+    setSelectedNext("");
+    setSessionStatus(data);
+    setHeadless(Boolean(data.headless));
+    setStatus(`Chromium direstart (${headless ? "headless" : "headed"}).`);
+  }
+
+  async function stopChromium() {
+    setBusy(true);
+    setStatus("Menghentikan Chromium untuk lab...");
+    try {
+      const data = await stopPlatformLabBrowser(platform);
+      autoScrollRef.current = false;
+      setAutoScrollRunning(false);
+      setPreview(null);
+      setNextButtons([]);
+      setSelectedNext("");
+      setSessionStatus(data);
+      setHeadless(Boolean(data.headless));
+      setStatus("Chromium dihentikan.");
+    } catch (error) {
+      setStatus(error instanceof Error ? error.message : String(error));
+    } finally {
+      setBusy(false);
+    }
   }
 
   async function refreshPreview() {
@@ -336,6 +555,10 @@ export default function PlatformLab({
     if (autoScrollRunning) {
       return;
     }
+    if (!sessionStatus?.has_page) {
+      setStatus("Jalankan flow `Start` dulu sebelum scroll otomatis.");
+      return;
+    }
 
     setAutoScrollRunning(true);
     autoScrollRef.current = true;
@@ -399,26 +622,6 @@ export default function PlatformLab({
     setStatus("Scroll otomatis dihentikan.");
   }
 
-  async function closeSession() {
-    await runAction("Menutup session worker...", () => closePlatformLab(platform));
-    setPreview(null);
-    setNextButtons([]);
-    setSelectedNext("");
-    setSessionStatus((current) =>
-      current
-        ? {
-            ...current,
-            has_page: false,
-            url: "",
-            title: "",
-            candidate_count: 0,
-            active_index: 0,
-          }
-        : current,
-    );
-    setStatus("Session worker ditutup.");
-  }
-
   async function changeExtractionMode(nextMode: ExtractionMode) {
     setExtractionMode(nextMode);
     if (!sessionStatus?.has_page) {
@@ -442,6 +645,7 @@ export default function PlatformLab({
       const session = await getPlatformLabStatus(platform).catch(() => null);
       if (session) {
         setSessionStatus(session);
+        setHeadless(session.headless);
       }
       setStatus("Account aktif diperbarui.");
     } catch (error) {
@@ -490,16 +694,31 @@ export default function PlatformLab({
     setBusy(true);
     setStatus("Menyimpan extraction config...");
     try {
-      await createExtractionConfig({
-        platform,
-        name: configName,
-        extraction_mode: extractionMode,
-        candidate_selector: candidateSelector,
-        next_button_selector: preview?.next_button_selector || selectedNext || null,
-        columns,
-      });
+      if (selectedExtractionConfigId) {
+        await updateExtractionConfig(selectedExtractionConfigId, {
+          platform,
+          name: configName,
+          extraction_mode: extractionMode,
+          candidate_selector: candidateSelector,
+          next_button_selector: preview?.next_button_selector || selectedNext || null,
+          columns,
+        });
+      } else {
+        await createExtractionConfig({
+          platform,
+          name: configName,
+          extraction_mode: extractionMode,
+          candidate_selector: candidateSelector,
+          next_button_selector: preview?.next_button_selector || selectedNext || null,
+          columns,
+        });
+      }
       await onRefreshConfigs();
-      setStatus("Extraction config berhasil disimpan.");
+      setStatus(
+        selectedExtractionConfigId
+          ? "Extraction config berhasil diperbarui."
+          : "Extraction config berhasil disimpan.",
+      );
     } catch (error) {
       setStatus(error instanceof Error ? error.message : String(error));
     } finally {
@@ -531,185 +750,286 @@ export default function PlatformLab({
       <div className="lab-sidebar panel">
         <div className="lab-header">
           <p className="eyebrow">Lab</p>
-          <h2>Instagram Direct Scraping</h2>
+          <h2>{platformDisplayLabel(platform)} Direct Scraping</h2>
           <p className="lede compact">
-            Eksperimen selector, pagination, dan preview hasil ekstraksi dengan account Instagram yang dipilih dari registry.
+            Eksperimen selector, pagination, dan preview hasil ekstraksi dengan account aktif dari registry platform.
           </p>
         </div>
 
-        <label className="field-block">
-          <span>Instagram Account</span>
-          <select
-            value={selectedAccountId}
-            onChange={(event) => void handleAccountChange(event.target.value)}
-          >
-            <option value="">Pilih account</option>
-            {validAccounts.map((account) => (
-              <option key={account.id} value={account.id}>
-                {account.label}
-                {account.username ? ` (@${account.username})` : ""}
-              </option>
-            ))}
-          </select>
-          {!validAccounts.length ? (
-            <span>Belum ada account dengan session VALID.</span>
-          ) : null}
-        </label>
+        <Card className="border-[rgba(29,107,79,0.08)] bg-white/70 shadow-none">
+          <CardHeader className="gap-2 p-5">
+            <CardTitle className="text-base">Browser Session</CardTitle>
+            <CardDescription>
+              Nyalakan Chromium sekali untuk sesi lab, lalu gunakan berulang selama eksplorasi selector dan preview.
+            </CardDescription>
+          </CardHeader>
+          <CardContent className="grid gap-4 p-5 pt-0">
+            <label className="grid gap-2">
+              <span className="text-sm text-[var(--muted)]">{platformDisplayLabel(platform)} Account</span>
+              <Select
+                value={selectedAccountId}
+                onChange={(event) => void handleAccountChange(event.target.value)}
+              >
+                <option value="">Pilih account</option>
+                {validAccounts.map((account) => (
+                  <option key={account.id} value={account.id}>
+                    {account.label}
+                    {account.username ? ` (@${account.username})` : ""}
+                  </option>
+                ))}
+              </Select>
+              {!validAccounts.length ? (
+                <span className="text-sm text-[var(--muted)]">Belum ada account dengan session VALID.</span>
+              ) : null}
+            </label>
 
-        {usesTargetAccount(extractionMode) ? (
-          <label className="field-block">
-            <span>Target Account</span>
-            <select
-              value={selectedTargetId}
-              onChange={(event) => setSelectedTargetId(event.target.value)}
-            >
-              <option value="">Pilih target account</option>
-              {targets.map((target) => (
-                <option key={target.id} value={target.id}>
-                  {target.label} (@{target.username})
+            <label className="flex items-center gap-3 rounded-2xl border border-[rgba(29,107,79,0.08)] bg-white/65 px-4 py-3">
+              <Checkbox
+                checked={headless}
+                onChange={(event) => setHeadless(event.target.checked)}
+              />
+              <span className="text-sm font-medium text-[var(--accent-ink)]">Jalankan headless</span>
+            </label>
+
+            <div className="grid gap-1 text-sm text-[var(--muted)]">
+              <p>
+                Account: {selectedAccount
+                  ? `${selectedAccount.label}${selectedAccount.username ? ` (@${selectedAccount.username})` : ""}`
+                  : "belum dipilih"}
+              </p>
+              <p>Session status: {selectedAccount?.session_status || "UNKNOWN"}</p>
+              <p>Browser: {sessionStatus?.has_browser ? "aktif" : "mati"}</p>
+              <p>Page: {sessionStatus?.has_page ? "aktif" : "belum dibuka"}</p>
+              <p>Mode: {sessionStatus?.headless ? "headless" : "headed"}</p>
+            </div>
+
+            <div className="button-grid-two">
+              <Button
+                onClick={() => void startChromium()}
+                disabled={busy || autoScrollRunning || Boolean(sessionStatus?.has_browser)}
+              >
+                Start Chromium
+              </Button>
+              <Button
+                variant="secondary"
+                onClick={() => void stopChromium()}
+                disabled={busy || autoScrollRunning || !sessionStatus?.has_browser}
+              >
+                Stop Chromium
+              </Button>
+              <Button
+                variant="secondary"
+                className="col-span-2"
+                onClick={() => void restartChromium()}
+                disabled={busy || autoScrollRunning || !sessionStatus?.has_browser}
+              >
+                Restart Chromium
+              </Button>
+            </div>
+          </CardContent>
+        </Card>
+
+        <Card className="border-[rgba(29,107,79,0.08)] bg-white/70 shadow-none">
+          <CardContent className="grid gap-2 p-4">
+            <p className="status-label">Status</p>
+            <p className="status-text">{status}</p>
+          </CardContent>
+        </Card>
+
+        <Card className="border-[rgba(29,107,79,0.08)] bg-white/70 shadow-none">
+          <CardHeader className="gap-2 p-5">
+            <CardTitle className="text-base">Flow Setup</CardTitle>
+            <CardDescription>
+              Tentukan target dan mode ekstraksi, lalu jalankan flow pada browser session yang sudah aktif.
+            </CardDescription>
+          </CardHeader>
+          <CardContent className="grid gap-4 p-5 pt-0">
+            {usesTargetAccount(extractionMode) ? (
+              <label className="grid gap-2">
+                <span className="text-sm text-[var(--muted)]">Target Account</span>
+                <Select
+                  value={selectedTargetId}
+                  onChange={(event) => setSelectedTargetId(event.target.value)}
+                >
+                  <option value="">Pilih target account</option>
+                  {targets.map((target) => (
+                    <option key={target.id} value={target.id}>
+                      {target.label} (@{target.username})
+                    </option>
+                  ))}
+                </Select>
+              </label>
+            ) : (
+              <label className="grid gap-2">
+                <span className="text-sm text-[var(--muted)]">Target URL</span>
+                <Input
+                  type="url"
+                  value={targetUrl}
+                  onChange={(event) => setTargetUrl(event.target.value)}
+                  placeholder="https://example.com"
+                />
+              </label>
+            )}
+
+            {usesTargetAccount(extractionMode) && selectedTarget ? (
+              <Card className="border-[rgba(29,107,79,0.08)] bg-white/70 shadow-none">
+                <CardContent className="grid gap-2 p-4">
+                  <p className="status-label">Target Profile</p>
+                  <p className="text-sm text-[var(--muted)]">@{selectedTarget.username}</p>
+                  <p className="text-sm text-[var(--muted)]">{selectedTarget.target_url}</p>
+                </CardContent>
+              </Card>
+            ) : null}
+
+            <label className="grid gap-2">
+              <span className="text-sm text-[var(--muted)]">Extraction Mode</span>
+              <Select
+                value={extractionMode}
+                onChange={(event) =>
+                  void changeExtractionMode(event.target.value as ExtractionMode)
+                }
+              >
+                <option value="generic">Generic</option>
+                <option value="instagram_profile_posts">Instagram Profile Posts</option>
+                <option value="instagram_post_captions">
+                  Instagram Post Captions
                 </option>
-              ))}
-            </select>
-          </label>
-        ) : (
-          <label className="field-block">
-            <span>Target URL</span>
-            <input
-              type="url"
-              value={targetUrl}
-              onChange={(event) => setTargetUrl(event.target.value)}
-              placeholder="https://example.com"
-            />
-          </label>
-        )}
+              </Select>
+            </label>
 
-        {usesTargetAccount(extractionMode) && selectedTarget ? (
-          <div className="status-card">
-            <p className="status-label">Target Profile</p>
-            <p className="status-text small">@{selectedTarget.username}</p>
-            <p className="status-text small">{selectedTarget.target_url}</p>
-          </div>
-        ) : null}
+            <label className="grid gap-2">
+              <span className="text-sm text-[var(--muted)]">Extraction Config</span>
+              <Select
+                value={selectedExtractionConfigId}
+                onChange={(event) => setSelectedExtractionConfigId(event.target.value)}
+              >
+                <option value="">Tanpa config tersimpan</option>
+                {filteredExtractionConfigs.map((config) => (
+                  <option key={config.id} value={config.id}>
+                    {extractionConfigOptionLabel(config, filteredExtractionConfigs)}
+                  </option>
+                ))}
+              </Select>
+            </label>
 
-        <label className="check-row">
-          <input
-            type="checkbox"
-            checked={headless}
-            onChange={(event) => setHeadless(event.target.checked)}
-          />
-          <span>Jalankan headless</span>
-        </label>
-
-        <label className="field-block">
-          <span>Extraction Mode</span>
-          <select
-            value={extractionMode}
-            onChange={(event) =>
-              void changeExtractionMode(event.target.value as ExtractionMode)
-            }
-          >
-            <option value="generic">Generic</option>
-            <option value="instagram_profile_posts">Instagram Profile Posts</option>
-            <option value="instagram_post_captions">
-              Instagram Post Captions
-            </option>
-          </select>
-        </label>
-
-        <label className="field-block">
-          <span>Extraction Config</span>
-          <select
-            value={selectedExtractionConfigId}
-            onChange={(event) => setSelectedExtractionConfigId(event.target.value)}
-          >
-            <option value="">Tanpa config tersimpan</option>
-            {filteredExtractionConfigs.map((config) => (
-              <option key={config.id} value={config.id}>
-                {config.name}
-              </option>
-            ))}
-          </select>
-        </label>
-
-        <div className="status-card">
-          <p className="status-label">Account</p>
-          <p className="status-text small">
-            {selectedAccount
-              ? `${selectedAccount.label}${selectedAccount.username ? ` (@${selectedAccount.username})` : ""}`
-              : "Belum ada account dipilih"}
-          </p>
-          <p className="status-text small">
-            Session status: {selectedAccount?.session_status || "UNKNOWN"}
-          </p>
-        </div>
-
-        <div className="button-grid-two">
-          <button onClick={() => void openPage()} disabled={busy || autoScrollRunning}>
-            Buka Halaman
-          </button>
-          <button className="secondary" onClick={() => void refreshPreview()} disabled={busy || autoScrollRunning}>
-            Refresh Preview
-          </button>
-          <button className="secondary" onClick={() => void changeCandidate("prev")} disabled={busy || autoScrollRunning}>
-            Tabel Sebelumnya
-          </button>
-          <button className="secondary" onClick={() => void changeCandidate("next")} disabled={busy || autoScrollRunning}>
-            Coba Tabel Lain
-          </button>
-        </div>
+            <div className="button-grid-two">
+              <Button
+                onClick={() => void openPage()}
+                disabled={busy || autoScrollRunning || !sessionStatus?.has_browser}
+              >
+                Start Flow
+              </Button>
+              <Button
+                variant="secondary"
+                onClick={() => void refreshPreview()}
+                disabled={busy || autoScrollRunning || !sessionStatus?.has_page}
+              >
+                Refresh Preview
+              </Button>
+              <Button
+                variant="secondary"
+                onClick={() => void changeCandidate("prev")}
+                disabled={busy || autoScrollRunning || !sessionStatus?.has_page}
+              >
+                Kandidat Sebelumnya
+              </Button>
+              <Button
+                variant="secondary"
+                onClick={() => void changeCandidate("next")}
+                disabled={busy || autoScrollRunning || !sessionStatus?.has_page}
+              >
+                Kandidat Berikutnya
+              </Button>
+            </div>
+          </CardContent>
+        </Card>
 
         <div className="separator-line" />
 
-        <div className="section-copy">
-          <h3>Extraction Config</h3>
-          <p>Simpan selector kandidat dan kolom hasil preview agar bisa dipakai ulang.</p>
-        </div>
+        <Card className="border-[rgba(29,107,79,0.08)] bg-white/70 shadow-none">
+          <CardHeader className="gap-2 p-5">
+            <CardTitle className="text-base">Extraction Config</CardTitle>
+            <CardDescription>
+              Pilih field tujuan dari tabel `social_contents` atau `social_comments`
+              agar mapping ke database lebih rapi.
+            </CardDescription>
+          </CardHeader>
+          <CardContent className="space-y-4 p-5 pt-0">
+            <label className="grid gap-2">
+              <span className="text-sm text-[var(--muted)]">Nama Config</span>
+              <Input
+                value={configName}
+                onChange={(event) => setConfigName(event.target.value)}
+                placeholder="Mis. Profile Posts Default"
+                readOnly={isSavedConfigSelected}
+              />
+            </label>
 
-        <label className="field-block">
-          <span>Nama Config</span>
-          <input
-            value={configName}
-            onChange={(event) => setConfigName(event.target.value)}
-            placeholder="Mis. Profile Posts Default"
-          />
-        </label>
+            <div className="grid gap-3 rounded-3xl border border-[rgba(29,107,79,0.08)] bg-[rgba(255,255,255,0.78)] p-3">
+              {columnDrafts.length ? (
+                columnDrafts.map((column, index) => (
+                  <div
+                    className="grid grid-cols-[20px_minmax(0,0.95fr)_minmax(0,1.35fr)] items-center gap-3"
+                    key={column.sourcePath}
+                  >
+                    <Checkbox
+                      checked={column.enabled}
+                      onChange={(event) =>
+                        updateColumnDraft(index, { enabled: event.target.checked })
+                      }
+                    />
+                    <Input
+                      className="h-11 border-[rgba(29,107,79,0.14)] bg-[rgba(216,236,227,0.32)] font-mono text-[13px] text-[var(--accent-ink)]"
+                      value={column.sourcePath}
+                      readOnly
+                    />
+                    <Select
+                      className="h-11 border-[rgba(29,107,79,0.14)] bg-white text-sm"
+                      value={column.label}
+                      onChange={(event) => updateColumnDraft(index, { label: event.target.value })}
+                    >
+                      <option value="">Pilih field tujuan</option>
+                      {EXTRACTION_FIELD_GROUPS.map((group) => (
+                        <optgroup key={group.table} label={group.title}>
+                          {extractionFieldOptions.filter(
+                            (item) => item.table === group.table,
+                          ).map((item) => (
+                            <option key={`${item.table}.${item.column}`} value={item.column}>
+                              {item.label} ({item.column})
+                            </option>
+                          ))}
+                        </optgroup>
+                      ))}
+                    </Select>
+                  </div>
+                ))
+              ) : (
+                <p className="text-sm text-[var(--muted)]">
+                  Kolom akan muncul setelah preview tabel tersedia.
+                </p>
+              )}
+            </div>
 
-        <div className="column-config-list">
-          {columnDrafts.length ? (
-            columnDrafts.map((column, index) => (
-              <div className="column-config-row" key={column.sourcePath}>
-                <input
-                  type="checkbox"
-                  checked={column.enabled}
-                  onChange={(event) => updateColumnDraft(index, { enabled: event.target.checked })}
-                />
-                <input
-                  value={column.label}
-                  onChange={(event) => updateColumnDraft(index, { label: event.target.value })}
-                />
-              </div>
-            ))
-          ) : (
-            <p className="status-text small">Kolom akan muncul setelah preview tabel tersedia.</p>
-          )}
-        </div>
-
-        <div className="button-grid-two">
-          <button
-            className="secondary"
-            onClick={() => void saveExtractionConfig()}
-            disabled={busy || autoScrollRunning}
-          >
-            Simpan Config
-          </button>
-          <button
-            className="secondary"
-            onClick={() => void deleteSelectedConfig()}
-            disabled={busy || autoScrollRunning || !selectedExtractionConfigId}
-          >
-            Hapus Config
-          </button>
-        </div>
+            <div className={`grid gap-3 ${isSavedConfigSelected ? "grid-cols-2" : "grid-cols-1"}`}>
+              <Button
+                variant="secondary"
+                onClick={() => void saveExtractionConfig()}
+                disabled={busy || autoScrollRunning}
+              >
+                {isSavedConfigSelected ? "Update Config" : "Simpan Config"}
+              </Button>
+              {isSavedConfigSelected ? (
+                <Button
+                  variant="secondary"
+                  onClick={() => void deleteSelectedConfig()}
+                  disabled={busy || autoScrollRunning}
+                >
+                  Hapus Config
+                </Button>
+              ) : null}
+            </div>
+          </CardContent>
+        </Card>
 
         <div className="separator-line" />
 
@@ -719,10 +1039,10 @@ export default function PlatformLab({
         </div>
 
         <div className="button-grid-two">
-          <button className="secondary" onClick={() => void loadNextButtons()} disabled={busy || autoScrollRunning}>
+          <Button variant="secondary" onClick={() => void loadNextButtons()} disabled={busy || autoScrollRunning}>
             Temukan Tombol Next
-          </button>
-          <select value={selectedNext} onChange={(event) => setSelectedNext(event.target.value)}>
+          </Button>
+          <Select value={selectedNext} onChange={(event) => setSelectedNext(event.target.value)}>
             <option value="">
               {nextButtons.length ? "Pilih selector next" : "Belum ada selector next"}
             </option>
@@ -734,13 +1054,13 @@ export default function PlatformLab({
                 </option>
               );
             })}
-          </select>
-          <button className="secondary" onClick={() => void applyNextButton()} disabled={busy || autoScrollRunning}>
+          </Select>
+          <Button variant="secondary" onClick={() => void applyNextButton()} disabled={busy || autoScrollRunning}>
             Pakai Selector Next
-          </button>
-          <button className="secondary" onClick={() => void clickNext()} disabled={busy || autoScrollRunning}>
+          </Button>
+          <Button variant="secondary" onClick={() => void clickNext()} disabled={busy || autoScrollRunning}>
             Klik Next
-          </button>
+          </Button>
         </div>
 
         <div className="separator-line" />
@@ -751,118 +1071,113 @@ export default function PlatformLab({
         </div>
 
         <div className="delay-grid">
-          <label className="field-block">
-            <span>Jeda Min (detik)</span>
-            <input value={minDelay} onChange={(event) => setMinDelay(event.target.value)} />
+          <label className="grid gap-2">
+            <span className="text-sm text-[var(--muted)]">Jeda Min (detik)</span>
+            <Input value={minDelay} onChange={(event) => setMinDelay(event.target.value)} />
           </label>
-          <label className="field-block">
-            <span>Jeda Max (detik)</span>
-            <input value={maxDelay} onChange={(event) => setMaxDelay(event.target.value)} />
+          <label className="grid gap-2">
+            <span className="text-sm text-[var(--muted)]">Jeda Max (detik)</span>
+            <Input value={maxDelay} onChange={(event) => setMaxDelay(event.target.value)} />
           </label>
         </div>
 
         <div className="button-grid-two">
-          <button onClick={() => void startAutoScroll()} disabled={busy || autoScrollRunning}>
+          <Button onClick={() => void startAutoScroll()} disabled={busy || autoScrollRunning}>
             Mulai Scroll Otomatis
-          </button>
-          <button
-            className="secondary"
+          </Button>
+          <Button
+            variant="secondary"
             onClick={stopAutoScroll}
             disabled={!autoScrollRunning}
           >
             Stop Scroll Otomatis
-          </button>
+          </Button>
         </div>
 
-        <label className="check-row">
-          <input
-            type="checkbox"
+        <label className="flex items-center gap-3 rounded-2xl border border-[rgba(29,107,79,0.08)] bg-white/65 px-4 py-3">
+          <Checkbox
             checked={stopWhenStable}
             onChange={(event) => setStopWhenStable(event.target.checked)}
           />
-          <span>Stop saat data tidak bertambah</span>
+          <span className="text-sm font-medium text-[var(--accent-ink)]">Stop saat data tidak bertambah</span>
         </label>
 
-        <label className="field-block">
-          <span>Batas stagnan (putaran)</span>
-          <input
+        <label className="grid gap-2">
+          <span className="text-sm text-[var(--muted)]">Batas stagnan (putaran)</span>
+          <Input
             value={stableRoundsLimit}
             onChange={(event) => setStableRoundsLimit(event.target.value)}
           />
         </label>
 
-        <div className="button-grid-two">
-          <button className="secondary button-span-two" onClick={() => void closeSession()} disabled={busy || autoScrollRunning}>
-            Tutup Session
-          </button>
-        </div>
+        <Card className="border-[rgba(29,107,79,0.08)] bg-white/70 shadow-none">
+          <CardContent className="grid gap-2 p-4">
+            <p className="status-label">Ringkasan</p>
+            <pre className="summary-box">{renderSummary(preview)}</pre>
+          </CardContent>
+        </Card>
 
-        <div className="separator-line" />
-
-        <div className="status-card">
-          <p className="status-label">Status</p>
-          <p className="status-text">{status}</p>
-        </div>
-
-        <div className="status-card">
-          <p className="status-label">Ringkasan</p>
-          <pre className="summary-box">{renderSummary(preview)}</pre>
-        </div>
-
-        <div className="status-card">
-          <p className="status-label">Session</p>
-          <p className="status-text small">
-            {sessionStatus?.session_state_available
-              ? "Storage state tersedia"
-              : "Storage state belum tersedia"}
-          </p>
-          <p className="status-text small">Mode: {extractionMode}</p>
-        </div>
+        <Card className="border-[rgba(29,107,79,0.08)] bg-white/70 shadow-none">
+          <CardContent className="grid gap-2 p-4">
+            <p className="status-label">Session</p>
+            <p className="text-sm text-[var(--muted)]">
+              {sessionStatus?.session_state_available
+                ? "Storage state tersedia"
+                : "Storage state belum tersedia"}
+            </p>
+            <p className="text-sm text-[var(--muted)]">Mode: {extractionMode}</p>
+          </CardContent>
+        </Card>
       </div>
 
       <div className="lab-content">
-        <article className="panel preview-panel">
-          <p className="content-label">Preview Tabel</p>
-          <h3 className="content-title">{preview?.title || "Belum ada data"}</h3>
-          <p className="page-meta">
-            {preview?.url || "-"} | kandidat {preview?.candidate_count ?? 0}
-          </p>
-
-          <div className="table-shell table-shell-tall preview-table-shell">
-            {preview?.columns?.length && preview?.rows?.length ? (
-              <table className="data-table preview-data-table">
-                <thead>
-                  <tr>
-                    {preview.columns.map((column) => (
-                      <th key={column}>{column}</th>
-                    ))}
-                  </tr>
-                </thead>
-                <tbody>
-                  {preview.rows.map((row, rowIndex) => (
-                    <tr key={`${rowIndex}-${row.join("|")}`}>
-                      {row.map((value, cellIndex) => (
-                        <td key={`${rowIndex}-${cellIndex}`}>{value || ""}</td>
+        <Card className="preview-panel">
+          <CardHeader className="gap-2">
+            <p className="content-label">Preview Tabel</p>
+            <CardTitle className="content-title">{preview?.title || "Belum ada data"}</CardTitle>
+            <p className="page-meta">
+              {preview?.url || "-"} | kandidat {preview?.candidate_count ?? 0}
+            </p>
+          </CardHeader>
+          <CardContent className="pt-0">
+            <div className="table-shell table-shell-tall preview-table-shell">
+              {preview?.columns?.length && preview?.rows?.length ? (
+                <table className="data-table preview-data-table">
+                  <thead>
+                    <tr>
+                      {preview.columns.map((column) => (
+                        <th key={column}>{column}</th>
                       ))}
                     </tr>
-                  ))}
-                </tbody>
-              </table>
-            ) : (
-              <div className="empty-state">Belum ada hasil preview.</div>
-            )}
-          </div>
-        </article>
+                  </thead>
+                  <tbody>
+                    {preview.rows.map((row, rowIndex) => (
+                      <tr key={`${rowIndex}-${row.join("|")}`}>
+                        {row.map((value, cellIndex) => (
+                          <td key={`${rowIndex}-${cellIndex}`}>{value || ""}</td>
+                        ))}
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              ) : (
+                <div className="empty-state">Belum ada hasil preview.</div>
+              )}
+            </div>
+          </CardContent>
+        </Card>
 
-        <article className="panel raw-panel">
-          <div className="raw-header">
-            <h3>Raw Row Preview</h3>
+        <Card className="raw-panel">
+          <CardHeader className="raw-header">
+            <CardTitle>Raw Row Preview</CardTitle>
             <p>Payload mentah per baris untuk melihat field hasil ekstraksi.</p>
-          </div>
-          <pre className="raw-output raw-output-tall">
-            {JSON.stringify(preview?.raw_rows || [], null, 2)}
-          </pre>
-        </article>
+          </CardHeader>
+          <CardContent className="pt-0">
+            <pre className="raw-output raw-output-tall">
+              {JSON.stringify(preview?.raw_rows || [], null, 2)}
+            </pre>
+          </CardContent>
+        </Card>
       </div>
     </section>
   );

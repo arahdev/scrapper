@@ -43,6 +43,30 @@ def session_open(payload: dict[str, Any]) -> dict[str, Any]:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
+@app.post("/session/browser/start")
+def session_browser_start(payload: dict[str, Any]) -> dict[str, Any]:
+    headless = bool(payload.get("headless", True))
+    try:
+        return SESSION.start_browser(headless=headless)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@app.post("/session/browser/restart")
+def session_browser_restart(payload: dict[str, Any]) -> dict[str, Any]:
+    headless = bool(payload.get("headless", True))
+    try:
+        return SESSION.restart_browser(headless=headless)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@app.post("/session/browser/stop")
+def session_browser_stop() -> dict[str, Any]:
+    SESSION.close()
+    return SESSION.status()
+
+
 @app.post("/session/refresh")
 def session_refresh() -> dict[str, Any]:
     try:
@@ -126,6 +150,14 @@ def session_set_extraction_mode(payload: dict[str, Any]) -> dict[str, Any]:
     extraction_mode = str(payload.get("extraction_mode") or "generic")
     try:
         return SESSION.set_extraction_mode(extraction_mode)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@app.post("/session/set-extraction-profile")
+def session_set_extraction_profile(payload: dict[str, Any]) -> dict[str, Any]:
+    try:
+        return SESSION.set_extraction_profile(payload.get("extraction_profile"))
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 

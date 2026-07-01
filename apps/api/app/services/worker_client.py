@@ -16,7 +16,10 @@ def _request_json(
     path: str,
     payload: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    endpoint = f"{get_worker_url(platform).rstrip('/')}{path}"
+    try:
+        endpoint = f"{get_worker_url(platform).rstrip('/')}{path}"
+    except ValueError as exc:
+        raise WorkerClientError(str(exc)) from exc
     body = None
     headers: dict[str, str] = {}
     if payload is not None:

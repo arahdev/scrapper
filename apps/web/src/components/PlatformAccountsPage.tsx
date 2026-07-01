@@ -9,6 +9,9 @@ import {
   type PlatformName,
   type SocialAccount,
 } from "../lib/api";
+import { Button } from "./ui/button";
+import { Card, CardContent, CardHeader, CardTitle } from "./ui/card";
+import { Input } from "./ui/input";
 
 type PlatformAccountsPageProps = {
   accounts: SocialAccount[];
@@ -83,43 +86,49 @@ export default function PlatformAccountsPage({
 
   return (
     <section className="accounts-shell">
-      <article className="panel accounts-create-panel">
-        <div className="panel-header">
+      <Card className="accounts-create-panel">
+        <CardHeader className="panel-header">
           <div>
             <p className="mini-label">Social Auth</p>
-            <h3>Tambah account baru</h3>
+            <CardTitle>Tambah account baru</CardTitle>
           </div>
-        </div>
+        </CardHeader>
 
-        <form className="job-form" onSubmit={handleCreateAccount}>
-          <label htmlFor="account-label">Label</label>
-          <input
-            id="account-label"
-            value={label}
-            onChange={(event) => setLabel(event.target.value)}
-            placeholder="Mis. Narasi Main"
-          />
+        <CardContent className="space-y-4 pt-0">
+          <form className="job-form" onSubmit={handleCreateAccount}>
+            <label className="grid gap-2" htmlFor="account-label">
+              <span>Label</span>
+              <Input
+                id="account-label"
+                value={label}
+                onChange={(event) => setLabel(event.target.value)}
+                placeholder="Mis. Narasi Main"
+              />
+            </label>
 
-          <label htmlFor="account-username">Username</label>
-          <input
-            id="account-username"
-            value={username}
-            onChange={(event) => setUsername(event.target.value)}
-            placeholder="narasinewsroom"
-          />
+            <label className="grid gap-2" htmlFor="account-username">
+              <span>Username</span>
+              <Input
+                id="account-username"
+                value={username}
+                onChange={(event) => setUsername(event.target.value)}
+                placeholder="narasinewsroom"
+              />
+            </label>
 
-          <div className="actions">
-            <button type="submit" disabled={busy}>
-              Tambah Account
-            </button>
-            <button type="button" className="secondary" onClick={() => void onRefreshAccounts()}>
-              Refresh Accounts
-            </button>
-          </div>
-        </form>
+            <div className="actions">
+              <Button type="submit" disabled={busy}>
+                Tambah Account
+              </Button>
+              <Button type="button" variant="secondary" onClick={() => void onRefreshAccounts()}>
+                Refresh Accounts
+              </Button>
+            </div>
+          </form>
 
-        <p className="status-text">{status}</p>
-      </article>
+          <p className="status-text">{status}</p>
+        </CardContent>
+      </Card>
 
       <section className="accounts-grid">
         {accounts.length ? (
@@ -127,99 +136,103 @@ export default function PlatformAccountsPage({
             const isSelected = account.id === selectedAccountId;
             const isLoggedIn = account.session_status === "VALID";
             return (
-              <article
+              <Card
                 key={account.id}
-                className={`panel account-card ${isSelected ? "account-card-active" : ""}`}
+                className={`account-card ${isSelected ? "account-card-active" : ""}`}
               >
-                <div className="panel-header">
+                <CardHeader className="panel-header">
                   <div>
                     <p className="mini-label">Account</p>
-                    <h3>{account.label}</h3>
+                    <CardTitle>{account.label}</CardTitle>
                   </div>
                   <span className={`status-pill status-${account.session_status.toLowerCase()}`}>
                     {account.session_status}
                   </span>
-                </div>
+                </CardHeader>
 
-                <div className="account-meta">
-                  <p className="status-text small">
-                    Username: {account.username ? `@${account.username}` : "-"}
-                  </p>
-                  <p className="status-text small">Storage: {account.storage_state_path}</p>
-                </div>
+                <CardContent className="pt-0">
+                  <div className="account-meta">
+                    <p className="status-text small">
+                      Username: {account.username ? `@${account.username}` : "-"}
+                    </p>
+                    <p className="status-text small">Storage: {account.storage_state_path}</p>
+                  </div>
 
-                <div className="button-grid-two">
-                  <button
-                    className={isSelected ? "" : "secondary"}
-                    onClick={() => void onSelectAccount(account.id)}
-                    disabled={busy}
-                  >
-                    {isSelected ? "Selected" : "Pilih Account"}
-                  </button>
-                  {!isLoggedIn ? (
-                    <>
-                      <button
-                        className="secondary"
-                        onClick={() =>
-                          void withAccountAction(account.id, "Membuka browser login manual...", () =>
-                            startPlatformLogin(platform, account.id),
-                          )
-                        }
-                        disabled={busy}
-                      >
-                        Login
-                      </button>
-                      <button
-                        className="secondary"
-                        onClick={() =>
-                          void withAccountAction(account.id, "Mengecek status login/session account...", () =>
-                            getPlatformLoginStatus(platform, account.id),
-                          )
-                        }
-                        disabled={busy}
-                      >
-                        Cek Status
-                      </button>
-                      <button
-                        className="secondary"
-                        onClick={() =>
-                          void withAccountAction(account.id, "Menutup browser login manual...", () =>
-                            cancelPlatformLogin(platform, account.id),
-                          )
-                        }
-                        disabled={busy}
-                      >
-                        Cancel Login
-                      </button>
-                    </>
-                  ) : (
-                    <button
-                      className="secondary"
-                      onClick={() =>
-                        void withAccountAction(account.id, "Menghapus session account...", () =>
-                          logoutPlatformSession(platform, account.id),
-                        )
-                      }
+                  <div className="button-grid-two">
+                    <Button
+                      variant={isSelected ? "default" : "secondary"}
+                      onClick={() => void onSelectAccount(account.id)}
                       disabled={busy}
                     >
-                      Logout
-                    </button>
-                  )}
-                  <button
-                    className="secondary"
-                    onClick={() => void handleDeleteAccount(account.id)}
-                    disabled={busy}
-                  >
-                    Hapus Account
-                  </button>
-                </div>
-              </article>
+                      {isSelected ? "Selected" : "Pilih Account"}
+                    </Button>
+                    {!isLoggedIn ? (
+                      <>
+                        <Button
+                          variant="secondary"
+                          onClick={() =>
+                            void withAccountAction(account.id, "Membuka browser login manual...", () =>
+                              startPlatformLogin(platform, account.id),
+                            )
+                          }
+                          disabled={busy}
+                        >
+                          Login
+                        </Button>
+                        <Button
+                          variant="secondary"
+                          onClick={() =>
+                            void withAccountAction(account.id, "Mengecek status login/session account...", () =>
+                              getPlatformLoginStatus(platform, account.id),
+                            )
+                          }
+                          disabled={busy}
+                        >
+                          Cek Status
+                        </Button>
+                        <Button
+                          variant="secondary"
+                          onClick={() =>
+                            void withAccountAction(account.id, "Menutup browser login manual...", () =>
+                              cancelPlatformLogin(platform, account.id),
+                            )
+                          }
+                          disabled={busy}
+                        >
+                          Cancel Login
+                        </Button>
+                      </>
+                    ) : (
+                      <Button
+                        variant="secondary"
+                        onClick={() =>
+                          void withAccountAction(account.id, "Menghapus session account...", () =>
+                            logoutPlatformSession(platform, account.id),
+                          )
+                        }
+                        disabled={busy}
+                      >
+                        Logout
+                      </Button>
+                    )}
+                    <Button
+                      variant="secondary"
+                      onClick={() => void handleDeleteAccount(account.id)}
+                      disabled={busy}
+                    >
+                      Hapus Account
+                    </Button>
+                  </div>
+                </CardContent>
+              </Card>
             );
           })
         ) : (
-          <article className="panel">
-            <p className="empty-copy">Belum ada account untuk platform ini.</p>
-          </article>
+          <Card>
+            <CardContent className="p-6">
+              <p className="empty-copy">Belum ada account untuk platform ini.</p>
+            </CardContent>
+          </Card>
         )}
       </section>
     </section>

@@ -5,6 +5,9 @@ import {
   type PlatformName,
   type SocialTargetAccount,
 } from "../lib/api";
+import { Button } from "./ui/button";
+import { Card, CardContent, CardHeader, CardTitle } from "./ui/card";
+import { Input } from "./ui/input";
 
 type PlatformTargetAccountsPageProps = {
   platform: PlatformName;
@@ -59,76 +62,101 @@ export default function PlatformTargetAccountsPage({
 
   return (
     <section className="accounts-shell">
-      <article className="panel accounts-create-panel">
-        <div className="panel-header">
+      <Card className="accounts-create-panel">
+        <CardHeader className="panel-header">
           <div>
             <p className="mini-label">Social Targets</p>
-            <h3>Tambah target account</h3>
+            <CardTitle>Tambah target account</CardTitle>
           </div>
-        </div>
+        </CardHeader>
 
-        <form className="job-form" onSubmit={handleCreateTarget}>
-          <label htmlFor="target-label">Label</label>
-          <input
-            id="target-label"
-            value={label}
-            onChange={(event) => setLabel(event.target.value)}
-            placeholder="Mis. Narasi"
-          />
+        <CardContent className="space-y-4 pt-0">
+          <form className="job-form" onSubmit={handleCreateTarget}>
+            <label className="grid gap-2" htmlFor="target-label">
+              <span>Label</span>
+              <Input
+                id="target-label"
+                value={label}
+                onChange={(event) => setLabel(event.target.value)}
+                placeholder="Mis. Narasi"
+              />
+            </label>
 
-          <label htmlFor="target-username">Username</label>
-          <input
-            id="target-username"
-            value={username}
-            onChange={(event) => setUsername(event.target.value)}
-            placeholder="narasinewsroom"
-          />
+            <label className="grid gap-2" htmlFor="target-username">
+              <span>Username</span>
+              <Input
+                id="target-username"
+                value={username}
+                onChange={(event) => setUsername(event.target.value)}
+                placeholder="narasinewsroom"
+              />
+            </label>
 
-          <div className="actions">
-            <button type="submit" disabled={busy}>
-              Tambah Target
-            </button>
-            <button type="button" className="secondary" onClick={() => void onRefreshTargets()}>
-              Refresh Targets
-            </button>
-          </div>
-        </form>
+            <div className="actions">
+              <Button type="submit" disabled={busy}>
+                Tambah Target
+              </Button>
+              <Button type="button" variant="secondary" onClick={() => void onRefreshTargets()}>
+                Refresh Targets
+              </Button>
+            </div>
+          </form>
+          <p className="status-text">{status}</p>
+        </CardContent>
+      </Card>
 
-        <p className="status-text">{status}</p>
-      </article>
-
-      <section className="accounts-grid">
+      <section>
         {targets.length ? (
-          targets.map((target) => (
-            <article key={target.id} className="panel account-card">
-              <div className="panel-header">
-                <div>
-                  <p className="mini-label">Target</p>
-                  <h3>{target.label}</h3>
-                </div>
+          <Card>
+            <CardHeader className="panel-header">
+              <div>
+                <p className="mini-label">Target List</p>
+                <CardTitle>
+                  {platform === "instagram" ? "Daftar target Instagram" : "Daftar target"}
+                </CardTitle>
               </div>
+            </CardHeader>
 
-              <div className="account-meta">
-                <p className="status-text small">Username: @{target.username}</p>
-                <p className="status-text small">URL: {target.target_url}</p>
+            <CardContent className="pt-0">
+              <div className="table-wrap targets-table-wrap">
+                <table className="data-table">
+                  <thead>
+                    <tr>
+                      <th>Label</th>
+                      <th>Username</th>
+                      <th>URL</th>
+                      <th>Aksi</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {targets.map((target) => (
+                      <tr key={target.id}>
+                        <td>{target.label || target.username}</td>
+                        <td>@{target.username}</td>
+                        <td className="target-url-cell">{target.target_url}</td>
+                        <td className="target-action-cell">
+                          <Button
+                            type="button"
+                            variant="secondary"
+                            onClick={() => void handleDeleteTarget(target.id)}
+                            disabled={busy}
+                          >
+                            Hapus
+                          </Button>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
               </div>
-
-              <div className="actions">
-                <button
-                  type="button"
-                  className="secondary"
-                  onClick={() => void handleDeleteTarget(target.id)}
-                  disabled={busy}
-                >
-                  Hapus Target
-                </button>
-              </div>
-            </article>
-          ))
+            </CardContent>
+          </Card>
         ) : (
-          <article className="panel">
-            <p className="empty-copy">Belum ada target account untuk platform ini.</p>
-          </article>
+          <Card>
+            <CardContent className="p-6">
+              <p className="empty-copy">Belum ada target account untuk platform ini.</p>
+            </CardContent>
+          </Card>
         )}
       </section>
     </section>

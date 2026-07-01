@@ -1,11 +1,6 @@
-from app.config import settings
 from app.schemas.platforms import PlatformName
+from app.services.platform_store import require_social_platform
 
 
 def get_worker_url(platform: PlatformName) -> str:
-    registry = {
-        "instagram": settings.instagram_worker_url,
-        "twitter": settings.twitter_worker_url,
-        "threads": settings.threads_worker_url,
-    }
-    return registry[platform]
+    return require_social_platform(platform).worker_url

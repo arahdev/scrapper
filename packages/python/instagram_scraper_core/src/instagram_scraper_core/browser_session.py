@@ -4,8 +4,10 @@ import threading
 import time
 from collections import Counter
 from dataclasses import dataclass
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any, Literal
+from zoneinfo import ZoneInfo
 
 from playwright.sync_api import TimeoutError as PlaywrightTimeoutError
 from playwright.sync_api import sync_playwright
@@ -15,6 +17,8 @@ ExtractionMode = Literal[
     "instagram_profile_posts",
     "instagram_post_captions",
 ]
+
+JAKARTA_TIMEZONE = ZoneInfo("Asia/Jakarta")
 
 
 @dataclass(slots=True)
@@ -50,6 +54,8 @@ class BrowserTableSession:
     def status(self) -> dict[str, Any]:
         with self._lock:
             return {
+                "has_browser": self.browser is not None,
+                "has_context": self.context is not None,
                 "has_page": self.page is not None,
                 "url": self.url,
                 "title": self.title,
@@ -60,6 +66,7 @@ class BrowserTableSession:
                 "extraction_mode": self.extraction_mode,
                 "storage_state_path": self.current_storage_state_path,
                 "has_extraction_profile": self.current_extraction_profile is not None,
+                "headless": self.headless,
             }
 
     @property
@@ -71,31 +78,100 @@ class BrowserTableSession:
             if self.current_storage_state_path == storage_state_path:
                 return self.status()
             self.current_storage_state_path = storage_state_path
-            if self.page is not None:
+            if self.browser is not None:
                 self.close()
             return self.status()
 
     def close(self) -> None:
         with self._lock:
-            if self.context is not None:
-                self.context.close()
-            if self.browser is not None:
-                self.browser.close()
-            if self.playwright is not None:
-                self.playwright.stop()
+            self._discard_context_and_page()
+            self._teardown_browser()
 
-            self.playwright = None
-            self.browser = None
-            self.context = None
-            self.page = None
-            self.url = ""
-            self.title = ""
-            self.candidates = []
-            self.active_index = 0
-            self.next_button_selector = ""
-            self.last_scroll_result = None
-            self.extraction_mode = "generic"
-            self.current_extraction_profile = None
+    def start_browser(self, headless: bool = True) -> dict[str, Any]:
+        with self._lock:
+            requested_headless = bool(headless)
+            if self.browser is not None:
+                if self.headless != requested_headless:
+                    raise ValueError(
+                        "Chromium sudah berjalan dengan mode headless berbeda. Gunakan restart chromium."
+                    )
+                return self.status()
+
+            self.headless = requested_headless
+            self.playwright = sync_playwright().start()
+            self.browser = self.playwright.chromium.launch(headless=self.headless)
+            return self.status()
+
+    def restart_browser(self, headless: bool = True) -> dict[str, Any]:
+        with self._lock:
+            self._discard_context_and_page()
+            self._teardown_browser()
+            self.headless = bool(headless)
+            self.playwright = sync_playwright().start()
+            self.browser = self.playwright.chromium.launch(headless=self.headless)
+            return self.status()
+
+    def _teardown_browser(self) -> None:
+        if self.browser is not None:
+            self.browser.close()
+        if self.playwright is not None:
+            self.playwright.stop()
+
+        self.playwright = None
+        self.browser = None
+        self.context = None
+        self.page = None
+
+    def _clear_page_state(self) -> None:
+        self.url = ""
+        self.title = ""
+        self.candidates = []
+        self.active_index = 0
+        self.next_button_selector = ""
+        self.last_scroll_result = None
+        self.extraction_mode = "generic"
+        self.current_extraction_profile = None
+
+    def _discard_context_and_page(self) -> None:
+        if self.context is not None:
+            self.context.close()
+
+        self.context = None
+        self.page = None
+        self._clear_page_state()
+
+    def _ensure_browser(self, headless: bool | None = None) -> None:
+        requested_headless = self.headless if headless is None else bool(headless)
+        if self.browser is None:
+            self.headless = requested_headless
+            self.playwright = sync_playwright().start()
+            self.browser = self.playwright.chromium.launch(headless=self.headless)
+            return
+
+        if headless is not None and self.headless != requested_headless:
+            self._discard_context_and_page()
+            self._teardown_browser()
+            self.headless = requested_headless
+            self.playwright = sync_playwright().start()
+            self.browser = self.playwright.chromium.launch(headless=self.headless)
+
+    def _ensure_context_and_page(self) -> None:
+        if self.browser is None:
+            raise ValueError("Chromium belum dijalankan.")
+
+        if self.context is not None and self.page is not None:
+            return
+
+        if self.storage_state_file.exists():
+            self.context = self.browser.new_context(
+                storage_state=str(self.storage_state_file)
+            )
+        else:
+            self.context = self.browser.new_context()
+
+        self.page = self.context.new_page()
+        self.page.set_default_timeout(self.settings.playwright_timeout_ms)
+
     def open(
         self,
         url: str,
@@ -104,25 +180,14 @@ class BrowserTableSession:
         extraction_profile: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
         with self._lock:
-            self.close()
-            self.headless = headless
+            self._ensure_browser(headless=headless)
+            self._ensure_context_and_page()
+            self._clear_page_state()
             self.extraction_mode = _validate_extraction_mode(extraction_mode)
             self.current_extraction_profile = extraction_profile or None
             self.next_button_selector = _clean_value(
                 (self.current_extraction_profile or {}).get("next_button_selector")
             )
-            self.playwright = sync_playwright().start()
-            self.browser = self.playwright.chromium.launch(headless=headless)
-
-            if self.storage_state_file.exists():
-                self.context = self.browser.new_context(
-                    storage_state=str(self.storage_state_file)
-                )
-            else:
-                self.context = self.browser.new_context()
-
-            self.page = self.context.new_page()
-            self.page.set_default_timeout(self.settings.playwright_timeout_ms)
             self.page.goto(url, wait_until="domcontentloaded")
             self._wait_ready()
             self.url = self.page.url
@@ -141,6 +206,27 @@ class BrowserTableSession:
                     "extraction_mode": self.extraction_mode,
                     "has_page": False,
                 }
+            return self.preview(scroll_into_view=False)
+
+    def set_extraction_profile(
+        self,
+        extraction_profile: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        with self._lock:
+            self.current_extraction_profile = extraction_profile or None
+            self.next_button_selector = _clean_value(
+                (self.current_extraction_profile or {}).get("next_button_selector")
+            )
+            if self.page is None:
+                return {
+                    "has_page": False,
+                    "has_extraction_profile": self.current_extraction_profile is not None,
+                    "next_button_selector": self.next_button_selector,
+                }
+            preferred_selector = _clean_value(
+                (self.current_extraction_profile or {}).get("candidate_selector")
+            )
+            self._scan_candidates(preferred_selector=preferred_selector or self._active_selector())
             return self.preview(scroll_into_view=False)
 
     def next_candidate(self) -> dict[str, Any]:
@@ -295,8 +381,18 @@ class BrowserTableSession:
         extracted = self.page.evaluate(EXTRACT_SCRIPT, selector)
         raw_rows = extracted.get("rows", [])
         normalized_rows = _normalize_rows(raw_rows, mode=self.extraction_mode)
-        columns, rows, column_paths = _tabularize_rows(
+        transformed_rows = _apply_selected_column_transforms(
             normalized_rows,
+            selected_columns=(self.current_extraction_profile or {}).get("columns"),
+        )
+        transform_debug = _build_transform_debug(
+            normalized_rows,
+            transformed_rows,
+            selected_columns=(self.current_extraction_profile or {}).get("columns"),
+            max_rows=self.settings.max_preview_rows,
+        )
+        columns, rows, column_paths = _tabularize_rows(
+            transformed_rows,
             max_columns=self.settings.max_columns,
             max_preview_rows=self.settings.max_preview_rows,
             selected_columns=(self.current_extraction_profile or {}).get("columns"),
@@ -312,15 +408,16 @@ class BrowserTableSession:
             "columns": columns,
             "column_paths": column_paths,
             "rows": rows,
-            "raw_rows": normalized_rows[: self.settings.max_preview_rows],
+            "raw_rows": transformed_rows[: self.settings.max_preview_rows],
             "source_raw_rows": raw_rows[: self.settings.max_preview_rows],
-            "extracted_row_count": len(normalized_rows),
+            "extracted_row_count": len(transformed_rows),
             "source_row_count": len(raw_rows),
             "next_button_selector": self.next_button_selector,
             "headless": self.headless,
             "scroll": self.last_scroll_result,
             "extraction_mode": self.extraction_mode,
             "extraction_profile": self.current_extraction_profile,
+            "transform_debug": transform_debug,
         }
 
     def _build_scan_script(self) -> str:
@@ -332,6 +429,7 @@ class BrowserTableSession:
         username = ""
         likes = ""
         comments = ""
+        reposts = ""
         posted_at = ""
         hashtags = ""
         try:
@@ -346,6 +444,21 @@ class BrowserTableSession:
                 posted_at = parsed.get("posted_at", "")
                 hashtags = parsed.get("hashtags", "")
                 caption = parsed.get("caption", "")
+
+            time_payload = self.page.evaluate(POST_TIME_EXTRACT_SCRIPT)
+            if isinstance(time_payload, dict):
+                posted_at = (
+                    _clean_value(time_payload.get("datetime"))
+                    or _clean_value(time_payload.get("title"))
+                    or _clean_value(time_payload.get("text"))
+                    or posted_at
+                )
+
+            engagement_payload = self.page.evaluate(POST_ENGAGEMENT_EXTRACT_SCRIPT)
+            if isinstance(engagement_payload, dict):
+                likes = _clean_value(engagement_payload.get("likes")) or likes
+                comments = _clean_value(engagement_payload.get("comments")) or comments
+                reposts = _clean_value(engagement_payload.get("reposts")) or reposts
 
             if not caption:
                 raw_caption = self.page.evaluate(CAPTION_EXTRACT_SCRIPT)
@@ -366,14 +479,26 @@ class BrowserTableSession:
             row["likes"] = likes
         if comments:
             row["comments"] = comments
+        if reposts:
+            row["reposts"] = reposts
         if posted_at:
             row["posted_at"] = posted_at
         if hashtags:
             row["hashtags"] = hashtags
 
         normalized_rows = [row]
-        columns, rows, column_paths = _tabularize_rows(
+        transformed_rows = _apply_selected_column_transforms(
             normalized_rows,
+            selected_columns=(self.current_extraction_profile or {}).get("columns"),
+        )
+        transform_debug = _build_transform_debug(
+            normalized_rows,
+            transformed_rows,
+            selected_columns=(self.current_extraction_profile or {}).get("columns"),
+            max_rows=self.settings.max_preview_rows,
+        )
+        columns, rows, column_paths = _tabularize_rows(
+            transformed_rows,
             max_columns=self.settings.max_columns,
             max_preview_rows=self.settings.max_preview_rows,
             selected_columns=(self.current_extraction_profile or {}).get("columns"),
@@ -389,15 +514,16 @@ class BrowserTableSession:
             "columns": columns,
             "column_paths": column_paths,
             "rows": rows,
-            "raw_rows": normalized_rows,
+            "raw_rows": transformed_rows,
             "source_raw_rows": [],
-            "extracted_row_count": len(normalized_rows),
+            "extracted_row_count": len(transformed_rows),
             "source_row_count": 1,
             "next_button_selector": self.next_button_selector,
             "headless": self.headless,
             "scroll": self.last_scroll_result,
             "extraction_mode": self.extraction_mode,
             "extraction_profile": self.current_extraction_profile,
+            "transform_debug": transform_debug,
         }
 
 
@@ -451,12 +577,18 @@ def _tabularize_rows(
             for item in selected_columns
             if _clean_value(item.get("source_path"))
         ][:max_columns]
+        column_transforms = [
+            _resolve_selected_column_transform(item)
+            for item in selected_columns
+            if _clean_value(item.get("source_path"))
+        ][:max_columns]
     else:
         ordered_paths = [
             path for path, _count in sorted(counts.items(), key=lambda item: (-item[1], item[0]))
         ][:max_columns]
 
         columns = []
+        column_transforms = [None] * len(ordered_paths)
         used_names: Counter[str] = Counter()
         for path in ordered_paths:
             base_name = _column_label(path)
@@ -468,9 +600,325 @@ def _tabularize_rows(
 
     table_rows: list[list[str]] = []
     for row in rows[:max_preview_rows]:
-        table_rows.append([_stringify_cell_value(row.get(path, "")) for path in ordered_paths])
+        values: list[str] = []
+        for index, path in enumerate(ordered_paths):
+            value = row.get(path, "")
+            transform = column_transforms[index] if index < len(column_transforms) else None
+            if transform is not None:
+                value = transform(value)
+            values.append(_stringify_cell_value(value))
+        table_rows.append(values)
 
     return columns, table_rows, ordered_paths
+
+
+def _resolve_selected_column_transform(
+    selected_column: dict[str, str],
+) -> Any:
+    label = _clean_value(selected_column.get("label")).lower()
+    if label in {"published_at", "commented_at"}:
+        return _normalize_datetime_value
+    if label in {"like_count", "comment_count", "share_count", "repost_count", "reply_count"}:
+        return _normalize_count_value
+    return None
+
+
+def _apply_selected_column_transforms(
+    rows: list[dict[str, Any]],
+    *,
+    selected_columns: list[dict[str, str]] | None = None,
+) -> list[dict[str, Any]]:
+    if not rows or not selected_columns:
+        return rows
+
+    transforms_by_path: dict[str, Any] = {}
+    for item in selected_columns:
+        path = _clean_value(item.get("source_path"))
+        if not path:
+            continue
+        transform = _resolve_selected_column_transform(item)
+        if transform is not None:
+            transforms_by_path[path] = transform
+
+    if not transforms_by_path:
+        return rows
+
+    transformed_rows: list[dict[str, Any]] = []
+    for row in rows:
+        next_row = dict(row)
+        for item in selected_columns:
+            path = _clean_value(item.get("source_path"))
+            if not path:
+                continue
+            transform = transforms_by_path.get(path)
+            if transform is None:
+                continue
+            if path in next_row or _selected_column_defaults_to_zero(item):
+                next_row[path] = transform(next_row.get(path))
+        transformed_rows.append(next_row)
+    return transformed_rows
+
+
+def _build_transform_debug(
+    source_rows: list[dict[str, Any]],
+    transformed_rows: list[dict[str, Any]],
+    *,
+    selected_columns: list[dict[str, str]] | None = None,
+    max_rows: int = 50,
+) -> list[dict[str, Any]]:
+    if not selected_columns:
+        return []
+
+    debug_columns: list[tuple[str, str]] = []
+    for item in selected_columns:
+        path = _clean_value(item.get("source_path"))
+        label = _clean_value(item.get("label"))
+        transform = _resolve_selected_column_transform(item)
+        if path and label and transform is not None:
+            debug_columns.append((path, label))
+
+    if not debug_columns:
+        return []
+
+    items: list[dict[str, Any]] = []
+    for index, (source_row, transformed_row) in enumerate(
+        zip(source_rows[:max_rows], transformed_rows[:max_rows], strict=False)
+    ):
+        fields: list[dict[str, str]] = []
+        for path, label in debug_columns:
+            before = _clean_value(source_row.get(path))
+            after = _clean_value(transformed_row.get(path))
+            if before or after:
+                fields.append(
+                    {
+                        "source_path": path,
+                        "label": label,
+                        "before": before,
+                        "after": after,
+                    }
+                )
+        if fields:
+            items.append({"row_index": index, "fields": fields})
+    return items
+
+
+def _normalize_datetime_value(value: Any) -> str:
+    text = _clean_value(value)
+    if not text:
+        return ""
+
+    parsed = _parse_datetime_value(text)
+    if parsed is None:
+        return text
+    return parsed.strftime("%Y-%m-%d %H:%M:%S")
+
+
+def _normalize_count_value(value: Any) -> str:
+    text = _clean_value(value)
+    if not text:
+        return "0"
+
+    lowered = text.lower()
+    lowered = re.sub(r"\blikes?\b", "", lowered, flags=re.IGNORECASE)
+    lowered = re.sub(r"\bcomments?\b", "", lowered, flags=re.IGNORECASE)
+    lowered = re.sub(r"\breplies?\b", "", lowered, flags=re.IGNORECASE)
+    lowered = re.sub(r"\breposts?\b", "", lowered, flags=re.IGNORECASE)
+    lowered = re.sub(r"\bshares?\b", "", lowered, flags=re.IGNORECASE)
+    lowered = re.sub(r"\s+", "", lowered)
+    if not lowered:
+        return "0"
+
+    match = re.fullmatch(r"(?P<number>\d+(?:[.,]\d+)?)(?P<suffix>[kmb])?", lowered)
+    if not match:
+        digits_only = re.sub(r"[^\d]", "", lowered)
+        return digits_only or "0"
+
+    number_text = match.group("number").replace(",", ".")
+    try:
+        number = float(number_text)
+    except ValueError:
+        return text
+
+    suffix = match.group("suffix")
+    multiplier = 1
+    if suffix == "k":
+        multiplier = 1_000
+    elif suffix == "m":
+        multiplier = 1_000_000
+    elif suffix == "b":
+        multiplier = 1_000_000_000
+
+    normalized = int(number * multiplier)
+    return str(normalized)
+
+
+def _selected_column_defaults_to_zero(selected_column: dict[str, str]) -> bool:
+    label = _clean_value(selected_column.get("label")).lower()
+    return label in {"like_count", "comment_count", "share_count", "repost_count", "reply_count"}
+
+
+def _parse_datetime_value(value: str) -> datetime | None:
+    text = _clean_value(value)
+    if not text:
+        return None
+
+    now = datetime.now().replace(microsecond=0)
+    lowered = re.sub(r"\s+", " ", text).strip().lower()
+    lowered = re.sub(r"(\d)([a-zA-Z])", r"\1 \2", lowered)
+    lowered = re.sub(r"([a-zA-Z])(\d)", r"\1 \2", lowered)
+    lowered = lowered.removesuffix(" ago").strip()
+
+    if lowered in {"now", "just now"}:
+        return now
+    if lowered == "today":
+        return now.replace(hour=0, minute=0, second=0)
+    if lowered == "yesterday":
+        return (now - timedelta(days=1)).replace(hour=0, minute=0, second=0)
+
+    relative_match = re.fullmatch(
+        r"(?P<amount>\d+)\s*(?P<unit>"
+        r"s|sec|secs|second|seconds|"
+        r"m|min|mins|minute|minutes|"
+        r"h|hr|hrs|hour|hours|"
+        r"d|day|days|"
+        r"w|wk|wks|week|weeks|"
+        r"mo|mon|mons|month|months|"
+        r"y|yr|yrs|year|years"
+        r")",
+        lowered,
+    )
+    if relative_match:
+        amount = int(relative_match.group("amount"))
+        unit = relative_match.group("unit")
+        if unit in {"s", "sec", "secs", "second", "seconds"}:
+            return now - timedelta(seconds=amount)
+        if unit in {"m", "min", "mins", "minute", "minutes"}:
+            return now - timedelta(minutes=amount)
+        if unit in {"h", "hr", "hrs", "hour", "hours"}:
+            return now - timedelta(hours=amount)
+        if unit in {"d", "day", "days"}:
+            return now - timedelta(days=amount)
+        if unit in {"w", "wk", "wks", "week", "weeks"}:
+            return now - timedelta(weeks=amount)
+        if unit in {"mo", "mon", "mons", "month", "months"}:
+            return now - timedelta(days=amount * 30)
+        if unit in {"y", "yr", "yrs", "year", "years"}:
+            return now - timedelta(days=amount * 365)
+
+    weekday_names = {
+        "monday": 0,
+        "tuesday": 1,
+        "wednesday": 2,
+        "thursday": 3,
+        "friday": 4,
+        "saturday": 5,
+        "sunday": 6,
+    }
+    if lowered in weekday_names:
+        target_weekday = weekday_names[lowered]
+        days_back = (now.weekday() - target_weekday) % 7
+        if days_back == 0:
+            days_back = 7
+        return (now - timedelta(days=days_back)).replace(hour=0, minute=0, second=0)
+
+    compact = text.replace("T", " ").replace("Z", "").strip()
+    compact = re.sub(r"\s+", " ", compact)
+    normalized = re.sub(r"\s+at\s+", " ", compact, flags=re.IGNORECASE)
+    normalized = re.sub(r"(?<=\d)(st|nd|rd|th)\b", "", normalized, flags=re.IGNORECASE)
+    normalized = re.sub(r"\s+(am|pm)\b", lambda m: f" {m.group(1).upper()}", normalized)
+
+    iso_candidate = normalized.replace("Z", "+00:00")
+    try:
+        parsed_iso = datetime.fromisoformat(iso_candidate)
+        if parsed_iso.tzinfo is not None:
+            return parsed_iso.astimezone(JAKARTA_TIMEZONE).replace(tzinfo=None)
+        return parsed_iso
+    except ValueError:
+        pass
+
+    formats = [
+        "%Y-%m-%d %H:%M:%S",
+        "%Y-%m-%d %H:%M",
+        "%Y-%m-%d",
+        "%Y/%m/%d %H:%M:%S",
+        "%Y/%m/%d %H:%M",
+        "%Y/%m/%d",
+        "%d-%m-%Y %H:%M:%S",
+        "%d-%m-%Y %H:%M",
+        "%d-%m-%Y",
+        "%d/%m/%Y %H:%M:%S",
+        "%d/%m/%Y %H:%M",
+        "%d/%m/%Y",
+        "%B %d, %Y %H:%M:%S",
+        "%B %d, %Y %H:%M",
+        "%B %d, %Y",
+        "%b %d, %Y %H:%M:%S",
+        "%b %d, %Y %H:%M",
+        "%b %d, %Y",
+        "%d %B %Y %H:%M:%S",
+        "%d %B %Y %H:%M",
+        "%d %B %Y",
+        "%d %b %Y %H:%M:%S",
+        "%d %b %Y %H:%M",
+        "%d %b %Y",
+        "%B %d %Y %H:%M:%S",
+        "%B %d %Y %H:%M",
+        "%B %d %Y",
+        "%b %d %Y %H:%M:%S",
+        "%b %d %Y %H:%M",
+        "%b %d %Y",
+        "%B %d, %H:%M:%S",
+        "%B %d, %H:%M",
+        "%B %d",
+        "%b %d, %H:%M:%S",
+        "%b %d, %H:%M",
+        "%b %d",
+        "%d %B %H:%M:%S",
+        "%d %B %H:%M",
+        "%d %B",
+        "%d %b %H:%M:%S",
+        "%d %b %H:%M",
+        "%d %b",
+        "%m/%d/%Y %H:%M:%S",
+        "%m/%d/%Y %H:%M",
+        "%m/%d/%Y",
+        "%Y-%m-%d %I:%M:%S %p",
+        "%Y-%m-%d %I:%M %p",
+        "%B %d, %Y %I:%M:%S %p",
+        "%B %d, %Y %I:%M %p",
+        "%b %d, %Y %I:%M:%S %p",
+        "%b %d, %Y %I:%M %p",
+        "%d %B %Y %I:%M:%S %p",
+        "%d %B %Y %I:%M %p",
+        "%d %b %Y %I:%M:%S %p",
+        "%d %b %Y %I:%M %p",
+        "%B %d %Y %I:%M:%S %p",
+        "%B %d %Y %I:%M %p",
+        "%b %d %Y %I:%M:%S %p",
+        "%b %d %Y %I:%M %p",
+        "%B %d, %I:%M:%S %p",
+        "%B %d, %I:%M %p",
+        "%b %d, %I:%M:%S %p",
+        "%b %d, %I:%M %p",
+        "%d %B %I:%M:%S %p",
+        "%d %B %I:%M %p",
+        "%d %b %I:%M:%S %p",
+        "%d %b %I:%M %p",
+    ]
+    for fmt in formats:
+        try:
+            parsed = datetime.strptime(normalized, fmt)
+            if "%Y" not in fmt:
+                parsed = parsed.replace(year=now.year)
+            if "%H" not in fmt and "%I" not in fmt:
+                parsed = parsed.replace(hour=0, minute=0, second=0)
+            elif "%S" not in fmt:
+                parsed = parsed.replace(second=0)
+            return parsed
+        except ValueError:
+            continue
+
+    return None
 
 
 def _validate_extraction_mode(value: str) -> ExtractionMode:
@@ -688,6 +1136,110 @@ CAPTION_EXTRACT_SCRIPT = """
   }
 
   return "";
+}
+"""
+
+
+POST_TIME_EXTRACT_SCRIPT = """
+() => {
+  const clean = (value) => (value || "").replace(/\\s+/g, " ").trim();
+  const selectors = [
+    "time[datetime]",
+    "article time[datetime]",
+    "main time[datetime]",
+  ];
+
+  for (const selector of selectors) {
+    const node = document.querySelector(selector);
+    if (!node) {
+      continue;
+    }
+    return {
+      datetime: clean(node.getAttribute("datetime")),
+      title: clean(node.getAttribute("title")),
+      text: clean(node.textContent),
+    };
+  }
+
+  return {
+    datetime: "",
+    title: "",
+    text: "",
+  };
+}
+"""
+
+
+POST_ENGAGEMENT_EXTRACT_SCRIPT = """
+() => {
+  const clean = (value) => (value || "").replace(/\\s+/g, " ").trim();
+  const countPattern = /(\\d+(?:[.,]\\d+)?\\s*[KMB]?)/i;
+
+  function extractCountNearIcon(label) {
+    const titleNodes = Array.from(document.querySelectorAll("svg title"));
+    const target = titleNodes.find((node) => clean(node.textContent).toLowerCase() === label);
+    if (!target) {
+      return "";
+    }
+
+    const svg = target.closest("svg");
+    const seeds = [
+      svg,
+      svg && svg.parentElement,
+      svg && svg.closest("button"),
+      svg && svg.closest("a"),
+      svg && svg.closest("div"),
+    ].filter(Boolean);
+
+    const visited = new Set();
+    const containers = [];
+    for (const seed of seeds) {
+      let current = seed;
+      for (let depth = 0; current && depth < 4; depth += 1) {
+        if (!visited.has(current)) {
+          visited.add(current);
+          containers.push(current);
+        }
+        current = current.parentElement;
+      }
+    }
+
+    for (const container of containers) {
+      const candidates = [
+        container,
+        container.nextElementSibling,
+        container.previousElementSibling,
+        container.parentElement && container.parentElement.nextElementSibling,
+        container.parentElement,
+      ].filter(Boolean);
+
+      for (const candidate of candidates) {
+        const texts = [
+          clean(candidate.textContent),
+          ...Array.from(candidate.querySelectorAll("span, div, a"))
+            .map((node) => clean(node.textContent))
+            .filter(Boolean),
+        ];
+        for (const text of texts) {
+          if (!text || text.toLowerCase() === label) {
+            continue;
+          }
+          const match = text.match(countPattern);
+          if (match) {
+            return clean(match[1]);
+          }
+        }
+      }
+    }
+
+    return "";
+  }
+
+  return {
+    likes: extractCountNearIcon("like"),
+    comments: extractCountNearIcon("comment"),
+    reposts: extractCountNearIcon("repost"),
+  };
 }
 """
 
@@ -996,6 +1548,41 @@ EXTRACT_SCRIPT = """
     target[nextKey] = text;
   }
 
+  function pushSpecialValue(target, baseKey, value) {
+    const text = cleanText(value);
+    if (!text) {
+      return;
+    }
+    let nextKey = baseKey;
+    let index = 2;
+    while (Object.prototype.hasOwnProperty.call(target, nextKey)) {
+      nextKey = `${baseKey} ${index}`;
+      index += 1;
+    }
+    target[nextKey] = text;
+  }
+
+  function extractReplySummary(node) {
+    if (!(node instanceof Element)) {
+      return "";
+    }
+
+    const candidates = [
+      cleanText(node.innerText || node.textContent),
+      ...Array.from(node.querySelectorAll("*"))
+        .map((child) => cleanText(child.innerText || child.textContent))
+        .filter(Boolean),
+    ];
+
+    for (const text of candidates) {
+      if (/^view all \d+ repl(?:y|ies)$/i.test(text)) {
+        return text;
+      }
+    }
+
+    return "";
+  }
+
   function walk(node, path, target) {
     if (!(node instanceof Element)) {
       return;
@@ -1028,13 +1615,56 @@ EXTRACT_SCRIPT = """
     return { rows: [], error: "candidate_not_found" };
   }
 
-  const rows = rowAnalysis(container)
-    .map((row) => {
-      const item = {};
-      walk(row, "", item);
-      return item;
-    })
-    .filter((item) => Object.keys(item).length > 0);
+  const rowElements = rowAnalysis(container);
+  const rows = [];
+  const rowItems = new Map();
+
+  for (const row of rowElements) {
+    const item = {};
+    walk(row, "", item);
+    if (Object.keys(item).length > 0) {
+      rows.push(item);
+      rowItems.set(row, item);
+    }
+  }
+
+  function isReplySummaryText(value) {
+    return /^view all \d+ repl(?:y|ies)$/i.test(cleanText(value));
+  }
+
+  const replySummaryNodes = Array.from(container.querySelectorAll("*")).filter((node) => {
+    if (!isReplySummaryText(node.innerText || node.textContent)) {
+      return false;
+    }
+    return !Array.from(node.children).some((child) =>
+      isReplySummaryText(child.innerText || child.textContent)
+    );
+  });
+
+  for (const summaryNode of replySummaryNodes) {
+    let matchedRow = null;
+    for (const row of rowElements) {
+      if (!rowItems.has(row)) {
+        continue;
+      }
+      const relation = row.compareDocumentPosition(summaryNode);
+      if (relation & Node.DOCUMENT_POSITION_FOLLOWING) {
+        matchedRow = row;
+      }
+    }
+
+    if (!matchedRow) {
+      continue;
+    }
+
+    const replySummary = extractReplySummary(summaryNode);
+    if (replySummary) {
+      const targetItem = rowItems.get(matchedRow);
+      if (targetItem && !Object.prototype.hasOwnProperty.call(targetItem, "/special/view_all_replies")) {
+        pushSpecialValue(targetItem, "/special/view_all_replies", replySummary);
+      }
+    }
+  }
 
   return { rows };
 }

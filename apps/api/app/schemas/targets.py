@@ -6,13 +6,13 @@ from pydantic import BaseModel
 from app.schemas.platforms import PlatformName
 
 
-class InstagramTargetAccountCreateRequest(BaseModel):
+class SocialTargetAccountCreateRequest(BaseModel):
     platform: PlatformName = "instagram"
     label: str
     username: str
 
 
-class InstagramTargetAccountResponse(BaseModel):
+class SocialTargetAccountResponse(BaseModel):
     id: UUID
     platform: PlatformName = "instagram"
     label: str
@@ -22,5 +22,5 @@ class InstagramTargetAccountResponse(BaseModel):
     updated_at: datetime
 
 
-class InstagramTargetAccountListResponse(BaseModel):
-    items: list[InstagramTargetAccountResponse]
+class SocialTargetAccountListResponse(BaseModel):
+    items: list[SocialTargetAccountResponse]

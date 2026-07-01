@@ -3,12 +3,13 @@ from typing import Any
 from uuid import UUID, uuid4
 
 from app.db import db_connection
-from app.schemas.accounts import InstagramAccountResponse
+from app.schemas.accounts import SocialAccountResponse
 from app.schemas.platforms import PlatformName
+from app.services.platform_store import require_social_platform
 
 
-def _row_to_account(row: tuple[Any, ...]) -> InstagramAccountResponse:
-    return InstagramAccountResponse(
+def _row_to_account(row: tuple[Any, ...]) -> SocialAccountResponse:
+    return SocialAccountResponse(
         id=row[0],
         platform=row[1],
         account_key=row[2],
@@ -22,14 +23,15 @@ def _row_to_account(row: tuple[Any, ...]) -> InstagramAccountResponse:
     )
 
 
-def list_instagram_accounts(platform: PlatformName = "instagram") -> list[InstagramAccountResponse]:
+def list_social_accounts(platform: PlatformName = "instagram") -> list[SocialAccountResponse]:
+    require_social_platform(platform)
     with db_connection() as connection:
         with connection.cursor() as cursor:
             cursor.execute(
                 """
                 select id, platform, account_key, label, username, storage_state_path, session_status,
                        last_checked_at, created_at, updated_at
-                from instagram_accounts
+                from social_source_accounts
                 where platform = %s
                 order by created_at asc
                 """,
@@ -38,14 +40,15 @@ def list_instagram_accounts(platform: PlatformName = "instagram") -> list[Instag
             return [_row_to_account(row) for row in cursor.fetchall()]
 
 
-def get_instagram_account(account_id: UUID, platform: PlatformName = "instagram") -> InstagramAccountResponse | None:
+def get_social_account(account_id: UUID, platform: PlatformName = "instagram") -> SocialAccountResponse | None:
+    require_social_platform(platform)
     with db_connection() as connection:
         with connection.cursor() as cursor:
             cursor.execute(
                 """
                 select id, platform, account_key, label, username, storage_state_path, session_status,
                        last_checked_at, created_at, updated_at
-                from instagram_accounts
+                from social_source_accounts
                 where id = %s and platform = %s
                 """,
                 (account_id, platform),
@@ -54,11 +57,12 @@ def get_instagram_account(account_id: UUID, platform: PlatformName = "instagram"
     return _row_to_account(row) if row else None
 
 
-def create_instagram_account(
+def create_social_account(
     label: str,
     username: str | None,
     platform: PlatformName = "instagram",
-) -> InstagramAccountResponse:
+) -> SocialAccountResponse:
+    require_social_platform(platform)
     account_id = uuid4()
     timestamp = datetime.now(UTC)
     account_key = str(account_id)
@@ -68,7 +72,7 @@ def create_instagram_account(
         with connection.cursor() as cursor:
             cursor.execute(
                 """
-                insert into instagram_accounts (
+                insert into social_source_accounts (
                     id, platform, account_key, label, username, storage_state_path, session_status,
                     last_checked_at, created_at, updated_at
                 ) values (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
@@ -94,14 +98,15 @@ def create_instagram_account(
     return _row_to_account(row)
 
 
-def update_instagram_account(
+def update_social_account(
     account_id: UUID,
     *,
     label: str | None,
     username: str | None,
     platform: PlatformName = "instagram",
-) -> InstagramAccountResponse | None:
-    existing = get_instagram_account(account_id, platform)
+) -> SocialAccountResponse | None:
+    require_social_platform(platform)
+    existing = get_social_account(account_id, platform)
     if existing is None:
         return None
 
@@ -113,7 +118,7 @@ def update_instagram_account(
         with connection.cursor() as cursor:
             cursor.execute(
                 """
-                update instagram_accounts
+                update social_source_accounts
                 set label = %s,
                     username = %s,
                     updated_at = %s
@@ -129,11 +134,12 @@ def update_instagram_account(
     return _row_to_account(row) if row else None
 
 
-def delete_instagram_account(account_id: UUID, platform: PlatformName = "instagram") -> bool:
+def delete_social_account(account_id: UUID, platform: PlatformName = "instagram") -> bool:
+    require_social_platform(platform)
     with db_connection() as connection:
         with connection.cursor() as cursor:
             cursor.execute(
-                "delete from instagram_accounts where id = %s and platform = %s",
+                "delete from social_source_accounts where id = %s and platform = %s",
                 (account_id, platform),
             )
             deleted = cursor.rowcount > 0
@@ -141,18 +147,19 @@ def delete_instagram_account(account_id: UUID, platform: PlatformName = "instagr
     return deleted
 
 
-def update_instagram_account_status(
+def update_social_account_status(
     account_id: UUID,
     *,
     session_status: str,
     platform: PlatformName = "instagram",
-) -> InstagramAccountResponse | None:
+) -> SocialAccountResponse | None:
+    require_social_platform(platform)
     timestamp = datetime.now(UTC)
     with db_connection() as connection:
         with connection.cursor() as cursor:
             cursor.execute(
                 """
-                update instagram_accounts
+                update social_source_accounts
                 set session_status = %s,
                     last_checked_at = %s,
                     updated_at = %s

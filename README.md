@@ -64,8 +64,12 @@ cd apps/api
 python3 -m venv .venv
 source .venv/bin/activate
 pip install -e .
+alembic upgrade head
+or ./.venv/bin/alembic upgrade head
 uvicorn app.main:app --host 0.0.0.0 --port 8000
 ```
+
+`alembic` akan membaca `DATABASE_URL` dari environment atau `apps/api/.env`, jadi migration bisa dijalankan tanpa perlu import konfigurasi aplikasi.
 
 ### Frontend
 
@@ -74,6 +78,8 @@ cd apps/web
 npm install
 npm run dev
 ```
+
+Frontend sekarang sudah disiapkan untuk fondasi `Tailwind CSS + shadcn/ui` style components. Setelah pull perubahan terbaru, jalankan `npm install` lagi di `apps/web` untuk mengunduh dependency baru sebelum `npm run dev`.
 
 ### Legacy POC
 
