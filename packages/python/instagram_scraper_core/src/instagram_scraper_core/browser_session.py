@@ -4,6 +4,7 @@ import threading
 import time
 from collections import Counter
 from dataclasses import dataclass
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any, Literal
 
@@ -451,12 +452,18 @@ def _tabularize_rows(
             for item in selected_columns
             if _clean_value(item.get("source_path"))
         ][:max_columns]
+        column_transforms = [
+            _resolve_selected_column_transform(item)
+            for item in selected_columns
+            if _clean_value(item.get("source_path"))
+        ][:max_columns]
     else:
         ordered_paths = [
             path for path, _count in sorted(counts.items(), key=lambda item: (-item[1], item[0]))
         ][:max_columns]
 
         columns = []
+        column_transforms = [None] * len(ordered_paths)
         used_names: Counter[str] = Counter()
         for path in ordered_paths:
             base_name = _column_label(path)
@@ -468,9 +475,198 @@ def _tabularize_rows(
 
     table_rows: list[list[str]] = []
     for row in rows[:max_preview_rows]:
-        table_rows.append([_stringify_cell_value(row.get(path, "")) for path in ordered_paths])
+        values: list[str] = []
+        for index, path in enumerate(ordered_paths):
+            value = row.get(path, "")
+            transform = column_transforms[index] if index < len(column_transforms) else None
+            if transform is not None:
+                value = transform(value)
+            values.append(_stringify_cell_value(value))
+        table_rows.append(values)
 
     return columns, table_rows, ordered_paths
+
+
+def _resolve_selected_column_transform(
+    selected_column: dict[str, str],
+) -> Any:
+    label = _clean_value(selected_column.get("label")).lower()
+    if label in {"published_at", "commented_at"}:
+        return _normalize_datetime_value
+    return None
+
+
+def _normalize_datetime_value(value: Any) -> str:
+    text = _clean_value(value)
+    if not text:
+        return ""
+
+    parsed = _parse_datetime_value(text)
+    if parsed is None:
+        return text
+    return parsed.strftime("%Y-%m-%d %H:%M:%S")
+
+
+def _parse_datetime_value(value: str) -> datetime | None:
+    text = _clean_value(value)
+    if not text:
+        return None
+
+    now = datetime.now().replace(microsecond=0)
+    lowered = re.sub(r"\s+", " ", text).strip().lower()
+    lowered = re.sub(r"(\d)([a-zA-Z])", r"\1 \2", lowered)
+    lowered = re.sub(r"([a-zA-Z])(\d)", r"\1 \2", lowered)
+    lowered = lowered.removesuffix(" ago").strip()
+
+    if lowered in {"now", "just now"}:
+        return now
+    if lowered == "today":
+        return now.replace(hour=0, minute=0, second=0)
+    if lowered == "yesterday":
+        return (now - timedelta(days=1)).replace(hour=0, minute=0, second=0)
+
+    relative_match = re.fullmatch(
+        r"(?P<amount>\d+)\s*(?P<unit>"
+        r"s|sec|secs|second|seconds|"
+        r"m|min|mins|minute|minutes|"
+        r"h|hr|hrs|hour|hours|"
+        r"d|day|days|"
+        r"w|wk|wks|week|weeks|"
+        r"mo|mon|mons|month|months|"
+        r"y|yr|yrs|year|years"
+        r")",
+        lowered,
+    )
+    if relative_match:
+        amount = int(relative_match.group("amount"))
+        unit = relative_match.group("unit")
+        if unit in {"s", "sec", "secs", "second", "seconds"}:
+            return now - timedelta(seconds=amount)
+        if unit in {"m", "min", "mins", "minute", "minutes"}:
+            return now - timedelta(minutes=amount)
+        if unit in {"h", "hr", "hrs", "hour", "hours"}:
+            return now - timedelta(hours=amount)
+        if unit in {"d", "day", "days"}:
+            return now - timedelta(days=amount)
+        if unit in {"w", "wk", "wks", "week", "weeks"}:
+            return now - timedelta(weeks=amount)
+        if unit in {"mo", "mon", "mons", "month", "months"}:
+            return now - timedelta(days=amount * 30)
+        if unit in {"y", "yr", "yrs", "year", "years"}:
+            return now - timedelta(days=amount * 365)
+
+    weekday_names = {
+        "monday": 0,
+        "tuesday": 1,
+        "wednesday": 2,
+        "thursday": 3,
+        "friday": 4,
+        "saturday": 5,
+        "sunday": 6,
+    }
+    if lowered in weekday_names:
+        target_weekday = weekday_names[lowered]
+        days_back = (now.weekday() - target_weekday) % 7
+        if days_back == 0:
+            days_back = 7
+        return (now - timedelta(days=days_back)).replace(hour=0, minute=0, second=0)
+
+    compact = text.replace("T", " ").replace("Z", "").strip()
+    compact = re.sub(r"\s+", " ", compact)
+    normalized = re.sub(r"\s+at\s+", " ", compact, flags=re.IGNORECASE)
+    normalized = re.sub(r"(?<=\d)(st|nd|rd|th)\b", "", normalized, flags=re.IGNORECASE)
+    normalized = re.sub(r"\s+(am|pm)\b", lambda m: f" {m.group(1).upper()}", normalized)
+
+    iso_candidate = normalized.replace("Z", "+00:00")
+    try:
+        parsed_iso = datetime.fromisoformat(iso_candidate)
+        return parsed_iso.replace(tzinfo=None) if parsed_iso.tzinfo is not None else parsed_iso
+    except ValueError:
+        pass
+
+    formats = [
+        "%Y-%m-%d %H:%M:%S",
+        "%Y-%m-%d %H:%M",
+        "%Y-%m-%d",
+        "%Y/%m/%d %H:%M:%S",
+        "%Y/%m/%d %H:%M",
+        "%Y/%m/%d",
+        "%d-%m-%Y %H:%M:%S",
+        "%d-%m-%Y %H:%M",
+        "%d-%m-%Y",
+        "%d/%m/%Y %H:%M:%S",
+        "%d/%m/%Y %H:%M",
+        "%d/%m/%Y",
+        "%B %d, %Y %H:%M:%S",
+        "%B %d, %Y %H:%M",
+        "%B %d, %Y",
+        "%b %d, %Y %H:%M:%S",
+        "%b %d, %Y %H:%M",
+        "%b %d, %Y",
+        "%d %B %Y %H:%M:%S",
+        "%d %B %Y %H:%M",
+        "%d %B %Y",
+        "%d %b %Y %H:%M:%S",
+        "%d %b %Y %H:%M",
+        "%d %b %Y",
+        "%B %d %Y %H:%M:%S",
+        "%B %d %Y %H:%M",
+        "%B %d %Y",
+        "%b %d %Y %H:%M:%S",
+        "%b %d %Y %H:%M",
+        "%b %d %Y",
+        "%B %d, %H:%M:%S",
+        "%B %d, %H:%M",
+        "%B %d",
+        "%b %d, %H:%M:%S",
+        "%b %d, %H:%M",
+        "%b %d",
+        "%d %B %H:%M:%S",
+        "%d %B %H:%M",
+        "%d %B",
+        "%d %b %H:%M:%S",
+        "%d %b %H:%M",
+        "%d %b",
+        "%m/%d/%Y %H:%M:%S",
+        "%m/%d/%Y %H:%M",
+        "%m/%d/%Y",
+        "%Y-%m-%d %I:%M:%S %p",
+        "%Y-%m-%d %I:%M %p",
+        "%B %d, %Y %I:%M:%S %p",
+        "%B %d, %Y %I:%M %p",
+        "%b %d, %Y %I:%M:%S %p",
+        "%b %d, %Y %I:%M %p",
+        "%d %B %Y %I:%M:%S %p",
+        "%d %B %Y %I:%M %p",
+        "%d %b %Y %I:%M:%S %p",
+        "%d %b %Y %I:%M %p",
+        "%B %d %Y %I:%M:%S %p",
+        "%B %d %Y %I:%M %p",
+        "%b %d %Y %I:%M:%S %p",
+        "%b %d %Y %I:%M %p",
+        "%B %d, %I:%M:%S %p",
+        "%B %d, %I:%M %p",
+        "%b %d, %I:%M:%S %p",
+        "%b %d, %I:%M %p",
+        "%d %B %I:%M:%S %p",
+        "%d %B %I:%M %p",
+        "%d %b %I:%M:%S %p",
+        "%d %b %I:%M %p",
+    ]
+    for fmt in formats:
+        try:
+            parsed = datetime.strptime(normalized, fmt)
+            if "%Y" not in fmt:
+                parsed = parsed.replace(year=now.year)
+            if "%H" not in fmt and "%I" not in fmt:
+                parsed = parsed.replace(hour=0, minute=0, second=0)
+            elif "%S" not in fmt:
+                parsed = parsed.replace(second=0)
+            return parsed
+        except ValueError:
+            continue
+
+    return None
 
 
 def _validate_extraction_mode(value: str) -> ExtractionMode:
