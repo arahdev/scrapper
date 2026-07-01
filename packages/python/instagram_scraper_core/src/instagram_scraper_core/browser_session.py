@@ -54,6 +54,8 @@ class BrowserTableSession:
     def status(self) -> dict[str, Any]:
         with self._lock:
             return {
+                "has_browser": self.browser is not None,
+                "has_context": self.context is not None,
                 "has_page": self.page is not None,
                 "url": self.url,
                 "title": self.title,
@@ -64,6 +66,7 @@ class BrowserTableSession:
                 "extraction_mode": self.extraction_mode,
                 "storage_state_path": self.current_storage_state_path,
                 "has_extraction_profile": self.current_extraction_profile is not None,
+                "headless": self.headless,
             }
 
     @property
@@ -75,31 +78,100 @@ class BrowserTableSession:
             if self.current_storage_state_path == storage_state_path:
                 return self.status()
             self.current_storage_state_path = storage_state_path
-            if self.page is not None:
+            if self.browser is not None:
                 self.close()
             return self.status()
 
     def close(self) -> None:
         with self._lock:
-            if self.context is not None:
-                self.context.close()
-            if self.browser is not None:
-                self.browser.close()
-            if self.playwright is not None:
-                self.playwright.stop()
+            self._discard_context_and_page()
+            self._teardown_browser()
 
-            self.playwright = None
-            self.browser = None
-            self.context = None
-            self.page = None
-            self.url = ""
-            self.title = ""
-            self.candidates = []
-            self.active_index = 0
-            self.next_button_selector = ""
-            self.last_scroll_result = None
-            self.extraction_mode = "generic"
-            self.current_extraction_profile = None
+    def start_browser(self, headless: bool = True) -> dict[str, Any]:
+        with self._lock:
+            requested_headless = bool(headless)
+            if self.browser is not None:
+                if self.headless != requested_headless:
+                    raise ValueError(
+                        "Chromium sudah berjalan dengan mode headless berbeda. Gunakan restart chromium."
+                    )
+                return self.status()
+
+            self.headless = requested_headless
+            self.playwright = sync_playwright().start()
+            self.browser = self.playwright.chromium.launch(headless=self.headless)
+            return self.status()
+
+    def restart_browser(self, headless: bool = True) -> dict[str, Any]:
+        with self._lock:
+            self._discard_context_and_page()
+            self._teardown_browser()
+            self.headless = bool(headless)
+            self.playwright = sync_playwright().start()
+            self.browser = self.playwright.chromium.launch(headless=self.headless)
+            return self.status()
+
+    def _teardown_browser(self) -> None:
+        if self.browser is not None:
+            self.browser.close()
+        if self.playwright is not None:
+            self.playwright.stop()
+
+        self.playwright = None
+        self.browser = None
+        self.context = None
+        self.page = None
+
+    def _clear_page_state(self) -> None:
+        self.url = ""
+        self.title = ""
+        self.candidates = []
+        self.active_index = 0
+        self.next_button_selector = ""
+        self.last_scroll_result = None
+        self.extraction_mode = "generic"
+        self.current_extraction_profile = None
+
+    def _discard_context_and_page(self) -> None:
+        if self.context is not None:
+            self.context.close()
+
+        self.context = None
+        self.page = None
+        self._clear_page_state()
+
+    def _ensure_browser(self, headless: bool | None = None) -> None:
+        requested_headless = self.headless if headless is None else bool(headless)
+        if self.browser is None:
+            self.headless = requested_headless
+            self.playwright = sync_playwright().start()
+            self.browser = self.playwright.chromium.launch(headless=self.headless)
+            return
+
+        if headless is not None and self.headless != requested_headless:
+            self._discard_context_and_page()
+            self._teardown_browser()
+            self.headless = requested_headless
+            self.playwright = sync_playwright().start()
+            self.browser = self.playwright.chromium.launch(headless=self.headless)
+
+    def _ensure_context_and_page(self) -> None:
+        if self.browser is None:
+            raise ValueError("Chromium belum dijalankan.")
+
+        if self.context is not None and self.page is not None:
+            return
+
+        if self.storage_state_file.exists():
+            self.context = self.browser.new_context(
+                storage_state=str(self.storage_state_file)
+            )
+        else:
+            self.context = self.browser.new_context()
+
+        self.page = self.context.new_page()
+        self.page.set_default_timeout(self.settings.playwright_timeout_ms)
+
     def open(
         self,
         url: str,
@@ -108,25 +180,14 @@ class BrowserTableSession:
         extraction_profile: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
         with self._lock:
-            self.close()
-            self.headless = headless
+            self._ensure_browser(headless=headless)
+            self._ensure_context_and_page()
+            self._clear_page_state()
             self.extraction_mode = _validate_extraction_mode(extraction_mode)
             self.current_extraction_profile = extraction_profile or None
             self.next_button_selector = _clean_value(
                 (self.current_extraction_profile or {}).get("next_button_selector")
             )
-            self.playwright = sync_playwright().start()
-            self.browser = self.playwright.chromium.launch(headless=headless)
-
-            if self.storage_state_file.exists():
-                self.context = self.browser.new_context(
-                    storage_state=str(self.storage_state_file)
-                )
-            else:
-                self.context = self.browser.new_context()
-
-            self.page = self.context.new_page()
-            self.page.set_default_timeout(self.settings.playwright_timeout_ms)
             self.page.goto(url, wait_until="domcontentloaded")
             self._wait_ready()
             self.url = self.page.url
@@ -145,6 +206,27 @@ class BrowserTableSession:
                     "extraction_mode": self.extraction_mode,
                     "has_page": False,
                 }
+            return self.preview(scroll_into_view=False)
+
+    def set_extraction_profile(
+        self,
+        extraction_profile: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        with self._lock:
+            self.current_extraction_profile = extraction_profile or None
+            self.next_button_selector = _clean_value(
+                (self.current_extraction_profile or {}).get("next_button_selector")
+            )
+            if self.page is None:
+                return {
+                    "has_page": False,
+                    "has_extraction_profile": self.current_extraction_profile is not None,
+                    "next_button_selector": self.next_button_selector,
+                }
+            preferred_selector = _clean_value(
+                (self.current_extraction_profile or {}).get("candidate_selector")
+            )
+            self._scan_candidates(preferred_selector=preferred_selector or self._active_selector())
             return self.preview(scroll_into_view=False)
 
     def next_candidate(self) -> dict[str, Any]:

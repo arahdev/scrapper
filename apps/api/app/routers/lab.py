@@ -28,7 +28,7 @@ def _build_extraction_profile_payload(config) -> dict[str, object]:
     }
 
 
-def _preflight_account_session(account_id: str, platform: PlatformName = "instagram") -> None:
+def _resolve_account(account_id: str, platform: PlatformName = "instagram"):
     try:
         parsed_account_id = UUID(account_id)
     except ValueError as exc:
@@ -40,15 +40,31 @@ def _preflight_account_session(account_id: str, platform: PlatformName = "instag
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     if account is None:
         raise HTTPException(status_code=404, detail="Social account not found")
+    return account
 
+
+def _preflight_account_session(
+    account_id: str,
+    platform: PlatformName = "instagram",
+    *,
+    require_valid_session: bool = True,
+) -> None:
+    account = _resolve_account(account_id, platform)
     try:
         select_platform_account(account.platform, account.storage_state_path)
+        if not require_valid_session:
+            return
         auth_status = get_platform_auth_status(account.platform, "/auth/session/check")
     except WorkerClientError as exc:
         raise HTTPException(status_code=502, detail=str(exc)) from exc
 
     session_status = str(auth_status.get("status") or "UNKNOWN_ERROR")
     update_social_account_status(account.id, session_status=session_status, platform=account.platform)
+    if session_status in {"NETWORK_TIMEOUT", "UNKNOWN_ERROR"}:
+        raise HTTPException(
+            status_code=502,
+            detail=f"Gagal memverifikasi session social account: {session_status}",
+        )
     if session_status != "VALID":
         raise HTTPException(
             status_code=409,
@@ -88,6 +104,48 @@ def lab_open(payload: dict[str, Any]) -> dict[str, Any]:
         }
     try:
         return post_platform_session_action(platform, "/session/open", payload)
+    except WorkerClientError as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+
+
+@router.post("/browser/start")
+def lab_browser_start(payload: dict[str, Any]) -> dict[str, Any]:
+    platform = str(payload.get("platform") or "instagram")
+    account_id = str(payload.get("account_id") or "").strip()
+    if not account_id:
+        raise HTTPException(status_code=400, detail="account_id_required")
+    _preflight_account_session(account_id, platform, require_valid_session=False)
+    try:
+        return post_platform_session_action(
+            platform,
+            "/session/browser/start",
+            {"headless": bool(payload.get("headless", True))},
+        )
+    except WorkerClientError as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+
+
+@router.post("/browser/restart")
+def lab_browser_restart(payload: dict[str, Any]) -> dict[str, Any]:
+    platform = str(payload.get("platform") or "instagram")
+    account_id = str(payload.get("account_id") or "").strip()
+    if not account_id:
+        raise HTTPException(status_code=400, detail="account_id_required")
+    _preflight_account_session(account_id, platform, require_valid_session=False)
+    try:
+        return post_platform_session_action(
+            platform,
+            "/session/browser/restart",
+            {"headless": bool(payload.get("headless", True))},
+        )
+    except WorkerClientError as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+
+
+@router.post("/browser/stop")
+def lab_browser_stop(platform: PlatformName = "instagram") -> dict[str, Any]:
+    try:
+        return post_platform_session_action(platform, "/session/browser/stop")
     except WorkerClientError as exc:
         raise HTTPException(status_code=502, detail=str(exc)) from exc
 
@@ -163,6 +221,30 @@ def lab_set_extraction_mode(payload: dict[str, Any]) -> dict[str, Any]:
     platform = str(payload.get("platform") or "instagram")
     try:
         return post_platform_session_action(platform, "/session/set-extraction-mode", payload)
+    except WorkerClientError as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+
+
+@router.post("/set-extraction-profile")
+def lab_set_extraction_profile(payload: dict[str, Any]) -> dict[str, Any]:
+    platform = str(payload.get("platform") or "instagram")
+    extraction_config_id = str(payload.get("extraction_config_id") or "").strip()
+    extraction_profile = None
+    if extraction_config_id:
+        try:
+            config = get_extraction_config(UUID(extraction_config_id), platform)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail="extraction_config_id_invalid") from exc
+        if config is None:
+            raise HTTPException(status_code=404, detail="Social extraction config not found")
+        extraction_profile = _build_extraction_profile_payload(config)
+
+    try:
+        return post_platform_session_action(
+            platform,
+            "/session/set-extraction-profile",
+            {"extraction_profile": extraction_profile},
+        )
     except WorkerClientError as exc:
         raise HTTPException(status_code=502, detail=str(exc)) from exc
 

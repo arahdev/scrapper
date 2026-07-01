@@ -164,6 +164,8 @@ export function createPlatformJob(
 
 export function getPlatformLabStatus(platform: PlatformName) {
   return request<{
+    has_browser: boolean;
+    has_context: boolean;
     has_page: boolean;
     url: string;
     title: string;
@@ -172,6 +174,9 @@ export function getPlatformLabStatus(platform: PlatformName) {
     next_button_selector: string;
     session_state_available: boolean;
     extraction_mode: ExtractionMode;
+    has_extraction_profile: boolean;
+    storage_state_path: string;
+    headless: boolean;
   }>(withPlatform("/lab/instagram/status", platform));
 }
 
@@ -342,6 +347,44 @@ export function openPlatformLab(
   });
 }
 
+export function startPlatformLabBrowser(
+  platform: PlatformName,
+  accountId: string,
+  headless: boolean,
+) {
+  return request<any>("/lab/instagram/browser/start", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      platform,
+      account_id: accountId,
+      headless,
+    }),
+  });
+}
+
+export function restartPlatformLabBrowser(
+  platform: PlatformName,
+  accountId: string,
+  headless: boolean,
+) {
+  return request<any>("/lab/instagram/browser/restart", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      platform,
+      account_id: accountId,
+      headless,
+    }),
+  });
+}
+
+export function stopPlatformLabBrowser(platform: PlatformName) {
+  return request<any>(withPlatform("/lab/instagram/browser/stop", platform), {
+    method: "POST",
+  });
+}
+
 export function refreshPlatformLab(platform: PlatformName) {
   return request<any>(withPlatform("/lab/instagram/refresh", platform), {
     method: "POST",
@@ -400,5 +443,19 @@ export function setPlatformExtractionMode(platform: PlatformName, extractionMode
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ platform, extraction_mode: extractionMode }),
+  });
+}
+
+export function setPlatformExtractionProfile(
+  platform: PlatformName,
+  extractionConfigId?: string,
+) {
+  return request<any>("/lab/instagram/set-extraction-profile", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      platform,
+      extraction_config_id: extractionConfigId || null,
+    }),
   });
 }
