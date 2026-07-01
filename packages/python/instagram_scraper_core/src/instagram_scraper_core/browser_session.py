@@ -1451,6 +1451,41 @@ EXTRACT_SCRIPT = """
     target[nextKey] = text;
   }
 
+  function pushSpecialValue(target, baseKey, value) {
+    const text = cleanText(value);
+    if (!text) {
+      return;
+    }
+    let nextKey = baseKey;
+    let index = 2;
+    while (Object.prototype.hasOwnProperty.call(target, nextKey)) {
+      nextKey = `${baseKey} ${index}`;
+      index += 1;
+    }
+    target[nextKey] = text;
+  }
+
+  function extractReplySummary(node) {
+    if (!(node instanceof Element)) {
+      return "";
+    }
+
+    const candidates = [
+      cleanText(node.innerText || node.textContent),
+      ...Array.from(node.querySelectorAll("*"))
+        .map((child) => cleanText(child.innerText || child.textContent))
+        .filter(Boolean),
+    ];
+
+    for (const text of candidates) {
+      if (/^view all \d+ repl(?:y|ies)$/i.test(text)) {
+        return text;
+      }
+    }
+
+    return "";
+  }
+
   function walk(node, path, target) {
     if (!(node instanceof Element)) {
       return;
@@ -1483,13 +1518,56 @@ EXTRACT_SCRIPT = """
     return { rows: [], error: "candidate_not_found" };
   }
 
-  const rows = rowAnalysis(container)
-    .map((row) => {
-      const item = {};
-      walk(row, "", item);
-      return item;
-    })
-    .filter((item) => Object.keys(item).length > 0);
+  const rowElements = rowAnalysis(container);
+  const rows = [];
+  const rowItems = new Map();
+
+  for (const row of rowElements) {
+    const item = {};
+    walk(row, "", item);
+    if (Object.keys(item).length > 0) {
+      rows.push(item);
+      rowItems.set(row, item);
+    }
+  }
+
+  function isReplySummaryText(value) {
+    return /^view all \d+ repl(?:y|ies)$/i.test(cleanText(value));
+  }
+
+  const replySummaryNodes = Array.from(container.querySelectorAll("*")).filter((node) => {
+    if (!isReplySummaryText(node.innerText || node.textContent)) {
+      return false;
+    }
+    return !Array.from(node.children).some((child) =>
+      isReplySummaryText(child.innerText || child.textContent)
+    );
+  });
+
+  for (const summaryNode of replySummaryNodes) {
+    let matchedRow = null;
+    for (const row of rowElements) {
+      if (!rowItems.has(row)) {
+        continue;
+      }
+      const relation = row.compareDocumentPosition(summaryNode);
+      if (relation & Node.DOCUMENT_POSITION_FOLLOWING) {
+        matchedRow = row;
+      }
+    }
+
+    if (!matchedRow) {
+      continue;
+    }
+
+    const replySummary = extractReplySummary(summaryNode);
+    if (replySummary) {
+      const targetItem = rowItems.get(matchedRow);
+      if (targetItem && !Object.prototype.hasOwnProperty.call(targetItem, "/special/view_all_replies")) {
+        pushSpecialValue(targetItem, "/special/view_all_replies", replySummary);
+      }
+    }
+  }
 
   return { rows };
 }
