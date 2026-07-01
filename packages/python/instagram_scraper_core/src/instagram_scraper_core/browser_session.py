@@ -7,6 +7,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any, Literal
+from zoneinfo import ZoneInfo
 
 from playwright.sync_api import TimeoutError as PlaywrightTimeoutError
 from playwright.sync_api import sync_playwright
@@ -16,6 +17,8 @@ ExtractionMode = Literal[
     "instagram_profile_posts",
     "instagram_post_captions",
 ]
+
+JAKARTA_TIMEZONE = ZoneInfo("Asia/Jakarta")
 
 
 @dataclass(slots=True)
@@ -352,6 +355,15 @@ class BrowserTableSession:
                 hashtags = parsed.get("hashtags", "")
                 caption = parsed.get("caption", "")
 
+            time_payload = self.page.evaluate(POST_TIME_EXTRACT_SCRIPT)
+            if isinstance(time_payload, dict):
+                posted_at = (
+                    _clean_value(time_payload.get("datetime"))
+                    or _clean_value(time_payload.get("title"))
+                    or _clean_value(time_payload.get("text"))
+                    or posted_at
+                )
+
             if not caption:
                 raw_caption = self.page.evaluate(CAPTION_EXTRACT_SCRIPT)
                 caption = _clean_value(raw_caption)
@@ -655,7 +667,9 @@ def _parse_datetime_value(value: str) -> datetime | None:
     iso_candidate = normalized.replace("Z", "+00:00")
     try:
         parsed_iso = datetime.fromisoformat(iso_candidate)
-        return parsed_iso.replace(tzinfo=None) if parsed_iso.tzinfo is not None else parsed_iso
+        if parsed_iso.tzinfo is not None:
+            return parsed_iso.astimezone(JAKARTA_TIMEZONE).replace(tzinfo=None)
+        return parsed_iso
     except ValueError:
         pass
 
@@ -959,6 +973,36 @@ CAPTION_EXTRACT_SCRIPT = """
   }
 
   return "";
+}
+"""
+
+
+POST_TIME_EXTRACT_SCRIPT = """
+() => {
+  const clean = (value) => (value || "").replace(/\\s+/g, " ").trim();
+  const selectors = [
+    "time[datetime]",
+    "article time[datetime]",
+    "main time[datetime]",
+  ];
+
+  for (const selector of selectors) {
+    const node = document.querySelector(selector);
+    if (!node) {
+      continue;
+    }
+    return {
+      datetime: clean(node.getAttribute("datetime")),
+      title: clean(node.getAttribute("title")),
+      text: clean(node.textContent),
+    };
+  }
+
+  return {
+    datetime: "",
+    title: "",
+    text: "",
+  };
 }
 """
 
