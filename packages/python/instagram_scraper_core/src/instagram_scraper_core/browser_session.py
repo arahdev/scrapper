@@ -536,7 +536,7 @@ def _resolve_selected_column_transform(
     label = _clean_value(selected_column.get("label")).lower()
     if label in {"published_at", "commented_at"}:
         return _normalize_datetime_value
-    if label in {"like_count", "comment_count", "share_count", "repost_count"}:
+    if label in {"like_count", "comment_count", "share_count", "repost_count", "reply_count"}:
         return _normalize_count_value
     return None
 
@@ -564,8 +564,14 @@ def _apply_selected_column_transforms(
     transformed_rows: list[dict[str, Any]] = []
     for row in rows:
         next_row = dict(row)
-        for path, transform in transforms_by_path.items():
-            if path in next_row:
+        for item in selected_columns:
+            path = _clean_value(item.get("source_path"))
+            if not path:
+                continue
+            transform = transforms_by_path.get(path)
+            if transform is None:
+                continue
+            if path in next_row or _selected_column_defaults_to_zero(item):
                 next_row[path] = transform(next_row.get(path))
         transformed_rows.append(next_row)
     return transformed_rows
@@ -628,18 +634,22 @@ def _normalize_datetime_value(value: Any) -> str:
 def _normalize_count_value(value: Any) -> str:
     text = _clean_value(value)
     if not text:
-        return ""
+        return "0"
 
     lowered = text.lower()
     lowered = re.sub(r"\blikes?\b", "", lowered, flags=re.IGNORECASE)
+    lowered = re.sub(r"\bcomments?\b", "", lowered, flags=re.IGNORECASE)
+    lowered = re.sub(r"\breplies?\b", "", lowered, flags=re.IGNORECASE)
+    lowered = re.sub(r"\breposts?\b", "", lowered, flags=re.IGNORECASE)
+    lowered = re.sub(r"\bshares?\b", "", lowered, flags=re.IGNORECASE)
     lowered = re.sub(r"\s+", "", lowered)
     if not lowered:
-        return ""
+        return "0"
 
     match = re.fullmatch(r"(?P<number>\d+(?:[.,]\d+)?)(?P<suffix>[kmb])?", lowered)
     if not match:
         digits_only = re.sub(r"[^\d]", "", lowered)
-        return digits_only or text
+        return digits_only or "0"
 
     number_text = match.group("number").replace(",", ".")
     try:
@@ -658,6 +668,11 @@ def _normalize_count_value(value: Any) -> str:
 
     normalized = int(number * multiplier)
     return str(normalized)
+
+
+def _selected_column_defaults_to_zero(selected_column: dict[str, str]) -> bool:
+    label = _clean_value(selected_column.get("label")).lower()
+    return label in {"like_count", "comment_count", "share_count", "repost_count", "reply_count"}
 
 
 def _parse_datetime_value(value: str) -> datetime | None:
