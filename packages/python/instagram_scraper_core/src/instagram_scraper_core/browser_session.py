@@ -303,6 +303,12 @@ class BrowserTableSession:
             normalized_rows,
             selected_columns=(self.current_extraction_profile or {}).get("columns"),
         )
+        transform_debug = _build_transform_debug(
+            normalized_rows,
+            transformed_rows,
+            selected_columns=(self.current_extraction_profile or {}).get("columns"),
+            max_rows=self.settings.max_preview_rows,
+        )
         columns, rows, column_paths = _tabularize_rows(
             transformed_rows,
             max_columns=self.settings.max_columns,
@@ -329,6 +335,7 @@ class BrowserTableSession:
             "scroll": self.last_scroll_result,
             "extraction_mode": self.extraction_mode,
             "extraction_profile": self.current_extraction_profile,
+            "transform_debug": transform_debug,
         }
 
     def _build_scan_script(self) -> str:
@@ -402,6 +409,12 @@ class BrowserTableSession:
             normalized_rows,
             selected_columns=(self.current_extraction_profile or {}).get("columns"),
         )
+        transform_debug = _build_transform_debug(
+            normalized_rows,
+            transformed_rows,
+            selected_columns=(self.current_extraction_profile or {}).get("columns"),
+            max_rows=self.settings.max_preview_rows,
+        )
         columns, rows, column_paths = _tabularize_rows(
             transformed_rows,
             max_columns=self.settings.max_columns,
@@ -428,6 +441,7 @@ class BrowserTableSession:
             "scroll": self.last_scroll_result,
             "extraction_mode": self.extraction_mode,
             "extraction_profile": self.current_extraction_profile,
+            "transform_debug": transform_debug,
         }
 
 
@@ -555,6 +569,49 @@ def _apply_selected_column_transforms(
                 next_row[path] = transform(next_row.get(path))
         transformed_rows.append(next_row)
     return transformed_rows
+
+
+def _build_transform_debug(
+    source_rows: list[dict[str, Any]],
+    transformed_rows: list[dict[str, Any]],
+    *,
+    selected_columns: list[dict[str, str]] | None = None,
+    max_rows: int = 50,
+) -> list[dict[str, Any]]:
+    if not selected_columns:
+        return []
+
+    debug_columns: list[tuple[str, str]] = []
+    for item in selected_columns:
+        path = _clean_value(item.get("source_path"))
+        label = _clean_value(item.get("label"))
+        transform = _resolve_selected_column_transform(item)
+        if path and label and transform is not None:
+            debug_columns.append((path, label))
+
+    if not debug_columns:
+        return []
+
+    items: list[dict[str, Any]] = []
+    for index, (source_row, transformed_row) in enumerate(
+        zip(source_rows[:max_rows], transformed_rows[:max_rows], strict=False)
+    ):
+        fields: list[dict[str, str]] = []
+        for path, label in debug_columns:
+            before = _clean_value(source_row.get(path))
+            after = _clean_value(transformed_row.get(path))
+            if before or after:
+                fields.append(
+                    {
+                        "source_path": path,
+                        "label": label,
+                        "before": before,
+                        "after": after,
+                    }
+                )
+        if fields:
+            items.append({"row_index": index, "fields": fields})
+    return items
 
 
 def _normalize_datetime_value(value: Any) -> str:
