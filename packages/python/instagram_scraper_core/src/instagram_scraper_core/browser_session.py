@@ -536,7 +536,7 @@ def _resolve_selected_column_transform(
     label = _clean_value(selected_column.get("label")).lower()
     if label in {"published_at", "commented_at"}:
         return _normalize_datetime_value
-    if label in {"like_count", "comment_count", "share_count"}:
+    if label in {"like_count", "comment_count", "share_count", "repost_count"}:
         return _normalize_count_value
     return None
 
