@@ -340,6 +340,7 @@ class BrowserTableSession:
         username = ""
         likes = ""
         comments = ""
+        reposts = ""
         posted_at = ""
         hashtags = ""
         try:
@@ -364,6 +365,12 @@ class BrowserTableSession:
                     or posted_at
                 )
 
+            engagement_payload = self.page.evaluate(POST_ENGAGEMENT_EXTRACT_SCRIPT)
+            if isinstance(engagement_payload, dict):
+                likes = _clean_value(engagement_payload.get("likes")) or likes
+                comments = _clean_value(engagement_payload.get("comments")) or comments
+                reposts = _clean_value(engagement_payload.get("reposts")) or reposts
+
             if not caption:
                 raw_caption = self.page.evaluate(CAPTION_EXTRACT_SCRIPT)
                 caption = _clean_value(raw_caption)
@@ -383,6 +390,8 @@ class BrowserTableSession:
             row["likes"] = likes
         if comments:
             row["comments"] = comments
+        if reposts:
+            row["reposts"] = reposts
         if posted_at:
             row["posted_at"] = posted_at
         if hashtags:
@@ -513,7 +522,7 @@ def _resolve_selected_column_transform(
     label = _clean_value(selected_column.get("label")).lower()
     if label in {"published_at", "commented_at"}:
         return _normalize_datetime_value
-    if label in {"like_count", "comment_count"}:
+    if label in {"like_count", "comment_count", "share_count"}:
         return _normalize_count_value
     return None
 
@@ -1002,6 +1011,80 @@ POST_TIME_EXTRACT_SCRIPT = """
     datetime: "",
     title: "",
     text: "",
+  };
+}
+"""
+
+
+POST_ENGAGEMENT_EXTRACT_SCRIPT = """
+() => {
+  const clean = (value) => (value || "").replace(/\\s+/g, " ").trim();
+  const countPattern = /(\\d+(?:[.,]\\d+)?\\s*[KMB]?)/i;
+
+  function extractCountNearIcon(label) {
+    const titleNodes = Array.from(document.querySelectorAll("svg title"));
+    const target = titleNodes.find((node) => clean(node.textContent).toLowerCase() === label);
+    if (!target) {
+      return "";
+    }
+
+    const svg = target.closest("svg");
+    const seeds = [
+      svg,
+      svg && svg.parentElement,
+      svg && svg.closest("button"),
+      svg && svg.closest("a"),
+      svg && svg.closest("div"),
+    ].filter(Boolean);
+
+    const visited = new Set();
+    const containers = [];
+    for (const seed of seeds) {
+      let current = seed;
+      for (let depth = 0; current && depth < 4; depth += 1) {
+        if (!visited.has(current)) {
+          visited.add(current);
+          containers.push(current);
+        }
+        current = current.parentElement;
+      }
+    }
+
+    for (const container of containers) {
+      const candidates = [
+        container,
+        container.nextElementSibling,
+        container.previousElementSibling,
+        container.parentElement && container.parentElement.nextElementSibling,
+        container.parentElement,
+      ].filter(Boolean);
+
+      for (const candidate of candidates) {
+        const texts = [
+          clean(candidate.textContent),
+          ...Array.from(candidate.querySelectorAll("span, div, a"))
+            .map((node) => clean(node.textContent))
+            .filter(Boolean),
+        ];
+        for (const text of texts) {
+          if (!text || text.toLowerCase() === label) {
+            continue;
+          }
+          const match = text.match(countPattern);
+          if (match) {
+            return clean(match[1]);
+          }
+        }
+      }
+    }
+
+    return "";
+  }
+
+  return {
+    likes: extractCountNearIcon("like"),
+    comments: extractCountNearIcon("comment"),
+    reposts: extractCountNearIcon("repost"),
   };
 }
 """
