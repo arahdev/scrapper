@@ -296,8 +296,12 @@ class BrowserTableSession:
         extracted = self.page.evaluate(EXTRACT_SCRIPT, selector)
         raw_rows = extracted.get("rows", [])
         normalized_rows = _normalize_rows(raw_rows, mode=self.extraction_mode)
-        columns, rows, column_paths = _tabularize_rows(
+        transformed_rows = _apply_selected_column_transforms(
             normalized_rows,
+            selected_columns=(self.current_extraction_profile or {}).get("columns"),
+        )
+        columns, rows, column_paths = _tabularize_rows(
+            transformed_rows,
             max_columns=self.settings.max_columns,
             max_preview_rows=self.settings.max_preview_rows,
             selected_columns=(self.current_extraction_profile or {}).get("columns"),
@@ -313,9 +317,9 @@ class BrowserTableSession:
             "columns": columns,
             "column_paths": column_paths,
             "rows": rows,
-            "raw_rows": normalized_rows[: self.settings.max_preview_rows],
+            "raw_rows": transformed_rows[: self.settings.max_preview_rows],
             "source_raw_rows": raw_rows[: self.settings.max_preview_rows],
-            "extracted_row_count": len(normalized_rows),
+            "extracted_row_count": len(transformed_rows),
             "source_row_count": len(raw_rows),
             "next_button_selector": self.next_button_selector,
             "headless": self.headless,
@@ -373,8 +377,12 @@ class BrowserTableSession:
             row["hashtags"] = hashtags
 
         normalized_rows = [row]
-        columns, rows, column_paths = _tabularize_rows(
+        transformed_rows = _apply_selected_column_transforms(
             normalized_rows,
+            selected_columns=(self.current_extraction_profile or {}).get("columns"),
+        )
+        columns, rows, column_paths = _tabularize_rows(
+            transformed_rows,
             max_columns=self.settings.max_columns,
             max_preview_rows=self.settings.max_preview_rows,
             selected_columns=(self.current_extraction_profile or {}).get("columns"),
@@ -390,9 +398,9 @@ class BrowserTableSession:
             "columns": columns,
             "column_paths": column_paths,
             "rows": rows,
-            "raw_rows": normalized_rows,
+            "raw_rows": transformed_rows,
             "source_raw_rows": [],
-            "extracted_row_count": len(normalized_rows),
+            "extracted_row_count": len(transformed_rows),
             "source_row_count": 1,
             "next_button_selector": self.next_button_selector,
             "headless": self.headless,
@@ -493,9 +501,39 @@ def _resolve_selected_column_transform(
     label = _clean_value(selected_column.get("label")).lower()
     if label in {"published_at", "commented_at"}:
         return _normalize_datetime_value
-    if label == "like_count":
+    if label in {"like_count", "comment_count"}:
         return _normalize_count_value
     return None
+
+
+def _apply_selected_column_transforms(
+    rows: list[dict[str, Any]],
+    *,
+    selected_columns: list[dict[str, str]] | None = None,
+) -> list[dict[str, Any]]:
+    if not rows or not selected_columns:
+        return rows
+
+    transforms_by_path: dict[str, Any] = {}
+    for item in selected_columns:
+        path = _clean_value(item.get("source_path"))
+        if not path:
+            continue
+        transform = _resolve_selected_column_transform(item)
+        if transform is not None:
+            transforms_by_path[path] = transform
+
+    if not transforms_by_path:
+        return rows
+
+    transformed_rows: list[dict[str, Any]] = []
+    for row in rows:
+        next_row = dict(row)
+        for path, transform in transforms_by_path.items():
+            if path in next_row:
+                next_row[path] = transform(next_row.get(path))
+        transformed_rows.append(next_row)
+    return transformed_rows
 
 
 def _normalize_datetime_value(value: Any) -> str:
