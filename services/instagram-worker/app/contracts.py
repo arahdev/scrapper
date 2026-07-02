@@ -6,9 +6,9 @@ from pydantic import BaseModel, HttpUrl
 
 JobStatus = Literal["queued", "running", "succeeded", "failed"]
 ExtractionMode = Literal[
-    "generic",
-    "instagram_profile_posts",
-    "instagram_post_captions",
+    "post",
+    "caption",
+    "comment",
 ]
 
 
@@ -18,7 +18,7 @@ class ScrapeJob(BaseModel):
     target_url: HttpUrl
     status: JobStatus
     created_at: datetime
-    extraction_mode: ExtractionMode = "generic"
+    extraction_mode: ExtractionMode = "comment"
     extraction_profile: dict[str, Any] | None = None
 
 

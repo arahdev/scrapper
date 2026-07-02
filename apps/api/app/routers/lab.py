@@ -95,7 +95,7 @@ def lab_open(payload: dict[str, Any]) -> dict[str, Any]:
             raise HTTPException(status_code=400, detail="extraction_config_id_invalid") from exc
         if config is None:
             raise HTTPException(status_code=404, detail="Social extraction config not found")
-        requested_mode = str(payload.get("extraction_mode") or "generic")
+        requested_mode = str(payload.get("extraction_mode") or "comment")
         if config.extraction_mode != requested_mode:
             raise HTTPException(status_code=400, detail="Extraction config mode mismatch")
         payload = {

@@ -9,9 +9,9 @@ from app.schemas.platforms import PlatformName
 JobStatus = Literal["queued", "running", "succeeded", "failed"]
 ServiceName = PlatformName
 ExtractionMode = Literal[
-    "generic",
-    "instagram_profile_posts",
-    "instagram_post_captions",
+    "post",
+    "caption",
+    "comment",
 ]
 
 
@@ -20,7 +20,7 @@ class JobCreateRequest(BaseModel):
     extraction_config_id: UUID | None = None
     service: ServiceName
     target_url: HttpUrl
-    extraction_mode: ExtractionMode = "generic"
+    extraction_mode: ExtractionMode = "comment"
 
 
 class JobResponse(BaseModel):
@@ -32,7 +32,7 @@ class JobResponse(BaseModel):
     updated_at: datetime | None = None
     result: dict[str, Any] | None = None
     error: str | None = None
-    extraction_mode: ExtractionMode = "generic"
+    extraction_mode: ExtractionMode = "comment"
 
 
 class JobListResponse(BaseModel):

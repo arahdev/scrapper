@@ -132,7 +132,7 @@ function resolveFieldOptionValue(
 }
 
 function usesTargetAccount(mode: ExtractionMode) {
-  return mode === "instagram_profile_posts";
+  return mode === "post";
 }
 
 function formatConfigTimestamp(value: string) {
@@ -219,7 +219,7 @@ export default function PlatformLab({
   const [headless, setHeadless] = useState(true);
   const [extractionFieldOptions, setExtractionFieldOptions] = useState<ExtractionFieldOption[]>([]);
   const [status, setStatus] = useState("Belum ada halaman yang dibuka.");
-  const [extractionMode, setExtractionMode] = useState<ExtractionMode>("generic");
+  const [extractionMode, setExtractionMode] = useState<ExtractionMode>("comment");
   const [preview, setPreview] = useState<PreviewPayload | null>(null);
   const [nextButtons, setNextButtons] = useState<Array<{ selector?: string; text?: string }>>([]);
   const [selectedNext, setSelectedNext] = useState("");
@@ -889,11 +889,9 @@ export default function PlatformLab({
                   void changeExtractionMode(event.target.value as ExtractionMode)
                 }
               >
-                <option value="generic">Generic</option>
-                <option value="instagram_profile_posts">Instagram Profile Posts</option>
-                <option value="instagram_post_captions">
-                  Instagram Post Captions
-                </option>
+                <option value="comment">Comment</option>
+                <option value="post">Post</option>
+                <option value="caption">Caption</option>
               </Select>
             </label>
 

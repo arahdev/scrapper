@@ -30,7 +30,7 @@ def session_open(payload: dict[str, Any]) -> dict[str, Any]:
     if not url:
         raise HTTPException(status_code=400, detail="url_required")
     headless = bool(payload.get("headless", True))
-    extraction_mode = str(payload.get("extraction_mode") or "generic")
+    extraction_mode = str(payload.get("extraction_mode") or "comment")
     extraction_profile = payload.get("extraction_profile")
     try:
         return SESSION.open(
@@ -147,7 +147,7 @@ def account_select(payload: dict[str, Any]) -> dict[str, Any]:
 
 @app.post("/session/set-extraction-mode")
 def session_set_extraction_mode(payload: dict[str, Any]) -> dict[str, Any]:
-    extraction_mode = str(payload.get("extraction_mode") or "generic")
+    extraction_mode = str(payload.get("extraction_mode") or "comment")
     try:
         return SESSION.set_extraction_mode(extraction_mode)
     except ValueError as exc:

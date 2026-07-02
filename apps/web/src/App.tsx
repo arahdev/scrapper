@@ -267,13 +267,13 @@ export default function App() {
   const validAccounts = accounts.filter((account) => account.session_status === "VALID");
   const activePlatformItem = platforms.find((item) => item.name === activePlatform) || null;
   const discoverConfigs = extractionConfigs.filter(
-    (config) => config.extraction_mode === "instagram_profile_posts",
+    (config) => config.extraction_mode === "post",
   );
   const captionConfigs = extractionConfigs.filter(
-    (config) => config.extraction_mode === "instagram_post_captions",
+    (config) => config.extraction_mode === "caption",
   );
   const commentConfigs = extractionConfigs.filter(
-    (config) => config.extraction_mode === "generic",
+    (config) => config.extraction_mode === "comment",
   );
   const selectedTargetAccount =
     targetAccounts.find((target) => target.id === selectedTargetAccountId) || null;
@@ -447,10 +447,12 @@ export default function App() {
     if (!selectedDiscoverConfigId) {
       throw new Error("Config Job 1 wajib dipilih.");
     }
-    if ((action === "full-pipeline-once" || action === "start-auto") && !selectedCaptionConfigId) {
+    const requiresFullPipelineConfig =
+      action === "full-pipeline-once" || action === "start-auto";
+    if (requiresFullPipelineConfig && !selectedCaptionConfigId) {
       throw new Error("Config Job 2 wajib dipilih untuk full pipeline.");
     }
-    if (runCommentStage && !selectedCommentsConfigId) {
+    if (requiresFullPipelineConfig && runCommentStage && !selectedCommentsConfigId) {
       throw new Error("Config Job 3 wajib dipilih saat comments aktif.");
     }
 
@@ -937,7 +939,7 @@ export default function App() {
                         <p className="mini-label">Stage Config</p>
                         <label className="grid gap-2" htmlFor="job-discover-config">
                           <span>Job 1: Discover Profile Posts</span>
-                          <span className="status-text small">Expected mode: instagram_profile_posts</span>
+                          <span className="status-text small">Expected mode: post</span>
                           <Select
                             id="job-discover-config"
                             value={selectedDiscoverConfigId}
@@ -953,7 +955,7 @@ export default function App() {
                         </label>
                         <label className="grid gap-2" htmlFor="job-caption-config">
                           <span>Job 2: Extract Post Detail / Caption</span>
-                          <span className="status-text small">Expected mode: instagram_post_captions</span>
+                          <span className="status-text small">Expected mode: caption</span>
                           <Select
                             id="job-caption-config"
                             value={selectedCaptionConfigId}
@@ -969,7 +971,7 @@ export default function App() {
                         </label>
                         <label className="grid gap-2" htmlFor="job-comments-config">
                           <span>Job 3: Extract Post Comments</span>
-                          <span className="status-text small">Expected mode: instagram_post_comments</span>
+                          <span className="status-text small">Expected mode: comment</span>
                           <Select
                             id="job-comments-config"
                             value={selectedCommentsConfigId}
@@ -991,12 +993,6 @@ export default function App() {
                           />
                           <span>Aktifkan stage comments</span>
                         </label>
-                        {runCommentStage && commentsConfig?.extraction_mode === "generic" ? (
-                          <p className="status-warning">
-                            Warning: Job 3 masih memakai config mode `generic`. Idealnya siapkan mode
-                            khusus `instagram_post_comments` saat backend schema sudah mendukung.
-                          </p>
-                        ) : null}
                       </div>
 
                       <div className="grid gap-3 rounded-[22px] border border-dashed border-[rgba(29,107,79,0.18)] bg-[rgba(216,236,227,0.24)] p-4">

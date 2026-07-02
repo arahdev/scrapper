@@ -18,6 +18,8 @@ class SocialTargetAccountResponse(BaseModel):
     label: str
     username: str
     target_url: str
+    is_active: bool = True
+    last_crawled_at: datetime | None = None
     created_at: datetime
     updated_at: datetime
 

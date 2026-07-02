@@ -13,9 +13,9 @@ from playwright.sync_api import TimeoutError as PlaywrightTimeoutError
 from playwright.sync_api import sync_playwright
 
 ExtractionMode = Literal[
-    "generic",
-    "instagram_profile_posts",
-    "instagram_post_captions",
+    "comment",
+    "post",
+    "caption",
 ]
 
 JAKARTA_TIMEZONE = ZoneInfo("Asia/Jakarta")
@@ -47,7 +47,7 @@ class BrowserTableSession:
         self.active_index = 0
         self.next_button_selector = ""
         self.last_scroll_result: dict[str, Any] | None = None
-        self.extraction_mode: ExtractionMode = "generic"
+        self.extraction_mode: ExtractionMode = "comment"
         self.current_extraction_profile: dict[str, Any] | None = None
         self._scan_script = self._build_scan_script()
 
@@ -129,7 +129,7 @@ class BrowserTableSession:
         self.active_index = 0
         self.next_button_selector = ""
         self.last_scroll_result = None
-        self.extraction_mode = "generic"
+        self.extraction_mode = "comment"
         self.current_extraction_profile = None
 
     def _discard_context_and_page(self) -> None:
@@ -176,7 +176,7 @@ class BrowserTableSession:
         self,
         url: str,
         headless: bool = True,
-        extraction_mode: ExtractionMode = "generic",
+        extraction_mode: ExtractionMode = "comment",
         extraction_profile: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
         with self._lock:
@@ -356,7 +356,7 @@ class BrowserTableSession:
 
     def _preview_payload(self, scroll_into_view: bool = True) -> dict[str, Any]:
         self._ensure_page()
-        if self.extraction_mode == "instagram_post_captions":
+        if self.extraction_mode == "caption":
             return self._instagram_post_caption_preview()
         if not self.candidates:
             return {
@@ -922,14 +922,20 @@ def _parse_datetime_value(value: str) -> datetime | None:
 
 
 def _validate_extraction_mode(value: str) -> ExtractionMode:
-    normalized = str(value or "generic").strip().lower()
-    if normalized not in {
-        "generic",
-        "instagram_profile_posts",
-        "instagram_post_captions",
-    }:
+    normalized = str(value or "comment").strip().lower()
+    aliases = {
+        "generic": "comment",
+        "comment": "comment",
+        "instagram_post_comments": "comment",
+        "instagram_profile_posts": "post",
+        "post": "post",
+        "instagram_post_captions": "caption",
+        "caption": "caption",
+    }
+    resolved = aliases.get(normalized)
+    if resolved is None:
         raise ValueError(f"Unsupported extraction mode: {value}")
-    return normalized  # type: ignore[return-value]
+    return resolved  # type: ignore[return-value]
 
 
 def _normalize_rows(
@@ -937,7 +943,7 @@ def _normalize_rows(
     *,
     mode: ExtractionMode,
 ) -> list[dict[str, str]]:
-    if mode == "instagram_profile_posts":
+    if mode == "post":
         return _normalize_instagram_profile_posts(rows)
     return rows
 
