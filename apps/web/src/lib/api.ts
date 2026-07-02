@@ -2,7 +2,8 @@ const API_BASE_URL = import.meta.env.VITE_API_BASE_URL ?? "http://localhost:8000
 export type ExtractionMode =
   | "generic"
   | "instagram_profile_posts"
-  | "instagram_post_captions";
+  | "instagram_post_captions"
+  | "instagram_post_comments";
 export type PlatformName = string;
 export type SocialPlatform = {
   name: string;
@@ -45,8 +46,87 @@ export type SocialTargetAccount = {
   label: string;
   username: string;
   target_url: string;
+  is_active?: boolean;
+  last_crawled_at?: string | null;
   created_at: string;
   updated_at: string;
+};
+
+export type TargetScope = "all_active_targets" | "specific_target";
+
+export type PipelineLimits = {
+  max_scroll: number;
+  stop_after_no_new_items: number;
+  max_posts?: number;
+  max_new_posts?: number;
+  stop_after_existing_items?: number;
+};
+
+export type PipelineStageConfigs = {
+  discover_config_id: string;
+  caption_config_id?: string | null;
+  comments_config_id?: string | null;
+  comments_enabled: boolean;
+};
+
+export type PipelineActionPayload = {
+  platform: PlatformName;
+  account_id: string;
+  target_scope: TargetScope;
+  target_account_id?: string | null;
+  fallback_profile_url?: string | null;
+  initial_limits: PipelineLimits;
+  incremental_limits: PipelineLimits;
+  stage_configs: PipelineStageConfigs;
+};
+
+export type PipelineStatusMode = "manual" | "auto_running" | "stopped" | "error";
+
+export type PipelineStatus = {
+  mode: PipelineStatusMode;
+  started_at: string | null;
+  last_scheduled_run_at: string | null;
+  next_scheduled_run_at: string | null;
+  interval_label: string | null;
+  message?: string | null;
+};
+
+export type PipelineStageProgress = {
+  job_1?: {
+    found?: number | null;
+    new?: number | null;
+    existing?: number | null;
+    duration?: string | null;
+  } | null;
+  job_2?: {
+    processed?: number | null;
+    succeeded?: number | null;
+    failed?: number | null;
+    duration?: string | null;
+  } | null;
+  job_3?: {
+    processed?: number | null;
+    collected_comments?: number | null;
+    failed?: number | null;
+    duration?: string | null;
+  } | null;
+};
+
+export type PipelineExecutionSummary = {
+  job_id: string;
+  execution_type: "manual_once" | "scheduled";
+  job_type: string;
+  target_account: string | null;
+  status: string;
+  started_at: string | null;
+  finished_at: string | null;
+  duration: string | null;
+  error_message: string | null;
+  stage_progress?: PipelineStageProgress | null;
+  found?: number | null;
+  new?: number | null;
+  processed?: number | null;
+  failed?: number | null;
 };
 
 export type ExtractionConfigColumn = {
@@ -457,5 +537,65 @@ export function setPlatformExtractionProfile(
       platform,
       extraction_config_id: extractionConfigId || null,
     }),
+  });
+}
+
+// TODO: Wire these endpoints to the backend pipeline orchestration API once available.
+export function getPipelineStatus(platform: PlatformName) {
+  return request<PipelineStatus>(withPlatform("/pipelines/instagram/status", platform));
+}
+
+// TODO: Wire this to a dedicated execution summary endpoint when backend is ready.
+export function getLatestExecution(platform: PlatformName) {
+  return request<PipelineExecutionSummary | null>(
+    withPlatform("/pipelines/instagram/executions/latest", platform),
+  );
+}
+
+// TODO: Replace with paginated pipeline execution history endpoint.
+export function getRecentJobs(platform: PlatformName) {
+  return request<{ items: PipelineExecutionSummary[] }>(
+    withPlatform("/pipelines/instagram/executions", platform),
+  );
+}
+
+// TODO: Backend orchestration endpoint not implemented yet.
+export function runDiscoverOnce(payload: PipelineActionPayload) {
+  return request<any>("/pipelines/instagram/run-discover-once", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+}
+
+// TODO: Backend orchestration endpoint not implemented yet.
+export function runFullPipelineOnce(payload: PipelineActionPayload) {
+  return request<any>("/pipelines/instagram/run-full-pipeline-once", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+}
+
+// TODO: Backend scheduler endpoint not implemented yet.
+export function startAutoPipeline(payload: PipelineActionPayload) {
+  return request<any>("/pipelines/instagram/auto/start", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+}
+
+// TODO: Backend scheduler endpoint not implemented yet.
+export function stopAutoPipeline(platform: PlatformName) {
+  return request<any>(withPlatform("/pipelines/instagram/auto/stop", platform), {
+    method: "POST",
+  });
+}
+
+// TODO: Backend retry endpoint not implemented yet.
+export function retryJob(platform: PlatformName, jobId: string) {
+  return request<any>(withPlatform(`/pipelines/instagram/jobs/${jobId}/retry`, platform), {
+    method: "POST",
   });
 }
