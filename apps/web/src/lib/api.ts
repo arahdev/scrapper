@@ -151,6 +151,34 @@ export type ExtractionFieldOption = {
   label: string;
 };
 
+function normalizeExtractionMode(mode: string | null | undefined): ExtractionMode {
+  const normalized = String(mode || "").trim().toLowerCase();
+  if (
+    normalized === "post" ||
+    normalized === "caption" ||
+    normalized === "comment"
+  ) {
+    return normalized;
+  }
+  if (normalized === "instagram_profile_posts") {
+    return "post";
+  }
+  if (normalized === "instagram_post_captions") {
+    return "caption";
+  }
+  if (normalized === "instagram_post_comments" || normalized === "generic") {
+    return "comment";
+  }
+  return "comment";
+}
+
+function normalizeExtractionConfig(config: ExtractionConfig): ExtractionConfig {
+  return {
+    ...config,
+    extraction_mode: normalizeExtractionMode(config.extraction_mode),
+  };
+}
+
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const response = await fetch(`${API_BASE_URL}${path}`, init);
   if (!response.ok) {
@@ -200,7 +228,12 @@ export function fetchJobs() {
         extracted_row_count?: number;
       } | null;
     }>;
-  }>("/jobs");
+  }>("/jobs").then((payload) => ({
+    items: payload.items.map((item) => ({
+      ...item,
+      extraction_mode: normalizeExtractionMode(item.extraction_mode),
+    })),
+  }));
 }
 
 export function createPlatformJob(
@@ -238,7 +271,12 @@ export function createPlatformJob(
       target_url: targetUrl,
       extraction_mode: extractionMode,
     }),
-  });
+  }).then((payload) => ({
+    job: {
+      ...payload.job,
+      extraction_mode: normalizeExtractionMode(payload.job.extraction_mode),
+    },
+  }));
 }
 
 export function getPlatformLabStatus(platform: PlatformName) {
@@ -256,7 +294,10 @@ export function getPlatformLabStatus(platform: PlatformName) {
     has_extraction_profile: boolean;
     storage_state_path: string;
     headless: boolean;
-  }>(withPlatform("/lab/instagram/status", platform));
+  }>(withPlatform("/lab/instagram/status", platform)).then((payload) => ({
+    ...payload,
+    extraction_mode: normalizeExtractionMode(payload.extraction_mode),
+  }));
 }
 
 export function listPlatformAccounts(platform: PlatformName) {
@@ -272,7 +313,9 @@ export function listPlatformTargetAccounts(platform: PlatformName) {
 export function listExtractionConfigs(platform: PlatformName) {
   return request<{ items: ExtractionConfig[] }>(
     withPlatform("/social-extraction-configs", platform),
-  );
+  ).then((payload) => ({
+    items: payload.items.map(normalizeExtractionConfig),
+  }));
 }
 
 export function listExtractionFieldOptions(platform: PlatformName) {
@@ -293,7 +336,7 @@ export function createExtractionConfig(payload: {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(payload),
-  });
+  }).then(normalizeExtractionConfig);
 }
 
 export function updateExtractionConfig(
@@ -311,7 +354,7 @@ export function updateExtractionConfig(
     method: "PUT",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(payload),
-  });
+  }).then(normalizeExtractionConfig);
 }
 
 export function deleteExtractionConfig(platform: PlatformName, configId: string) {

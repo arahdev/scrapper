@@ -31,6 +31,17 @@ instagram_poc/          POC lama, belum dimigrasikan penuh
 - `packages/schemas` menyimpan kontrak data lintas aplikasi
 - `packages/python/instagram_scraper_core` menyimpan logic scraping reusable
 
+## Extraction Modes
+
+Mode ekstraksi yang dipakai lintas frontend, API, worker, dan config database:
+
+- `post`: discovery daftar post dari profile target
+- `caption`: ekstraksi detail post / caption
+- `comment`: ekstraksi comment post
+
+Mode lama seperti `instagram_profile_posts`, `instagram_post_captions`, dan `generic`
+sudah dimigrasikan ke penamaan yang lebih pendek lewat Alembic.
+
 ## Langkah Berikutnya
 
 1. Pindahkan job execution dari mode session-driven ke mode queue/job runner di worker.

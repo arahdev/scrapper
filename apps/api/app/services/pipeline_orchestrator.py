@@ -101,7 +101,7 @@ def execute_discover_once(payload: PipelineActionRequest) -> PipelineExecutionSu
     summary = PipelineExecutionSummary(
         job_id=job.job_id,
         execution_type="manual_once",
-        job_type="discover_profile_posts",
+        job_type="post",
         target_account=f"{target.label} (@{target.username})",
         status=job.status,
         started_at=started_at,
