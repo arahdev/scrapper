@@ -20,6 +20,7 @@ import PlatformLab from "./components/PlatformLab";
 import PlatformTargetAccountsPage from "./components/PlatformTargetAccountsPage";
 import { Button } from "./components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "./components/ui/card";
+import { Checkbox } from "./components/ui/checkbox";
 import { Input } from "./components/ui/input";
 import { Select } from "./components/ui/select";
 
@@ -115,13 +116,31 @@ export default function App() {
   const [targetAccounts, setTargetAccounts] = useState<SocialTargetAccount[]>([]);
   const [extractionConfigs, setExtractionConfigs] = useState<ExtractionConfig[]>([]);
   const [selectedAccountId, setSelectedAccountId] = useState("");
-  const [selectedExtractionConfigId, setSelectedExtractionConfigId] = useState("");
+  const [selectedTargetAccountId, setSelectedTargetAccountId] = useState("");
+  const [selectedDiscoverConfigId, setSelectedDiscoverConfigId] = useState("");
+  const [selectedCaptionConfigId, setSelectedCaptionConfigId] = useState("");
+  const [selectedCommentsConfigId, setSelectedCommentsConfigId] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [targetUrl, setTargetUrl] = useState("https://www.instagram.com/");
-  const [extractionMode, setExtractionMode] = useState<ExtractionMode>("generic");
+  const [maxPosts, setMaxPosts] = useState("24");
+  const [maxComments, setMaxComments] = useState("200");
+  const [runCommentStage, setRunCommentStage] = useState(true);
+  const [continueOnStageFailure, setContinueOnStageFailure] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const validAccounts = accounts.filter((account) => account.session_status === "VALID");
   const activePlatformItem = platforms.find((item) => item.name === activePlatform) || null;
+  const discoverConfigs = extractionConfigs.filter(
+    (config) => config.extraction_mode === "instagram_profile_posts",
+  );
+  const captionConfigs = extractionConfigs.filter(
+    (config) => config.extraction_mode === "instagram_post_captions",
+  );
+  const commentConfigs = extractionConfigs.filter(
+    (config) => config.extraction_mode === "generic",
+  );
+  const selectedTargetAccount =
+    targetAccounts.find((target) => target.id === selectedTargetAccountId) || null;
+  const pipelineTargetUrl = selectedTargetAccount?.target_url || targetUrl;
 
   async function loadDashboard() {
     try {
@@ -155,6 +174,12 @@ export default function App() {
         }
         return nextValidAccounts[0]?.id || "";
       });
+      setSelectedTargetAccountId((current) => {
+        if (current && targetAccountsResponse.items.some((item) => item.id === current)) {
+          return current;
+        }
+        return targetAccountsResponse.items[0]?.id || "";
+      });
       setError(null);
     } catch (loadError) {
       setError(loadError instanceof Error ? loadError.message : String(loadError));
@@ -182,18 +207,25 @@ export default function App() {
   }, [activePlatformItem, targetUrl]);
 
   useEffect(() => {
-    if (
-      selectedExtractionConfigId &&
-      extractionConfigs.some(
-        (config) =>
-          config.id === selectedExtractionConfigId &&
-          config.extraction_mode === extractionMode,
-      )
-    ) {
+    if (selectedDiscoverConfigId && discoverConfigs.some((config) => config.id === selectedDiscoverConfigId)) {
       return;
     }
-    setSelectedExtractionConfigId("");
-  }, [extractionConfigs, extractionMode, selectedExtractionConfigId]);
+    setSelectedDiscoverConfigId(discoverConfigs[0]?.id || "");
+  }, [discoverConfigs, selectedDiscoverConfigId]);
+
+  useEffect(() => {
+    if (selectedCaptionConfigId && captionConfigs.some((config) => config.id === selectedCaptionConfigId)) {
+      return;
+    }
+    setSelectedCaptionConfigId(captionConfigs[0]?.id || "");
+  }, [captionConfigs, selectedCaptionConfigId]);
+
+  useEffect(() => {
+    if (selectedCommentsConfigId && commentConfigs.some((config) => config.id === selectedCommentsConfigId)) {
+      return;
+    }
+    setSelectedCommentsConfigId(commentConfigs[0]?.id || "");
+  }, [commentConfigs, selectedCommentsConfigId]);
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -208,9 +240,9 @@ export default function App() {
       await createPlatformJob(
         activePlatform,
         selectedAccountId,
-        targetUrl,
-        extractionMode,
-        selectedExtractionConfigId || undefined,
+        pipelineTargetUrl,
+        "instagram_profile_posts",
+        selectedDiscoverConfigId || undefined,
       );
       await loadDashboard();
     } catch (submitError) {
@@ -402,7 +434,7 @@ export default function App() {
                   <CardHeader className="panel-header">
                     <div>
                       <p className="mini-label">Command Center</p>
-                      <CardTitle>Run {platformLabel(activePlatform, platforms)} Worker</CardTitle>
+                      <CardTitle>{platformLabel(activePlatform, platforms)} Pipeline Planner</CardTitle>
                     </div>
                     <span className="status-chip online">
                       {health?.status || "loading"}
@@ -411,18 +443,6 @@ export default function App() {
 
                   <CardContent className="pt-0">
                     <form className="job-form" onSubmit={handleSubmit}>
-                      <label className="grid gap-2" htmlFor="target-url">
-                        <span>Target URL</span>
-                        <Input
-                          id="target-url"
-                          name="target-url"
-                          type="url"
-                          value={targetUrl}
-                          onChange={(event) => setTargetUrl(event.target.value)}
-                          placeholder={`${activePlatformItem?.base_url || "https://example.com"}/...`}
-                          required
-                        />
-                      </label>
                       <label className="grid gap-2" htmlFor="job-account-id">
                         <span>{platformLabel(activePlatform, platforms)} Account</span>
                         <Select
@@ -445,44 +465,157 @@ export default function App() {
                           Instagram Auth.
                         </p>
                       ) : null}
-                      <label className="grid gap-2" htmlFor="job-extraction-config">
-                        <span>Extraction Config</span>
-                        <Select
-                          id="job-extraction-config"
-                          value={selectedExtractionConfigId}
-                          onChange={(event) => setSelectedExtractionConfigId(event.target.value)}
-                        >
-                          <option value="">Tanpa config tersimpan</option>
-                          {extractionConfigs
-                            .filter((config) => config.extraction_mode === extractionMode)
-                            .map((config) => (
-                              <option key={config.id} value={config.id}>
-                                {extractionConfigOptionLabel(config, extractionConfigs)}
+
+                      <div className="grid gap-3 rounded-[22px] border border-[rgba(29,107,79,0.1)] bg-[rgba(255,255,255,0.68)] p-4">
+                        <p className="mini-label">Target Source</p>
+                        <label className="grid gap-2" htmlFor="job-target-account">
+                          <span>Registered Target Account</span>
+                          <Select
+                            id="job-target-account"
+                            value={selectedTargetAccountId}
+                            onChange={(event) => setSelectedTargetAccountId(event.target.value)}
+                          >
+                            <option value="">Manual URL</option>
+                            {targetAccounts.map((target) => (
+                              <option key={target.id} value={target.id}>
+                                {target.label} (@{target.username})
                               </option>
                             ))}
-                        </Select>
-                      </label>
-                      <label className="grid gap-2" htmlFor="job-extraction-mode">
-                        <span>Extraction Mode</span>
+                          </Select>
+                        </label>
+                        <label className="grid gap-2" htmlFor="target-url">
+                          <span>Fallback Profile URL</span>
+                          <Input
+                            id="target-url"
+                            name="target-url"
+                            type="url"
+                            value={targetUrl}
+                            onChange={(event) => setTargetUrl(event.target.value)}
+                            placeholder={`${activePlatformItem?.base_url || "https://example.com"}/...`}
+                            required={!selectedTargetAccountId}
+                          />
+                        </label>
+                        <p className="status-text small">
+                          Effective target: {pipelineTargetUrl || "-"}
+                        </p>
+                      </div>
+
+                      <div className="grid gap-3 rounded-[22px] border border-[rgba(29,107,79,0.1)] bg-[rgba(255,255,255,0.68)] p-4">
+                        <p className="mini-label">Stage Configurations</p>
+                        <label className="grid gap-2" htmlFor="job-discover-config">
+                          <span>Job 1: Discover Profile Posts</span>
+                          <Select
+                            id="job-discover-config"
+                            value={selectedDiscoverConfigId}
+                            onChange={(event) => setSelectedDiscoverConfigId(event.target.value)}
+                          >
+                            <option value="">Pilih config discover</option>
+                            {discoverConfigs.map((config) => (
+                              <option key={config.id} value={config.id}>
+                                {extractionConfigOptionLabel(config, discoverConfigs)}
+                              </option>
+                            ))}
+                          </Select>
+                        </label>
+                        <label className="grid gap-2" htmlFor="job-caption-config">
+                          <span>Job 2: Extract Post Detail / Caption</span>
+                          <Select
+                            id="job-caption-config"
+                            value={selectedCaptionConfigId}
+                            onChange={(event) => setSelectedCaptionConfigId(event.target.value)}
+                          >
+                            <option value="">Pilih config caption</option>
+                            {captionConfigs.map((config) => (
+                              <option key={config.id} value={config.id}>
+                                {extractionConfigOptionLabel(config, captionConfigs)}
+                              </option>
+                            ))}
+                          </Select>
+                        </label>
+                        <label className="grid gap-2" htmlFor="job-comments-config">
+                          <span>Job 3: Extract Post Comments</span>
+                          <Select
+                            id="job-comments-config"
+                            value={selectedCommentsConfigId}
+                            onChange={(event) => setSelectedCommentsConfigId(event.target.value)}
+                          >
+                            <option value="">Pilih config comments</option>
+                            {commentConfigs.map((config) => (
+                              <option key={config.id} value={config.id}>
+                                {extractionConfigOptionLabel(config, commentConfigs)}
+                              </option>
+                            ))}
+                          </Select>
+                        </label>
+                      </div>
+
+                      <div className="grid gap-3 rounded-[22px] border border-[rgba(29,107,79,0.1)] bg-[rgba(255,255,255,0.68)] p-4">
+                        <p className="mini-label">Execution Variables</p>
+                        <div className="grid gap-3 sm:grid-cols-2">
+                          <label className="grid gap-2" htmlFor="job-max-posts">
+                            <span>Max Posts to Discover</span>
+                            <Input
+                              id="job-max-posts"
+                              value={maxPosts}
+                              onChange={(event) => setMaxPosts(event.target.value)}
+                              inputMode="numeric"
+                            />
+                          </label>
+                          <label className="grid gap-2" htmlFor="job-max-comments">
+                            <span>Max Comments per Post</span>
+                            <Input
+                              id="job-max-comments"
+                              value={maxComments}
+                              onChange={(event) => setMaxComments(event.target.value)}
+                              inputMode="numeric"
+                            />
+                          </label>
+                        </div>
+                        <label className="flex items-center gap-3 rounded-2xl border border-[rgba(29,107,79,0.08)] bg-white/65 px-4 py-3">
+                          <Checkbox
+                            checked={runCommentStage}
+                            onChange={(event) => setRunCommentStage(event.target.checked)}
+                          />
+                          <span>Aktifkan stage comments</span>
+                        </label>
+                        <label className="flex items-center gap-3 rounded-2xl border border-[rgba(29,107,79,0.08)] bg-white/65 px-4 py-3">
+                          <Checkbox
+                            checked={continueOnStageFailure}
+                            onChange={(event) => setContinueOnStageFailure(event.target.checked)}
+                          />
+                          <span>Lanjutkan stage berikutnya walau stage sebelumnya gagal</span>
+                        </label>
+                      </div>
+
+                      <div className="grid gap-3 rounded-[22px] border border-dashed border-[rgba(29,107,79,0.18)] bg-[rgba(216,236,227,0.24)] p-4">
+                        <p className="mini-label">Planned Execution</p>
+                        <p className="status-text small">
+                          Job 1 memakai mode <strong>instagram_profile_posts</strong>, Job 2 memakai{" "}
+                          <strong>instagram_post_captions</strong>, dan Job 3 memakai{" "}
+                          <strong>generic</strong>.
+                        </p>
+                        <p className="status-text small">
+                          Backend orchestration multi-stage belum diaktifkan. Tombol utama saat ini menjalankan
+                          job discover terlebih dulu dengan konfigurasi Job 1.
+                        </p>
+                      </div>
+
+                      <label className="grid gap-2" htmlFor="job-discover-config-legacy" hidden>
+                        <span>Legacy Extraction Config</span>
                         <Select
-                          id="job-extraction-mode"
-                          value={extractionMode}
-                          onChange={(event) =>
-                            setExtractionMode(event.target.value as ExtractionMode)
-                          }
+                          id="job-discover-config-legacy"
+                          value={selectedDiscoverConfigId}
+                          onChange={(event) => setSelectedDiscoverConfigId(event.target.value)}
                         >
-                          <option value="generic">Generic</option>
-                          <option value="instagram_profile_posts">
-                            Instagram Profile Posts
-                          </option>
-                          <option value="instagram_post_captions">
-                            Instagram Post Captions
-                          </option>
+                          <option value="">Tanpa config tersimpan</option>
                         </Select>
                       </label>
                       <div className="actions">
                         <Button type="submit" disabled={isSubmitting}>
-                          {isSubmitting ? "Running..." : "Run Worker"}
+                          {isSubmitting ? "Running..." : "Run Discover Job"}
+                        </Button>
+                        <Button type="button" variant="secondary" disabled>
+                          Run Full Pipeline
                         </Button>
                         <Button
                           type="button"
@@ -520,6 +653,20 @@ export default function App() {
                         <div className="briefing-row">
                           <span>Mode</span>
                           <strong>{extractionModeLabel(latestJob.extraction_mode)}</strong>
+                        </div>
+                        <div className="briefing-row">
+                          <span>Pipeline Plan</span>
+                          <strong>
+                            {selectedDiscoverConfigId ? "J1 siap" : "J1 belum"}
+                            {" / "}
+                            {selectedCaptionConfigId ? "J2 siap" : "J2 belum"}
+                            {" / "}
+                            {runCommentStage
+                              ? selectedCommentsConfigId
+                                ? "J3 siap"
+                                : "J3 belum"
+                              : "J3 off"}
+                          </strong>
                         </div>
                         <div className="briefing-row">
                           <span>Updated</span>
