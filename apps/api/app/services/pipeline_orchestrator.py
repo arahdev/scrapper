@@ -1,4 +1,5 @@
 from datetime import UTC, datetime
+from uuid import UUID
 from uuid import uuid4
 
 from app.schemas.jobs import ExtractionMode
@@ -11,11 +12,19 @@ from app.schemas.pipelines import (
     PipelineStageProgress,
 )
 from app.schemas.targets import SocialTargetAccountResponse
+from app.services.content_store import (
+    get_content_id_by_url,
+    upsert_comments,
+    upsert_discovered_posts,
+    upsert_post_details,
+)
+from app.services.extraction_config_store import get_extraction_config
 from app.services.job_executor import run_platform_job
 from app.services.pipeline_store import pipeline_store
 from app.services.target_account_store import (
     get_social_target_account,
     list_social_target_accounts,
+    update_target_account_last_crawled_at,
 )
 from app.services.worker_client import WorkerClientError
 
@@ -68,6 +77,7 @@ def _run_stage(
     target_url: str,
     extraction_mode: ExtractionMode,
     extraction_config_id,
+    target_account_id=None,
 ):
     return run_platform_job(
         account_id=payload.account_id,
@@ -75,7 +85,34 @@ def _run_stage(
         target_url=target_url,
         extraction_mode=extraction_mode,
         extraction_config_id=extraction_config_id,
+        target_account_id=target_account_id,
     )
+
+
+def _target_account_id_for_persistence(
+    payload: PipelineActionRequest,
+    target: SocialTargetAccountResponse,
+) -> UUID | None:
+    return payload.target_account_id if payload.target_account_id == target.id else None
+
+
+def _discovered_post_urls(job_result: dict | None) -> list[str]:
+    rows = (job_result or {}).get("raw_rows") or []
+    seen: set[str] = set()
+    urls: list[str] = []
+    for row in rows:
+        post_url = str((row or {}).get("post_url") or "").strip()
+        if not post_url or post_url in seen:
+            continue
+        seen.add(post_url)
+        urls.append(post_url)
+    return urls
+
+
+def _crawl_post_limit(payload: PipelineActionRequest, target: SocialTargetAccountResponse) -> int:
+    if target.last_crawled_at is None:
+        return payload.initial_limits.max_posts or 300
+    return payload.incremental_limits.max_new_posts or 30
 
 
 def execute_discover_once(payload: PipelineActionRequest) -> PipelineExecutionSummary:
@@ -90,7 +127,15 @@ def execute_discover_once(payload: PipelineActionRequest) -> PipelineExecutionSu
             target_url=target.target_url,
             extraction_mode="post",
             extraction_config_id=payload.stage_configs.discover_config_id,
+            target_account_id=payload.target_account_id,
         )
+        persist_metrics = upsert_discovered_posts(
+            platform=payload.platform,
+            target_account_id=_target_account_id_for_persistence(payload, target),
+            rows=(job.result or {}).get("raw_rows") or [],
+        )
+        if job.status == "succeeded" and payload.target_account_id == target.id:
+            update_target_account_last_crawled_at(target.id, platform=payload.platform)
         stage_finished_at = datetime.now(UTC)
     except (ValueError, WorkerClientError) as exc:
         pipeline_store.mark_error(payload.platform, str(exc))
@@ -109,14 +154,14 @@ def execute_discover_once(payload: PipelineActionRequest) -> PipelineExecutionSu
         duration=_format_duration(started_at, finished_at),
         error_message=job.error,
         found=(job.result or {}).get("candidate_count"),
-        new=(job.result or {}).get("extracted_row_count"),
-        processed=(job.result or {}).get("extracted_row_count"),
+        new=persist_metrics["new"],
+        processed=persist_metrics["processed"],
         failed=failed,
         stage_progress=PipelineStageProgress(
             job_1=PipelineStage1Progress(
                 found=(job.result or {}).get("candidate_count"),
-                new=(job.result or {}).get("extracted_row_count"),
-                existing=0,
+                new=persist_metrics["new"],
+                existing=persist_metrics["existing"],
                 duration=_format_duration(stage_started_at, stage_finished_at),
             )
         ),
@@ -139,6 +184,8 @@ def execute_full_pipeline_once(payload: PipelineActionRequest) -> PipelineExecut
     errors: list[str] = []
     found = None
     processed_total = 0
+    target_account_id = _target_account_id_for_persistence(payload, target)
+    post_urls: list[str] = []
 
     try:
         stage1_started = datetime.now(UTC)
@@ -147,58 +194,110 @@ def execute_full_pipeline_once(payload: PipelineActionRequest) -> PipelineExecut
             target_url=target.target_url,
             extraction_mode="post",
             extraction_config_id=payload.stage_configs.discover_config_id,
+            target_account_id=payload.target_account_id,
+        )
+        stage1_metrics = upsert_discovered_posts(
+            platform=payload.platform,
+            target_account_id=target_account_id,
+            rows=(job1.result or {}).get("raw_rows") or [],
         )
         stage1_finished = datetime.now(UTC)
         found = (job1.result or {}).get("candidate_count")
+        post_urls = _discovered_post_urls(job1.result)[: _crawl_post_limit(payload, target)]
         stage_progress.job_1 = PipelineStage1Progress(
             found=found,
-            new=(job1.result or {}).get("extracted_row_count"),
-            existing=0,
+            new=stage1_metrics["new"],
+            existing=stage1_metrics["existing"],
             duration=_format_duration(stage1_started, stage1_finished),
         )
         if job1.error or job1.status == "failed":
             errors.append(job1.error or "Job 1 failed")
 
         stage2_started = datetime.now(UTC)
-        job2 = _run_stage(
-            payload=payload,
-            target_url=target.target_url,
-            extraction_mode="caption",
-            extraction_config_id=payload.stage_configs.caption_config_id,
-        )
+        stage2_processed = 0
+        stage2_succeeded = 0
+        stage2_failed = 0
+        if payload.stage_configs.caption_config_id is not None:
+            for post_url in post_urls:
+                job2 = _run_stage(
+                    payload=payload,
+                    target_url=post_url,
+                    extraction_mode="caption",
+                    extraction_config_id=payload.stage_configs.caption_config_id,
+                    target_account_id=payload.target_account_id,
+                )
+                rows = (job2.result or {}).get("raw_rows") or []
+                row = rows[0] if rows else {}
+                metrics = upsert_post_details(
+                    platform=payload.platform,
+                    target_account_id=target_account_id,
+                    row=row,
+                ) if row else {"processed": 0, "succeeded": 0, "failed": 1}
+                stage2_processed += metrics["processed"]
+                stage2_succeeded += metrics["succeeded"]
+                stage2_failed += metrics["failed"]
+                if job2.error or job2.status == "failed":
+                    errors.append(job2.error or f"Job 2 failed for {post_url}")
         stage2_finished = datetime.now(UTC)
-        processed_total += int((job2.result or {}).get("extracted_row_count") or 0)
+        processed_total += stage2_processed
         stage_progress.job_2 = PipelineStage2Progress(
-            processed=(job2.result or {}).get("extracted_row_count"),
-            succeeded=1 if job2.status == "succeeded" else 0,
-            failed=1 if job2.error or job2.status == "failed" else 0,
+            processed=stage2_processed,
+            succeeded=stage2_succeeded,
+            failed=stage2_failed,
             duration=_format_duration(stage2_started, stage2_finished),
         )
-        if job2.error or job2.status == "failed":
-            errors.append(job2.error or "Job 2 failed")
 
         if payload.stage_configs.comments_enabled and payload.stage_configs.comments_config_id is not None:
-            stage3_started = datetime.now(UTC)
-            job3 = _run_stage(
-                payload=payload,
-                target_url=target.target_url,
-                extraction_mode="comment",
-                extraction_config_id=payload.stage_configs.comments_config_id,
+            comment_config = get_extraction_config(
+                payload.stage_configs.comments_config_id,
+                payload.platform,
             )
+            label_map = {
+                column.source_path: column.label for column in (comment_config.columns if comment_config else [])
+            }
+            stage3_started = datetime.now(UTC)
+            stage3_processed = 0
+            stage3_collected = 0
+            stage3_failed = 0
+            for post_url in post_urls:
+                job3 = _run_stage(
+                    payload=payload,
+                    target_url=post_url,
+                    extraction_mode="comment",
+                    extraction_config_id=payload.stage_configs.comments_config_id,
+                    target_account_id=payload.target_account_id,
+                )
+                content_id = get_content_id_by_url(payload.platform, post_url)
+                if content_id is None:
+                    stage3_failed += 1
+                    errors.append(f"Content belum tersimpan untuk comments stage: {post_url}")
+                    continue
+                metrics = upsert_comments(
+                    platform=payload.platform,
+                    content_id=content_id,
+                    rows=(job3.result or {}).get("raw_rows") or [],
+                    label_map=label_map,
+                )
+                stage3_processed += metrics["processed"]
+                stage3_collected += metrics["collected_comments"]
+                stage3_failed += metrics["failed"]
+                if job3.error or job3.status == "failed":
+                    errors.append(job3.error or f"Job 3 failed for {post_url}")
             stage3_finished = datetime.now(UTC)
-            processed_total += int((job3.result or {}).get("extracted_row_count") or 0)
+            processed_total += stage3_processed
             stage_progress.job_3 = PipelineStage3Progress(
-                processed=(job3.result or {}).get("extracted_row_count"),
-                collected_comments=(job3.result or {}).get("extracted_row_count"),
-                failed=1 if job3.error or job3.status == "failed" else 0,
+                processed=stage3_processed,
+                collected_comments=stage3_collected,
+                failed=stage3_failed,
                 duration=_format_duration(stage3_started, stage3_finished),
             )
-            if job3.error or job3.status == "failed":
-                errors.append(job3.error or "Job 3 failed")
 
     except (ValueError, WorkerClientError) as exc:
         pipeline_store.mark_error(payload.platform, str(exc))
         raise
+
+    if not errors and payload.target_account_id == target.id:
+        update_target_account_last_crawled_at(target.id, platform=payload.platform)
 
     finished_at = datetime.now(UTC)
     error_message = " | ".join(errors) if errors else None

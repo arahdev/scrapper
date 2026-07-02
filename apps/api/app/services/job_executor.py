@@ -28,6 +28,7 @@ def run_platform_job(
     target_url: str,
     extraction_mode: ExtractionMode,
     extraction_config_id=None,
+    target_account_id=None,
 ) -> JobResponse:
     account = get_social_account(account_id, service)
     if account is None:
@@ -53,6 +54,8 @@ def run_platform_job(
         service=service,
         target_url=target_url,
         extraction_mode=extraction_mode,
+        target_account_id=target_account_id,
+        config_id=extraction_config_id,
     )
     job_store.update(job.job_id, status="running")
 

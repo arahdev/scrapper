@@ -170,3 +170,36 @@ def delete_social_target_account(
             deleted = cursor.rowcount > 0
         connection.commit()
     return deleted
+
+
+def update_target_account_last_crawled_at(
+    target_account_id: UUID,
+    *,
+    platform: PlatformName = "instagram",
+    last_crawled_at: datetime | None = None,
+) -> SocialTargetAccountResponse | None:
+    require_social_platform(platform)
+    timestamp = datetime.now(UTC)
+    effective_last_crawled_at = last_crawled_at or timestamp
+    has_is_active = True
+    has_last_crawled_at = True
+    with db_connection() as connection:
+        if not _has_target_account_column(connection, "last_crawled_at"):
+            return get_social_target_account(target_account_id, platform)
+        with connection.cursor() as cursor:
+            cursor.execute(
+                f"""
+                update social_target_accounts
+                set last_crawled_at = %s,
+                    updated_at = %s
+                where id = %s and platform = %s
+                returning id, platform, label, username, target_url,
+                          {"is_active" if has_is_active else "true as is_active"},
+                          {"last_crawled_at" if has_last_crawled_at else "null::timestamptz as last_crawled_at"},
+                          created_at, updated_at
+                """,
+                (effective_last_crawled_at, timestamp, target_account_id, platform),
+            )
+            row = cursor.fetchone()
+        connection.commit()
+    return _row_to_target_account(row) if row else None
