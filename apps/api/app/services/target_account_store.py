@@ -43,6 +43,7 @@ def list_social_target_accounts(
                 select id, platform, label, username, target_url, created_at, updated_at
                 from social_target_accounts
                 where platform = %s
+                  and is_active = true
                 order by created_at asc
                 """,
                 (platform,),
