@@ -29,7 +29,7 @@ class DatabaseJobStore:
             with connection.cursor() as cursor:
                 cursor.execute(
                     """
-                    select job_id, platform, status, target_url, extraction_mode,
+                    select job_id, platform, status, target_url, coalesce(extraction_mode, job_type),
                            created_at, result_json, error_message, updated_at
                     from social_extraction_jobs
                     where job_id is not null
@@ -61,7 +61,7 @@ class DatabaseJobStore:
                     ) values (
                         %s, %s, %s, %s, %s, %s, %s, %s, %s, %s
                     )
-                    returning job_id, platform, status, target_url, extraction_mode,
+                    returning job_id, platform, status, target_url, coalesce(extraction_mode, job_type),
                               created_at, result_json, error_message, updated_at
                     """,
                     (
@@ -86,7 +86,7 @@ class DatabaseJobStore:
             with connection.cursor() as cursor:
                 cursor.execute(
                     """
-                    select job_id, platform, status, target_url, extraction_mode,
+                    select job_id, platform, status, target_url, coalesce(extraction_mode, job_type),
                            created_at, result_json, error_message, updated_at
                     from social_extraction_jobs
                     where job_id = %s
@@ -123,7 +123,7 @@ class DatabaseJobStore:
                         end,
                         updated_at = %s
                     where job_id = %s
-                    returning job_id, platform, status, target_url, extraction_mode,
+                    returning job_id, platform, status, target_url, coalesce(extraction_mode, job_type),
                               created_at, result_json, error_message, updated_at
                     """,
                     (
