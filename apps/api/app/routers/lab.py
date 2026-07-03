@@ -4,16 +4,18 @@ from uuid import UUID
 from fastapi import APIRouter, HTTPException
 
 from app.schemas.platforms import PlatformName
-from app.services.account_store import get_social_account, update_social_account_status
+from app.services.account_sessions import (
+    check_saved_session_for_account,
+    select_account_for_worker,
+)
+from app.services.account_store import get_social_account
 from app.services.extraction_config_store import get_extraction_config
 from app.services.extraction_profiles import build_extraction_profile_payload
 from app.services.worker_client import (
     WorkerClientError,
-    get_platform_auth_status,
     get_platform_session_status,
     post_platform_auth_action,
     post_platform_session_action,
-    select_platform_account,
 )
 
 router = APIRouter(prefix="/lab/instagram", tags=["lab"])
@@ -42,15 +44,15 @@ def _preflight_account_session(
 ) -> None:
     account = _resolve_account(account_id, platform)
     try:
-        select_platform_account(account.platform, account.storage_state_path)
-        if not require_valid_session:
+        if require_valid_session:
+            auth_status = check_saved_session_for_account(account)
+        else:
+            select_account_for_worker(account)
             return
-        auth_status = get_platform_auth_status(account.platform, "/auth/session/check")
     except WorkerClientError as exc:
         raise HTTPException(status_code=502, detail=str(exc)) from exc
 
     session_status = str(auth_status.get("status") or "UNKNOWN_ERROR")
-    update_social_account_status(account.id, session_status=session_status, platform=account.platform)
     if session_status in {"NETWORK_TIMEOUT", "UNKNOWN_ERROR"}:
         raise HTTPException(
             status_code=502,

@@ -9,19 +9,21 @@ from app.schemas.accounts import (
     SocialAccountUpdateRequest,
 )
 from app.schemas.platforms import PlatformName
+from app.services.account_sessions import (
+    select_account_for_worker,
+    update_account_from_auth_status,
+)
 from app.services.account_store import (
     create_social_account,
     delete_social_account,
     get_social_account,
     list_social_accounts,
     update_social_account,
-    update_social_account_status,
 )
 from app.services.worker_client import (
     WorkerClientError,
     get_platform_auth_status,
     post_platform_auth_action,
-    select_platform_account,
 )
 
 router = APIRouter(prefix="/social-accounts", tags=["social-accounts"])
@@ -84,17 +86,12 @@ def _get_required_account(account_id: UUID, platform: PlatformName = "instagram"
     return account
 
 
-def _select_account_for_worker(account: SocialAccountResponse) -> None:
-    select_platform_account(account.platform, account.storage_state_path)
-
-
 def _update_account_from_auth_status(
     account_id: UUID,
     payload: dict[str, object],
     platform: PlatformName = "instagram",
 ) -> SocialAccountResponse:
-    session_status = str(payload.get("status") or "UNKNOWN_ERROR")
-    updated = update_social_account_status(account_id, session_status=session_status, platform=platform)
+    updated = update_account_from_auth_status(account_id, payload, platform)
     if updated is None:
         raise HTTPException(status_code=404, detail="Social account not found")
     return updated
@@ -104,7 +101,7 @@ def _update_account_from_auth_status(
 def select_account(account_id: UUID, platform: PlatformName = "instagram") -> dict[str, object]:
     account = _get_required_account(account_id, platform)
     try:
-        result = select_platform_account(account.platform, account.storage_state_path)
+        result = select_account_for_worker(account)
     except WorkerClientError as exc:
         raise HTTPException(status_code=502, detail=str(exc)) from exc
     return {"account": account, "worker": result}
@@ -114,7 +111,7 @@ def select_account(account_id: UUID, platform: PlatformName = "instagram") -> di
 def account_auth_login_start(account_id: UUID, platform: PlatformName = "instagram") -> dict[str, object]:
     account = _get_required_account(account_id, platform)
     try:
-        _select_account_for_worker(account)
+        select_account_for_worker(account)
         payload = post_platform_auth_action(account.platform, "/auth/login/start")
         updated = _update_account_from_auth_status(account_id, payload, platform)
     except WorkerClientError as exc:
@@ -126,7 +123,7 @@ def account_auth_login_start(account_id: UUID, platform: PlatformName = "instagr
 def account_auth_login_status(account_id: UUID, platform: PlatformName = "instagram") -> dict[str, object]:
     account = _get_required_account(account_id, platform)
     try:
-        _select_account_for_worker(account)
+        select_account_for_worker(account)
         payload = get_platform_auth_status(account.platform, "/auth/login/status")
         updated = _update_account_from_auth_status(account_id, payload, platform)
     except WorkerClientError as exc:
@@ -138,7 +135,7 @@ def account_auth_login_status(account_id: UUID, platform: PlatformName = "instag
 def account_auth_login_save(account_id: UUID, platform: PlatformName = "instagram") -> dict[str, object]:
     account = _get_required_account(account_id, platform)
     try:
-        _select_account_for_worker(account)
+        select_account_for_worker(account)
         payload = post_platform_auth_action(account.platform, "/auth/login/save")
         updated = _update_account_from_auth_status(account_id, payload, platform)
     except WorkerClientError as exc:
@@ -150,7 +147,7 @@ def account_auth_login_save(account_id: UUID, platform: PlatformName = "instagra
 def account_auth_login_cancel(account_id: UUID, platform: PlatformName = "instagram") -> dict[str, object]:
     account = _get_required_account(account_id, platform)
     try:
-        _select_account_for_worker(account)
+        select_account_for_worker(account)
         payload = post_platform_auth_action(account.platform, "/auth/login/cancel")
         updated = _update_account_from_auth_status(account_id, payload, platform)
     except WorkerClientError as exc:
@@ -162,7 +159,7 @@ def account_auth_login_cancel(account_id: UUID, platform: PlatformName = "instag
 def account_auth_session_check(account_id: UUID, platform: PlatformName = "instagram") -> dict[str, object]:
     account = _get_required_account(account_id, platform)
     try:
-        _select_account_for_worker(account)
+        select_account_for_worker(account)
         payload = get_platform_auth_status(account.platform, "/auth/session/check")
         updated = _update_account_from_auth_status(account_id, payload, platform)
     except WorkerClientError as exc:
@@ -174,7 +171,7 @@ def account_auth_session_check(account_id: UUID, platform: PlatformName = "insta
 def account_auth_logout(account_id: UUID, platform: PlatformName = "instagram") -> dict[str, object]:
     account = _get_required_account(account_id, platform)
     try:
-        _select_account_for_worker(account)
+        select_account_for_worker(account)
         payload = post_platform_auth_action(account.platform, "/auth/logout")
         updated = _update_account_from_auth_status(account_id, payload, platform)
     except WorkerClientError as exc:

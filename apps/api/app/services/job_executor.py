@@ -1,13 +1,11 @@
 from app.schemas.jobs import ExtractionMode, JobResponse, ServiceName
-from app.services.account_store import get_social_account, update_social_account_status
+from app.services.account_sessions import ensure_valid_account_session
+from app.services.account_store import get_social_account
 from app.services.extraction_config_store import get_extraction_config
 from app.services.extraction_profiles import build_extraction_profile_payload
 from app.services.job_store import job_store
 from app.services.worker_client import (
-    WorkerClientError,
     execute_platform_job,
-    get_platform_auth_status,
-    select_platform_account,
 )
 
 
@@ -33,13 +31,7 @@ def run_platform_job(
         if extraction_config.extraction_mode != extraction_mode:
             raise ValueError("Extraction config mode mismatch")
 
-    select_platform_account(account.platform, account.storage_state_path)
-    auth_status = get_platform_auth_status(account.platform, "/auth/session/check")
-
-    session_status = str(auth_status.get("status") or "UNKNOWN_ERROR")
-    update_social_account_status(account.id, session_status=session_status, platform=account.platform)
-    if session_status != "VALID":
-        raise ValueError(f"Session untuk social account ini tidak valid: {session_status}")
+    ensure_valid_account_session(account)
 
     job = job_store.create(
         service=service,
