@@ -1,4 +1,3 @@
-import json
 from datetime import UTC, datetime
 from typing import Any
 from urllib.parse import urljoin
@@ -144,7 +143,6 @@ def upsert_discovered_posts(
                             media_url = coalesce(nullif(%s, ''), media_url),
                             detail_status = coalesce(detail_status, 'WAITING'),
                             comment_status = coalesce(comment_status, 'WAITING'),
-                            raw_data = %s::jsonb,
                             last_seen_at = %s,
                             updated_at = %s
                         where platform = %s and content_url = %s
@@ -155,7 +153,6 @@ def upsert_discovered_posts(
                             _clean(row.get("media_type")),
                             _clean(row.get("username")),
                             _clean(row.get("media_url")),
-                            json.dumps(row),
                             now,
                             now,
                             platform,
@@ -170,12 +167,12 @@ def upsert_discovered_posts(
                     insert into social_contents (
                         platform, target_account_id, external_id, shortcode, content_url, content_type,
                         media_type, author_username, media_url, detail_status, comment_status,
-                        next_detail_crawl_at, next_comment_crawl_at, raw_data,
+                        next_detail_crawl_at, next_comment_crawl_at,
                         first_discovered_at, last_seen_at, created_at, updated_at
                     ) values (
                         %s, %s, %s, %s, %s, %s,
                         %s, %s, %s, %s, %s,
-                        %s, %s, %s::jsonb, %s, %s,
+                        %s, %s, %s, %s,
                         %s, %s
                     )
                     """,
@@ -193,7 +190,6 @@ def upsert_discovered_posts(
                         "WAITING",
                         _maturity_deadline(now),
                         _maturity_deadline(now),
-                        json.dumps(row),
                         now,
                         now,
                         now,
@@ -263,11 +259,11 @@ def upsert_post_details(
                     author_username, caption, like_count, comment_count, share_count, published_at,
                     hashtags, detail_status, comment_status, comment_status_reason,
                     last_detail_crawled_at, next_detail_crawl_at, next_comment_crawl_at,
-                    is_engagement_final, raw_data, first_discovered_at, last_seen_at, created_at, updated_at
+                    is_engagement_final, first_discovered_at, last_seen_at, created_at, updated_at
                 ) values (
                     %s, %s, %s, %s, %s, %s,
                     %s, %s, %s, %s, %s, %s,
-                    %s, %s, %s, %s, %s, %s, %s, %s, %s::jsonb, %s, %s, %s, %s
+                    %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s
                 )
                 on conflict (platform, content_url) do update
                 set target_account_id = coalesce(excluded.target_account_id, social_contents.target_account_id),
@@ -301,7 +297,6 @@ def upsert_post_details(
                         else social_contents.next_comment_crawl_at
                     end,
                     is_engagement_final = excluded.is_engagement_final,
-                    raw_data = excluded.raw_data,
                     last_seen_at = excluded.last_seen_at,
                     updated_at = excluded.updated_at
                 """,
@@ -326,7 +321,6 @@ def upsert_post_details(
                     next_detail_crawl_at,
                     next_comment_crawl_at,
                     is_engagement_final,
-                    json.dumps(row),
                     now,
                     now,
                     now,
@@ -496,11 +490,11 @@ def upsert_comments(
                         insert into social_comments (
                             platform, content_id, comment_external_id, parent_comment_id, username,
                             username_picture_url, comment_text, like_count, reply_count, commented_at,
-                            comment_url, raw_data, created_at, updated_at
+                            comment_url, created_at, updated_at
                         ) values (
                             %s, %s, %s, %s, %s,
                             %s, %s, %s, %s, %s,
-                            %s, %s::jsonb, %s, %s
+                            %s, %s, %s
                         )
                         on conflict (content_id, comment_external_id) do update
                         set parent_comment_id = coalesce(excluded.parent_comment_id, social_comments.parent_comment_id),
@@ -511,7 +505,6 @@ def upsert_comments(
                             reply_count = coalesce(excluded.reply_count, social_comments.reply_count),
                             commented_at = coalesce(excluded.commented_at, social_comments.commented_at),
                             comment_url = coalesce(excluded.comment_url, social_comments.comment_url),
-                            raw_data = excluded.raw_data,
                             updated_at = excluded.updated_at
                         """,
                         (
@@ -526,7 +519,6 @@ def upsert_comments(
                             _to_int(field(row, "reply_count", "replies")),
                             _to_datetime(field(row, "commented_at", "posted_at")),
                             comment_url or None,
-                            json.dumps(row),
                             now,
                             now,
                         ),

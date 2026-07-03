@@ -58,7 +58,7 @@ Untuk content baru:
 Untuk content existing:
 
 - update `last_seen_at`
-- update metadata ringan seperti `content_type`, `media_type`, `author_username`, `media_url`, `raw_data`
+- update metadata ringan seperti `content_type`, `media_type`, `author_username`, `media_url`
 - `next_detail_crawl_at` tidak di-reset
 - `next_comment_crawl_at` tidak di-reset
 

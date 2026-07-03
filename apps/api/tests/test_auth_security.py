@@ -32,7 +32,9 @@ class AuthSecurityTests(unittest.TestCase):
             email="admin@example.com",
             role="admin",
         )
-        tampered_token = f"{token[:-1]}x"
+        header, payload, signature = token.split(".", 2)
+        next_payload = f"{payload[:-1]}{'A' if payload[-1] != 'A' else 'B'}"
+        tampered_token = f"{header}.{next_payload}.{signature}"
 
         with self.assertRaises(security.AuthTokenError):
             security.decode_access_token(tampered_token)
