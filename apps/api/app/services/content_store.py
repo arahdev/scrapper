@@ -1,10 +1,12 @@
 import json
 from datetime import UTC, datetime, timedelta
 from typing import Any
+from urllib.parse import urljoin
 from uuid import UUID
 
 from app.db import db_connection
 from app.schemas.platforms import PlatformName
+from app.services.platform_store import require_social_platform
 
 MIN_CONTENT_MATURITY_HOURS = 6
 DETAIL_PENDING_STATUSES = ("WAITING", "PENDING", "PARTIAL")
@@ -52,6 +54,19 @@ def _content_shortcode_from_url(url: str) -> str | None:
         return None
     parts = text.split("/")
     return parts[-1] if parts else None
+
+
+def _normalize_content_url(platform: PlatformName, url: Any) -> str:
+    text = _clean(url)
+    if not text:
+        return ""
+    if text.startswith(("http://", "https://")):
+        return text
+    try:
+        base_url = require_social_platform(platform).base_url
+    except ValueError:
+        return text
+    return urljoin(base_url.rstrip("/") + "/", text.lstrip("/"))
 
 
 def _maturity_deadline(now: datetime) -> datetime:
@@ -158,7 +173,7 @@ def upsert_discovered_posts(
     with db_connection() as connection:
         with connection.cursor() as cursor:
             for row in rows:
-                content_url = _clean(row.get("post_url"))
+                content_url = _normalize_content_url(platform, row.get("post_url"))
                 if not content_url:
                     continue
                 processed += 1
@@ -254,7 +269,7 @@ def upsert_post_details(
     target_account_id: UUID | None,
     row: dict[str, Any],
 ) -> dict[str, int]:
-    content_url = _clean(row.get("post_url"))
+    content_url = _normalize_content_url(platform, row.get("post_url"))
     if not content_url:
         return {"processed": 0, "succeeded": 0, "failed": 1}
 
@@ -347,6 +362,7 @@ def upsert_post_details(
 
 
 def get_content_id_by_url(platform: PlatformName, content_url: str) -> int | None:
+    normalized_url = _normalize_content_url(platform, content_url)
     with db_connection() as connection:
         with connection.cursor() as cursor:
             cursor.execute(
@@ -355,13 +371,14 @@ def get_content_id_by_url(platform: PlatformName, content_url: str) -> int | Non
                 from social_contents
                 where platform = %s and content_url = %s
                 """,
-                (platform, content_url),
+                (platform, normalized_url),
             )
             row = cursor.fetchone()
     return int(row[0]) if row else None
 
 
 def get_content_comment_count_by_url(platform: PlatformName, content_url: str) -> int | None:
+    normalized_url = _normalize_content_url(platform, content_url)
     with db_connection() as connection:
         with connection.cursor() as cursor:
             cursor.execute(
@@ -370,7 +387,7 @@ def get_content_comment_count_by_url(platform: PlatformName, content_url: str) -
                 from social_contents
                 where platform = %s and content_url = %s
                 """,
-                (platform, content_url),
+                (platform, normalized_url),
             )
             row = cursor.fetchone()
     return int(row[0]) if row and row[0] is not None else None
@@ -408,7 +425,13 @@ def list_due_detail_contents(
                 ),
             )
             rows = cursor.fetchall()
-    return [_row_to_content_item(row) for row in rows]
+    return [
+        {
+            **_row_to_content_item(row),
+            "content_url": _normalize_content_url(platform, row[2]),
+        }
+        for row in rows
+    ]
 
 
 def list_due_comment_contents(
@@ -446,7 +469,13 @@ def list_due_comment_contents(
                 ),
             )
             rows = cursor.fetchall()
-    return [_row_to_content_item(row) for row in rows]
+    return [
+        {
+            **_row_to_content_item(row),
+            "content_url": _normalize_content_url(platform, row[2]),
+        }
+        for row in rows
+    ]
 
 
 def upsert_comments(
