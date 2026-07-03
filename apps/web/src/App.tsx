@@ -1378,6 +1378,7 @@ function OperationalApp({ currentUser, onLogout }: OperationalAppProps) {
             platform={activePlatform}
             extractionConfigs={extractionConfigs}
             targets={targetAccounts}
+            activeJobCount={stats.queued + stats.running}
             selectedAccountId={selectedAccountId}
             onSelectAccount={handleSelectAccount}
             onRefreshConfigs={loadDashboard}

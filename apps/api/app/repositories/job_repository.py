@@ -24,6 +24,23 @@ def _row_to_job(row: tuple[object, ...]) -> JobResponse:
 
 
 class DatabaseJobStore:
+    def has_active_jobs(self, service: ServiceName) -> bool:
+        with db_connection() as connection:
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    """
+                    select 1
+                    from social_extraction_jobs
+                    where platform = %s
+                      and status = any(%s::text[])
+                    order by created_at desc, id desc
+                    limit 1
+                    """,
+                    (service, ["queued", "running"]),
+                )
+                row = cursor.fetchone()
+        return row is not None
+
     def list(self) -> list[JobResponse]:
         with db_connection() as connection:
             with connection.cursor() as cursor:

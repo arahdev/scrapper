@@ -10,6 +10,7 @@ from app.services.accounts.sessions import (
 )
 from app.repositories.account_repository import get_social_account
 from app.repositories.extraction_config_repository import get_extraction_config
+from app.repositories.job_repository import job_store
 from app.services.extraction_profiles import build_extraction_profile_payload
 from app.clients.worker_client import (
     WorkerClientError,
@@ -19,6 +20,11 @@ from app.clients.worker_client import (
 )
 
 router = APIRouter(prefix="/lab/instagram", tags=["lab"])
+
+ACTIVE_JOB_CONFLICT_DETAIL = (
+    "Instagram Lab dikunci sementara karena masih ada running job atau queued job aktif. "
+    "Tunggu Running Jobs selesai sebelum membuka session Lab."
+)
 
 
 def _resolve_account(account_id: str, platform: PlatformName = "instagram"):
@@ -65,6 +71,11 @@ def _preflight_account_session(
         )
 
 
+def _ensure_lab_unlocked(platform: PlatformName = "instagram") -> None:
+    if job_store.has_active_jobs(platform):
+        raise HTTPException(status_code=409, detail=ACTIVE_JOB_CONFLICT_DETAIL)
+
+
 @router.get("/status")
 def lab_status(platform: PlatformName = "instagram") -> dict[str, Any]:
     try:
@@ -79,6 +90,7 @@ def lab_open(payload: dict[str, Any]) -> dict[str, Any]:
     account_id = str(payload.get("account_id") or "").strip()
     if not account_id:
         raise HTTPException(status_code=400, detail="account_id_required")
+    _ensure_lab_unlocked(platform)
     _preflight_account_session(account_id, platform)
     extraction_config_id = str(payload.get("extraction_config_id") or "").strip()
     if extraction_config_id:
@@ -107,6 +119,7 @@ def lab_browser_start(payload: dict[str, Any]) -> dict[str, Any]:
     account_id = str(payload.get("account_id") or "").strip()
     if not account_id:
         raise HTTPException(status_code=400, detail="account_id_required")
+    _ensure_lab_unlocked(platform)
     _preflight_account_session(account_id, platform, require_valid_session=False)
     try:
         return post_platform_session_action(
@@ -124,6 +137,7 @@ def lab_browser_restart(payload: dict[str, Any]) -> dict[str, Any]:
     account_id = str(payload.get("account_id") or "").strip()
     if not account_id:
         raise HTTPException(status_code=400, detail="account_id_required")
+    _ensure_lab_unlocked(platform)
     _preflight_account_session(account_id, platform, require_valid_session=False)
     try:
         return post_platform_session_action(

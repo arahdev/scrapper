@@ -61,6 +61,7 @@ type PlatformLabProps = {
   platform: PlatformName;
   extractionConfigs: ExtractionConfig[];
   targets: SocialTargetAccount[];
+  activeJobCount: number;
   selectedAccountId: string;
   onSelectAccount: (accountId: string) => Promise<void>;
   onRefreshConfigs: () => Promise<void>;
@@ -77,6 +78,7 @@ export default function PlatformLab({
   platform,
   extractionConfigs,
   targets,
+  activeJobCount,
   selectedAccountId,
   onSelectAccount,
   onRefreshConfigs,
@@ -103,6 +105,8 @@ export default function PlatformLab({
   const [autoScrollRunning, setAutoScrollRunning] = useState(false);
   const [busy, setBusy] = useState(false);
   const autoScrollRef = useRef(false);
+  const labLocked = activeJobCount > 0;
+  const interactionDisabled = busy || autoScrollRunning || labLocked;
   const {
     filteredExtractionConfigs,
     isSavedConfigSelected,
@@ -675,14 +679,14 @@ export default function PlatformLab({
             <div className="button-grid-two">
               <Button
                 onClick={() => void startChromium()}
-                disabled={busy || autoScrollRunning || Boolean(sessionStatus?.has_browser)}
+                disabled={interactionDisabled || Boolean(sessionStatus?.has_browser)}
               >
                 Start Chromium
               </Button>
               <Button
                 variant="secondary"
                 onClick={() => void stopChromium()}
-                disabled={busy || autoScrollRunning || !sessionStatus?.has_browser}
+                disabled={interactionDisabled || !sessionStatus?.has_browser}
               >
                 Stop Chromium
               </Button>
@@ -690,7 +694,7 @@ export default function PlatformLab({
                 variant="secondary"
                 className="col-span-2"
                 onClick={() => void restartChromium()}
-                disabled={busy || autoScrollRunning || !sessionStatus?.has_browser}
+                disabled={interactionDisabled || !sessionStatus?.has_browser}
               >
                 Restart Chromium
               </Button>
@@ -702,6 +706,12 @@ export default function PlatformLab({
           <CardContent className="grid gap-2 p-4">
             <p className="status-label">Status</p>
             <p className="status-text">{status}</p>
+            {labLocked ? (
+              <p className="status-warning">
+                Instagram Lab dikunci sementara karena masih ada {activeJobCount} job aktif di
+                Running Jobs. Tunggu sampai semua proses selesai sebelum memakai session Lab.
+              </p>
+            ) : null}
           </CardContent>
         </Card>
 
@@ -782,28 +792,28 @@ export default function PlatformLab({
             <div className="button-grid-two">
               <Button
                 onClick={() => void openPage()}
-                disabled={busy || autoScrollRunning || !sessionStatus?.has_browser}
+                disabled={interactionDisabled || !sessionStatus?.has_browser}
               >
                 Start Flow
               </Button>
               <Button
                 variant="secondary"
                 onClick={() => void refreshPreview()}
-                disabled={busy || autoScrollRunning || !sessionStatus?.has_page}
+                disabled={interactionDisabled || !sessionStatus?.has_page}
               >
                 Refresh Preview
               </Button>
               <Button
                 variant="secondary"
                 onClick={() => void changeCandidate("prev")}
-                disabled={busy || autoScrollRunning || !sessionStatus?.has_page}
+                disabled={interactionDisabled || !sessionStatus?.has_page}
               >
                 Kandidat Sebelumnya
               </Button>
               <Button
                 variant="secondary"
                 onClick={() => void changeCandidate("next")}
-                disabled={busy || autoScrollRunning || !sessionStatus?.has_page}
+                disabled={interactionDisabled || !sessionStatus?.has_page}
               >
                 Kandidat Berikutnya
               </Button>
@@ -881,7 +891,7 @@ export default function PlatformLab({
               <Button
                 variant="secondary"
                 onClick={() => void saveExtractionConfig()}
-                disabled={busy || autoScrollRunning}
+                disabled={interactionDisabled}
               >
                 {isSavedConfigSelected ? "Update Config" : "Simpan Config"}
               </Button>
@@ -889,7 +899,7 @@ export default function PlatformLab({
                 <Button
                   variant="secondary"
                   onClick={() => void deleteSelectedConfig()}
-                  disabled={busy || autoScrollRunning}
+                  disabled={interactionDisabled}
                 >
                   Hapus Config
                 </Button>
@@ -906,7 +916,7 @@ export default function PlatformLab({
         </div>
 
         <div className="button-grid-two">
-          <Button variant="secondary" onClick={() => void loadNextButtons()} disabled={busy || autoScrollRunning}>
+          <Button variant="secondary" onClick={() => void loadNextButtons()} disabled={interactionDisabled}>
             Temukan Tombol Next
           </Button>
           <Select value={selectedNext} onChange={(event) => setSelectedNext(event.target.value)}>
@@ -922,10 +932,10 @@ export default function PlatformLab({
               );
             })}
           </Select>
-          <Button variant="secondary" onClick={() => void applyNextButton()} disabled={busy || autoScrollRunning}>
+          <Button variant="secondary" onClick={() => void applyNextButton()} disabled={interactionDisabled}>
             Pakai Selector Next
           </Button>
-          <Button variant="secondary" onClick={() => void clickNext()} disabled={busy || autoScrollRunning}>
+          <Button variant="secondary" onClick={() => void clickNext()} disabled={interactionDisabled}>
             Klik Next
           </Button>
         </div>
@@ -960,7 +970,7 @@ export default function PlatformLab({
         </div>
 
         <div className="button-grid-two">
-          <Button onClick={() => void startAutoScroll()} disabled={busy || autoScrollRunning}>
+          <Button onClick={() => void startAutoScroll()} disabled={interactionDisabled}>
             Mulai Scroll Otomatis
           </Button>
           <Button

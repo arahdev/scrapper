@@ -11,6 +11,7 @@ type PlatformLabPageProps = {
   platform: PlatformName;
   extractionConfigs: ExtractionConfig[];
   targets: SocialTargetAccount[];
+  activeJobCount: number;
   selectedAccountId: string;
   onSelectAccount: (accountId: string) => Promise<void>;
   onRefreshConfigs: () => Promise<void>;

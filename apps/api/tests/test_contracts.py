@@ -3,7 +3,10 @@ import unittest
 from unittest.mock import patch
 from uuid import uuid4
 
+from fastapi import HTTPException
+
 from app.main import app
+from app.routers.lab import ACTIVE_JOB_CONFLICT_DETAIL, _ensure_lab_unlocked
 from app.schemas.pipelines import (
     PipelineActionRequest,
     PipelineCrawlSettings,
@@ -234,6 +237,16 @@ class PipelineOrchestratorOptionTests(unittest.TestCase):
     def test_followup_limit_uses_discovered_count_when_available(self) -> None:
         self.assertEqual(_followup_content_limit(12), 12)
         self.assertEqual(_followup_content_limit(0), 0)
+
+
+class LabLockTests(unittest.TestCase):
+    def test_lab_is_locked_when_active_jobs_exist(self) -> None:
+        with patch("app.routers.lab.job_store.has_active_jobs", return_value=True):
+            with self.assertRaises(HTTPException) as context:
+                _ensure_lab_unlocked("instagram")
+
+        self.assertEqual(context.exception.status_code, 409)
+        self.assertEqual(context.exception.detail, ACTIVE_JOB_CONFLICT_DETAIL)
 
 
 if __name__ == "__main__":
