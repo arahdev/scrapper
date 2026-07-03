@@ -1,6 +1,5 @@
 from datetime import UTC, datetime
 from uuid import UUID
-from uuid import uuid4
 
 from app.schemas.jobs import ExtractionMode
 from app.schemas.pipelines import (
@@ -57,22 +56,7 @@ def _resolve_targets(payload: PipelineActionRequest) -> list[SocialTargetAccount
             raise ValueError("Social target account not found")
         return [target]
 
-    if payload.fallback_profile_url is None:
-        raise ValueError("Fallback Profile URL wajib diisi untuk specific target.")
-
-    return [
-        SocialTargetAccountResponse(
-            id=uuid4(),
-            platform=payload.platform,
-            label="Manual Target",
-            username=str(payload.fallback_profile_url).rstrip("/").split("/")[-1] or "manual-target",
-            target_url=str(payload.fallback_profile_url),
-            is_active=True,
-            last_crawled_at=None,
-            created_at=datetime.now(UTC),
-            updated_at=datetime.now(UTC),
-        )
-    ]
+    raise ValueError("Pilih registered target account untuk Run Once.")
 
 
 def _run_stage(

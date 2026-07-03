@@ -35,7 +35,6 @@ import {
   formatDate,
   formatPipelineMode,
   isPositiveInteger,
-  isValidUrl,
   pageTitle,
   platformLabel,
   type JobSummary,
@@ -125,7 +124,6 @@ function OperationalApp({ currentUser, onLogout }: OperationalAppProps) {
   const [selectedCaptionConfigId, setSelectedCaptionConfigId] = useState("");
   const [selectedCommentsConfigId, setSelectedCommentsConfigId] = useState("");
   const [error, setError] = useState<string | null>(null);
-  const [targetUrl, setTargetUrl] = useState("https://www.instagram.com/");
   const [runCommentStage, setRunCommentStage] = useState(true);
   const [initialMaxScroll, setInitialMaxScroll] = useState(String(INITIAL_LIMIT_DEFAULTS.max_scroll));
   const [initialMaxPosts, setInitialMaxPosts] = useState(String(INITIAL_LIMIT_DEFAULTS.max_posts));
@@ -153,7 +151,6 @@ function OperationalApp({ currentUser, onLogout }: OperationalAppProps) {
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
   const isAutoRefreshingRef = useRef(false);
   const validAccounts = accounts.filter((account) => account.session_status === "VALID");
-  const activePlatformItem = platforms.find((item) => item.name === activePlatform) || null;
   const discoverConfigs = extractionConfigs.filter(
     (config) => config.extraction_mode === "post",
   );
@@ -165,7 +162,7 @@ function OperationalApp({ currentUser, onLogout }: OperationalAppProps) {
   );
   const selectedTargetAccount =
     targetAccounts.find((target) => target.id === selectedTargetAccountId) || null;
-  const pipelineTargetUrl = selectedTargetAccount?.target_url || targetUrl;
+  const pipelineTargetUrl = selectedTargetAccount?.target_url || "";
   const activeTargetCount = targetAccounts.filter((target) => target.is_active !== false).length;
 
   async function loadPipelineWorkspace() {
@@ -248,13 +245,6 @@ function OperationalApp({ currentUser, onLogout }: OperationalAppProps) {
   }, [activePlatform, platforms]);
 
   useEffect(() => {
-    if (!activePlatformItem || targetUrl.trim()) {
-      return;
-    }
-    setTargetUrl(`${activePlatformItem.base_url}/`);
-  }, [activePlatformItem, targetUrl]);
-
-  useEffect(() => {
     if (!selectedExecutionJobId) {
       return;
     }
@@ -302,10 +292,6 @@ function OperationalApp({ currentUser, onLogout }: OperationalAppProps) {
       target_scope: targetScope,
       target_account_id:
         targetScope === "specific_target" ? selectedTargetAccountId || null : null,
-      fallback_profile_url:
-        targetScope === "specific_target" && !selectedTargetAccountId
-          ? targetUrl.trim() || null
-          : null,
       initial_limits: {
         max_scroll: Number(initialMaxScroll),
         max_posts: Number(initialMaxPosts),
@@ -362,11 +348,8 @@ function OperationalApp({ currentUser, onLogout }: OperationalAppProps) {
       if (targetScope !== "specific_target") {
         throw new Error("Run Once dipakai untuk Specific Target agar manual testing lebih jelas.");
       }
-      if (!selectedTargetAccountId && !targetUrl.trim()) {
-        throw new Error("Pilih target account atau isi fallback profile URL untuk Run Once.");
-      }
-      if (!selectedTargetAccountId && targetUrl.trim() && !isValidUrl(targetUrl.trim())) {
-        throw new Error("Fallback Profile URL tidak valid.");
+      if (!selectedTargetAccountId) {
+        throw new Error("Pilih registered target account untuk Run Once.");
       }
     }
   }
@@ -391,7 +374,6 @@ function OperationalApp({ currentUser, onLogout }: OperationalAppProps) {
           ...payload,
           target_scope: "all_active_targets",
           target_account_id: null,
-          fallback_profile_url: null,
         });
         setStatusMessage("Start Auto Pipeline telah dikirim ke backend API.");
       } else {
@@ -731,24 +713,13 @@ function OperationalApp({ currentUser, onLogout }: OperationalAppProps) {
                                 value={selectedTargetAccountId}
                                 onChange={(event) => setSelectedTargetAccountId(event.target.value)}
                               >
-                                <option value="">Pilih dari registry atau pakai fallback URL</option>
+                                <option value="">Pilih target account</option>
                                 {targetAccounts.map((target) => (
                                   <option key={target.id} value={target.id}>
                                     {target.label} (@{target.username})
                                   </option>
                                 ))}
                               </Select>
-                            </label>
-                            <label className="grid gap-2" htmlFor="target-url">
-                              <span>Fallback Profile URL</span>
-                              <Input
-                                id="target-url"
-                                name="target-url"
-                                type="url"
-                                value={targetUrl}
-                                onChange={(event) => setTargetUrl(event.target.value)}
-                                placeholder={`${activePlatformItem?.base_url || "https://example.com"}/...`}
-                              />
                             </label>
                             <p className="status-text small">
                               Effective Target: {pipelineTargetUrl || "-"}

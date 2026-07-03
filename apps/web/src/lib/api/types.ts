@@ -93,7 +93,6 @@ export type PipelineActionPayload = {
   account_id: string;
   target_scope: TargetScope;
   target_account_id?: string | null;
-  fallback_profile_url?: string | null;
   initial_limits: PipelineLimits;
   incremental_limits: PipelineLimits;
   stage_configs: PipelineStageConfigs;

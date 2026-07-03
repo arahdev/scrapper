@@ -89,6 +89,20 @@ class PipelineValidationTests(unittest.TestCase):
                 require_full_pipeline=True,
             )
 
+    def test_run_once_requires_target_selection(self) -> None:
+        payload = self._payload()
+        payload.target_account_id = None
+
+        with self.assertRaisesRegex(
+            ValueError,
+            "Pilih registered target account untuk Run Once.",
+        ):
+            validate_pipeline_payload(
+                payload,
+                require_specific_target=True,
+                require_full_pipeline=False,
+            )
+
 
 class ContentScheduleTests(unittest.TestCase):
     def test_maturity_deadline_keeps_six_hour_delay(self) -> None:

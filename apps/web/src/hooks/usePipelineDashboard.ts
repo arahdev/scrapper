@@ -30,7 +30,6 @@ import {
 import {
   fallbackExecutionFromJob,
   isPositiveInteger,
-  isValidUrl,
   platformLabel,
   type JobSummary,
   type RecentJobRow,
@@ -80,7 +79,6 @@ export function usePipelineDashboard({
   const [selectedCaptionConfigId, setSelectedCaptionConfigId] = useState("");
   const [selectedCommentsConfigId, setSelectedCommentsConfigId] = useState("");
   const [error, setError] = useState<string | null>(null);
-  const [targetUrl, setTargetUrl] = useState("https://www.instagram.com/");
   const [runCommentStage, setRunCommentStage] = useState(true);
   const [initialMaxScroll, setInitialMaxScroll] = useState(String(INITIAL_LIMIT_DEFAULTS.max_scroll));
   const [initialMaxPosts, setInitialMaxPosts] = useState(String(INITIAL_LIMIT_DEFAULTS.max_posts));
@@ -121,7 +119,7 @@ export function usePipelineDashboard({
   );
   const selectedTargetAccount =
     targetAccounts.find((target) => target.id === selectedTargetAccountId) || null;
-  const pipelineTargetUrl = selectedTargetAccount?.target_url || targetUrl;
+  const pipelineTargetUrl = selectedTargetAccount?.target_url || "";
   const activeTargetCount = targetAccounts.filter((target) => target.is_active !== false).length;
 
   async function loadPipelineWorkspace() {
@@ -204,13 +202,6 @@ export function usePipelineDashboard({
   }, [activePlatform, platforms, setActivePlatform]);
 
   useEffect(() => {
-    if (!activePlatformItem || targetUrl.trim()) {
-      return;
-    }
-    setTargetUrl(`${activePlatformItem.base_url}/`);
-  }, [activePlatformItem, targetUrl]);
-
-  useEffect(() => {
     if (!selectedExecutionJobId) {
       return;
     }
@@ -258,10 +249,6 @@ export function usePipelineDashboard({
       target_scope: targetScope,
       target_account_id:
         targetScope === "specific_target" ? selectedTargetAccountId || null : null,
-      fallback_profile_url:
-        targetScope === "specific_target" && !selectedTargetAccountId
-          ? targetUrl.trim() || null
-          : null,
       initial_limits: {
         max_scroll: Number(initialMaxScroll),
         max_posts: Number(initialMaxPosts),
@@ -318,11 +305,8 @@ export function usePipelineDashboard({
       if (targetScope !== "specific_target") {
         throw new Error("Run Once dipakai untuk Specific Target agar manual testing lebih jelas.");
       }
-      if (!selectedTargetAccountId && !targetUrl.trim()) {
-        throw new Error("Pilih target account atau isi fallback profile URL untuk Run Once.");
-      }
-      if (!selectedTargetAccountId && targetUrl.trim() && !isValidUrl(targetUrl.trim())) {
-        throw new Error("Fallback Profile URL tidak valid.");
+      if (!selectedTargetAccountId) {
+        throw new Error("Pilih registered target account untuk Run Once.");
       }
     }
   }
@@ -347,7 +331,6 @@ export function usePipelineDashboard({
           ...payload,
           target_scope: "all_active_targets",
           target_account_id: null,
-          fallback_profile_url: null,
         });
         setStatusMessage("Start Auto Pipeline telah dikirim ke backend API.");
       } else {
@@ -504,13 +487,11 @@ export function usePipelineDashboard({
     setSelectedExecutionJobId,
     setSelectedTargetAccountId,
     setTargetScope,
-    setTargetUrl,
     specificTargetCrawlMode,
     stats,
     statusMessage,
     targetAccounts,
     targetScope,
-    targetUrl,
     validAccounts,
   };
 }

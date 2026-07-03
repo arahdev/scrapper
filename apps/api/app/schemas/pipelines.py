@@ -2,7 +2,7 @@ from datetime import datetime
 from typing import Literal
 from uuid import UUID
 
-from pydantic import BaseModel, HttpUrl
+from pydantic import BaseModel
 
 from app.schemas.platforms import PlatformName
 
@@ -31,7 +31,6 @@ class PipelineActionRequest(BaseModel):
     account_id: UUID
     target_scope: PipelineTargetScope
     target_account_id: UUID | None = None
-    fallback_profile_url: HttpUrl | None = None
     initial_limits: PipelineLimits
     incremental_limits: PipelineLimits
     stage_configs: PipelineStageConfigSelection

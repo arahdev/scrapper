@@ -36,3 +36,5 @@ def validate_pipeline_payload(
 
     if require_specific_target and payload.target_scope != "specific_target":
         raise ValueError("Run Once hanya boleh memakai specific_target.")
+    if require_specific_target and payload.target_account_id is None:
+        raise ValueError("Pilih registered target account untuk Run Once.")
