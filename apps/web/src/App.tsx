@@ -5,6 +5,7 @@ import {
   type AuthUser,
   type ExtractionMode,
   getLatestExecution,
+  getPlatformLabStatus,
   getPipelineStatus,
   getRecentJobs,
   listSocialPlatforms,
@@ -13,6 +14,7 @@ import {
   listExtractionConfigs,
   listPlatformTargetAccounts,
   retryJob,
+  restartPlatformLabBrowser,
   selectPlatformAccount,
   startAutoPipeline,
   stopAutoPipeline,
@@ -56,6 +58,22 @@ import { usePlatformBootstrap } from "./hooks/usePlatformBootstrap";
 type HealthState = {
   status: string;
   environment: string;
+};
+
+type WorkerSessionState = {
+  has_browser: boolean;
+  has_context: boolean;
+  has_page: boolean;
+  url: string;
+  title: string;
+  candidate_count: number;
+  active_index: number;
+  next_button_selector: string;
+  session_state_available: boolean;
+  extraction_mode: ExtractionMode;
+  has_extraction_profile: boolean;
+  storage_state_path: string;
+  headless: boolean;
 };
 
 type ActionKind = "discover-once" | "full-pipeline-once" | "start-auto" | "stop-auto";
@@ -143,6 +161,9 @@ function OperationalApp({ currentUser, onLogout }: OperationalAppProps) {
   const [latestExecution, setLatestExecution] = useState<PipelineExecutionSummary | null>(null);
   const [recentExecutions, setRecentExecutions] = useState<PipelineExecutionSummary[]>([]);
   const [pipelineApiUnavailable, setPipelineApiUnavailable] = useState(false);
+  const [workerSession, setWorkerSession] = useState<WorkerSessionState | null>(null);
+  const [workerSessionApiUnavailable, setWorkerSessionApiUnavailable] = useState(false);
+  const [workerSessionBusy, setWorkerSessionBusy] = useState(false);
   const [selectedExecutionJobId, setSelectedExecutionJobId] = useState("");
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
   const isAutoRefreshingRef = useRef(false);
@@ -184,14 +205,7 @@ function OperationalApp({ currentUser, onLogout }: OperationalAppProps) {
 
   async function loadDashboard() {
     try {
-      const [
-        healthResponse,
-        jobsResponse,
-        platformsResponse,
-        accountsResponse,
-        targetAccountsResponse,
-        extractionConfigsResponse,
-      ] = await Promise.all([
+      const dashboardPromise = Promise.all([
         fetchHealth(),
         fetchJobs(),
         listSocialPlatforms(),
@@ -199,6 +213,22 @@ function OperationalApp({ currentUser, onLogout }: OperationalAppProps) {
         listPlatformTargetAccounts(activePlatform),
         listExtractionConfigs(activePlatform),
       ]);
+      const workerSessionResult = await Promise.allSettled([
+        dashboardPromise,
+        getPlatformLabStatus(activePlatform),
+      ]);
+      const dashboardResponse = workerSessionResult[0];
+      if (dashboardResponse.status !== "fulfilled") {
+        throw dashboardResponse.reason;
+      }
+      const [
+        healthResponse,
+        jobsResponse,
+        platformsResponse,
+        accountsResponse,
+        targetAccountsResponse,
+        extractionConfigsResponse,
+      ] = dashboardResponse.value;
       setHealth(healthResponse);
       setJobs(jobsResponse.items);
       setPlatforms(platformsResponse.items);
@@ -220,10 +250,51 @@ function OperationalApp({ currentUser, onLogout }: OperationalAppProps) {
         }
         return targetAccountsResponse.items[0]?.id || "";
       });
+      const workerSessionResponse = workerSessionResult[1];
+      setWorkerSessionApiUnavailable(workerSessionResponse.status !== "fulfilled");
+      setWorkerSession(workerSessionResponse.status === "fulfilled" ? workerSessionResponse.value : null);
       await loadPipelineWorkspace();
       setError(null);
     } catch (loadError) {
       setError(loadError instanceof Error ? loadError.message : String(loadError));
+    }
+  }
+
+  async function refreshWorkerSession() {
+    try {
+      setWorkerSessionBusy(true);
+      const session = await getPlatformLabStatus(activePlatform);
+      setWorkerSession(session);
+      setWorkerSessionApiUnavailable(false);
+      setStatusMessage("Worker session monitor berhasil diperbarui.");
+    } catch (sessionError) {
+      setWorkerSessionApiUnavailable(true);
+      setStatusMessage(
+        sessionError instanceof Error ? sessionError.message : String(sessionError),
+      );
+    } finally {
+      setWorkerSessionBusy(false);
+    }
+  }
+
+  async function restartWorkerBrowserSession() {
+    if (!selectedAccountId) {
+      setStatusMessage("Pilih account aktif sebelum restart browser worker.");
+      return;
+    }
+    try {
+      setWorkerSessionBusy(true);
+      await handleSelectAccount(selectedAccountId);
+      const session = await restartPlatformLabBrowser(activePlatform, selectedAccountId, true);
+      setWorkerSession(session);
+      setWorkerSessionApiUnavailable(false);
+      setStatusMessage("Browser worker berhasil direstart.");
+    } catch (sessionError) {
+      setStatusMessage(
+        sessionError instanceof Error ? sessionError.message : String(sessionError),
+      );
+    } finally {
+      setWorkerSessionBusy(false);
     }
   }
 
@@ -452,6 +523,12 @@ function OperationalApp({ currentUser, onLogout }: OperationalAppProps) {
     stats.running > 0 ||
     recentJobRows.some((job) => ACTIVE_EXECUTION_STATUSES.has(job.status.toLowerCase()));
   const isExecutionHistoryAutoRefreshing = activePage === "running-jobs" && hasActiveProcess;
+  const workerBrowserStatus = workerSession?.has_browser ? "online" : "stopped";
+  const workerRuntimeLabel = workerSession?.has_browser
+    ? workerSession.has_page
+      ? "Busy"
+      : "Idle"
+    : "Stopped";
   const commentsConfig =
     commentConfigs.find((config) => config.id === selectedCommentsConfigId) || null;
   const hasLastCrawledAtField = selectedTargetAccount
@@ -950,6 +1027,82 @@ function OperationalApp({ currentUser, onLogout }: OperationalAppProps) {
                 </Card>
 
                 <div className="pipeline-side-grid">
+                  <Card className="briefing-panel">
+                    <CardHeader className="panel-header">
+                      <div>
+                        <p className="mini-label">Worker Session</p>
+                        <CardTitle>Chromium and session monitor</CardTitle>
+                      </div>
+                      <span className={`status-chip ${workerBrowserStatus === "online" ? "online" : ""}`}>
+                        {workerRuntimeLabel}
+                      </span>
+                    </CardHeader>
+
+                    <CardContent className="pt-0">
+                      <div className="briefing-content">
+                        <div className="actions">
+                          <Button
+                            type="button"
+                            variant="secondary"
+                            disabled={workerSessionBusy}
+                            onClick={() => void refreshWorkerSession()}
+                          >
+                            Refresh Session
+                          </Button>
+                          <Button
+                            type="button"
+                            variant="secondary"
+                            disabled={workerSessionBusy || !selectedAccountId}
+                            onClick={() => void restartWorkerBrowserSession()}
+                          >
+                            Restart Browser
+                          </Button>
+                        </div>
+                        <div className="briefing-row">
+                          <span>Browser</span>
+                          <strong>{workerSession?.has_browser ? "Open" : "Closed"}</strong>
+                        </div>
+                        <div className="briefing-row">
+                          <span>Context</span>
+                          <strong>{workerSession?.has_context ? "Ready" : "None"}</strong>
+                        </div>
+                        <div className="briefing-row">
+                          <span>Page</span>
+                          <strong>{workerSession?.has_page ? "Attached" : "None"}</strong>
+                        </div>
+                        <div className="briefing-row">
+                          <span>Headless</span>
+                          <strong>{workerSession ? String(workerSession.headless) : "-"}</strong>
+                        </div>
+                        <div className="briefing-row">
+                          <span>Extraction mode</span>
+                          <strong>{workerSession?.extraction_mode || "-"}</strong>
+                        </div>
+                        <div className="briefing-row">
+                          <span>Candidate count</span>
+                          <strong>{workerSession?.candidate_count ?? "-"}</strong>
+                        </div>
+                        <div className="briefing-row">
+                          <span>Storage state</span>
+                          <strong>{workerSession?.storage_state_path || "-"}</strong>
+                        </div>
+                        <div className="briefing-row">
+                          <span>URL</span>
+                          <strong>{workerSession?.url || "-"}</strong>
+                        </div>
+                        <div className="briefing-row">
+                          <span>Title</span>
+                          <strong>{workerSession?.title || "-"}</strong>
+                        </div>
+                        <div className="briefing-note">
+                          {workerSessionApiUnavailable
+                            ? "Worker session monitor belum tersedia atau worker sedang tidak bisa dijangkau."
+                            : "Panel ini hanya untuk observability operasional. Debug interaktif tetap dilakukan di Instagram Lab."}
+                        </div>
+                      </div>
+                    </CardContent>
+                  </Card>
+
                   <Card className="briefing-panel">
                     <CardHeader className="panel-header">
                       <div>
