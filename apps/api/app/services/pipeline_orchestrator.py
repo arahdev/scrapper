@@ -30,6 +30,8 @@ from app.services.target_account_store import (
 )
 from app.services.worker_client import WorkerClientError
 
+MAX_COMMENT_CRAWL_TARGET = 1000
+
 
 def _format_duration(started_at: datetime, finished_at: datetime) -> str:
     total_seconds = max(0, int((finished_at - started_at).total_seconds()))
@@ -118,7 +120,11 @@ def _comment_execution_options(
         limits = payload.incremental_limits
     return {
         "auto_scroll_comments": True,
-        "target_comment_count": comment_count,
+        "target_comment_count": (
+            min(int(comment_count), MAX_COMMENT_CRAWL_TARGET)
+            if comment_count is not None
+            else None
+        ),
         "max_scroll": limits.max_scroll,
         "stop_after_no_new_items": limits.stop_after_no_new_items,
         "min_delay": 0.75,
