@@ -13,6 +13,7 @@ from app.schemas.pipelines import (
 from app.schemas.targets import SocialTargetAccountResponse
 from app.repositories.content_repository import (
     finalize_comment_crawl,
+    list_content_urls,
     list_due_comment_contents,
     list_due_detail_contents,
     upsert_comments,
@@ -30,6 +31,7 @@ from app.repositories.target_account_repository import (
 from app.clients.worker_client import WorkerClientError
 
 MAX_COMMENT_CRAWL_TARGET = 1000
+DEFAULT_FOLLOWUP_LIMIT = 300
 
 
 def _format_duration(started_at: datetime, finished_at: datetime) -> str:
@@ -86,10 +88,41 @@ def _target_account_id_for_persistence(
     return payload.target_account_id if payload.target_account_id == target.id else None
 
 
-def _crawl_post_limit(payload: PipelineActionRequest, target: SocialTargetAccountResponse) -> int:
+def _discover_execution_options(
+    payload: PipelineActionRequest,
+    target: SocialTargetAccountResponse,
+    *,
+    target_account_id: UUID | None,
+) -> dict[str, object]:
     if target.last_crawled_at is None:
-        return payload.initial_limits.max_posts or 300
-    return payload.incremental_limits.max_new_posts or 30
+        return {
+            "max_scroll": payload.initial_limits.max_scroll,
+            "max_posts": payload.initial_limits.max_posts or DEFAULT_FOLLOWUP_LIMIT,
+            "stop_after_no_new_items": payload.initial_limits.stop_after_no_new_items,
+            "min_delay": 0.75,
+            "max_delay": 1.5,
+        }
+
+    execution_options: dict[str, object] = {
+        "max_scroll": payload.incremental_limits.max_scroll,
+        "max_new_posts": payload.incremental_limits.max_new_posts or 30,
+        "stop_after_existing_items": payload.incremental_limits.stop_after_existing_items or 15,
+        "stop_after_no_new_items": payload.incremental_limits.stop_after_no_new_items,
+        "min_delay": 0.75,
+        "max_delay": 1.5,
+    }
+    if target_account_id is not None:
+        execution_options["known_post_urls"] = list_content_urls(
+            payload.platform,
+            target_account_id=target_account_id,
+        )
+    return execution_options
+
+
+def _followup_content_limit(processed_count: int | None) -> int:
+    if processed_count is None or processed_count <= 0:
+        return 0
+    return processed_count
 
 
 def _comment_execution_options(
@@ -120,6 +153,7 @@ def execute_discover_once(payload: PipelineActionRequest) -> PipelineExecutionSu
     started_at = datetime.now(UTC)
     targets = _resolve_targets(payload)
     target = targets[0]
+    target_account_id = _target_account_id_for_persistence(payload, target)
 
     try:
         stage_started_at = datetime.now(UTC)
@@ -129,10 +163,15 @@ def execute_discover_once(payload: PipelineActionRequest) -> PipelineExecutionSu
             extraction_mode="post",
             extraction_config_id=payload.stage_configs.discover_config_id,
             target_account_id=payload.target_account_id,
+            execution_options=_discover_execution_options(
+                payload,
+                target,
+                target_account_id=target_account_id,
+            ),
         )
         persist_metrics = upsert_discovered_posts(
             platform=payload.platform,
-            target_account_id=_target_account_id_for_persistence(payload, target),
+            target_account_id=target_account_id,
             rows=(job.result or {}).get("raw_rows") or [],
         )
         if job.status == "succeeded" and payload.target_account_id == target.id:
@@ -195,6 +234,11 @@ def execute_full_pipeline_once(payload: PipelineActionRequest) -> PipelineExecut
             extraction_mode="post",
             extraction_config_id=payload.stage_configs.discover_config_id,
             target_account_id=payload.target_account_id,
+            execution_options=_discover_execution_options(
+                payload,
+                target,
+                target_account_id=target_account_id,
+            ),
         )
         stage1_metrics = upsert_discovered_posts(
             platform=payload.platform,
@@ -216,13 +260,14 @@ def execute_full_pipeline_once(payload: PipelineActionRequest) -> PipelineExecut
         stage2_processed = 0
         stage2_succeeded = 0
         stage2_failed = 0
+        followup_limit = _followup_content_limit(stage1_metrics["processed"])
         due_detail_contents = (
             list_due_detail_contents(
                 payload.platform,
-                limit=_crawl_post_limit(payload, target),
+                limit=followup_limit,
                 target_account_id=target_account_id,
             )
-            if target_account_id is not None
+            if target_account_id is not None and followup_limit > 0
             else []
         )
         if payload.stage_configs.caption_config_id is not None:
@@ -270,10 +315,10 @@ def execute_full_pipeline_once(payload: PipelineActionRequest) -> PipelineExecut
             due_comment_contents = (
                 list_due_comment_contents(
                     payload.platform,
-                    limit=_crawl_post_limit(payload, target),
+                    limit=followup_limit,
                     target_account_id=target_account_id,
                 )
-                if target_account_id is not None
+                if target_account_id is not None and followup_limit > 0
                 else []
             )
             for content in due_comment_contents:

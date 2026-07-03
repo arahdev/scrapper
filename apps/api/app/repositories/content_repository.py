@@ -364,6 +364,27 @@ def get_content_comment_count_by_url(platform: PlatformName, content_url: str) -
     return int(row[0]) if row and row[0] is not None else None
 
 
+def list_content_urls(
+    platform: PlatformName,
+    *,
+    target_account_id: UUID | None = None,
+) -> list[str]:
+    with db_connection() as connection:
+        with connection.cursor() as cursor:
+            cursor.execute(
+                """
+                select content_url
+                from social_contents
+                where platform = %s
+                  and (%s::uuid is null or target_account_id = %s::uuid)
+                order by first_discovered_at asc, id asc
+                """,
+                (platform, target_account_id, target_account_id),
+            )
+            rows = cursor.fetchall()
+    return [_normalize_content_url(platform, row[0]) for row in rows if _clean(row[0])]
+
+
 def list_due_detail_contents(
     platform: PlatformName,
     *,

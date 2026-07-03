@@ -1,5 +1,6 @@
 from datetime import UTC, datetime, timedelta
 import unittest
+from unittest.mock import patch
 from uuid import uuid4
 
 from app.main import app
@@ -15,6 +16,8 @@ from app.services.content.schedule import (
     schedule_next_detail_crawl,
 )
 from app.services.pipeline.validation import validate_pipeline_payload
+from app.services.pipeline_orchestrator import _discover_execution_options, _followup_content_limit
+from app.schemas.targets import SocialTargetAccountResponse
 
 
 class ApiRouteContractTests(unittest.TestCase):
@@ -143,6 +146,89 @@ class ContentScheduleTests(unittest.TestCase):
             ),
             (now + timedelta(hours=6), False),
         )
+
+
+class PipelineOrchestratorOptionTests(unittest.TestCase):
+    def _payload(self) -> PipelineActionRequest:
+        return PipelineActionRequest(
+            platform="instagram",
+            account_id=uuid4(),
+            target_scope="specific_target",
+            target_account_id=uuid4(),
+            initial_limits=PipelineLimits(max_scroll=10, stop_after_no_new_items=3, max_posts=30),
+            incremental_limits=PipelineLimits(
+                max_scroll=5,
+                stop_after_no_new_items=2,
+                max_new_posts=10,
+                stop_after_existing_items=4,
+            ),
+            stage_configs=PipelineStageConfigSelection(
+                discover_config_id=uuid4(),
+                caption_config_id=uuid4(),
+                comments_config_id=uuid4(),
+                comments_enabled=True,
+            ),
+        )
+
+    def test_discover_execution_options_use_initial_limits_for_first_crawl(self) -> None:
+        payload = self._payload()
+        target = SocialTargetAccountResponse(
+            id=uuid4(),
+            platform="instagram",
+            label="Target",
+            username="target",
+            target_url="https://instagram.com/target",
+            is_active=True,
+            last_crawled_at=None,
+            created_at=datetime.now(UTC),
+            updated_at=datetime.now(UTC),
+        )
+
+        options = _discover_execution_options(payload, target, target_account_id=payload.target_account_id)
+
+        self.assertEqual(options["max_scroll"], payload.initial_limits.max_scroll)
+        self.assertEqual(options["max_posts"], payload.initial_limits.max_posts)
+        self.assertEqual(
+            options["stop_after_no_new_items"],
+            payload.initial_limits.stop_after_no_new_items,
+        )
+        self.assertNotIn("max_new_posts", options)
+
+    def test_discover_execution_options_use_incremental_limits_for_recrawl(self) -> None:
+        payload = self._payload()
+        target = SocialTargetAccountResponse(
+            id=uuid4(),
+            platform="instagram",
+            label="Target",
+            username="target",
+            target_url="https://instagram.com/target",
+            is_active=True,
+            last_crawled_at=datetime.now(UTC),
+            created_at=datetime.now(UTC),
+            updated_at=datetime.now(UTC),
+        )
+
+        with patch(
+            "app.services.pipeline_orchestrator.list_content_urls",
+            return_value=["https://instagram.com/p/abc"],
+        ):
+            options = _discover_execution_options(
+                payload,
+                target,
+                target_account_id=payload.target_account_id,
+            )
+
+        self.assertEqual(options["max_scroll"], payload.incremental_limits.max_scroll)
+        self.assertEqual(options["max_new_posts"], payload.incremental_limits.max_new_posts)
+        self.assertEqual(
+            options["stop_after_existing_items"],
+            payload.incremental_limits.stop_after_existing_items,
+        )
+        self.assertEqual(options["known_post_urls"], ["https://instagram.com/p/abc"])
+
+    def test_followup_limit_uses_discovered_count_when_available(self) -> None:
+        self.assertEqual(_followup_content_limit(12), 12)
+        self.assertEqual(_followup_content_limit(0), 0)
 
 
 if __name__ == "__main__":
