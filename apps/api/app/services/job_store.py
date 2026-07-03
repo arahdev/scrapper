@@ -117,10 +117,7 @@ class DatabaseJobStore:
                         result_json = %s::jsonb,
                         error_message = %s,
                         started_at = coalesce(%s, started_at),
-                        finished_at = case
-                            when %s is not null then %s
-                            else finished_at
-                        end,
+                        finished_at = coalesce(%s::timestamptz, finished_at),
                         updated_at = %s
                     where job_id = %s
                     returning job_id, platform, status, target_url, coalesce(extraction_mode, job_type),
@@ -131,7 +128,6 @@ class DatabaseJobStore:
                         json.dumps(result) if result is not None else None,
                         error,
                         started_at,
-                        finished_at,
                         finished_at,
                         updated_at,
                         job_id,
