@@ -14,46 +14,10 @@ from app.services.pipeline_orchestrator import (
     execute_full_pipeline_once,
 )
 from app.services.pipeline_store import pipeline_store
+from app.services.pipeline_validation import validate_pipeline_payload
 from app.services.worker_client import WorkerClientError
 
 router = APIRouter(prefix="/pipelines/instagram", tags=["pipelines"])
-
-
-def _validate_pipeline_payload(
-    payload: PipelineActionRequest,
-    *,
-    require_specific_target: bool,
-    require_full_pipeline: bool,
-) -> None:
-    if payload.stage_configs.discover_config_id is None:
-        raise ValueError("Config Job 1 wajib dipilih.")
-    if require_full_pipeline and payload.stage_configs.caption_config_id is None:
-        raise ValueError("Config Job 2 wajib dipilih.")
-    if (
-        require_full_pipeline
-        and payload.stage_configs.comments_enabled
-        and payload.stage_configs.comments_config_id is None
-    ):
-        raise ValueError("Config Job 3 wajib dipilih saat comments aktif.")
-
-    numeric_values = [
-        payload.initial_limits.max_scroll,
-        payload.initial_limits.stop_after_no_new_items,
-        payload.incremental_limits.max_scroll,
-        payload.incremental_limits.stop_after_no_new_items,
-    ]
-    optional_numeric_values = [
-        payload.initial_limits.max_posts,
-        payload.incremental_limits.max_new_posts,
-        payload.incremental_limits.stop_after_existing_items,
-    ]
-    if any(value <= 0 for value in numeric_values):
-        raise ValueError("Limit harus angka lebih dari 0.")
-    if any(value is not None and value <= 0 for value in optional_numeric_values):
-        raise ValueError("Limit harus angka lebih dari 0.")
-
-    if require_specific_target and payload.target_scope != "specific_target":
-        raise ValueError("Run Once hanya boleh memakai specific_target.")
 
 
 @router.get("/status", response_model=PipelineStatusResponse)
@@ -74,7 +38,7 @@ def get_recent_executions(platform: PlatformName = "instagram") -> PipelineExecu
 @router.post("/run-discover-once", response_model=PipelineExecutionSummary)
 def run_discover_once(payload: PipelineActionRequest) -> PipelineExecutionSummary:
     try:
-        _validate_pipeline_payload(
+        validate_pipeline_payload(
             payload,
             require_specific_target=True,
             require_full_pipeline=False,
@@ -94,7 +58,7 @@ def run_discover_once(payload: PipelineActionRequest) -> PipelineExecutionSummar
 @router.post("/run-full-pipeline-once", response_model=PipelineExecutionSummary)
 def run_full_pipeline_once(payload: PipelineActionRequest) -> PipelineExecutionSummary:
     try:
-        _validate_pipeline_payload(
+        validate_pipeline_payload(
             payload,
             require_specific_target=True,
             require_full_pipeline=True,
@@ -114,7 +78,7 @@ def run_full_pipeline_once(payload: PipelineActionRequest) -> PipelineExecutionS
 @router.post("/auto/start", response_model=PipelineStatusResponse)
 def start_auto_pipeline(payload: PipelineActionRequest) -> PipelineStatusResponse:
     try:
-        _validate_pipeline_payload(
+        validate_pipeline_payload(
             payload,
             require_specific_target=False,
             require_full_pipeline=True,
