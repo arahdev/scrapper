@@ -43,8 +43,8 @@ export default function LoginPage({ error, onBootstrap, onLogin }: LoginPageProp
     <main className="grid min-h-screen place-items-center px-4 py-8">
       <Card className="w-full max-w-[440px] border-[var(--line)] bg-[rgba(255,255,252,0.9)] shadow-[0_24px_70px_rgba(41,58,43,0.14)]">
         <CardHeader className="space-y-2">
-          <p className="mini-label">KawalData</p>
-          <CardTitle>Ops Console Login</CardTitle>
+          <p className="mini-label">Analytics Console</p>
+          <CardTitle>Operations Login</CardTitle>
           <p className="status-text">
             Masuk dengan admin account untuk mengakses dashboard operasional.
           </p>
