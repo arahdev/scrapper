@@ -90,6 +90,8 @@ Area backend yang sudah modular:
   - delay handling,
   - payload/output inti seperti `raw_rows` dan `scroll_plan`.
 - Jika perlu menambah behavior crawl baru, utamakan perubahan di `services/instagram-worker/app/services/` lalu panggil ulang dari Lab dan Running Jobs. Jangan lebih dulu copy-paste logic ke frontend, router, atau orchestrator.
+- Arah arsitektur jangka panjang adalah multi-platform. Saat nanti membuat worker baru seperti Threads atau Twitter, gunakan pola worker Instagram sebagai template boundary, tetapi tetap jaga agar contract API, flow Lab vs Running Jobs, dan konsep core processing tetap seragam lintas platform.
+- Saat menambah behavior baru di Instagram, pertimbangkan apakah contract dan naming-nya masih masuk akal untuk dipakai ulang oleh platform lain. Hindari keputusan yang membuat backend API atau orchestration terkunci ke Instagram saja.
 
 Area worker yang sudah modular:
 

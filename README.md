@@ -55,6 +55,8 @@ Prinsipnya:
 
 Dengan aturan ini, jika perilaku scraping diuji benar di Lab, implementasi yang sama dapat diterapkan ke Running Jobs tanpa membuat atau memelihara dua code path yang berbeda.
 
+Aturan ini juga menjadi dasar untuk ekspansi multi-platform. Jika nanti ditambahkan worker seperti Threads atau Twitter, yang diduplikasi seharusnya hanya wrapper/platform adapter dan concern DOM atau session yang memang spesifik platform. Contract API, pola Lab vs Running Jobs, dan konsep core processing harus tetap seragam agar platform baru tidak mendorong backend kembali ke hardcode per platform.
+
 ## Langkah Berikutnya
 
 1. Pindahkan job execution dari mode session-driven ke mode queue/job runner di worker.
