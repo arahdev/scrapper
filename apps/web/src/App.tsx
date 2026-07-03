@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   fetchHealth,
   fetchJobs,
@@ -59,6 +59,8 @@ type HealthState = {
 };
 
 type ActionKind = "discover-once" | "full-pipeline-once" | "start-auto" | "stop-auto";
+const ACTIVE_EXECUTION_STATUSES = new Set(["pending", "queued", "running"]);
+const AUTO_REFRESH_INTERVAL_MS = 5000;
 
 const INITIAL_LIMIT_DEFAULTS = {
   max_scroll: 50,
@@ -149,6 +151,7 @@ function OperationalApp({ currentUser, onLogout }: OperationalAppProps) {
   const [pipelineApiUnavailable, setPipelineApiUnavailable] = useState(false);
   const [selectedExecutionJobId, setSelectedExecutionJobId] = useState("");
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
+  const isAutoRefreshingRef = useRef(false);
   const validAccounts = accounts.filter((account) => account.session_status === "VALID");
   const activePlatformItem = platforms.find((item) => item.name === activePlatform) || null;
   const discoverConfigs = extractionConfigs.filter(
@@ -457,6 +460,11 @@ function OperationalApp({ currentUser, onLogout }: OperationalAppProps) {
   const effectivePipelineMode: PipelineStatusMode =
     pipelineStatus?.mode ||
     (stats.running > 0 ? "manual" : "stopped");
+  const hasActiveProcess =
+    stats.queued > 0 ||
+    stats.running > 0 ||
+    recentJobRows.some((job) => ACTIVE_EXECUTION_STATUSES.has(job.status.toLowerCase()));
+  const isExecutionHistoryAutoRefreshing = activePage === "running-jobs" && hasActiveProcess;
   const commentsConfig =
     commentConfigs.find((config) => config.id === selectedCommentsConfigId) || null;
   const hasLastCrawledAtField = selectedTargetAccount
@@ -469,6 +477,24 @@ function OperationalApp({ currentUser, onLogout }: OperationalAppProps) {
       : selectedTargetAccount.last_crawled_at
         ? "Incremental Crawl"
         : "Initial Crawl";
+
+  useEffect(() => {
+    if (!isExecutionHistoryAutoRefreshing) {
+      return;
+    }
+
+    const intervalId = window.setInterval(() => {
+      if (isAutoRefreshingRef.current) {
+        return;
+      }
+      isAutoRefreshingRef.current = true;
+      void loadDashboard().finally(() => {
+        isAutoRefreshingRef.current = false;
+      });
+    }, AUTO_REFRESH_INTERVAL_MS);
+
+    return () => window.clearInterval(intervalId);
+  }, [activePlatform, isExecutionHistoryAutoRefreshing]);
 
   return (
     <div
@@ -1116,6 +1142,9 @@ function OperationalApp({ currentUser, onLogout }: OperationalAppProps) {
                     <p className="mini-label">Recent Jobs</p>
                     <CardTitle>Execution history</CardTitle>
                   </div>
+                  {isExecutionHistoryAutoRefreshing ? (
+                    <span className="status-chip online">Auto refresh active</span>
+                  ) : null}
                 </CardHeader>
 
                 <CardContent className="pt-0">

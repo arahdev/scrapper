@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 
 import {
   fetchHealth,
@@ -42,6 +42,8 @@ type HealthState = {
 };
 
 type ActionKind = "discover-once" | "full-pipeline-once" | "start-auto" | "stop-auto";
+const ACTIVE_EXECUTION_STATUSES = new Set(["pending", "queued", "running"]);
+const AUTO_REFRESH_INTERVAL_MS = 5000;
 
 const INITIAL_LIMIT_DEFAULTS = {
   max_scroll: 50,
@@ -104,6 +106,7 @@ export function usePipelineDashboard({
   const [pipelineApiUnavailable, setPipelineApiUnavailable] = useState(false);
   const [selectedExecutionJobId, setSelectedExecutionJobId] = useState("");
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
+  const isAutoRefreshingRef = useRef(false);
 
   const validAccounts = accounts.filter((account) => account.session_status === "VALID");
   const activePlatformItem = platforms.find((item) => item.name === activePlatform) || null;
@@ -413,6 +416,10 @@ export function usePipelineDashboard({
   const effectivePipelineMode: PipelineStatusMode =
     pipelineStatus?.mode ||
     (stats.running > 0 ? "manual" : "stopped");
+  const hasActiveProcess =
+    stats.queued > 0 ||
+    stats.running > 0 ||
+    recentJobRows.some((job) => ACTIVE_EXECUTION_STATUSES.has(job.status.toLowerCase()));
   const commentsConfig =
     commentConfigs.find((config) => config.id === selectedCommentsConfigId) || null;
   const hasLastCrawledAtField = selectedTargetAccount
@@ -425,6 +432,24 @@ export function usePipelineDashboard({
       : selectedTargetAccount.last_crawled_at
         ? "Incremental Crawl"
         : "Initial Crawl";
+
+  useEffect(() => {
+    if (!hasActiveProcess) {
+      return;
+    }
+
+    const intervalId = window.setInterval(() => {
+      if (isAutoRefreshingRef.current) {
+        return;
+      }
+      isAutoRefreshingRef.current = true;
+      void loadDashboard().finally(() => {
+        isAutoRefreshingRef.current = false;
+      });
+    }, AUTO_REFRESH_INTERVAL_MS);
+
+    return () => window.clearInterval(intervalId);
+  }, [activePlatform, hasActiveProcess]);
 
   return {
     accounts,
@@ -442,6 +467,7 @@ export function usePipelineDashboard({
     handleRetryJob,
     handleSelectAccount,
     hasLastCrawledAtField,
+    hasActiveProcess,
     health,
     incrementalMaxNewPosts,
     incrementalMaxScroll,
