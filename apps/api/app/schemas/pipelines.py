@@ -11,12 +11,15 @@ PipelineTargetScope = Literal["all_active_targets", "specific_target"]
 PipelineExecutionType = Literal["manual_once", "scheduled"]
 
 
-class PipelineLimits(BaseModel):
+class PipelineCrawlSettings(BaseModel):
     max_scroll: int
     stop_after_no_new_items: int
-    max_posts: int | None = None
-    max_new_posts: int | None = None
-    stop_after_existing_items: int | None = None
+    min_delay: float
+    max_delay: float
+
+
+class PipelineLimits(BaseModel):
+    max_posts: int
 
 
 class PipelineStageConfigSelection(BaseModel):
@@ -31,6 +34,7 @@ class PipelineActionRequest(BaseModel):
     account_id: UUID
     target_scope: PipelineTargetScope
     target_account_id: UUID | None = None
+    crawl_settings: PipelineCrawlSettings
     initial_limits: PipelineLimits
     incremental_limits: PipelineLimits
     stage_configs: PipelineStageConfigSelection
