@@ -6,74 +6,9 @@ from app.auth_runtime import AUTH_RUNTIME
 from app.config import settings
 from app.contracts import ScrapeJob, WorkerExecutionResult
 from app.session_runtime import SESSION
+from app.services.comment_scroll import run_comment_scroll_loop
 
 app = FastAPI(title="Instagram Worker", version="0.1.0")
-
-
-def _run_comment_scroll_loop(
-    initial_preview: dict[str, Any],
-    execution_options: dict[str, Any] | None,
-) -> dict[str, Any]:
-    options = execution_options or {}
-    if not options.get("auto_scroll_comments"):
-        return initial_preview
-
-    max_scroll = max(0, int(options.get("max_scroll") or 0))
-    stop_after_no_new_items = max(1, int(options.get("stop_after_no_new_items") or 3))
-    target_comment_count = options.get("target_comment_count")
-    if target_comment_count is not None:
-        target_comment_count = max(0, int(target_comment_count))
-    min_delay = max(0.0, float(options.get("min_delay") or 0.75))
-    max_delay = max(min_delay, float(options.get("max_delay") or 1.5))
-
-    preview = initial_preview
-    current_count = int(preview.get("extracted_row_count") or 0)
-    no_new_streak = 0
-    stop_reason = "max_scroll_reached"
-
-    if target_comment_count == 0:
-        preview["scroll_plan"] = {
-            "enabled": True,
-            "performed_scrolls": 0,
-            "target_comment_count": 0,
-            "stop_reason": "comment_count_zero",
-        }
-        return preview
-
-    for attempt in range(max_scroll):
-        if target_comment_count is not None and current_count >= target_comment_count:
-            stop_reason = "target_comment_count_reached"
-            break
-
-        preview = SESSION.scroll_once(min_delay=min_delay, max_delay=max_delay)
-        next_count = int(preview.get("extracted_row_count") or 0)
-        if next_count > current_count:
-            no_new_streak = 0
-        else:
-            no_new_streak += 1
-        current_count = max(current_count, next_count)
-
-        if target_comment_count is not None and current_count >= target_comment_count:
-            stop_reason = "target_comment_count_reached"
-            break
-        if no_new_streak >= stop_after_no_new_items:
-            stop_reason = "stop_after_no_new_items"
-            break
-        if bool((preview.get("scroll") or {}).get("reached_end")):
-            stop_reason = "reached_end"
-            break
-    else:
-        attempt = max_scroll - 1 if max_scroll > 0 else -1
-
-    preview["scroll_plan"] = {
-        "enabled": True,
-        "performed_scrolls": max(0, attempt + 1),
-        "target_comment_count": target_comment_count,
-        "stop_after_no_new_items": stop_after_no_new_items,
-        "max_scroll": max_scroll,
-        "stop_reason": stop_reason,
-    }
-    return preview
 
 
 @app.get("/health")
@@ -238,7 +173,7 @@ def execute_job(job: ScrapeJob) -> WorkerExecutionResult:
             extraction_profile=job.extraction_profile,
         )
         if job.extraction_mode == "comment":
-            preview = _run_comment_scroll_loop(preview, job.execution_options)
+            preview = run_comment_scroll_loop(preview, job.execution_options)
         return WorkerExecutionResult(
             job_id=job.job_id,
             status="succeeded",

@@ -1,0 +1,154 @@
+export type ExtractionMode =
+  | "post"
+  | "caption"
+  | "comment";
+
+export type PlatformName = string;
+
+export type SocialPlatform = {
+  name: string;
+  display_name: string;
+  base_url: string;
+  worker_url: string;
+  is_active: boolean;
+  created_at: string;
+  updated_at: string;
+};
+
+export type SocialAccountStatus =
+  | "SESSION_NOT_FOUND"
+  | "NEED_RELOGIN"
+  | "CHALLENGE_REQUIRED"
+  | "NETWORK_TIMEOUT"
+  | "UNKNOWN_ERROR"
+  | "VALID"
+  | "LOGIN_PENDING"
+  | "LOGIN_SESSION_SAVED"
+  | "CANCELLED"
+  | "LOGGED_OUT"
+  | "IDLE";
+
+export type SocialAccount = {
+  id: string;
+  platform: PlatformName;
+  account_key: string;
+  label: string;
+  username: string | null;
+  storage_state_path: string;
+  session_status: SocialAccountStatus;
+  last_checked_at: string | null;
+  created_at: string;
+  updated_at: string;
+};
+
+export type SocialTargetAccount = {
+  id: string;
+  platform: PlatformName;
+  label: string;
+  username: string;
+  target_url: string;
+  is_active?: boolean;
+  last_crawled_at?: string | null;
+  created_at: string;
+  updated_at: string;
+};
+
+export type TargetScope = "all_active_targets" | "specific_target";
+
+export type PipelineLimits = {
+  max_scroll: number;
+  stop_after_no_new_items: number;
+  max_posts?: number;
+  max_new_posts?: number;
+  stop_after_existing_items?: number;
+};
+
+export type PipelineStageConfigs = {
+  discover_config_id: string;
+  caption_config_id?: string | null;
+  comments_config_id?: string | null;
+  comments_enabled: boolean;
+};
+
+export type PipelineActionPayload = {
+  platform: PlatformName;
+  account_id: string;
+  target_scope: TargetScope;
+  target_account_id?: string | null;
+  fallback_profile_url?: string | null;
+  initial_limits: PipelineLimits;
+  incremental_limits: PipelineLimits;
+  stage_configs: PipelineStageConfigs;
+};
+
+export type PipelineStatusMode = "manual" | "auto_running" | "stopped" | "error";
+
+export type PipelineStatus = {
+  mode: PipelineStatusMode;
+  started_at: string | null;
+  last_scheduled_run_at: string | null;
+  next_scheduled_run_at: string | null;
+  interval_label: string | null;
+  message?: string | null;
+};
+
+export type PipelineStageProgress = {
+  job_1?: {
+    found?: number | null;
+    new?: number | null;
+    existing?: number | null;
+    duration?: string | null;
+  } | null;
+  job_2?: {
+    processed?: number | null;
+    succeeded?: number | null;
+    failed?: number | null;
+    duration?: string | null;
+  } | null;
+  job_3?: {
+    processed?: number | null;
+    collected_comments?: number | null;
+    failed?: number | null;
+    duration?: string | null;
+  } | null;
+};
+
+export type PipelineExecutionSummary = {
+  job_id: string;
+  execution_type: "manual_once" | "scheduled";
+  job_type: string;
+  target_account: string | null;
+  status: string;
+  started_at: string | null;
+  finished_at: string | null;
+  duration: string | null;
+  error_message: string | null;
+  stage_progress?: PipelineStageProgress | null;
+  found?: number | null;
+  new?: number | null;
+  processed?: number | null;
+  failed?: number | null;
+};
+
+export type ExtractionConfigColumn = {
+  source_path: string;
+  label: string;
+};
+
+export type ExtractionConfig = {
+  id: string;
+  platform: PlatformName;
+  name: string;
+  extraction_mode: ExtractionMode;
+  candidate_selector: string;
+  next_button_selector: string | null;
+  columns: ExtractionConfigColumn[];
+  created_at: string;
+  updated_at: string;
+};
+
+export type ExtractionFieldOption = {
+  table: "social_contents" | "social_comments";
+  column: string;
+  label: string;
+};
