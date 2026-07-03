@@ -1,7 +1,7 @@
-from app.schemas.extraction_configs import ExtractionConfigResponse
 from app.schemas.jobs import ExtractionMode, JobResponse, ServiceName
 from app.services.account_store import get_social_account, update_social_account_status
 from app.services.extraction_config_store import get_extraction_config
+from app.services.extraction_profiles import build_extraction_profile_payload
 from app.services.job_store import job_store
 from app.services.worker_client import (
     WorkerClientError,
@@ -9,16 +9,6 @@ from app.services.worker_client import (
     get_platform_auth_status,
     select_platform_account,
 )
-
-
-def build_extraction_profile_payload(extraction_config: ExtractionConfigResponse) -> dict[str, object]:
-    return {
-        "name": extraction_config.name,
-        "extraction_mode": extraction_config.extraction_mode,
-        "candidate_selector": extraction_config.candidate_selector,
-        "next_button_selector": extraction_config.next_button_selector,
-        "columns": [column.model_dump() for column in extraction_config.columns],
-    }
 
 
 def run_platform_job(

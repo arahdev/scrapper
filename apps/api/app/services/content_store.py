@@ -1,14 +1,19 @@
 import json
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime
 from typing import Any
 from urllib.parse import urljoin
 from uuid import UUID
 
 from app.db import db_connection
 from app.schemas.platforms import PlatformName
+from app.services.content_schedule import (
+    initial_maturity_due_at as _initial_maturity_due_at,
+    maturity_deadline as _maturity_deadline,
+    schedule_next_comment_crawl as _schedule_next_comment_crawl,
+    schedule_next_detail_crawl as _schedule_next_detail_crawl,
+)
 from app.services.platform_store import require_social_platform
 
-MIN_CONTENT_MATURITY_HOURS = 6
 DETAIL_PENDING_STATUSES = ("WAITING", "PENDING", "PARTIAL")
 COMMENT_DETAIL_READY_STATUSES = ("DONE", "PARTIAL")
 COMMENT_PENDING_STATUSES = ("WAITING", "PENDING", "PARTIAL")
@@ -42,14 +47,6 @@ def _to_datetime(value: Any) -> datetime | None:
     return None
 
 
-def _as_utc(value: datetime | None) -> datetime | None:
-    if value is None:
-        return None
-    if value.tzinfo is None:
-        return value.replace(tzinfo=UTC)
-    return value.astimezone(UTC)
-
-
 def _content_shortcode_from_url(url: str) -> str | None:
     text = _clean(url).strip("/")
     if not text:
@@ -69,76 +66,6 @@ def _normalize_content_url(platform: PlatformName, url: Any) -> str:
     except ValueError:
         return text
     return urljoin(base_url.rstrip("/") + "/", text.lstrip("/"))
-
-
-def _maturity_deadline(now: datetime) -> datetime:
-    return now + timedelta(hours=MIN_CONTENT_MATURITY_HOURS)
-
-
-def _initial_maturity_due_at(
-    *,
-    published_at: datetime | None,
-    first_discovered_at: datetime | None,
-    now: datetime,
-) -> datetime:
-    base = _crawl_age_base(
-        published_at=published_at,
-        first_discovered_at=first_discovered_at,
-        now=now,
-    )
-    due_at = base + timedelta(hours=MIN_CONTENT_MATURITY_HOURS)
-    return now if due_at <= now else due_at
-
-
-def _crawl_age_base(
-    *,
-    published_at: datetime | None,
-    first_discovered_at: datetime | None,
-    now: datetime,
-) -> datetime:
-    return _as_utc(published_at) or _as_utc(first_discovered_at) or now
-
-
-def _schedule_next_detail_crawl(
-    *,
-    published_at: datetime | None,
-    first_discovered_at: datetime | None,
-    now: datetime,
-) -> tuple[datetime, bool]:
-    base = _crawl_age_base(
-        published_at=published_at,
-        first_discovered_at=first_discovered_at,
-        now=now,
-    )
-    age = now - base
-    if age <= timedelta(days=1):
-        return now + timedelta(hours=6), False
-    if age <= timedelta(days=3):
-        return now + timedelta(hours=12), False
-    if age <= timedelta(days=7):
-        return now + timedelta(hours=24), False
-    return now + timedelta(days=7), True
-
-
-def _schedule_next_comment_crawl(
-    *,
-    published_at: datetime | None,
-    first_discovered_at: datetime | None,
-    now: datetime,
-) -> tuple[datetime, bool]:
-    base = _crawl_age_base(
-        published_at=published_at,
-        first_discovered_at=first_discovered_at,
-        now=now,
-    )
-    age = now - base
-    if age <= timedelta(days=1):
-        return now + timedelta(hours=6), False
-    if age <= timedelta(days=3):
-        return now + timedelta(hours=12), False
-    if age <= timedelta(days=7):
-        return now + timedelta(hours=24), False
-    return now + timedelta(days=7), True
 
 
 def _detail_status_for_row(row: dict[str, Any]) -> str:
