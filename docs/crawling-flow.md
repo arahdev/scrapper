@@ -1,0 +1,273 @@
+# Crawling Flow
+
+Dokumen ini menjelaskan flow crawling Instagram yang aktif saat ini, terutama pipeline `post -> caption -> comment`.
+
+## Boundary Sistem
+
+- `apps/web` hanya memanggil `apps/api`
+- `apps/api` mengurus validasi request, orchestration pipeline, persistence, dan query hasil
+- `services/instagram-worker` hanya mengeksekusi crawling
+- `packages/python/instagram_scraper_core` menyimpan logic scanning HTML, extraction mode, preview, dan scrolling
+
+## Extraction Mode
+
+- `post`: discover daftar post dari profile target
+- `caption`: ambil detail post seperti caption, like count, comment count, published time
+- `comment`: ambil daftar comment dari halaman post
+
+## Konsep Pipeline Saat Ini
+
+Pipeline dibagi menjadi 3 job logical:
+
+1. `Job 1 - DISCOVER_PROFILE_POSTS`
+2. `Job 2 - EXTRACT_POST_DETAIL`
+3. `Job 3 - EXTRACT_POST_COMMENTS`
+
+Aturan utamanya:
+
+- `Job 1` boleh menemukan banyak post kapan saja
+- hasil `Job 1` tidak langsung diproses oleh `Job 2` dan `Job 3`
+- content baru harus menunggu masa matang minimal `6 jam`
+- `Job 2` dan `Job 3` memilih item dari `social_contents` berdasarkan `next_*_crawl_at`
+
+Konstanta backend:
+
+- `MIN_CONTENT_MATURITY_HOURS = 6`
+
+## Run Discover Once
+
+`Run Discover Once` hanya menjalankan `Job 1`.
+
+Flow:
+
+1. API memvalidasi account dan extraction config mode `post`
+2. API memanggil `instagram-worker`
+3. worker membuka target profile dan mengekstrak daftar post
+4. hasil disimpan ke `social_contents`
+
+Untuk content baru:
+
+- insert row baru ke `social_contents`
+- `detail_status = 'WAITING'`
+- `comment_status = 'WAITING'`
+- `first_discovered_at = now()`
+- `last_seen_at = now()`
+- `next_detail_crawl_at = now() + interval '6 hours'`
+- `next_comment_crawl_at = now() + interval '6 hours'`
+
+Untuk content existing:
+
+- update `last_seen_at`
+- update metadata ringan seperti `content_type`, `media_type`, `author_username`, `media_url`, `raw_data`
+- `next_detail_crawl_at` tidak di-reset
+- `next_comment_crawl_at` tidak di-reset
+
+Jadi post yang baru ditemukan tidak langsung masuk proses detail/comments.
+
+## Run Full Pipeline Once
+
+`Run Full Pipeline Once` tetap memulai dari `Job 1`, tetapi `Job 2` dan `Job 3` tidak lagi memakai langsung daftar hasil `Job 1`.
+
+Flow:
+
+1. `Job 1` discover profile posts dan update `social_contents`
+2. `Job 2` query `social_contents` yang memang sudah due untuk detail crawl
+3. `Job 3` query `social_contents` yang memang sudah due untuk comments crawl
+
+Jadi walaupun dipanggil dari satu tombol manual, backend tetap mengikuti konsep scheduler maturity.
+
+## Filter Job 2
+
+`Job 2` hanya boleh memproses content yang:
+
+- `platform = 'instagram'`
+- `detail_status IN ('WAITING', 'PENDING', 'PARTIAL')`
+- `next_detail_crawl_at <= NOW()`
+
+Query konsepnya:
+
+```sql
+SELECT *
+FROM social_contents
+WHERE platform = 'instagram'
+  AND detail_status IN ('WAITING', 'PENDING', 'PARTIAL')
+  AND next_detail_crawl_at <= NOW()
+ORDER BY next_detail_crawl_at ASC
+LIMIT ...;
+```
+
+Jika request manual memakai `specific_target`, backend juga menambahkan filter `target_account_id`.
+
+## Filter Job 3
+
+`Job 3` hanya boleh memproses content yang:
+
+- `platform = 'instagram'`
+- `detail_status IN ('DONE', 'PARTIAL')`
+- `comment_status IN ('WAITING', 'PENDING', 'PARTIAL')`
+- `comment_count > 0`
+- `next_comment_crawl_at <= NOW()`
+
+Query konsepnya:
+
+```sql
+SELECT *
+FROM social_contents
+WHERE platform = 'instagram'
+  AND detail_status IN ('DONE', 'PARTIAL')
+  AND comment_status IN ('WAITING', 'PENDING', 'PARTIAL')
+  AND comment_count > 0
+  AND next_comment_crawl_at <= NOW()
+ORDER BY next_comment_crawl_at ASC
+LIMIT ...;
+```
+
+Jika request manual memakai `specific_target`, backend juga menambahkan filter `target_account_id`.
+
+## Scheduling Setelah Job 2
+
+Setelah `Job 2` sukses:
+
+- update `caption`, `published_at`, `like_count`, `comment_count`, `share_count`, `hashtags`
+- set `last_detail_crawled_at = now()`
+- hitung `next_detail_crawl_at` baru berdasarkan umur content
+
+Aturan scheduling detail:
+
+- umur `0-24 jam` -> `now() + 6 jam`
+- umur `1-3 hari` -> `now() + 12 jam`
+- umur `3-7 hari` -> `now() + 24 jam`
+- umur `>7 hari` -> `now() + 7 hari`
+
+Jika `comment_count = 0`, backend langsung set:
+
+- `comment_status = 'DONE'`
+
+Jika `published_at` belum tersedia, backend memakai:
+
+- `first_discovered_at`
+
+sebagai dasar umur content.
+
+## Scheduling Setelah Job 3
+
+Setelah `Job 3` sukses:
+
+- upsert data ke `social_comments`
+- hitung total komentar unik yang tersimpan sebagai `comments_collected_count`
+- set `last_comment_crawled_at = now()`
+- hitung `next_comment_crawl_at` baru berdasarkan umur content
+
+Aturan scheduling comments:
+
+- umur `0-24 jam` -> `now() + 6 jam`
+- umur `1-3 hari` -> `now() + 12 jam`
+- umur `3-7 hari` -> `now() + 24 jam`
+- umur `>7 hari` -> `now() + 7 hari`
+
+Status comment:
+
+- `DONE` jika `comments_collected_count >= comment_count`
+- `PARTIAL` jika komentar yang terkumpul masih di bawah target
+
+## Scrolling Comment
+
+`Job 3` sekarang sudah memakai scrolling di worker.
+
+Flow comment crawling:
+
+1. `Job 2` lebih dulu mengisi `comment_count` ke `social_contents`
+2. `Job 3` mengambil content yang due dan `comment_count > 0`
+3. backend mengirim `execution_options` ke worker:
+   - `target_comment_count`
+   - `max_scroll`
+   - `stop_after_no_new_items`
+4. worker melakukan loop `scroll_once()` sampai:
+   - target `comment_count` tercapai, atau
+   - `max_scroll` habis, atau
+   - beberapa scroll berturut-turut tidak menambah row baru, atau
+   - area comment sudah `reached_end`
+
+## Advanced Limits Saat Ini
+
+Yang sudah aktif dipakai backend:
+
+- `initial_limits.max_posts`
+- `incremental_limits.max_new_posts`
+- `initial_limits.max_scroll`
+- `incremental_limits.max_scroll`
+- `initial_limits.stop_after_no_new_items`
+- `incremental_limits.stop_after_no_new_items`
+
+Pemakaiannya:
+
+- `max_posts` / `max_new_posts` membatasi jumlah content due yang diambil untuk stage berikutnya
+- `max_scroll` dan `stop_after_no_new_items` dipakai `Job 3` untuk scrolling comments
+
+Yang masih belum dipakai penuh:
+
+- `stop_after_existing_items`
+
+## Tabel Database
+
+### `social_contents`
+
+Field penting:
+
+- `platform`
+- `target_account_id`
+- `content_url`
+- `content_type`
+- `caption`
+- `like_count`
+- `comment_count`
+- `share_count`
+- `published_at`
+- `detail_status`
+- `comment_status`
+- `first_discovered_at`
+- `last_seen_at`
+- `next_detail_crawl_at`
+- `next_comment_crawl_at`
+- `last_detail_crawled_at`
+- `last_comment_crawled_at`
+- `comments_collected_count`
+- `is_engagement_final`
+
+### `social_comments`
+
+Field penting:
+
+- `content_id`
+- `comment_external_id`
+- `parent_comment_id`
+- `username`
+- `comment_text`
+- `like_count`
+- `reply_count`
+- `commented_at`
+- `comment_url`
+
+### `social_extraction_jobs`
+
+Audit trail job runtime API -> worker.
+
+### `social_pipeline_executions`
+
+Ringkasan eksekusi pipeline untuk UI operational workspace.
+
+## Ringkasan
+
+Flow crawling saat ini:
+
+1. `Job 1` menemukan post dan simpan ke `social_contents`
+2. post baru menunggu matang `6 jam`
+3. `Job 2` hanya mengambil content yang sudah due untuk detail
+4. `Job 3` hanya mengambil content yang sudah due untuk comments
+5. `Job 3` memakai scrolling worker dan target `comment_count`
+
+Kesimpulan penting:
+
+- post baru dari `Job 1` tidak langsung diproses
+- pemilihan item `Job 2` dan `Job 3` sekarang berbasis jadwal crawl di database
+- backend sudah bergerak ke model scheduler-driven, bukan chain langsung dari hasil discovery

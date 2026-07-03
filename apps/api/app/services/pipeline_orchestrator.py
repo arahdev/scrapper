@@ -13,8 +13,9 @@ from app.schemas.pipelines import (
 )
 from app.schemas.targets import SocialTargetAccountResponse
 from app.services.content_store import (
-    get_content_comment_count_by_url,
-    get_content_id_by_url,
+    finalize_comment_crawl,
+    list_due_comment_contents,
+    list_due_detail_contents,
     upsert_comments,
     upsert_discovered_posts,
     upsert_post_details,
@@ -97,19 +98,6 @@ def _target_account_id_for_persistence(
     target: SocialTargetAccountResponse,
 ) -> UUID | None:
     return payload.target_account_id if payload.target_account_id == target.id else None
-
-
-def _discovered_post_urls(job_result: dict | None) -> list[str]:
-    rows = (job_result or {}).get("raw_rows") or []
-    seen: set[str] = set()
-    urls: list[str] = []
-    for row in rows:
-        post_url = str((row or {}).get("post_url") or "").strip()
-        if not post_url or post_url in seen:
-            continue
-        seen.add(post_url)
-        urls.append(post_url)
-    return urls
 
 
 def _crawl_post_limit(payload: PipelineActionRequest, target: SocialTargetAccountResponse) -> int:
@@ -208,7 +196,6 @@ def execute_full_pipeline_once(payload: PipelineActionRequest) -> PipelineExecut
     found = None
     processed_total = 0
     target_account_id = _target_account_id_for_persistence(payload, target)
-    post_urls: list[str] = []
 
     try:
         stage1_started = datetime.now(UTC)
@@ -226,7 +213,6 @@ def execute_full_pipeline_once(payload: PipelineActionRequest) -> PipelineExecut
         )
         stage1_finished = datetime.now(UTC)
         found = (job1.result or {}).get("candidate_count")
-        post_urls = _discovered_post_urls(job1.result)[: _crawl_post_limit(payload, target)]
         stage_progress.job_1 = PipelineStage1Progress(
             found=found,
             new=stage1_metrics["new"],
@@ -240,11 +226,20 @@ def execute_full_pipeline_once(payload: PipelineActionRequest) -> PipelineExecut
         stage2_processed = 0
         stage2_succeeded = 0
         stage2_failed = 0
+        due_detail_contents = (
+            list_due_detail_contents(
+                payload.platform,
+                limit=_crawl_post_limit(payload, target),
+                target_account_id=target_account_id,
+            )
+            if target_account_id is not None
+            else []
+        )
         if payload.stage_configs.caption_config_id is not None:
-            for post_url in post_urls:
+            for content in due_detail_contents:
                 job2 = _run_stage(
                     payload=payload,
-                    target_url=post_url,
+                    target_url=content["content_url"],
                     extraction_mode="caption",
                     extraction_config_id=payload.stage_configs.caption_config_id,
                     target_account_id=payload.target_account_id,
@@ -260,7 +255,7 @@ def execute_full_pipeline_once(payload: PipelineActionRequest) -> PipelineExecut
                 stage2_succeeded += metrics["succeeded"]
                 stage2_failed += metrics["failed"]
                 if job2.error or job2.status == "failed":
-                    errors.append(job2.error or f"Job 2 failed for {post_url}")
+                    errors.append(job2.error or f"Job 2 failed for {content['content_url']}")
         stage2_finished = datetime.now(UTC)
         processed_total += stage2_processed
         stage_progress.job_2 = PipelineStage2Progress(
@@ -282,35 +277,45 @@ def execute_full_pipeline_once(payload: PipelineActionRequest) -> PipelineExecut
             stage3_processed = 0
             stage3_collected = 0
             stage3_failed = 0
-            for post_url in post_urls:
+            due_comment_contents = (
+                list_due_comment_contents(
+                    payload.platform,
+                    limit=_crawl_post_limit(payload, target),
+                    target_account_id=target_account_id,
+                )
+                if target_account_id is not None
+                else []
+            )
+            for content in due_comment_contents:
                 job3 = _run_stage(
                     payload=payload,
-                    target_url=post_url,
+                    target_url=content["content_url"],
                     extraction_mode="comment",
                     extraction_config_id=payload.stage_configs.comments_config_id,
                     target_account_id=payload.target_account_id,
                     execution_options=_comment_execution_options(
                         payload,
                         target,
-                        comment_count=get_content_comment_count_by_url(payload.platform, post_url),
+                        comment_count=content["comment_count"],
                     ),
                 )
-                content_id = get_content_id_by_url(payload.platform, post_url)
-                if content_id is None:
-                    stage3_failed += 1
-                    errors.append(f"Content belum tersimpan untuk comments stage: {post_url}")
-                    continue
                 metrics = upsert_comments(
                     platform=payload.platform,
-                    content_id=content_id,
+                    content_id=content["id"],
                     rows=(job3.result or {}).get("raw_rows") or [],
                     label_map=label_map,
+                )
+                finalize_comment_crawl(
+                    platform=payload.platform,
+                    content_id=content["id"],
+                    collected_comments=metrics["collected_comments"],
+                    target_comments=content["comment_count"],
                 )
                 stage3_processed += metrics["processed"]
                 stage3_collected += metrics["collected_comments"]
                 stage3_failed += metrics["failed"]
                 if job3.error or job3.status == "failed":
-                    errors.append(job3.error or f"Job 3 failed for {post_url}")
+                    errors.append(job3.error or f"Job 3 failed for {content['content_url']}")
             stage3_finished = datetime.now(UTC)
             processed_total += stage3_processed
             stage_progress.job_3 = PipelineStage3Progress(

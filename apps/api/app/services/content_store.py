@@ -1,10 +1,15 @@
 import json
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any
 from uuid import UUID
 
 from app.db import db_connection
 from app.schemas.platforms import PlatformName
+
+MIN_CONTENT_MATURITY_HOURS = 6
+DETAIL_PENDING_STATUSES = ("WAITING", "PENDING", "PARTIAL")
+COMMENT_DETAIL_READY_STATUSES = ("DONE", "PARTIAL")
+COMMENT_PENDING_STATUSES = ("WAITING", "PENDING", "PARTIAL")
 
 
 def _clean(value: Any) -> str:
@@ -27,10 +32,18 @@ def _to_datetime(value: Any) -> datetime | None:
     normalized = normalized[:19]
     for fmt in ("%Y-%m-%d %H:%M:%S", "%Y-%m-%d %H:%M", "%Y-%m-%d"):
         try:
-            return datetime.strptime(normalized, fmt)
+            return datetime.strptime(normalized, fmt).replace(tzinfo=UTC)
         except ValueError:
             continue
     return None
+
+
+def _as_utc(value: datetime | None) -> datetime | None:
+    if value is None:
+        return None
+    if value.tzinfo is None:
+        return value.replace(tzinfo=UTC)
+    return value.astimezone(UTC)
 
 
 def _content_shortcode_from_url(url: str) -> str | None:
@@ -39,6 +52,96 @@ def _content_shortcode_from_url(url: str) -> str | None:
         return None
     parts = text.split("/")
     return parts[-1] if parts else None
+
+
+def _maturity_deadline(now: datetime) -> datetime:
+    return now + timedelta(hours=MIN_CONTENT_MATURITY_HOURS)
+
+
+def _crawl_age_base(
+    *,
+    published_at: datetime | None,
+    first_discovered_at: datetime | None,
+    now: datetime,
+) -> datetime:
+    return _as_utc(published_at) or _as_utc(first_discovered_at) or now
+
+
+def _schedule_next_detail_crawl(
+    *,
+    published_at: datetime | None,
+    first_discovered_at: datetime | None,
+    now: datetime,
+) -> tuple[datetime, bool]:
+    base = _crawl_age_base(
+        published_at=published_at,
+        first_discovered_at=first_discovered_at,
+        now=now,
+    )
+    age = now - base
+    if age <= timedelta(days=1):
+        return now + timedelta(hours=6), False
+    if age <= timedelta(days=3):
+        return now + timedelta(hours=12), False
+    if age <= timedelta(days=7):
+        return now + timedelta(hours=24), False
+    return now + timedelta(days=7), True
+
+
+def _schedule_next_comment_crawl(
+    *,
+    published_at: datetime | None,
+    first_discovered_at: datetime | None,
+    now: datetime,
+) -> tuple[datetime, bool]:
+    base = _crawl_age_base(
+        published_at=published_at,
+        first_discovered_at=first_discovered_at,
+        now=now,
+    )
+    age = now - base
+    if age <= timedelta(days=1):
+        return now + timedelta(hours=6), False
+    if age <= timedelta(days=3):
+        return now + timedelta(hours=12), False
+    if age <= timedelta(days=7):
+        return now + timedelta(hours=24), False
+    return now + timedelta(days=7), True
+
+
+def _detail_status_for_row(row: dict[str, Any]) -> str:
+    has_core_data = bool(
+        _clean(row.get("caption"))
+        or _clean(row.get("posted_at"))
+        or _clean(row.get("username"))
+        or _clean(row.get("content_type"))
+    )
+    return "DONE" if has_core_data else "PARTIAL"
+
+
+def _row_to_content_item(row: tuple[Any, ...]) -> dict[str, Any]:
+    return {
+        "id": int(row[0]),
+        "target_account_id": row[1],
+        "content_url": row[2],
+        "content_type": row[3],
+        "author_username": row[4],
+        "caption": row[5],
+        "like_count": row[6],
+        "comment_count": row[7],
+        "share_count": row[8],
+        "published_at": row[9],
+        "detail_status": row[10],
+        "comment_status": row[11],
+        "first_discovered_at": row[12],
+        "last_seen_at": row[13],
+        "next_detail_crawl_at": row[14],
+        "next_comment_crawl_at": row[15],
+        "last_detail_crawled_at": row[16],
+        "last_comment_crawled_at": row[17],
+        "comments_collected_count": row[18],
+        "is_engagement_final": row[19],
+    }
 
 
 def upsert_discovered_posts(
@@ -78,6 +181,8 @@ def upsert_discovered_posts(
                             media_type = coalesce(nullif(%s, ''), media_type),
                             author_username = coalesce(nullif(%s, ''), author_username),
                             media_url = coalesce(nullif(%s, ''), media_url),
+                            detail_status = coalesce(detail_status, 'WAITING'),
+                            comment_status = coalesce(comment_status, 'WAITING'),
                             raw_data = %s::jsonb,
                             last_seen_at = %s,
                             updated_at = %s
@@ -103,12 +208,14 @@ def upsert_discovered_posts(
                     """
                     insert into social_contents (
                         platform, target_account_id, external_id, shortcode, content_url, content_type,
-                        media_type, author_username, media_url, raw_data, first_discovered_at,
-                        last_seen_at, created_at, updated_at
+                        media_type, author_username, media_url, detail_status, comment_status,
+                        next_detail_crawl_at, next_comment_crawl_at, raw_data,
+                        first_discovered_at, last_seen_at, created_at, updated_at
                     ) values (
                         %s, %s, %s, %s, %s, %s,
-                        %s, %s, %s, %s::jsonb, %s,
-                        %s, %s, %s
+                        %s, %s, %s, %s, %s,
+                        %s, %s, %s::jsonb, %s, %s,
+                        %s, %s
                     )
                     """,
                     (
@@ -121,6 +228,10 @@ def upsert_discovered_posts(
                         _clean(row.get("media_type")) or None,
                         _clean(row.get("username")) or None,
                         _clean(row.get("media_url")) or None,
+                        "WAITING",
+                        "WAITING",
+                        _maturity_deadline(now),
+                        _maturity_deadline(now),
                         json.dumps(row),
                         now,
                         now,
@@ -148,18 +259,39 @@ def upsert_post_details(
         return {"processed": 0, "succeeded": 0, "failed": 1}
 
     now = datetime.now(UTC)
+    detail_status = _detail_status_for_row(row)
+    published_at = _to_datetime(row.get("posted_at"))
+    parsed_comment_count = _to_int(row.get("comments"))
+    comment_status = "DONE" if parsed_comment_count == 0 else "WAITING"
     with db_connection() as connection:
         with connection.cursor() as cursor:
+            cursor.execute(
+                """
+                select first_discovered_at, published_at
+                from social_contents
+                where platform = %s and content_url = %s
+                """,
+                (platform, content_url),
+            )
+            existing = cursor.fetchone()
+            first_discovered_at = existing[0] if existing else None
+            effective_published_at = published_at or (existing[1] if existing else None)
+            next_detail_crawl_at, is_engagement_final = _schedule_next_detail_crawl(
+                published_at=effective_published_at,
+                first_discovered_at=first_discovered_at,
+                now=now,
+            )
             cursor.execute(
                 """
                 insert into social_contents (
                     platform, target_account_id, external_id, shortcode, content_url, content_type,
                     author_username, caption, like_count, comment_count, share_count, published_at,
-                    hashtags, raw_data, first_discovered_at, last_seen_at, created_at, updated_at
+                    hashtags, detail_status, comment_status, last_detail_crawled_at, next_detail_crawl_at,
+                    is_engagement_final, raw_data, first_discovered_at, last_seen_at, created_at, updated_at
                 ) values (
                     %s, %s, %s, %s, %s, %s,
                     %s, %s, %s, %s, %s, %s,
-                    %s, %s::jsonb, %s, %s, %s, %s
+                    %s, %s, %s, %s, %s, %s, %s::jsonb, %s, %s, %s, %s
                 )
                 on conflict (platform, content_url) do update
                 set target_account_id = coalesce(excluded.target_account_id, social_contents.target_account_id),
@@ -171,6 +303,14 @@ def upsert_post_details(
                     share_count = coalesce(excluded.share_count, social_contents.share_count),
                     published_at = coalesce(excluded.published_at, social_contents.published_at),
                     hashtags = coalesce(excluded.hashtags, social_contents.hashtags),
+                    detail_status = excluded.detail_status,
+                    comment_status = case
+                        when excluded.comment_count = 0 then 'DONE'
+                        else coalesce(social_contents.comment_status, 'WAITING')
+                    end,
+                    last_detail_crawled_at = excluded.last_detail_crawled_at,
+                    next_detail_crawl_at = excluded.next_detail_crawl_at,
+                    is_engagement_final = excluded.is_engagement_final,
                     raw_data = excluded.raw_data,
                     last_seen_at = excluded.last_seen_at,
                     updated_at = excluded.updated_at
@@ -187,8 +327,13 @@ def upsert_post_details(
                     _to_int(row.get("likes")),
                     _to_int(row.get("comments")),
                     _to_int(row.get("reposts")),
-                    _to_datetime(row.get("posted_at")),
+                    published_at,
                     _clean(row.get("hashtags")) or None,
+                    detail_status,
+                    comment_status,
+                    now,
+                    next_detail_crawl_at,
+                    is_engagement_final,
                     json.dumps(row),
                     now,
                     now,
@@ -231,6 +376,79 @@ def get_content_comment_count_by_url(platform: PlatformName, content_url: str) -
     return int(row[0]) if row and row[0] is not None else None
 
 
+def list_due_detail_contents(
+    platform: PlatformName,
+    *,
+    limit: int,
+    target_account_id: UUID | None = None,
+) -> list[dict[str, Any]]:
+    with db_connection() as connection:
+        with connection.cursor() as cursor:
+            cursor.execute(
+                """
+                select id, target_account_id, content_url, content_type, author_username, caption,
+                       like_count, comment_count, share_count, published_at, detail_status,
+                       comment_status, first_discovered_at, last_seen_at, next_detail_crawl_at,
+                       next_comment_crawl_at, last_detail_crawled_at, last_comment_crawled_at,
+                       comments_collected_count, is_engagement_final
+                from social_contents
+                where platform = %s
+                  and detail_status = any(%s::text[])
+                  and next_detail_crawl_at <= now()
+                  and (%s::uuid is null or target_account_id = %s::uuid)
+                order by next_detail_crawl_at asc, first_discovered_at asc
+                limit %s
+                """,
+                (
+                    platform,
+                    list(DETAIL_PENDING_STATUSES),
+                    target_account_id,
+                    target_account_id,
+                    limit,
+                ),
+            )
+            rows = cursor.fetchall()
+    return [_row_to_content_item(row) for row in rows]
+
+
+def list_due_comment_contents(
+    platform: PlatformName,
+    *,
+    limit: int,
+    target_account_id: UUID | None = None,
+) -> list[dict[str, Any]]:
+    with db_connection() as connection:
+        with connection.cursor() as cursor:
+            cursor.execute(
+                """
+                select id, target_account_id, content_url, content_type, author_username, caption,
+                       like_count, comment_count, share_count, published_at, detail_status,
+                       comment_status, first_discovered_at, last_seen_at, next_detail_crawl_at,
+                       next_comment_crawl_at, last_detail_crawled_at, last_comment_crawled_at,
+                       comments_collected_count, is_engagement_final
+                from social_contents
+                where platform = %s
+                  and detail_status = any(%s::text[])
+                  and comment_status = any(%s::text[])
+                  and coalesce(comment_count, 0) > 0
+                  and next_comment_crawl_at <= now()
+                  and (%s::uuid is null or target_account_id = %s::uuid)
+                order by next_comment_crawl_at asc, first_discovered_at asc
+                limit %s
+                """,
+                (
+                    platform,
+                    list(COMMENT_DETAIL_READY_STATUSES),
+                    list(COMMENT_PENDING_STATUSES),
+                    target_account_id,
+                    target_account_id,
+                    limit,
+                ),
+            )
+            rows = cursor.fetchall()
+    return [_row_to_content_item(row) for row in rows]
+
+
 def upsert_comments(
     *,
     platform: PlatformName,
@@ -239,8 +457,8 @@ def upsert_comments(
     label_map: dict[str, str],
 ) -> dict[str, int]:
     processed = 0
-    inserted = 0
     failed = 0
+    stored_count = 0
     now = datetime.now(UTC)
 
     def field(row: dict[str, Any], *names: str) -> str:
@@ -305,14 +523,79 @@ def upsert_comments(
                             now,
                         ),
                     )
-                    if cursor.rowcount > 0:
-                        inserted += 1
                 except Exception:
                     failed += 1
+            cursor.execute(
+                """
+                select count(*)
+                from social_comments
+                where platform = %s and content_id = %s
+                """,
+                (platform, content_id),
+            )
+            stored_count = int(cursor.fetchone()[0])
         connection.commit()
 
     return {
         "processed": processed,
-        "collected_comments": inserted,
+        "collected_comments": stored_count,
         "failed": failed,
     }
+
+
+def finalize_comment_crawl(
+    *,
+    platform: PlatformName,
+    content_id: int,
+    collected_comments: int,
+    target_comments: int | None,
+) -> None:
+    now = datetime.now(UTC)
+    with db_connection() as connection:
+        with connection.cursor() as cursor:
+            cursor.execute(
+                """
+                select published_at, first_discovered_at, comments_collected_count
+                from social_contents
+                where id = %s and platform = %s
+                """,
+                (content_id, platform),
+            )
+            row = cursor.fetchone()
+            if row is None:
+                connection.commit()
+                return
+            published_at, first_discovered_at, existing_collected = row
+            total_collected = max(int(existing_collected or 0), int(collected_comments or 0))
+            next_comment_crawl_at, is_engagement_final = _schedule_next_comment_crawl(
+                published_at=published_at,
+                first_discovered_at=first_discovered_at,
+                now=now,
+            )
+            if target_comments is not None and total_collected >= target_comments:
+                comment_status = "DONE"
+            else:
+                comment_status = "PARTIAL"
+            cursor.execute(
+                """
+                update social_contents
+                set comments_collected_count = %s,
+                    comment_status = %s,
+                    last_comment_crawled_at = %s,
+                    next_comment_crawl_at = %s,
+                    is_engagement_final = coalesce(is_engagement_final, false) or %s,
+                    updated_at = %s
+                where id = %s and platform = %s
+                """,
+                (
+                    total_collected,
+                    comment_status,
+                    now,
+                    next_comment_crawl_at,
+                    is_engagement_final,
+                    now,
+                    content_id,
+                    platform,
+                ),
+            )
+        connection.commit()
