@@ -73,6 +73,21 @@ def _maturity_deadline(now: datetime) -> datetime:
     return now + timedelta(hours=MIN_CONTENT_MATURITY_HOURS)
 
 
+def _initial_maturity_due_at(
+    *,
+    published_at: datetime | None,
+    first_discovered_at: datetime | None,
+    now: datetime,
+) -> datetime:
+    base = _crawl_age_base(
+        published_at=published_at,
+        first_discovered_at=first_discovered_at,
+        now=now,
+    )
+    due_at = base + timedelta(hours=MIN_CONTENT_MATURITY_HOURS)
+    return now if due_at <= now else due_at
+
+
 def _crawl_age_base(
     *,
     published_at: datetime | None,
@@ -282,7 +297,8 @@ def upsert_post_details(
         with connection.cursor() as cursor:
             cursor.execute(
                 """
-                select first_discovered_at, published_at
+                select first_discovered_at, published_at, comment_status,
+                       last_comment_crawled_at, next_comment_crawl_at
                 from social_contents
                 where platform = %s and content_url = %s
                 """,
@@ -291,22 +307,35 @@ def upsert_post_details(
             existing = cursor.fetchone()
             first_discovered_at = existing[0] if existing else None
             effective_published_at = published_at or (existing[1] if existing else None)
+            existing_comment_status = existing[2] if existing else None
+            existing_last_comment_crawled_at = existing[3] if existing else None
+            existing_next_comment_crawl_at = existing[4] if existing else None
             next_detail_crawl_at, is_engagement_final = _schedule_next_detail_crawl(
                 published_at=effective_published_at,
                 first_discovered_at=first_discovered_at,
                 now=now,
             )
+            next_comment_crawl_at = existing_next_comment_crawl_at
+            if parsed_comment_count == 0:
+                next_comment_crawl_at = None
+            elif existing_last_comment_crawled_at is None and existing_comment_status not in {"PARTIAL", "DONE"}:
+                next_comment_crawl_at = _initial_maturity_due_at(
+                    published_at=effective_published_at,
+                    first_discovered_at=first_discovered_at,
+                    now=now,
+                )
             cursor.execute(
                 """
                 insert into social_contents (
                     platform, target_account_id, external_id, shortcode, content_url, content_type,
                     author_username, caption, like_count, comment_count, share_count, published_at,
                     hashtags, detail_status, comment_status, last_detail_crawled_at, next_detail_crawl_at,
+                    next_comment_crawl_at,
                     is_engagement_final, raw_data, first_discovered_at, last_seen_at, created_at, updated_at
                 ) values (
                     %s, %s, %s, %s, %s, %s,
                     %s, %s, %s, %s, %s, %s,
-                    %s, %s, %s, %s, %s, %s, %s::jsonb, %s, %s, %s, %s
+                    %s, %s, %s, %s, %s, %s, %s, %s::jsonb, %s, %s, %s, %s
                 )
                 on conflict (platform, content_url) do update
                 set target_account_id = coalesce(excluded.target_account_id, social_contents.target_account_id),
@@ -325,6 +354,12 @@ def upsert_post_details(
                     end,
                     last_detail_crawled_at = excluded.last_detail_crawled_at,
                     next_detail_crawl_at = excluded.next_detail_crawl_at,
+                    next_comment_crawl_at = case
+                        when social_contents.last_comment_crawled_at is null
+                             and coalesce(social_contents.comment_status, 'WAITING') not in ('PARTIAL', 'DONE')
+                        then excluded.next_comment_crawl_at
+                        else social_contents.next_comment_crawl_at
+                    end,
                     is_engagement_final = excluded.is_engagement_final,
                     raw_data = excluded.raw_data,
                     last_seen_at = excluded.last_seen_at,
@@ -348,6 +383,7 @@ def upsert_post_details(
                     comment_status,
                     now,
                     next_detail_crawl_at,
+                    next_comment_crawl_at,
                     is_engagement_final,
                     json.dumps(row),
                     now,
