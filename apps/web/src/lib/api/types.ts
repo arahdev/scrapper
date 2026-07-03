@@ -73,12 +73,15 @@ export type SocialTargetAccount = {
 
 export type TargetScope = "all_active_targets" | "specific_target";
 
-export type PipelineLimits = {
+export type PipelineCrawlSettings = {
   max_scroll: number;
   stop_after_no_new_items: number;
-  max_posts?: number;
-  max_new_posts?: number;
-  stop_after_existing_items?: number;
+  min_delay: number;
+  max_delay: number;
+};
+
+export type PipelineLimits = {
+  max_posts: number;
 };
 
 export type PipelineStageConfigs = {
@@ -93,6 +96,7 @@ export type PipelineActionPayload = {
   account_id: string;
   target_scope: TargetScope;
   target_account_id?: string | null;
+  crawl_settings: PipelineCrawlSettings;
   initial_limits: PipelineLimits;
   incremental_limits: PipelineLimits;
   stage_configs: PipelineStageConfigs;

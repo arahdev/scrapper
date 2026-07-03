@@ -30,6 +30,7 @@ import {
 import {
   fallbackExecutionFromJob,
   isPositiveInteger,
+  isPositiveNumber,
   platformLabel,
   type JobSummary,
   type RecentJobRow,
@@ -45,16 +46,18 @@ const ACTIVE_EXECUTION_STATUSES = new Set(["pending", "queued", "running"]);
 const AUTO_REFRESH_INTERVAL_MS = 5000;
 
 const INITIAL_LIMIT_DEFAULTS = {
-  max_scroll: 50,
   max_posts: 300,
-  stop_after_no_new_items: 5,
 } as const;
 
 const INCREMENTAL_LIMIT_DEFAULTS = {
-  max_scroll: 10,
-  max_new_posts: 30,
-  stop_after_existing_items: 15,
-  stop_after_no_new_items: 3,
+  max_posts: 30,
+} as const;
+
+const CRAWL_SETTINGS_DEFAULTS = {
+  max_scroll: 50,
+  stop_after_no_new_items: 5,
+  min_delay: 0.75,
+  max_delay: 1.5,
 } as const;
 
 type UsePipelineDashboardOptions = {
@@ -80,23 +83,16 @@ export function usePipelineDashboard({
   const [selectedCommentsConfigId, setSelectedCommentsConfigId] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [runCommentStage, setRunCommentStage] = useState(true);
-  const [initialMaxScroll, setInitialMaxScroll] = useState(String(INITIAL_LIMIT_DEFAULTS.max_scroll));
   const [initialMaxPosts, setInitialMaxPosts] = useState(String(INITIAL_LIMIT_DEFAULTS.max_posts));
-  const [initialStopAfterNoNew, setInitialStopAfterNoNew] = useState(
-    String(INITIAL_LIMIT_DEFAULTS.stop_after_no_new_items),
+  const [incrementalMaxPosts, setIncrementalMaxPosts] = useState(
+    String(INCREMENTAL_LIMIT_DEFAULTS.max_posts),
   );
-  const [incrementalMaxScroll, setIncrementalMaxScroll] = useState(
-    String(INCREMENTAL_LIMIT_DEFAULTS.max_scroll),
+  const [maxScroll, setMaxScroll] = useState(String(CRAWL_SETTINGS_DEFAULTS.max_scroll));
+  const [stopAfterNoNew, setStopAfterNoNew] = useState(
+    String(CRAWL_SETTINGS_DEFAULTS.stop_after_no_new_items),
   );
-  const [incrementalMaxNewPosts, setIncrementalMaxNewPosts] = useState(
-    String(INCREMENTAL_LIMIT_DEFAULTS.max_new_posts),
-  );
-  const [incrementalStopAfterExisting, setIncrementalStopAfterExisting] = useState(
-    String(INCREMENTAL_LIMIT_DEFAULTS.stop_after_existing_items),
-  );
-  const [incrementalStopAfterNoNew, setIncrementalStopAfterNoNew] = useState(
-    String(INCREMENTAL_LIMIT_DEFAULTS.stop_after_no_new_items),
-  );
+  const [minDelay, setMinDelay] = useState(String(CRAWL_SETTINGS_DEFAULTS.min_delay));
+  const [maxDelay, setMaxDelay] = useState(String(CRAWL_SETTINGS_DEFAULTS.max_delay));
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [pipelineStatus, setPipelineStatus] = useState<PipelineStatus | null>(null);
   const [latestExecution, setLatestExecution] = useState<PipelineExecutionSummary | null>(null);
@@ -249,16 +245,17 @@ export function usePipelineDashboard({
       target_scope: targetScope,
       target_account_id:
         targetScope === "specific_target" ? selectedTargetAccountId || null : null,
+      crawl_settings: {
+        max_scroll: Number(maxScroll),
+        stop_after_no_new_items: Number(stopAfterNoNew),
+        min_delay: Number(minDelay),
+        max_delay: Number(maxDelay),
+      },
       initial_limits: {
-        max_scroll: Number(initialMaxScroll),
         max_posts: Number(initialMaxPosts),
-        stop_after_no_new_items: Number(initialStopAfterNoNew),
       },
       incremental_limits: {
-        max_scroll: Number(incrementalMaxScroll),
-        max_new_posts: Number(incrementalMaxNewPosts),
-        stop_after_existing_items: Number(incrementalStopAfterExisting),
-        stop_after_no_new_items: Number(incrementalStopAfterNoNew),
+        max_posts: Number(incrementalMaxPosts),
       },
       stage_configs: {
         discover_config_id: selectedDiscoverConfigId,
@@ -287,18 +284,26 @@ export function usePipelineDashboard({
       throw new Error("Config Job 3 wajib dipilih saat comments aktif.");
     }
 
-    const numericInputs = [
-      { label: "Initial max_scroll", value: initialMaxScroll },
+    const integerInputs = [
+      { label: "max_scroll", value: maxScroll },
+      { label: "stop_after_no_new_items", value: stopAfterNoNew },
       { label: "Initial max_posts", value: initialMaxPosts },
-      { label: "Initial stop_after_no_new_items", value: initialStopAfterNoNew },
-      { label: "Incremental max_scroll", value: incrementalMaxScroll },
-      { label: "Incremental max_new_posts", value: incrementalMaxNewPosts },
-      { label: "Incremental stop_after_existing_items", value: incrementalStopAfterExisting },
-      { label: "Incremental stop_after_no_new_items", value: incrementalStopAfterNoNew },
+      { label: "Incremental max_posts", value: incrementalMaxPosts },
     ];
-    const invalidInput = numericInputs.find((item) => !isPositiveInteger(item.value));
+    const invalidInput = integerInputs.find((item) => !isPositiveInteger(item.value));
     if (invalidInput) {
       throw new Error(`${invalidInput.label} harus angka lebih dari 0.`);
+    }
+    const delayInputs = [
+      { label: "jeda min", value: minDelay },
+      { label: "jeda max", value: maxDelay },
+    ];
+    const invalidDelayInput = delayInputs.find((item) => !isPositiveNumber(item.value));
+    if (invalidDelayInput) {
+      throw new Error(`${invalidDelayInput.label} harus angka lebih dari 0.`);
+    }
+    if (Number(maxDelay) < Number(minDelay)) {
+      throw new Error("jeda max harus lebih besar atau sama dengan jeda min.");
     }
 
     if (action === "discover-once" || action === "full-pipeline-once") {
@@ -452,15 +457,13 @@ export function usePipelineDashboard({
     hasLastCrawledAtField,
     hasActiveProcess,
     health,
-    incrementalMaxNewPosts,
-    incrementalMaxScroll,
-    incrementalStopAfterExisting,
-    incrementalStopAfterNoNew,
+    incrementalMaxPosts,
     initialMaxPosts,
-    initialMaxScroll,
-    initialStopAfterNoNew,
     isSubmitting,
     loadDashboard,
+    maxDelay,
+    maxScroll,
+    minDelay,
     pipelineApiUnavailable,
     pipelineStatus,
     pipelineTargetUrl,
@@ -473,13 +476,11 @@ export function usePipelineDashboard({
     selectedDiscoverConfigId,
     selectedExecution,
     selectedTargetAccountId,
-    setIncrementalMaxNewPosts,
-    setIncrementalMaxScroll,
-    setIncrementalStopAfterExisting,
-    setIncrementalStopAfterNoNew,
+    setIncrementalMaxPosts,
     setInitialMaxPosts,
-    setInitialMaxScroll,
-    setInitialStopAfterNoNew,
+    setMaxDelay,
+    setMaxScroll,
+    setMinDelay,
     setRunCommentStage,
     setSelectedCaptionConfigId,
     setSelectedCommentsConfigId,
@@ -490,6 +491,8 @@ export function usePipelineDashboard({
     specificTargetCrawlMode,
     stats,
     statusMessage,
+    stopAfterNoNew,
+    setStopAfterNoNew,
     targetAccounts,
     targetScope,
     validAccounts,

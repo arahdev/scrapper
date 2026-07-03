@@ -120,6 +120,11 @@ export function isPositiveInteger(value: string) {
   return Number.isInteger(Number(value)) && Number(value) > 0;
 }
 
+export function isPositiveNumber(value: string) {
+  const parsed = Number(value);
+  return Number.isFinite(parsed) && parsed > 0;
+}
+
 export function isValidUrl(value: string) {
   try {
     new URL(value);

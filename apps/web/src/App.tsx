@@ -35,6 +35,7 @@ import {
   formatDate,
   formatPipelineMode,
   isPositiveInteger,
+  isPositiveNumber,
   pageTitle,
   platformLabel,
   type JobSummary,
@@ -62,16 +63,18 @@ const ACTIVE_EXECUTION_STATUSES = new Set(["pending", "queued", "running"]);
 const AUTO_REFRESH_INTERVAL_MS = 5000;
 
 const INITIAL_LIMIT_DEFAULTS = {
-  max_scroll: 50,
   max_posts: 300,
-  stop_after_no_new_items: 5,
 } as const;
 
 const INCREMENTAL_LIMIT_DEFAULTS = {
-  max_scroll: 10,
-  max_new_posts: 30,
-  stop_after_existing_items: 15,
-  stop_after_no_new_items: 3,
+  max_posts: 30,
+} as const;
+
+const CRAWL_SETTINGS_DEFAULTS = {
+  max_scroll: 50,
+  stop_after_no_new_items: 5,
+  min_delay: 0.75,
+  max_delay: 1.5,
 } as const;
 
 export default function App() {
@@ -125,23 +128,16 @@ function OperationalApp({ currentUser, onLogout }: OperationalAppProps) {
   const [selectedCommentsConfigId, setSelectedCommentsConfigId] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [runCommentStage, setRunCommentStage] = useState(true);
-  const [initialMaxScroll, setInitialMaxScroll] = useState(String(INITIAL_LIMIT_DEFAULTS.max_scroll));
   const [initialMaxPosts, setInitialMaxPosts] = useState(String(INITIAL_LIMIT_DEFAULTS.max_posts));
-  const [initialStopAfterNoNew, setInitialStopAfterNoNew] = useState(
-    String(INITIAL_LIMIT_DEFAULTS.stop_after_no_new_items),
+  const [incrementalMaxPosts, setIncrementalMaxPosts] = useState(
+    String(INCREMENTAL_LIMIT_DEFAULTS.max_posts),
   );
-  const [incrementalMaxScroll, setIncrementalMaxScroll] = useState(
-    String(INCREMENTAL_LIMIT_DEFAULTS.max_scroll),
+  const [maxScroll, setMaxScroll] = useState(String(CRAWL_SETTINGS_DEFAULTS.max_scroll));
+  const [stopAfterNoNew, setStopAfterNoNew] = useState(
+    String(CRAWL_SETTINGS_DEFAULTS.stop_after_no_new_items),
   );
-  const [incrementalMaxNewPosts, setIncrementalMaxNewPosts] = useState(
-    String(INCREMENTAL_LIMIT_DEFAULTS.max_new_posts),
-  );
-  const [incrementalStopAfterExisting, setIncrementalStopAfterExisting] = useState(
-    String(INCREMENTAL_LIMIT_DEFAULTS.stop_after_existing_items),
-  );
-  const [incrementalStopAfterNoNew, setIncrementalStopAfterNoNew] = useState(
-    String(INCREMENTAL_LIMIT_DEFAULTS.stop_after_no_new_items),
-  );
+  const [minDelay, setMinDelay] = useState(String(CRAWL_SETTINGS_DEFAULTS.min_delay));
+  const [maxDelay, setMaxDelay] = useState(String(CRAWL_SETTINGS_DEFAULTS.max_delay));
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [pipelineStatus, setPipelineStatus] = useState<PipelineStatus | null>(null);
   const [latestExecution, setLatestExecution] = useState<PipelineExecutionSummary | null>(null);
@@ -292,16 +288,17 @@ function OperationalApp({ currentUser, onLogout }: OperationalAppProps) {
       target_scope: targetScope,
       target_account_id:
         targetScope === "specific_target" ? selectedTargetAccountId || null : null,
+      crawl_settings: {
+        max_scroll: Number(maxScroll),
+        stop_after_no_new_items: Number(stopAfterNoNew),
+        min_delay: Number(minDelay),
+        max_delay: Number(maxDelay),
+      },
       initial_limits: {
-        max_scroll: Number(initialMaxScroll),
         max_posts: Number(initialMaxPosts),
-        stop_after_no_new_items: Number(initialStopAfterNoNew),
       },
       incremental_limits: {
-        max_scroll: Number(incrementalMaxScroll),
-        max_new_posts: Number(incrementalMaxNewPosts),
-        stop_after_existing_items: Number(incrementalStopAfterExisting),
-        stop_after_no_new_items: Number(incrementalStopAfterNoNew),
+        max_posts: Number(incrementalMaxPosts),
       },
       stage_configs: {
         discover_config_id: selectedDiscoverConfigId,
@@ -330,18 +327,26 @@ function OperationalApp({ currentUser, onLogout }: OperationalAppProps) {
       throw new Error("Config Job 3 wajib dipilih saat comments aktif.");
     }
 
-    const numericInputs = [
-      { label: "Initial max_scroll", value: initialMaxScroll },
+    const integerInputs = [
+      { label: "max_scroll", value: maxScroll },
+      { label: "stop_after_no_new_items", value: stopAfterNoNew },
       { label: "Initial max_posts", value: initialMaxPosts },
-      { label: "Initial stop_after_no_new_items", value: initialStopAfterNoNew },
-      { label: "Incremental max_scroll", value: incrementalMaxScroll },
-      { label: "Incremental max_new_posts", value: incrementalMaxNewPosts },
-      { label: "Incremental stop_after_existing_items", value: incrementalStopAfterExisting },
-      { label: "Incremental stop_after_no_new_items", value: incrementalStopAfterNoNew },
+      { label: "Incremental max_posts", value: incrementalMaxPosts },
     ];
-    const invalidInput = numericInputs.find((item) => !isPositiveInteger(item.value));
+    const invalidInput = integerInputs.find((item) => !isPositiveInteger(item.value));
     if (invalidInput) {
       throw new Error(`${invalidInput.label} harus angka lebih dari 0.`);
+    }
+    const delayInputs = [
+      { label: "jeda min", value: minDelay },
+      { label: "jeda max", value: maxDelay },
+    ];
+    const invalidDelayInput = delayInputs.find((item) => !isPositiveNumber(item.value));
+    if (invalidDelayInput) {
+      throw new Error(`${invalidDelayInput.label} harus angka lebih dari 0.`);
+    }
+    if (Number(maxDelay) < Number(minDelay)) {
+      throw new Error("jeda max harus lebih besar atau sama dengan jeda min.");
     }
 
     if (action === "discover-once" || action === "full-pipeline-once") {
@@ -755,19 +760,58 @@ function OperationalApp({ currentUser, onLogout }: OperationalAppProps) {
                       </div>
 
                       <div className="grid gap-3 rounded-[22px] border border-[rgba(29,107,79,0.1)] bg-[rgba(255,255,255,0.68)] p-4">
+                        <p className="mini-label">Crawl Controls</p>
+                        <div className="pipeline-limit-grid">
+                          <div className="pipeline-limit-block">
+                            <p className="status-label">Global</p>
+                            <label className="grid gap-2" htmlFor="global-max-scroll">
+                              <span>max_scroll</span>
+                              <Input
+                                id="global-max-scroll"
+                                value={maxScroll}
+                                onChange={(event) => setMaxScroll(event.target.value)}
+                                inputMode="numeric"
+                              />
+                            </label>
+                            <label className="grid gap-2" htmlFor="global-stop-after-nonew">
+                              <span>stop_after_no_new_items</span>
+                              <Input
+                                id="global-stop-after-nonew"
+                                value={stopAfterNoNew}
+                                onChange={(event) => setStopAfterNoNew(event.target.value)}
+                                inputMode="numeric"
+                              />
+                            </label>
+                          </div>
+                          <div className="pipeline-limit-block">
+                            <p className="status-label">Delay</p>
+                            <label className="grid gap-2" htmlFor="global-min-delay">
+                              <span>min_delay</span>
+                              <Input
+                                id="global-min-delay"
+                                value={minDelay}
+                                onChange={(event) => setMinDelay(event.target.value)}
+                                inputMode="numeric"
+                              />
+                            </label>
+                            <label className="grid gap-2" htmlFor="global-max-delay">
+                              <span>max_delay</span>
+                              <Input
+                                id="global-max-delay"
+                                value={maxDelay}
+                                onChange={(event) => setMaxDelay(event.target.value)}
+                                inputMode="numeric"
+                              />
+                            </label>
+                          </div>
+                        </div>
+                      </div>
+
+                      <div className="grid gap-3 rounded-[22px] border border-[rgba(29,107,79,0.1)] bg-[rgba(255,255,255,0.68)] p-4">
                         <p className="mini-label">Advanced Limits</p>
                         <div className="pipeline-limit-grid">
                           <div className="pipeline-limit-block">
                             <p className="status-label">Initial Crawl</p>
-                            <label className="grid gap-2" htmlFor="initial-max-scroll">
-                              <span>max_scroll</span>
-                              <Input
-                                id="initial-max-scroll"
-                                value={initialMaxScroll}
-                                onChange={(event) => setInitialMaxScroll(event.target.value)}
-                                inputMode="numeric"
-                              />
-                            </label>
                             <label className="grid gap-2" htmlFor="initial-max-posts">
                               <span>max_posts</span>
                               <Input
@@ -777,51 +821,15 @@ function OperationalApp({ currentUser, onLogout }: OperationalAppProps) {
                                 inputMode="numeric"
                               />
                             </label>
-                            <label className="grid gap-2" htmlFor="initial-stop-after-nonew">
-                              <span>stop_after_no_new_items</span>
-                              <Input
-                                id="initial-stop-after-nonew"
-                                value={initialStopAfterNoNew}
-                                onChange={(event) => setInitialStopAfterNoNew(event.target.value)}
-                                inputMode="numeric"
-                              />
-                            </label>
                           </div>
                           <div className="pipeline-limit-block">
                             <p className="status-label">Incremental Crawl</p>
-                            <label className="grid gap-2" htmlFor="incremental-max-scroll">
-                              <span>max_scroll</span>
-                              <Input
-                                id="incremental-max-scroll"
-                                value={incrementalMaxScroll}
-                                onChange={(event) => setIncrementalMaxScroll(event.target.value)}
-                                inputMode="numeric"
-                              />
-                            </label>
                             <label className="grid gap-2" htmlFor="incremental-max-posts">
-                              <span>max_new_posts</span>
+                              <span>max_posts</span>
                               <Input
                                 id="incremental-max-posts"
-                                value={incrementalMaxNewPosts}
-                                onChange={(event) => setIncrementalMaxNewPosts(event.target.value)}
-                                inputMode="numeric"
-                              />
-                            </label>
-                            <label className="grid gap-2" htmlFor="incremental-stop-existing">
-                              <span>stop_after_existing_items</span>
-                              <Input
-                                id="incremental-stop-existing"
-                                value={incrementalStopAfterExisting}
-                                onChange={(event) => setIncrementalStopAfterExisting(event.target.value)}
-                                inputMode="numeric"
-                              />
-                            </label>
-                            <label className="grid gap-2" htmlFor="incremental-stop-after-nonew">
-                              <span>stop_after_no_new_items</span>
-                              <Input
-                                id="incremental-stop-after-nonew"
-                                value={incrementalStopAfterNoNew}
-                                onChange={(event) => setIncrementalStopAfterNoNew(event.target.value)}
+                                value={incrementalMaxPosts}
+                                onChange={(event) => setIncrementalMaxPosts(event.target.value)}
                                 inputMode="numeric"
                               />
                             </label>
