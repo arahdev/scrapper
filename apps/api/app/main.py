@@ -1,8 +1,9 @@
-from fastapi import FastAPI
+from fastapi import Depends, FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from app.config import settings
 from app.routers.accounts import router as accounts_router
+from app.routers.auth import router as auth_router
 from app.routers.extraction_configs import router as extraction_configs_router
 from app.routers.health import router as health_router
 from app.routers.jobs import router as jobs_router
@@ -10,6 +11,7 @@ from app.routers.lab import router as lab_router
 from app.routers.pipelines import router as pipelines_router
 from app.routers.platforms import router as platforms_router
 from app.routers.targets import router as targets_router
+from app.services.auth.dependencies import get_current_user
 
 app = FastAPI(title="Analytics API", version="0.1.0")
 
@@ -21,14 +23,15 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-app.include_router(accounts_router)
-app.include_router(extraction_configs_router)
+app.include_router(auth_router)
+app.include_router(accounts_router, dependencies=[Depends(get_current_user)])
+app.include_router(extraction_configs_router, dependencies=[Depends(get_current_user)])
 app.include_router(health_router)
-app.include_router(jobs_router)
-app.include_router(lab_router)
-app.include_router(pipelines_router)
-app.include_router(platforms_router)
-app.include_router(targets_router)
+app.include_router(jobs_router, dependencies=[Depends(get_current_user)])
+app.include_router(lab_router, dependencies=[Depends(get_current_user)])
+app.include_router(pipelines_router, dependencies=[Depends(get_current_user)])
+app.include_router(platforms_router, dependencies=[Depends(get_current_user)])
+app.include_router(targets_router, dependencies=[Depends(get_current_user)])
 
 
 @app.get("/")

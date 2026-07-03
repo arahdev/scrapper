@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import {
   fetchHealth,
   fetchJobs,
+  type AuthUser,
   type ExtractionMode,
   getLatestExecution,
   getPipelineStatus,
@@ -20,6 +21,7 @@ import {
   type PipelineActionPayload,
   type PipelineExecutionSummary,
   type PipelineStatus,
+  type PipelineStatusMode,
   type SocialPlatform,
   type SocialTargetAccount,
   type TargetScope,
@@ -39,6 +41,8 @@ import {
   type JobSummary,
   type RecentJobRow,
 } from "./lib/app-helpers";
+import { useAuthSession } from "./hooks/useAuthSession";
+import LoginPage from "./pages/LoginPage";
 import PlatformAccountsPage from "./pages/PlatformAccountsPage";
 import PlatformLabPage from "./pages/PlatformLabPage";
 import PlatformTargetAccountsPage from "./pages/PlatformTargetAccountsPage";
@@ -70,6 +74,34 @@ const INCREMENTAL_LIMIT_DEFAULTS = {
 } as const;
 
 export default function App() {
+  const { bootstrap, error, signIn, signOut, status, user } = useAuthSession();
+
+  if (status === "loading") {
+    return (
+      <main className="grid min-h-screen place-items-center px-4 py-8">
+        <Card className="w-full max-w-[360px] border-[var(--line)] bg-[rgba(255,255,252,0.9)] text-center">
+          <CardContent className="p-6">
+            <p className="mini-label">KawalData</p>
+            <p className="m-0 font-semibold">Checking session...</p>
+          </CardContent>
+        </Card>
+      </main>
+    );
+  }
+
+  if (!user) {
+    return <LoginPage error={error} onBootstrap={bootstrap} onLogin={signIn} />;
+  }
+
+  return <OperationalApp currentUser={user} onLogout={() => void signOut()} />;
+}
+
+type OperationalAppProps = {
+  currentUser: AuthUser;
+  onLogout: () => void;
+};
+
+function OperationalApp({ currentUser, onLogout }: OperationalAppProps) {
   const {
     activePlatform,
     setActivePlatform,
@@ -518,6 +550,18 @@ export default function App() {
           <p className="sidebar-subtle">
             Environment: {health?.environment || "loading"}
           </p>
+          <div className="mt-4 border-t border-white/10 pt-4">
+            <p className="mini-label">Signed In</p>
+            <p className="m-0 truncate font-semibold">{currentUser.display_name || currentUser.email}</p>
+            <p className="sidebar-subtle truncate">{currentUser.role}</p>
+            <button
+              type="button"
+              className="mt-3 w-full rounded-full border border-white/15 bg-white/10 px-4 py-2 text-sm font-semibold text-white transition hover:bg-white/15"
+              onClick={onLogout}
+            >
+              Logout
+            </button>
+          </div>
         </div>
       </aside>
 

@@ -1,0 +1,42 @@
+from datetime import UTC, datetime, timedelta
+import unittest
+
+from app.services.auth import security
+
+
+class AuthSecurityTests(unittest.TestCase):
+    def test_password_hash_round_trip(self) -> None:
+        password_hash = security.hash_password("correct-horse-123")
+
+        self.assertTrue(security.verify_password("correct-horse-123", password_hash))
+        self.assertFalse(security.verify_password("wrong-password", password_hash))
+        self.assertNotIn("correct-horse-123", password_hash)
+
+    def test_access_token_round_trip(self) -> None:
+        token, expires_at = security.create_access_token(
+            subject="00000000-0000-0000-0000-000000000001",
+            email="admin@example.com",
+            role="admin",
+        )
+
+        payload = security.decode_access_token(token)
+
+        self.assertEqual(payload["sub"], "00000000-0000-0000-0000-000000000001")
+        self.assertEqual(payload["email"], "admin@example.com")
+        self.assertEqual(payload["role"], "admin")
+        self.assertGreater(expires_at, datetime.now(UTC) + timedelta(minutes=1))
+
+    def test_tampered_access_token_is_rejected(self) -> None:
+        token, _ = security.create_access_token(
+            subject="00000000-0000-0000-0000-000000000001",
+            email="admin@example.com",
+            role="admin",
+        )
+        tampered_token = f"{token[:-1]}x"
+
+        with self.assertRaises(security.AuthTokenError):
+            security.decode_access_token(tampered_token)
+
+
+if __name__ == "__main__":
+    unittest.main()

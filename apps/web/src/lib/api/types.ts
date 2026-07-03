@@ -5,6 +5,24 @@ export type ExtractionMode =
 
 export type PlatformName = string;
 
+export type AuthUser = {
+  id: string;
+  email: string;
+  display_name: string | null;
+  role: string;
+  is_active: boolean;
+  last_login_at: string | null;
+  created_at: string;
+  updated_at: string;
+};
+
+export type AuthTokenResponse = {
+  access_token: string;
+  token_type: "bearer";
+  expires_at: string;
+  user: AuthUser;
+};
+
 export type SocialPlatform = {
   name: string;
   display_name: string;

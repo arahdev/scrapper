@@ -22,6 +22,10 @@ class ApiRouteContractTests(unittest.TestCase):
         routes = {route.path for route in app.routes}
 
         expected_routes = {
+            "/auth/bootstrap",
+            "/auth/login",
+            "/auth/logout",
+            "/auth/me",
             "/health",
             "/social-platforms",
             "/social-accounts",
