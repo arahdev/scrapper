@@ -316,6 +316,7 @@ def execute_full_pipeline_once(payload: PipelineActionRequest) -> PipelineExecut
                     content_id=content["id"],
                     collected_comments=metrics["collected_comments"],
                     target_comments=content["comment_count"],
+                    status_reason=((job3.result or {}).get("scroll_plan") or {}).get("stop_reason"),
                 )
                 stage3_processed += metrics["processed"]
                 stage3_collected += metrics["collected_comments"]

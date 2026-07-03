@@ -171,6 +171,7 @@ def _row_to_content_item(row: tuple[Any, ...]) -> dict[str, Any]:
         "last_comment_crawled_at": row[17],
         "comments_collected_count": row[18],
         "is_engagement_final": row[19],
+        "comment_status_reason": row[20] if len(row) > 20 else None,
     }
 
 
@@ -293,6 +294,7 @@ def upsert_post_details(
     published_at = _to_datetime(row.get("posted_at"))
     parsed_comment_count = _to_int(row.get("comments"))
     comment_status = "DONE" if parsed_comment_count == 0 else "WAITING"
+    comment_status_reason = "no_comments" if parsed_comment_count == 0 else None
     with db_connection() as connection:
         with connection.cursor() as cursor:
             cursor.execute(
@@ -329,13 +331,13 @@ def upsert_post_details(
                 insert into social_contents (
                     platform, target_account_id, external_id, shortcode, content_url, content_type,
                     author_username, caption, like_count, comment_count, share_count, published_at,
-                    hashtags, detail_status, comment_status, last_detail_crawled_at, next_detail_crawl_at,
-                    next_comment_crawl_at,
+                    hashtags, detail_status, comment_status, comment_status_reason,
+                    last_detail_crawled_at, next_detail_crawl_at, next_comment_crawl_at,
                     is_engagement_final, raw_data, first_discovered_at, last_seen_at, created_at, updated_at
                 ) values (
                     %s, %s, %s, %s, %s, %s,
                     %s, %s, %s, %s, %s, %s,
-                    %s, %s, %s, %s, %s, %s, %s, %s::jsonb, %s, %s, %s, %s
+                    %s, %s, %s, %s, %s, %s, %s, %s, %s::jsonb, %s, %s, %s, %s
                 )
                 on conflict (platform, content_url) do update
                 set target_account_id = coalesce(excluded.target_account_id, social_contents.target_account_id),
@@ -351,6 +353,10 @@ def upsert_post_details(
                     comment_status = case
                         when excluded.comment_count = 0 then 'DONE'
                         else coalesce(social_contents.comment_status, 'WAITING')
+                    end,
+                    comment_status_reason = case
+                        when excluded.comment_count = 0 then 'no_comments'
+                        else social_contents.comment_status_reason
                     end,
                     last_detail_crawled_at = excluded.last_detail_crawled_at,
                     next_detail_crawl_at = excluded.next_detail_crawl_at,
@@ -381,6 +387,7 @@ def upsert_post_details(
                     _clean(row.get("hashtags")) or None,
                     detail_status,
                     comment_status,
+                    comment_status_reason,
                     now,
                     next_detail_crawl_at,
                     next_comment_crawl_at,
@@ -443,7 +450,7 @@ def list_due_detail_contents(
                        like_count, comment_count, share_count, published_at, detail_status,
                        comment_status, first_discovered_at, last_seen_at, next_detail_crawl_at,
                        next_comment_crawl_at, last_detail_crawled_at, last_comment_crawled_at,
-                       comments_collected_count, is_engagement_final
+                       comments_collected_count, is_engagement_final, comment_status_reason
                 from social_contents
                 where platform = %s
                   and detail_status = any(%s::text[])
@@ -484,7 +491,7 @@ def list_due_comment_contents(
                        like_count, comment_count, share_count, published_at, detail_status,
                        comment_status, first_discovered_at, last_seen_at, next_detail_crawl_at,
                        next_comment_crawl_at, last_detail_crawled_at, last_comment_crawled_at,
-                       comments_collected_count, is_engagement_final
+                       comments_collected_count, is_engagement_final, comment_status_reason
                 from social_contents
                 where platform = %s
                   and detail_status = any(%s::text[])
@@ -614,6 +621,7 @@ def finalize_comment_crawl(
     content_id: int,
     collected_comments: int,
     target_comments: int | None,
+    status_reason: str | None = None,
 ) -> None:
     now = datetime.now(UTC)
     with db_connection() as connection:
@@ -639,13 +647,16 @@ def finalize_comment_crawl(
             )
             if target_comments is not None and total_collected >= target_comments:
                 comment_status = "DONE"
+                effective_reason = "target_reached"
             else:
                 comment_status = "PARTIAL"
+                effective_reason = status_reason or "target_not_reached"
             cursor.execute(
                 """
                 update social_contents
                 set comments_collected_count = %s,
                     comment_status = %s,
+                    comment_status_reason = %s,
                     last_comment_crawled_at = %s,
                     next_comment_crawl_at = %s,
                     is_engagement_final = coalesce(is_engagement_final, false) or %s,
@@ -655,6 +666,7 @@ def finalize_comment_crawl(
                 (
                     total_collected,
                     comment_status,
+                    effective_reason,
                     now,
                     next_comment_crawl_at,
                     is_engagement_final,
