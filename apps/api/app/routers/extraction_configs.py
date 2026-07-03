@@ -9,14 +9,14 @@ from app.schemas.extraction_configs import (
     ExtractionConfigResponse,
 )
 from app.schemas.extraction_fields import ExtractionFieldOptionListResponse
-from app.services.extraction_config_store import (
+from app.repositories.extraction_config_repository import (
     create_extraction_config,
     delete_extraction_config,
     update_extraction_config,
     list_extraction_configs,
 )
-from app.services.extraction_field_store import list_extraction_fields
-from app.services.platform_store import require_social_platform
+from app.repositories.extraction_field_repository import list_extraction_fields
+from app.repositories.platform_repository import require_social_platform
 
 router = APIRouter(prefix="/social-extraction-configs", tags=["social-extraction-configs"])
 

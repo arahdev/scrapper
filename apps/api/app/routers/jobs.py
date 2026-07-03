@@ -5,9 +5,9 @@ from app.schemas.jobs import (
     JobExecutionResponse,
     JobListResponse,
 )
-from app.services.job_store import job_store
+from app.repositories.job_repository import job_store
 from app.services.job_executor import run_platform_job
-from app.services.worker_client import WorkerClientError
+from app.clients.worker_client import WorkerClientError
 
 router = APIRouter(prefix="/jobs", tags=["jobs"])
 

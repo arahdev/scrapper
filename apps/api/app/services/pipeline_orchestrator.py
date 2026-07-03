@@ -12,7 +12,7 @@ from app.schemas.pipelines import (
     PipelineStageProgress,
 )
 from app.schemas.targets import SocialTargetAccountResponse
-from app.services.content_store import (
+from app.repositories.content_repository import (
     finalize_comment_crawl,
     list_due_comment_contents,
     list_due_detail_contents,
@@ -20,15 +20,15 @@ from app.services.content_store import (
     upsert_discovered_posts,
     upsert_post_details,
 )
-from app.services.extraction_config_store import get_extraction_config
+from app.repositories.extraction_config_repository import get_extraction_config
 from app.services.job_executor import run_platform_job
-from app.services.pipeline_store import pipeline_store
-from app.services.target_account_store import (
+from app.repositories.pipeline_repository import pipeline_store
+from app.repositories.target_account_repository import (
     get_social_target_account,
     list_social_target_accounts,
     update_target_account_last_crawled_at,
 )
-from app.services.worker_client import WorkerClientError
+from app.clients.worker_client import WorkerClientError
 
 MAX_COMMENT_CRAWL_TARGET = 1000
 

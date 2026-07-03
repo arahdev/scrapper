@@ -6,13 +6,13 @@ from uuid import UUID
 
 from app.db import db_connection
 from app.schemas.platforms import PlatformName
-from app.services.content_schedule import (
+from app.services.content.schedule import (
     initial_maturity_due_at as _initial_maturity_due_at,
     maturity_deadline as _maturity_deadline,
     schedule_next_comment_crawl as _schedule_next_comment_crawl,
     schedule_next_detail_crawl as _schedule_next_detail_crawl,
 )
-from app.services.platform_store import require_social_platform
+from app.repositories.platform_repository import require_social_platform
 
 DETAIL_PENDING_STATUSES = ("WAITING", "PENDING", "PARTIAL")
 COMMENT_DETAIL_READY_STATUSES = ("DONE", "PARTIAL")

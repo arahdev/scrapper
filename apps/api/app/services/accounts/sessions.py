@@ -3,8 +3,8 @@ from uuid import UUID
 
 from app.schemas.accounts import SocialAccountResponse
 from app.schemas.platforms import PlatformName
-from app.services.account_store import update_social_account_status
-from app.services.worker_client import get_platform_auth_status, select_platform_account
+from app.repositories.account_repository import update_social_account_status
+from app.clients.worker_client import get_platform_auth_status, select_platform_account
 
 
 def select_account_for_worker(account: SocialAccountResponse) -> dict[str, Any]:

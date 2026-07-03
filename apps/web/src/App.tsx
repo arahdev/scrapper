@@ -19,50 +19,42 @@ import {
   type ExtractionConfig,
   type PipelineActionPayload,
   type PipelineExecutionSummary,
-  type PipelineStageProgress,
   type PipelineStatus,
-  type PipelineStatusMode,
   type SocialPlatform,
   type SocialTargetAccount,
   type TargetScope,
   runDiscoverOnce,
   runFullPipelineOnce,
 } from "./lib/api";
-import PlatformAccountsPage from "./components/PlatformAccountsPage";
-import PlatformLab from "./components/PlatformLab";
-import PlatformTargetAccountsPage from "./components/PlatformTargetAccountsPage";
+import {
+  extractionConfigOptionLabel,
+  fallbackExecutionFromJob,
+  flattenStageProgress,
+  formatDate,
+  formatPipelineMode,
+  isPositiveInteger,
+  isValidUrl,
+  pageTitle,
+  platformLabel,
+  type JobSummary,
+  type RecentJobRow,
+} from "./lib/app-helpers";
+import PlatformAccountsPage from "./pages/PlatformAccountsPage";
+import PlatformLabPage from "./pages/PlatformLabPage";
+import PlatformTargetAccountsPage from "./pages/PlatformTargetAccountsPage";
 import { Button } from "./components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "./components/ui/card";
 import { Checkbox } from "./components/ui/checkbox";
 import { Input } from "./components/ui/input";
 import { Select } from "./components/ui/select";
+import { usePlatformBootstrap } from "./hooks/usePlatformBootstrap";
 
 type HealthState = {
   status: string;
   environment: string;
 };
 
-type JobSummary = {
-  job_id: string;
-  service: string;
-  status: string;
-  target_url: string;
-  created_at: string;
-  updated_at: string | null;
-  error: string | null;
-  result: {
-    title?: string;
-    candidate_count?: number;
-    extracted_row_count?: number;
-  } | null;
-  extraction_mode: ExtractionMode;
-};
-
-type PageId = "running-jobs" | "instagram-auth" | "instagram-targets" | "instagram-lab";
 type ActionKind = "discover-once" | "full-pipeline-once" | "start-auto" | "stop-auto";
-type RecentJobRow = PipelineExecutionSummary & {
-  source: "pipeline" | "jobs-fallback";
-};
 
 const INITIAL_LIMIT_DEFAULTS = {
   max_scroll: 50,
@@ -77,154 +69,15 @@ const INCREMENTAL_LIMIT_DEFAULTS = {
   stop_after_no_new_items: 3,
 } as const;
 
-function formatDate(value: string | null) {
-  if (!value) {
-    return "-";
-  }
-
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) {
-    return value;
-  }
-
-  return new Intl.DateTimeFormat("id-ID", {
-    dateStyle: "medium",
-    timeStyle: "short",
-  }).format(date);
-}
-
-function platformLabel(platform: PlatformName, platforms: SocialPlatform[]) {
-  return platforms.find((item) => item.name === platform)?.display_name || platform;
-}
-
-function pageTitle(page: PageId, platform: PlatformName, platforms: SocialPlatform[]) {
-  if (page === "running-jobs") {
-    return `${platformLabel(platform, platforms)} Operational Workspace`;
-  }
-  if (page === "instagram-auth") {
-    return `${platformLabel(platform, platforms)} Account Session Manager`;
-  }
-  if (page === "instagram-targets") {
-    return `${platformLabel(platform, platforms)} Target Account Registry`;
-  }
-  return `${platformLabel(platform, platforms)} Direct Scraping Lab`;
-}
-
-function extractionConfigOptionLabel(
-  config: ExtractionConfig,
-  configs: ExtractionConfig[],
-) {
-  const duplicateCount = configs.filter(
-    (item) =>
-      item.extraction_mode === config.extraction_mode &&
-      item.name.trim().toLowerCase() === config.name.trim().toLowerCase(),
-  ).length;
-  if (duplicateCount <= 1) {
-    return config.name;
-  }
-  return `${config.name} (${formatDate(config.created_at)})`;
-}
-
-function formatPipelineMode(mode: PipelineStatusMode) {
-  if (mode === "manual") {
-    return "Manual";
-  }
-  if (mode === "auto_running") {
-    return "Auto Running";
-  }
-  if (mode === "error") {
-    return "Error";
-  }
-  return "Stopped";
-}
-
-function formatDurationFromDates(startedAt: string | null, finishedAt: string | null) {
-  if (!startedAt || !finishedAt) {
-    return "-";
-  }
-
-  const started = new Date(startedAt);
-  const finished = new Date(finishedAt);
-  if (Number.isNaN(started.getTime()) || Number.isNaN(finished.getTime())) {
-    return "-";
-  }
-
-  const totalSeconds = Math.max(0, Math.round((finished.getTime() - started.getTime()) / 1000));
-  const hours = Math.floor(totalSeconds / 3600);
-  const minutes = Math.floor((totalSeconds % 3600) / 60);
-  const seconds = totalSeconds % 60;
-
-  if (hours > 0) {
-    return `${hours}j ${minutes}m`;
-  }
-  if (minutes > 0) {
-    return `${minutes}m ${seconds}d`;
-  }
-  return `${seconds}d`;
-}
-
-function isPositiveInteger(value: string) {
-  return Number.isInteger(Number(value)) && Number(value) > 0;
-}
-
-function isValidUrl(value: string) {
-  try {
-    new URL(value);
-    return true;
-  } catch {
-    return false;
-  }
-}
-
-function flattenStageProgress(progress: PipelineStageProgress | null | undefined) {
-  if (!progress) {
-    return {
-      found: null,
-      new: null,
-      processed: null,
-      failed: null,
-    };
-  }
-
-  const found = progress.job_1?.found ?? null;
-  const nextNew = progress.job_1?.new ?? null;
-  const processed =
-    progress.job_3?.processed ?? progress.job_2?.processed ?? null;
-  const failed =
-    progress.job_3?.failed ?? progress.job_2?.failed ?? null;
-
-  return {
-    found,
-    new: nextNew,
-    processed,
-    failed,
-  };
-}
-
-function fallbackExecutionFromJob(job: JobSummary): RecentJobRow {
-  return {
-    job_id: job.job_id,
-    execution_type: "manual_once",
-    job_type: job.extraction_mode,
-    target_account: job.target_url,
-    status: job.status,
-    started_at: job.created_at,
-    finished_at: job.updated_at,
-    duration: formatDurationFromDates(job.created_at, job.updated_at),
-    error_message: job.error,
-    found: job.result?.candidate_count ?? null,
-    new: null,
-    processed: job.result?.extracted_row_count ?? null,
-    failed: job.error ? 1 : 0,
-    stage_progress: null,
-    source: "jobs-fallback",
-  };
-}
-
 export default function App() {
-  const [activePlatform, setActivePlatform] = useState<PlatformName>("instagram");
-  const [activePage, setActivePage] = useState<PageId>("running-jobs");
-  const [isSidebarCollapsed, setIsSidebarCollapsed] = useState(false);
+  const {
+    activePlatform,
+    setActivePlatform,
+    activePage,
+    setActivePage,
+    isSidebarCollapsed,
+    setIsSidebarCollapsed,
+  } = usePlatformBootstrap();
   const [platforms, setPlatforms] = useState<SocialPlatform[]>([]);
   const [health, setHealth] = useState<HealthState | null>(null);
   const [jobs, setJobs] = useState<JobSummary[]>([]);
@@ -1301,65 +1154,29 @@ export default function App() {
             </section>
           </>
         ) : activePage === "instagram-auth" ? (
-          <section className="mb-7">
-            <div className="mb-4 flex flex-col items-stretch justify-between gap-5 lg:flex-row lg:items-end">
-              <div>
-                <p className="mini-label">Accounts</p>
-                <h3 className="m-0">Multi-account session control</h3>
-              </div>
-              <p className="section-copy">
-                Kelola login, session state, dan pemilihan account aktif untuk platform yang sedang dipakai.
-              </p>
-            </div>
-
-            <PlatformAccountsPage
-              accounts={accounts}
-              platform={activePlatform}
-              selectedAccountId={selectedAccountId}
-              onSelectAccount={handleSelectAccount}
-              onRefreshAccounts={loadDashboard}
-            />
-          </section>
+          <PlatformAccountsPage
+            accounts={accounts}
+            platform={activePlatform}
+            selectedAccountId={selectedAccountId}
+            onSelectAccount={handleSelectAccount}
+            onRefreshAccounts={loadDashboard}
+          />
         ) : activePage === "instagram-targets" ? (
-          <section className="mb-7">
-            <div className="mb-4 flex flex-col items-stretch justify-between gap-5 lg:flex-row lg:items-end">
-              <div>
-                <p className="mini-label">Targets</p>
-                <h3 className="m-0">Profile target registry</h3>
-              </div>
-              <p className="section-copy">
-                Kelola daftar account target untuk platform aktif yang akan dipakai sebagai sumber dropdown di mode profile posts.
-              </p>
-            </div>
-
-            <PlatformTargetAccountsPage
-              platform={activePlatform}
-              targets={targetAccounts}
-              onRefreshTargets={loadDashboard}
-            />
-          </section>
+          <PlatformTargetAccountsPage
+            platform={activePlatform}
+            targets={targetAccounts}
+            onRefreshTargets={loadDashboard}
+          />
         ) : (
-          <section className="mb-7">
-            <div className="mb-4 flex flex-col items-stretch justify-between gap-5 lg:flex-row lg:items-end">
-              <div>
-                <p className="mini-label">Lab</p>
-                <h3 className="m-0">Interactive scraping workspace</h3>
-              </div>
-              <p className="section-copy">
-                Halaman ini khusus untuk eksperimen selector, pagination, dan preview hasil ekstraksi pada platform aktif.
-              </p>
-            </div>
-
-            <PlatformLab
-              accounts={accounts}
-              platform={activePlatform}
-              extractionConfigs={extractionConfigs}
-              targets={targetAccounts}
-              selectedAccountId={selectedAccountId}
-              onSelectAccount={handleSelectAccount}
-              onRefreshConfigs={loadDashboard}
-            />
-          </section>
+          <PlatformLabPage
+            accounts={accounts}
+            platform={activePlatform}
+            extractionConfigs={extractionConfigs}
+            targets={targetAccounts}
+            selectedAccountId={selectedAccountId}
+            onSelectAccount={handleSelectAccount}
+            onRefreshConfigs={loadDashboard}
+          />
         )}
 
         {error ? <p className="error-banner">{error}</p> : null}

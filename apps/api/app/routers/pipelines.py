@@ -13,9 +13,9 @@ from app.services.pipeline_orchestrator import (
     execute_discover_once,
     execute_full_pipeline_once,
 )
-from app.services.pipeline_store import pipeline_store
-from app.services.pipeline_validation import validate_pipeline_payload
-from app.services.worker_client import WorkerClientError
+from app.repositories.pipeline_repository import pipeline_store
+from app.services.pipeline.validation import validate_pipeline_payload
+from app.clients.worker_client import WorkerClientError
 
 router = APIRouter(prefix="/pipelines/instagram", tags=["pipelines"])
 

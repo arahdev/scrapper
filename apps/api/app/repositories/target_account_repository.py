@@ -5,7 +5,7 @@ from uuid import UUID, uuid4
 from app.db import db_connection
 from app.schemas.platforms import PlatformName
 from app.schemas.targets import SocialTargetAccountResponse
-from app.services.platform_store import require_social_platform
+from app.repositories.platform_repository import require_social_platform
 
 
 def _has_target_account_column(connection, column_name: str) -> bool:

@@ -9,18 +9,18 @@ from app.schemas.accounts import (
     SocialAccountUpdateRequest,
 )
 from app.schemas.platforms import PlatformName
-from app.services.account_sessions import (
+from app.services.accounts.sessions import (
     select_account_for_worker,
     update_account_from_auth_status,
 )
-from app.services.account_store import (
+from app.repositories.account_repository import (
     create_social_account,
     delete_social_account,
     get_social_account,
     list_social_accounts,
     update_social_account,
 )
-from app.services.worker_client import (
+from app.clients.worker_client import (
     WorkerClientError,
     get_platform_auth_status,
     post_platform_auth_action,

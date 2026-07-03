@@ -4,14 +4,14 @@ from uuid import UUID
 from fastapi import APIRouter, HTTPException
 
 from app.schemas.platforms import PlatformName
-from app.services.account_sessions import (
+from app.services.accounts.sessions import (
     check_saved_session_for_account,
     select_account_for_worker,
 )
-from app.services.account_store import get_social_account
-from app.services.extraction_config_store import get_extraction_config
+from app.repositories.account_repository import get_social_account
+from app.repositories.extraction_config_repository import get_extraction_config
 from app.services.extraction_profiles import build_extraction_profile_payload
-from app.services.worker_client import (
+from app.clients.worker_client import (
     WorkerClientError,
     get_platform_session_status,
     post_platform_auth_action,

@@ -1,10 +1,10 @@
 from app.schemas.jobs import ExtractionMode, JobResponse, ServiceName
-from app.services.account_sessions import ensure_valid_account_session
-from app.services.account_store import get_social_account
-from app.services.extraction_config_store import get_extraction_config
+from app.services.accounts.sessions import ensure_valid_account_session
+from app.repositories.account_repository import get_social_account
+from app.repositories.extraction_config_repository import get_extraction_config
 from app.services.extraction_profiles import build_extraction_profile_payload
-from app.services.job_store import job_store
-from app.services.worker_client import (
+from app.repositories.job_repository import job_store
+from app.clients.worker_client import (
     execute_platform_job,
 )
 

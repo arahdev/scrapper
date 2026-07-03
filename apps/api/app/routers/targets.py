@@ -9,7 +9,7 @@ from app.schemas.targets import (
     SocialTargetAccountListResponse,
     SocialTargetAccountResponse,
 )
-from app.services.target_account_store import (
+from app.repositories.target_account_repository import (
     create_social_target_account,
     delete_social_target_account,
     list_social_target_accounts,
