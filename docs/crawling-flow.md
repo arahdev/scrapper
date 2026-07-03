@@ -170,6 +170,20 @@ Status comment:
 - `DONE` jika `comments_collected_count >= comment_count`
 - `PARTIAL` jika komentar yang terkumpul masih di bawah target
 
+Policy tambahan untuk comments retry:
+
+- toleransi target diprioritaskan lebih dulu
+- jika worker berhenti dengan `reached_end` dan hasil yang terkumpul sudah minimal `70%` dari `comment_count`, content dianggap cukup dan status diubah ke `DONE`
+- jika hasil masih `PARTIAL`, backend akan cek apakah ada progress dibanding crawl sebelumnya
+- jika `comments_collected_count` tidak bertambah sama sekali selama `2` kali crawl berturut-turut, status diubah ke `DONE` agar tidak terus memboroskan resource
+
+Field tambahan untuk observability comments:
+
+- `comment_status_reason`
+  - contoh: `target_reached`, `target_tolerance_reached_end`, `max_scroll_reached`, `stop_after_no_new_items`, `reached_end`, `no_progress_limit_reached`, `no_comments`
+- `comment_no_progress_runs`
+  - menghitung berapa kali crawl comments berturut-turut tidak menambah jumlah comment unik yang tersimpan
+
 ## Scrolling Comment
 
 `Job 3` sekarang sudah memakai scrolling di worker.
@@ -233,6 +247,8 @@ Field penting:
 - `last_comment_crawled_at`
 - `comments_collected_count`
 - `is_engagement_final`
+- `comment_status_reason`
+- `comment_no_progress_runs`
 
 ### `social_comments`
 
