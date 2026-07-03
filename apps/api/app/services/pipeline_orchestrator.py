@@ -13,6 +13,7 @@ from app.schemas.pipelines import (
 )
 from app.schemas.targets import SocialTargetAccountResponse
 from app.services.content_store import (
+    get_content_comment_count_by_url,
     get_content_id_by_url,
     upsert_comments,
     upsert_discovered_posts,
@@ -78,6 +79,7 @@ def _run_stage(
     extraction_mode: ExtractionMode,
     extraction_config_id,
     target_account_id=None,
+    execution_options: dict[str, object] | None = None,
 ):
     return run_platform_job(
         account_id=payload.account_id,
@@ -86,6 +88,7 @@ def _run_stage(
         extraction_mode=extraction_mode,
         extraction_config_id=extraction_config_id,
         target_account_id=target_account_id,
+        execution_options=execution_options,
     )
 
 
@@ -113,6 +116,26 @@ def _crawl_post_limit(payload: PipelineActionRequest, target: SocialTargetAccoun
     if target.last_crawled_at is None:
         return payload.initial_limits.max_posts or 300
     return payload.incremental_limits.max_new_posts or 30
+
+
+def _comment_execution_options(
+    payload: PipelineActionRequest,
+    target: SocialTargetAccountResponse,
+    *,
+    comment_count: int | None,
+) -> dict[str, object]:
+    if target.last_crawled_at is None:
+        limits = payload.initial_limits
+    else:
+        limits = payload.incremental_limits
+    return {
+        "auto_scroll_comments": True,
+        "target_comment_count": comment_count,
+        "max_scroll": limits.max_scroll,
+        "stop_after_no_new_items": limits.stop_after_no_new_items,
+        "min_delay": 0.75,
+        "max_delay": 1.5,
+    }
 
 
 def execute_discover_once(payload: PipelineActionRequest) -> PipelineExecutionSummary:
@@ -266,6 +289,11 @@ def execute_full_pipeline_once(payload: PipelineActionRequest) -> PipelineExecut
                     extraction_mode="comment",
                     extraction_config_id=payload.stage_configs.comments_config_id,
                     target_account_id=payload.target_account_id,
+                    execution_options=_comment_execution_options(
+                        payload,
+                        target,
+                        comment_count=get_content_comment_count_by_url(payload.platform, post_url),
+                    ),
                 )
                 content_id = get_content_id_by_url(payload.platform, post_url)
                 if content_id is None:

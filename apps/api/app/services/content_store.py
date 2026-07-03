@@ -216,6 +216,21 @@ def get_content_id_by_url(platform: PlatformName, content_url: str) -> int | Non
     return int(row[0]) if row else None
 
 
+def get_content_comment_count_by_url(platform: PlatformName, content_url: str) -> int | None:
+    with db_connection() as connection:
+        with connection.cursor() as cursor:
+            cursor.execute(
+                """
+                select comment_count
+                from social_contents
+                where platform = %s and content_url = %s
+                """,
+                (platform, content_url),
+            )
+            row = cursor.fetchone()
+    return int(row[0]) if row and row[0] is not None else None
+
+
 def upsert_comments(
     *,
     platform: PlatformName,

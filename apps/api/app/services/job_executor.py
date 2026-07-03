@@ -29,6 +29,7 @@ def run_platform_job(
     extraction_mode: ExtractionMode,
     extraction_config_id=None,
     target_account_id=None,
+    execution_options: dict[str, object] | None = None,
 ) -> JobResponse:
     account = get_social_account(account_id, service)
     if account is None:
@@ -72,6 +73,7 @@ def run_platform_job(
             "extraction_profile": (
                 build_extraction_profile_payload(extraction_config) if extraction_config else None
             ),
+            "execution_options": execution_options,
         },
     )
 

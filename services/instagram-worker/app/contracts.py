@@ -20,6 +20,7 @@ class ScrapeJob(BaseModel):
     created_at: datetime
     extraction_mode: ExtractionMode = "comment"
     extraction_profile: dict[str, Any] | None = None
+    execution_options: dict[str, Any] | None = None
 
 
 class WorkerExecutionResult(BaseModel):
