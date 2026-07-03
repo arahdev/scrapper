@@ -38,6 +38,7 @@ import {
   usesTargetAccount,
 } from "./lab/helpers";
 import type { NextButtonResult, PreviewPayload } from "./lab/types";
+import { usePlatformLab } from "../hooks/usePlatformLab";
 
 type SessionStatus = {
   has_browser: boolean;
@@ -78,7 +79,6 @@ export default function PlatformLab({
   onSelectAccount,
   onRefreshConfigs,
 }: PlatformLabProps) {
-  const validAccounts = accounts.filter((account) => account.session_status === "VALID");
   const [targetUrl, setTargetUrl] = useState("https://www.instagram.com/");
   const [selectedTargetId, setSelectedTargetId] = useState("");
   const [selectedExtractionConfigId, setSelectedExtractionConfigId] = useState("");
@@ -99,15 +99,22 @@ export default function PlatformLab({
   const [autoScrollRunning, setAutoScrollRunning] = useState(false);
   const [busy, setBusy] = useState(false);
   const autoScrollRef = useRef(false);
-
-  const selectedAccount = accounts.find((item) => item.id === selectedAccountId) || null;
-  const selectedTarget = targets.find((item) => item.id === selectedTargetId) || null;
-  const filteredExtractionConfigs = extractionConfigs.filter(
-    (config) => config.extraction_mode === extractionMode,
-  );
-  const selectedExtractionConfig =
-    filteredExtractionConfigs.find((config) => config.id === selectedExtractionConfigId) || null;
-  const isSavedConfigSelected = Boolean(selectedExtractionConfig);
+  const {
+    filteredExtractionConfigs,
+    isSavedConfigSelected,
+    selectedAccount,
+    selectedExtractionConfig,
+    selectedTarget,
+    validAccounts,
+  } = usePlatformLab({
+    accounts,
+    extractionConfigs,
+    targets,
+    selectedAccountId,
+    selectedTargetId,
+    selectedExtractionConfigId,
+    extractionMode,
+  });
 
   useEffect(() => {
     async function loadStatus() {
