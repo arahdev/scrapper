@@ -31,7 +31,7 @@ from app.repositories.target_account_repository import (
 from app.clients.worker_client import WorkerClientError
 
 MAX_COMMENT_CRAWL_TARGET = 1000
-DEFAULT_FOLLOWUP_LIMIT = 300
+DEFAULT_INCREMENTAL_EXISTING_LIMIT = 15
 
 
 def _format_duration(started_at: datetime, finished_at: datetime) -> str:
@@ -94,22 +94,23 @@ def _discover_execution_options(
     *,
     target_account_id: UUID | None,
 ) -> dict[str, object]:
+    crawl_settings = payload.crawl_settings
     if target.last_crawled_at is None:
         return {
-            "max_scroll": payload.initial_limits.max_scroll,
-            "max_posts": payload.initial_limits.max_posts or DEFAULT_FOLLOWUP_LIMIT,
-            "stop_after_no_new_items": payload.initial_limits.stop_after_no_new_items,
-            "min_delay": 0.75,
-            "max_delay": 1.5,
+            "max_scroll": crawl_settings.max_scroll,
+            "max_posts": payload.initial_limits.max_posts,
+            "stop_after_no_new_items": crawl_settings.stop_after_no_new_items,
+            "min_delay": crawl_settings.min_delay,
+            "max_delay": crawl_settings.max_delay,
         }
 
     execution_options: dict[str, object] = {
-        "max_scroll": payload.incremental_limits.max_scroll,
-        "max_new_posts": payload.incremental_limits.max_new_posts or 30,
-        "stop_after_existing_items": payload.incremental_limits.stop_after_existing_items or 15,
-        "stop_after_no_new_items": payload.incremental_limits.stop_after_no_new_items,
-        "min_delay": 0.75,
-        "max_delay": 1.5,
+        "max_scroll": crawl_settings.max_scroll,
+        "max_new_posts": payload.incremental_limits.max_posts,
+        "stop_after_existing_items": DEFAULT_INCREMENTAL_EXISTING_LIMIT,
+        "stop_after_no_new_items": crawl_settings.stop_after_no_new_items,
+        "min_delay": crawl_settings.min_delay,
+        "max_delay": crawl_settings.max_delay,
     }
     if target_account_id is not None:
         execution_options["known_post_urls"] = list_content_urls(
@@ -131,10 +132,7 @@ def _comment_execution_options(
     *,
     comment_count: int | None,
 ) -> dict[str, object]:
-    if target.last_crawled_at is None:
-        limits = payload.initial_limits
-    else:
-        limits = payload.incremental_limits
+    crawl_settings = payload.crawl_settings
     return {
         "auto_scroll_comments": True,
         "target_comment_count": (
@@ -142,10 +140,10 @@ def _comment_execution_options(
             if comment_count is not None
             else None
         ),
-        "max_scroll": limits.max_scroll,
-        "stop_after_no_new_items": limits.stop_after_no_new_items,
-        "min_delay": 0.75,
-        "max_delay": 1.5,
+        "max_scroll": crawl_settings.max_scroll,
+        "stop_after_no_new_items": crawl_settings.stop_after_no_new_items,
+        "min_delay": crawl_settings.min_delay,
+        "max_delay": crawl_settings.max_delay,
     }
 
 
