@@ -1,3 +1,4 @@
+from collections.abc import Callable
 from typing import Any
 
 from app.session_runtime import SESSION
@@ -45,6 +46,8 @@ def _merge_rows(
 def run_post_scroll_loop(
     initial_preview: dict[str, Any],
     execution_options: dict[str, Any] | None,
+    *,
+    should_stop: Callable[[], bool] | None = None,
 ) -> dict[str, Any]:
     options = execution_options or {}
     max_scroll = max(0, int(options.get("max_scroll") or 0))
@@ -75,6 +78,9 @@ def run_post_scroll_loop(
     new_post_count += discovered_new_posts
 
     while True:
+        if should_stop is not None and should_stop():
+            stop_reason = "cancelled"
+            break
         total_posts = len(merged_rows)
         if max_posts is not None and total_posts >= max_posts:
             stop_reason = "max_posts_reached"

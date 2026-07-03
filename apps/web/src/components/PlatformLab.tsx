@@ -13,10 +13,12 @@ import {
   openPlatformLab,
   refreshPlatformLab,
   restartPlatformLabBrowser,
+  scrollPlatformLabAuto,
   scrollPlatformLabOnce,
   setPlatformExtractionMode,
   setPlatformExtractionProfile,
   setPlatformNextButton,
+  stopPlatformLabAutoScroll,
   startPlatformLabBrowser,
   stopPlatformLabBrowser,
   switchPlatformCandidate,
@@ -94,6 +96,8 @@ export default function PlatformLab({
   const [sessionStatus, setSessionStatus] = useState<SessionStatus | null>(null);
   const [minDelay, setMinDelay] = useState("10");
   const [maxDelay, setMaxDelay] = useState("20");
+  const [maxScroll, setMaxScroll] = useState("50");
+  const [maxItem, setMaxItem] = useState("300");
   const [stableRoundsLimit, setStableRoundsLimit] = useState("5");
   const [stopWhenStable, setStopWhenStable] = useState(true);
   const [autoScrollRunning, setAutoScrollRunning] = useState(false);
@@ -440,46 +444,31 @@ export default function PlatformLab({
     setBusy(true);
     setStatus("Scroll otomatis berjalan...");
 
-    const stopAtStable = stopWhenStable;
-    const stableLimit = parsePositiveInteger(stableRoundsLimit, 5);
-    let lastExtractedRowCount = -1;
-    let stableRounds = 0;
-
     try {
       await onSelectAccount(selectedAccountId);
-      while (autoScrollRef.current) {
-        const data = await scrollOnce();
-        const scrollInfo = data.scroll ?? {};
-        const extractedRowCount = data.extracted_row_count ?? 0;
-
-        if (stopAtStable) {
-          if (extractedRowCount <= lastExtractedRowCount) {
-            stableRounds += 1;
-          } else {
-            stableRounds = 0;
-          }
-          lastExtractedRowCount = extractedRowCount;
-
-          if (stableRounds >= stableLimit) {
-            setStatus(
-              `Scroll otomatis selesai: data tidak bertambah selama ${stableLimit} putaran.`,
-            );
-            break;
-          }
-        }
-
-        if (!scrollInfo.moved || scrollInfo.reached_end) {
-          setStatus("Scroll otomatis selesai: area scroll sudah mencapai akhir.");
-          break;
-        }
-
+      const data = await scrollPlatformLabAuto(platform, {
+        min_delay: parseDelay(minDelay, 1),
+        max_delay: Math.max(parseDelay(minDelay, 1), parseDelay(maxDelay, 2)),
+        max_scroll: parsePositiveInteger(maxScroll, 50),
+        stop_after_no_new_items: stopWhenStable
+          ? parsePositiveInteger(stableRoundsLimit, 5)
+          : 9999,
+        max_posts: parsePositiveInteger(maxItem, 300),
+      });
+      handlePreview(data);
+      const scrollPlan = data.scroll_plan ?? {};
+      const stopReason = String(scrollPlan.stop_reason || "completed");
+      const totalRows = Number(data.extracted_row_count || 0);
+      if (stopReason === "stop_after_no_new_items") {
         setStatus(
-          `Scroll otomatis berjalan... top ${String(scrollInfo.after_top || 0)}/${String(
-            scrollInfo.max_top || 0,
-          )} | rows ${extractedRowCount} | delta ${String(
-            scrollInfo.row_count_before || 0,
-          )}->${String(scrollInfo.row_count_after || 0)} | stagnan ${stableRounds}/${stableLimit}`,
+          `Scroll otomatis selesai: data tidak bertambah selama ${String(
+            scrollPlan.stop_after_no_new_items || stableRoundsLimit,
+          )} putaran.`,
         );
+      } else if (stopReason === "cancelled") {
+        setStatus("Scroll otomatis dihentikan.");
+      } else {
+        setStatus(`Scroll otomatis selesai: ${stopReason} | rows ${String(totalRows)}.`);
       }
     } catch (error) {
       const text = error instanceof Error ? error.message : String(error);
@@ -491,9 +480,14 @@ export default function PlatformLab({
     }
   }
 
-  function stopAutoScroll() {
+  async function stopAutoScroll() {
     autoScrollRef.current = false;
     setAutoScrollRunning(false);
+    try {
+      await stopPlatformLabAutoScroll(platform);
+    } catch {
+      // Best effort only.
+    }
     setStatus("Scroll otomatis dihentikan.");
   }
 
@@ -951,6 +945,17 @@ export default function PlatformLab({
           <label className="grid gap-2">
             <span className="text-sm text-[var(--muted)]">Jeda Max (detik)</span>
             <Input value={maxDelay} onChange={(event) => setMaxDelay(event.target.value)} />
+          </label>
+        </div>
+
+        <div className="delay-grid">
+          <label className="grid gap-2">
+            <span className="text-sm text-[var(--muted)]">max_scroll</span>
+            <Input value={maxScroll} onChange={(event) => setMaxScroll(event.target.value)} />
+          </label>
+          <label className="grid gap-2">
+            <span className="text-sm text-[var(--muted)]">max_item</span>
+            <Input value={maxItem} onChange={(event) => setMaxItem(event.target.value)} />
           </label>
         </div>
 

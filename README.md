@@ -42,6 +42,19 @@ Mode ekstraksi yang dipakai lintas frontend, API, worker, dan config database:
 Mode lama seperti `instagram_profile_posts`, `instagram_post_captions`, dan `generic`
 sudah dimigrasikan ke penamaan yang lebih pendek lewat Alembic.
 
+## Core Processing Rule
+
+Untuk crawl/scroll otomatis Instagram, `Instagram Lab` dan `Running Jobs` harus berbagi core processing yang sama di worker service, bukan punya dua algoritma terpisah.
+
+Prinsipnya:
+
+- `services/instagram-worker/app/services/` adalah source of truth untuk loop scroll dan stop logic.
+- `Instagram Lab` berfungsi sebagai test bench/interaktif wrapper.
+- `Running Jobs` berfungsi sebagai orchestration wrapper dari API/pipeline.
+- Perubahan perilaku crawl seperti `max_scroll`, target item, stagnation limit, delay, dan `scroll_plan` harus dilakukan di core worker service lalu dipakai ulang oleh kedua flow tersebut.
+
+Dengan aturan ini, jika perilaku scraping diuji benar di Lab, implementasi yang sama dapat diterapkan ke Running Jobs tanpa membuat atau memelihara dua code path yang berbeda.
+
 ## Langkah Berikutnya
 
 1. Pindahkan job execution dari mode session-driven ke mode queue/job runner di worker.

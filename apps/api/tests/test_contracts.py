@@ -38,6 +38,8 @@ class ApiRouteContractTests(unittest.TestCase):
             "/jobs",
             "/lab/instagram/status",
             "/lab/instagram/open",
+            "/lab/instagram/scroll-auto",
+            "/lab/instagram/scroll-auto/stop",
             "/pipelines/instagram/status",
             "/pipelines/instagram/run-discover-once",
             "/pipelines/instagram/run-full-pipeline-once",

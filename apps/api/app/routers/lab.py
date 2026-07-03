@@ -201,6 +201,23 @@ def lab_scroll_once(payload: dict[str, Any]) -> dict[str, Any]:
         raise HTTPException(status_code=502, detail=str(exc)) from exc
 
 
+@router.post("/scroll-auto")
+def lab_scroll_auto(payload: dict[str, Any]) -> dict[str, Any]:
+    platform = str(payload.get("platform") or "instagram")
+    try:
+        return post_platform_session_action(platform, "/session/scroll-auto", payload)
+    except WorkerClientError as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+
+
+@router.post("/scroll-auto/stop")
+def lab_scroll_auto_stop(platform: PlatformName = "instagram") -> dict[str, Any]:
+    try:
+        return post_platform_session_action(platform, "/session/scroll-auto/stop")
+    except WorkerClientError as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+
+
 @router.post("/close")
 def lab_close(platform: PlatformName = "instagram") -> dict[str, Any]:
     try:

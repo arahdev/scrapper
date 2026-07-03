@@ -1,3 +1,4 @@
+from collections.abc import Callable
 from typing import Any
 
 from app.session_runtime import SESSION
@@ -6,6 +7,8 @@ from app.session_runtime import SESSION
 def run_comment_scroll_loop(
     initial_preview: dict[str, Any],
     execution_options: dict[str, Any] | None,
+    *,
+    should_stop: Callable[[], bool] | None = None,
 ) -> dict[str, Any]:
     options = execution_options or {}
     if not options.get("auto_scroll_comments"):
@@ -34,6 +37,9 @@ def run_comment_scroll_loop(
         return preview
 
     for attempt in range(max_scroll):
+        if should_stop is not None and should_stop():
+            stop_reason = "cancelled"
+            break
         if target_comment_count is not None and current_count >= target_comment_count:
             stop_reason = "target_comment_count_reached"
             break

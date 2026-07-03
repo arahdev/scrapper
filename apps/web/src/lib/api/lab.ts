@@ -130,6 +130,32 @@ export function scrollPlatformLabOnce(platform: PlatformName, minDelay: number, 
   });
 }
 
+export function scrollPlatformLabAuto(
+  platform: PlatformName,
+  payload: {
+    min_delay: number;
+    max_delay: number;
+    max_scroll: number;
+    stop_after_no_new_items: number;
+    max_posts?: number;
+  },
+) {
+  return request<any>("/lab/instagram/scroll-auto", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      platform,
+      ...payload,
+    }),
+  });
+}
+
+export function stopPlatformLabAutoScroll(platform: PlatformName) {
+  return request<any>(withPlatform("/lab/instagram/scroll-auto/stop", platform), {
+    method: "POST",
+  });
+}
+
 export function closePlatformLab(platform: PlatformName) {
   return request<any>(withPlatform("/lab/instagram/close", platform), {
     method: "POST",

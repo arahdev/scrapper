@@ -1,11 +1,14 @@
+import threading
 from typing import Any
 
 from fastapi import APIRouter, HTTPException
 
 from app.auth_runtime import AUTH_RUNTIME
 from app.session_runtime import SESSION
+from app.services.auto_scroll import run_auto_scroll_loop
 
 router = APIRouter(tags=["session"])
+AUTO_SCROLL_STOP_EVENT = threading.Event()
 
 
 @router.get("/session/status")
@@ -113,6 +116,38 @@ def session_scroll_once(payload: dict[str, Any]) -> dict[str, Any]:
         return SESSION.scroll_once(min_delay=min_delay, max_delay=max_delay)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.post("/session/scroll-auto")
+def session_scroll_auto(payload: dict[str, Any]) -> dict[str, Any]:
+    min_delay = payload.get("min_delay", 1)
+    max_delay = payload.get("max_delay", 2)
+    max_scroll = payload.get("max_scroll", 50)
+    stop_after_no_new_items = payload.get("stop_after_no_new_items", 5)
+    max_posts = payload.get("max_posts")
+    try:
+        initial_preview = SESSION.preview(scroll_into_view=False)
+        AUTO_SCROLL_STOP_EVENT.clear()
+        return run_auto_scroll_loop(
+            initial_preview,
+            {
+                "min_delay": min_delay,
+                "max_delay": max_delay,
+                "max_scroll": max_scroll,
+                "stop_after_no_new_items": stop_after_no_new_items,
+                "max_posts": max_posts,
+            },
+            extraction_mode=str(initial_preview.get("extraction_mode") or SESSION.extraction_mode),
+            should_stop=AUTO_SCROLL_STOP_EVENT.is_set,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.post("/session/scroll-auto/stop")
+def session_scroll_auto_stop() -> dict[str, Any]:
+    AUTO_SCROLL_STOP_EVENT.set()
+    return {"stopped": True}
 
 
 @router.post("/session/close")

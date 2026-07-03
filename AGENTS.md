@@ -80,6 +80,16 @@ Area backend yang sudah modular:
 - Contract request/response: `app/contracts.py`.
 - Runtime Playwright/session tetap di `auth_runtime.py`, `session_runtime.py`, dan shared scraper core.
 - Jangan pindahkan extraction/browser logic ke router.
+- Untuk flow crawl/scroll otomatis, Instagram Lab dan Running Jobs wajib memakai core processing yang sama di worker service. Jangan buat dua implementasi loop scroll atau stop logic yang berbeda untuk Lab vs job execution.
+- Wrapper boleh berbeda sesuai konteks:
+  - Lab: preview/interaksi manual.
+  - Running Jobs: orchestration pipeline, persistence, dan scheduling.
+- Yang harus tetap satu source of truth:
+  - algoritma auto-scroll post/comment,
+  - stop condition (`max_scroll`, stagnation, target item),
+  - delay handling,
+  - payload/output inti seperti `raw_rows` dan `scroll_plan`.
+- Jika perlu menambah behavior crawl baru, utamakan perubahan di `services/instagram-worker/app/services/` lalu panggil ulang dari Lab dan Running Jobs. Jangan lebih dulu copy-paste logic ke frontend, router, atau orchestrator.
 
 Area worker yang sudah modular:
 
@@ -88,6 +98,8 @@ Area worker yang sudah modular:
 - `app/routers/auth.py`
 - `app/routers/jobs.py`
 - `app/services/comment_scroll.py`
+- `app/services/post_scroll.py`
+- `app/services/auto_scroll.py`
 - `app/contracts.py`
 - `app/main.py`
 

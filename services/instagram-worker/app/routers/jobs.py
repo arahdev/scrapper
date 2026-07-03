@@ -2,8 +2,7 @@ from fastapi import APIRouter
 
 from app.contracts import ScrapeJob, WorkerExecutionResult
 from app.session_runtime import SESSION
-from app.services.comment_scroll import run_comment_scroll_loop
-from app.services.post_scroll import run_post_scroll_loop
+from app.services.auto_scroll import run_auto_scroll_loop
 
 router = APIRouter(tags=["jobs"])
 
@@ -17,10 +16,12 @@ def execute_job(job: ScrapeJob) -> WorkerExecutionResult:
             extraction_mode=job.extraction_mode,
             extraction_profile=job.extraction_profile,
         )
-        if job.extraction_mode == "post":
-            preview = run_post_scroll_loop(preview, job.execution_options)
-        elif job.extraction_mode == "comment":
-            preview = run_comment_scroll_loop(preview, job.execution_options)
+        if job.extraction_mode in {"post", "comment"}:
+            preview = run_auto_scroll_loop(
+                preview,
+                job.execution_options,
+                extraction_mode=job.extraction_mode,
+            )
         return WorkerExecutionResult(
             job_id=job.job_id,
             status="succeeded",
