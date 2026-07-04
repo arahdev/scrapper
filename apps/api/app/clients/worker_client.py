@@ -1,7 +1,9 @@
 import json
+import socket
 from typing import Any
 from urllib import error, request
 
+from app.config import settings
 from app.schemas.platforms import PlatformName
 from app.services.platform_registry import get_worker_url
 
@@ -33,7 +35,7 @@ def _request_json(
         method=method,
     )
     try:
-        with request.urlopen(req, timeout=120) as response:
+        with request.urlopen(req, timeout=settings.worker_request_timeout_seconds) as response:
             raw = response.read().decode("utf-8")
             return json.loads(raw) if raw else {}
     except error.HTTPError as exc:
@@ -41,7 +43,15 @@ def _request_json(
         raise WorkerClientError(
             f"Worker returned HTTP {exc.code}: {detail or exc.reason}"
         ) from exc
+    except (TimeoutError, socket.timeout) as exc:
+        raise WorkerClientError(
+            f"Worker request timed out after {settings.worker_request_timeout_seconds} seconds"
+        ) from exc
     except error.URLError as exc:
+        if isinstance(exc.reason, (TimeoutError, socket.timeout)):
+            raise WorkerClientError(
+                f"Worker request timed out after {settings.worker_request_timeout_seconds} seconds"
+            ) from exc
         raise WorkerClientError(f"Worker unreachable: {exc.reason}") from exc
 
 

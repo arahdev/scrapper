@@ -6,6 +6,7 @@ from uuid import uuid4
 from fastapi import HTTPException
 
 from app.main import app
+from app.clients.worker_client import WorkerClientError, _request_json
 from app.routers.lab import ACTIVE_JOB_CONFLICT_DETAIL, _ensure_lab_unlocked
 from app.schemas.pipelines import (
     PipelineActionRequest,
@@ -247,6 +248,16 @@ class LabLockTests(unittest.TestCase):
 
         self.assertEqual(context.exception.status_code, 409)
         self.assertEqual(context.exception.detail, ACTIVE_JOB_CONFLICT_DETAIL)
+
+
+class WorkerClientTests(unittest.TestCase):
+    def test_timeout_is_mapped_to_worker_client_error(self) -> None:
+        with patch("app.clients.worker_client.get_worker_url", return_value="http://worker"), patch(
+            "app.clients.worker_client.request.urlopen",
+            side_effect=TimeoutError("timed out"),
+        ):
+            with self.assertRaisesRegex(WorkerClientError, "Worker request timed out after"):
+                _request_json("instagram", "POST", "/jobs/execute", {})
 
 
 if __name__ == "__main__":
