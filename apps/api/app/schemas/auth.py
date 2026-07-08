@@ -28,11 +28,21 @@ class AuthUserResponse(BaseModel):
     updated_at: datetime
 
 
+class AuthRefreshRequest(BaseModel):
+    refresh_token: str = Field(min_length=16, max_length=512)
+
+
 class AuthTokenResponse(BaseModel):
     access_token: str
+    refresh_token: str
     token_type: str = "bearer"
     expires_at: datetime
+    refresh_expires_at: datetime
     user: AuthUserResponse
+
+
+class AuthLogoutRequest(BaseModel):
+    refresh_token: str | None = Field(default=None, min_length=16, max_length=512)
 
 
 class AuthLogoutResponse(BaseModel):

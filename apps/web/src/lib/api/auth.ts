@@ -30,8 +30,18 @@ export function fetchCurrentUser() {
   return request<AuthUser>("/auth/me");
 }
 
-export function logout() {
+export function refreshToken(refresh_token: string) {
+  return request<AuthTokenResponse>("/auth/refresh", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ refresh_token }),
+  });
+}
+
+export function logout(refresh_token: string | null = null) {
   return request<{ logged_out: boolean }>("/auth/logout", {
     method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ refresh_token }),
   });
 }

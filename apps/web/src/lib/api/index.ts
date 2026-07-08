@@ -2,7 +2,12 @@ export type * from "./types";
 
 export * from "./accounts";
 export * from "./auth";
-export { AUTH_TOKEN_STORAGE_KEY } from "./client";
+export {
+  AUTH_TOKEN_STORAGE_KEY,
+  REFRESH_TOKEN_STORAGE_KEY,
+  clearStoredAuthTokens,
+  persistAuthSession,
+} from "./client";
 export * from "./extraction-configs";
 export * from "./jobs";
 export * from "./lab";

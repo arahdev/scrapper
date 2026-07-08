@@ -39,6 +39,19 @@ class AuthSecurityTests(unittest.TestCase):
         with self.assertRaises(security.AuthTokenError):
             security.decode_access_token(tampered_token)
 
+    def test_refresh_token_generation_and_hashing(self) -> None:
+        token = security.generate_refresh_token()
+        token_hash = security.hash_refresh_token(token)
+
+        self.assertGreaterEqual(len(token), 32)
+        self.assertEqual(len(token_hash), 64)
+        self.assertEqual(token_hash, security.hash_refresh_token(token))
+
+    def test_refresh_token_expiry_uses_day_based_ttl(self) -> None:
+        expires_at = security.refresh_token_expires_at()
+
+        self.assertGreater(expires_at, datetime.now(UTC) + timedelta(days=1))
+
 
 if __name__ == "__main__":
     unittest.main()

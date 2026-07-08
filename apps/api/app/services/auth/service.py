@@ -1,13 +1,27 @@
 from __future__ import annotations
 
+from datetime import UTC, datetime
 import re
 from uuid import UUID
 
 from fastapi import HTTPException, status
 
-from app.repositories import user_repository
-from app.schemas.auth import AuthBootstrapRequest, AuthLoginRequest, AuthTokenResponse, AuthUserResponse
-from app.services.auth.security import create_access_token, hash_password, verify_password
+from app.repositories import auth_repository, user_repository
+from app.schemas.auth import (
+    AuthBootstrapRequest,
+    AuthLoginRequest,
+    AuthRefreshRequest,
+    AuthTokenResponse,
+    AuthUserResponse,
+)
+from app.services.auth.security import (
+    create_access_token,
+    generate_refresh_token,
+    hash_password,
+    hash_refresh_token,
+    refresh_token_expires_at,
+    verify_password,
+)
 
 EMAIL_PATTERN = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 
@@ -35,13 +49,29 @@ def _validate_password_strength(password: str) -> None:
         )
 
 
-def _token_response(user: AuthUserResponse) -> AuthTokenResponse:
-    token, expires_at = create_access_token(
+def _issue_session(user: AuthUserResponse) -> tuple[AuthTokenResponse, UUID]:
+    access_token, expires_at = create_access_token(
         subject=str(user.id),
         email=user.email,
         role=user.role,
     )
-    return AuthTokenResponse(access_token=token, expires_at=expires_at, user=user)
+    refresh_token = generate_refresh_token()
+    refresh_expires_at = refresh_token_expires_at()
+    refresh_token_id = auth_repository.create_refresh_token(
+        user_id=user.id,
+        token_hash=hash_refresh_token(refresh_token),
+        expires_at=refresh_expires_at,
+    )
+    return (
+        AuthTokenResponse(
+            access_token=access_token,
+            refresh_token=refresh_token,
+            expires_at=expires_at,
+            refresh_expires_at=refresh_expires_at,
+            user=user,
+        ),
+        refresh_token_id,
+    )
 
 
 def bootstrap_admin(payload: AuthBootstrapRequest) -> AuthTokenResponse:
@@ -59,7 +89,8 @@ def bootstrap_admin(payload: AuthBootstrapRequest) -> AuthTokenResponse:
         display_name=(payload.display_name or "").strip() or None,
         role="admin",
     )
-    return _token_response(user)
+    response, _ = _issue_session(user)
+    return response
 
 
 def authenticate_user(payload: AuthLoginRequest) -> AuthTokenResponse:
@@ -81,7 +112,40 @@ def authenticate_user(payload: AuthLoginRequest) -> AuthTokenResponse:
         )
 
     user = user_repository.update_last_login_at(user.id) or user
-    return _token_response(user)
+    response, _ = _issue_session(user)
+    return response
+
+
+def refresh_auth_session(payload: AuthRefreshRequest) -> AuthTokenResponse:
+    token_hash = hash_refresh_token(payload.refresh_token)
+    token_record = auth_repository.get_refresh_token(token_hash)
+    if token_record is None:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Refresh token tidak valid atau sudah kedaluwarsa.",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+
+    if token_record["revoked_at"] is not None or token_record["expires_at"] <= datetime.now(UTC):
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Refresh token tidak valid atau sudah kedaluwarsa.",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+
+    user = get_user_for_subject(str(token_record["user_id"]))
+    response, replacement_token_id = _issue_session(user)
+    auth_repository.replace_refresh_token(
+        token_id=token_record["id"],
+        replacement_token_id=replacement_token_id,
+    )
+    return response
+
+
+def revoke_refresh_token(refresh_token: str | None) -> None:
+    if not refresh_token:
+        return
+    auth_repository.revoke_refresh_token(hash_refresh_token(refresh_token))
 
 
 def get_user_for_subject(subject: str) -> AuthUserResponse:

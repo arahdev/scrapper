@@ -3,9 +3,12 @@ import { useEffect, useState } from "react";
 import {
   AUTH_TOKEN_STORAGE_KEY,
   bootstrapAdmin,
+  clearStoredAuthTokens,
   fetchCurrentUser,
   login as loginRequest,
   logout as logoutRequest,
+  persistAuthSession,
+  REFRESH_TOKEN_STORAGE_KEY,
   type AuthUser,
 } from "../lib/api";
 
@@ -19,7 +22,8 @@ export function useAuthSession() {
   useEffect(() => {
     async function loadCurrentUser() {
       const token = window.localStorage.getItem(AUTH_TOKEN_STORAGE_KEY);
-      if (!token) {
+      const refreshToken = window.localStorage.getItem(REFRESH_TOKEN_STORAGE_KEY);
+      if (!token || !refreshToken) {
         setStatus("anonymous");
         return;
       }
@@ -30,7 +34,7 @@ export function useAuthSession() {
         setStatus("authenticated");
         setError(null);
       } catch (loadError) {
-        window.localStorage.removeItem(AUTH_TOKEN_STORAGE_KEY);
+        clearStoredAuthTokens();
         setUser(null);
         setStatus("anonymous");
         setError(loadError instanceof Error ? loadError.message : String(loadError));
@@ -42,7 +46,7 @@ export function useAuthSession() {
 
   async function signIn(email: string, password: string) {
     const response = await loginRequest({ email, password });
-    window.localStorage.setItem(AUTH_TOKEN_STORAGE_KEY, response.access_token);
+    persistAuthSession(response);
     setUser(response.user);
     setStatus("authenticated");
     setError(null);
@@ -54,7 +58,7 @@ export function useAuthSession() {
       password,
       display_name: displayName.trim() || null,
     });
-    window.localStorage.setItem(AUTH_TOKEN_STORAGE_KEY, response.access_token);
+    persistAuthSession(response);
     setUser(response.user);
     setStatus("authenticated");
     setError(null);
@@ -62,11 +66,16 @@ export function useAuthSession() {
 
   async function signOut() {
     try {
-      await logoutRequest();
+      const refreshToken = window.localStorage.getItem(REFRESH_TOKEN_STORAGE_KEY);
+      if (refreshToken) {
+        await logoutRequest(refreshToken);
+      } else {
+        await logoutRequest(null);
+      }
     } catch {
-      // Stateless JWT logout is completed client-side even if the API is unavailable.
+      // Local sign-out still completes even if the API is unavailable.
     }
-    window.localStorage.removeItem(AUTH_TOKEN_STORAGE_KEY);
+    clearStoredAuthTokens();
     setUser(null);
     setStatus("anonymous");
   }

@@ -36,6 +36,7 @@ class ApiRouteContractTests(unittest.TestCase):
             "/auth/login",
             "/auth/logout",
             "/auth/me",
+            "/auth/refresh",
             "/health",
             "/social-platforms",
             "/social-accounts",

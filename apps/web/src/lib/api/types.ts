@@ -19,8 +19,10 @@ export type AuthUser = {
 
 export type AuthTokenResponse = {
   access_token: string;
+  refresh_token: string;
   token_type: "bearer";
   expires_at: string;
+  refresh_expires_at: string;
   user: AuthUser;
 };
 

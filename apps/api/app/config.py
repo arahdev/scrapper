@@ -7,6 +7,7 @@ class Settings(BaseSettings):
     database_url: str = "postgresql://postgres:postgres@localhost:5432/analytics"
     auth_jwt_secret: str = "change-me-in-production"
     auth_access_token_ttl_minutes: int = 60
+    auth_refresh_token_ttl_days: int = 30
     worker_request_timeout_seconds: int = 900
 
     model_config = SettingsConfigDict(

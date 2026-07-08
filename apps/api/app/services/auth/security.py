@@ -95,6 +95,18 @@ def create_access_token(*, subject: str, email: str, role: str) -> tuple[str, da
     return f"{signing_input}.{_base64url_encode(signature)}", expires_at
 
 
+def generate_refresh_token() -> str:
+    return secrets.token_urlsafe(48)
+
+
+def hash_refresh_token(token: str) -> str:
+    return hashlib.sha256(token.encode("utf-8")).hexdigest()
+
+
+def refresh_token_expires_at() -> datetime:
+    return datetime.now(UTC) + timedelta(days=settings.auth_refresh_token_ttl_days)
+
+
 def decode_access_token(token: str) -> dict[str, Any]:
     try:
         header_text, payload_text, signature_text = token.split(".", 2)
