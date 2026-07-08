@@ -1,6 +1,7 @@
 from datetime import UTC, datetime, timedelta
 
 MIN_CONTENT_MATURITY_HOURS = 6
+UNKNOWN_DETAIL_RETRY_MINUTES = 30
 MaturityStatus = str
 
 
@@ -42,12 +43,11 @@ def calculate_next_comment_crawl_at(
     first_discovered_at: datetime | None,
     now: datetime,
     maturity_hours: int = MIN_CONTENT_MATURITY_HOURS,
-) -> datetime:
+) -> datetime | None:
     mature_at = calculate_mature_at(published_at, maturity_hours)
-    if mature_at is not None:
-        return now if mature_at <= now else mature_at
-    fallback_due_at = (_as_utc(first_discovered_at) or now) + timedelta(hours=maturity_hours)
-    return now if fallback_due_at <= now else fallback_due_at
+    if mature_at is None:
+        return None
+    return now if mature_at <= now else mature_at
 
 
 def initial_maturity_due_at(
@@ -55,7 +55,7 @@ def initial_maturity_due_at(
     published_at: datetime | None,
     first_discovered_at: datetime | None,
     now: datetime,
-) -> datetime:
+) -> datetime | None:
     return calculate_next_comment_crawl_at(
         published_at,
         first_discovered_at,
@@ -78,8 +78,14 @@ def schedule_next_detail_crawl(
     first_discovered_at: datetime | None,
     now: datetime,
 ) -> tuple[datetime, bool]:
+    published_at_utc = _as_utc(published_at)
+    if published_at_utc is None:
+        return now + timedelta(minutes=UNKNOWN_DETAIL_RETRY_MINUTES), False
+    mature_at = calculate_mature_at(published_at_utc)
+    if mature_at is not None and mature_at > now:
+        return mature_at, False
     base = crawl_age_base(
-        published_at=published_at,
+        published_at=published_at_utc,
         first_discovered_at=first_discovered_at,
         now=now,
     )

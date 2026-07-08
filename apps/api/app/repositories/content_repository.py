@@ -1,4 +1,4 @@
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any
 from urllib.parse import urljoin
 from uuid import UUID
@@ -9,18 +9,18 @@ from app.services.content.schedule import (
     calculate_mature_at as _calculate_mature_at,
     calculate_maturity_status as _calculate_maturity_status,
     calculate_next_comment_crawl_at as _calculate_next_comment_crawl_at,
-    maturity_deadline as _maturity_deadline,
     schedule_next_comment_crawl as _schedule_next_comment_crawl,
     schedule_next_detail_crawl as _schedule_next_detail_crawl,
 )
 from app.repositories.platform_repository import require_social_platform
 
-DETAIL_PENDING_STATUSES = ("WAITING", "PENDING", "PARTIAL")
+DETAIL_RETRY_STATUSES = ("WAITING", "PENDING", "PARTIAL", "FAILED")
 COMMENT_DETAIL_READY_STATUSES = ("DONE", "PARTIAL")
 COMMENT_PENDING_STATUSES = ("WAITING", "PENDING", "PARTIAL")
 MATURE_READY_STATUS = "MATURE"
 COMMENT_TARGET_TOLERANCE_RATIO = 0.7
 COMMENT_NO_PROGRESS_LIMIT = 2
+DETAIL_FAILURE_RETRY_MINUTES = 30
 
 
 def _clean(value: Any) -> str:
@@ -71,13 +71,16 @@ def _normalize_content_url(platform: PlatformName, url: Any) -> str:
 
 
 def _detail_status_for_row(row: dict[str, Any]) -> str:
-    has_core_data = bool(
+    has_published_at = bool(_clean(row.get("posted_at")))
+    has_supporting_data = bool(
         _clean(row.get("caption"))
-        or _clean(row.get("posted_at"))
         or _clean(row.get("username"))
         or _clean(row.get("content_type"))
+        or _clean(row.get("likes"))
+        or _clean(row.get("comments"))
+        or _clean(row.get("reposts"))
     )
-    return "DONE" if has_core_data else "PARTIAL"
+    return "DONE" if has_published_at and has_supporting_data else "PARTIAL"
 
 
 def _row_to_content_item(row: tuple[Any, ...]) -> dict[str, Any]:
@@ -196,8 +199,8 @@ def upsert_discovered_posts(
                         "WAITING",
                         "UNKNOWN",
                         None,
-                        _maturity_deadline(now),
-                        _maturity_deadline(now),
+                        now,
+                        None,
                         now,
                         now,
                         now,
@@ -227,14 +230,12 @@ def upsert_post_details(
     detail_status = _detail_status_for_row(row)
     published_at = _to_datetime(row.get("posted_at"))
     parsed_comment_count = _to_int(row.get("comments"))
-    comment_status = "DONE" if parsed_comment_count == 0 else "WAITING"
-    comment_status_reason = "no_comments" if parsed_comment_count == 0 else None
     with db_connection() as connection:
         with connection.cursor() as cursor:
             cursor.execute(
                 """
                 select first_discovered_at, published_at, comment_status,
-                       last_comment_crawled_at, next_comment_crawl_at
+                       last_comment_crawled_at, next_comment_crawl_at, comment_status_reason
                 from social_contents
                 where platform = %s and content_url = %s
                 """,
@@ -246,6 +247,7 @@ def upsert_post_details(
             existing_comment_status = existing[2] if existing else None
             existing_last_comment_crawled_at = existing[3] if existing else None
             existing_next_comment_crawl_at = existing[4] if existing else None
+            existing_comment_status_reason = existing[5] if existing else None
             maturity_status = _calculate_maturity_status(effective_published_at, now)
             mature_at = _calculate_mature_at(effective_published_at)
             next_detail_crawl_at, is_engagement_final = _schedule_next_detail_crawl(
@@ -255,13 +257,23 @@ def upsert_post_details(
             )
             next_comment_crawl_at = existing_next_comment_crawl_at
             if parsed_comment_count == 0:
+                comment_status = "DONE"
+                comment_status_reason = "no_comments"
                 next_comment_crawl_at = None
-            elif existing_last_comment_crawled_at is None and existing_comment_status not in {"PARTIAL", "DONE"}:
+            elif existing_last_comment_crawled_at is None and (
+                existing_comment_status not in {"PARTIAL", "DONE"}
+                or existing_comment_status_reason == "no_comments"
+            ):
+                comment_status = "WAITING"
+                comment_status_reason = None
                 next_comment_crawl_at = _calculate_next_comment_crawl_at(
                     effective_published_at,
                     first_discovered_at,
                     now,
                 )
+            else:
+                comment_status = existing_comment_status or "WAITING"
+                comment_status_reason = None
             cursor.execute(
                 """
                 insert into social_contents (
@@ -290,10 +302,16 @@ def upsert_post_details(
                     mature_at = excluded.mature_at,
                     comment_status = case
                         when excluded.comment_count = 0 then 'DONE'
+                        when social_contents.last_comment_crawled_at is null
+                             and coalesce(social_contents.comment_status_reason, '') = 'no_comments'
+                        then 'WAITING'
                         else coalesce(social_contents.comment_status, 'WAITING')
                     end,
                     comment_status_reason = case
                         when excluded.comment_count = 0 then 'no_comments'
+                        when social_contents.last_comment_crawled_at is null
+                             and coalesce(social_contents.comment_status_reason, '') = 'no_comments'
+                        then null
                         else social_contents.comment_status_reason
                     end,
                     comment_no_progress_runs = case
@@ -304,7 +322,10 @@ def upsert_post_details(
                     next_detail_crawl_at = excluded.next_detail_crawl_at,
                     next_comment_crawl_at = case
                         when social_contents.last_comment_crawled_at is null
-                             and coalesce(social_contents.comment_status, 'WAITING') not in ('PARTIAL', 'DONE')
+                             and (
+                                 coalesce(social_contents.comment_status, 'WAITING') not in ('PARTIAL', 'DONE')
+                                 or coalesce(social_contents.comment_status_reason, '') = 'no_comments'
+                             )
                         then excluded.next_comment_crawl_at
                         else social_contents.next_comment_crawl_at
                     end,
@@ -417,15 +438,29 @@ def list_due_detail_contents(
                        comment_no_progress_runs
                 from social_contents
                 where platform = %s
-                  and detail_status = any(%s::text[])
-                  and next_detail_crawl_at <= now()
+                  and (
+                    (
+                      published_at is null
+                      and detail_status = any(%s::text[])
+                    )
+                    or (
+                      maturity_status = 'IMMATURE'
+                      and mature_at is not null
+                      and mature_at <= now()
+                    )
+                    or (
+                      maturity_status = 'MATURE'
+                      and next_detail_crawl_at <= now()
+                      and coalesce(is_engagement_final, false) = false
+                    )
+                  )
                   and (%s::uuid is null or target_account_id = %s::uuid)
-                order by next_detail_crawl_at asc, first_discovered_at asc
+                order by first_discovered_at asc
                 limit %s
                 """,
                 (
                     platform,
-                    list(DETAIL_PENDING_STATUSES),
+                    list(DETAIL_RETRY_STATUSES),
                     target_account_id,
                     target_account_id,
                     limit,
@@ -486,6 +521,34 @@ def list_due_comment_contents(
         }
         for row in rows
     ]
+
+
+def mark_detail_crawl_failed(
+    *,
+    platform: PlatformName,
+    content_id: int,
+) -> None:
+    now = datetime.now(UTC)
+    with db_connection() as connection:
+        with connection.cursor() as cursor:
+            cursor.execute(
+                """
+                update social_contents
+                set detail_status = 'FAILED',
+                    last_detail_crawled_at = %s,
+                    next_detail_crawl_at = %s,
+                    updated_at = %s
+                where id = %s and platform = %s
+                """,
+                (
+                    now,
+                    now + timedelta(minutes=DETAIL_FAILURE_RETRY_MINUTES),
+                    now,
+                    content_id,
+                    platform,
+                ),
+            )
+        connection.commit()
 
 
 def upsert_comments(

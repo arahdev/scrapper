@@ -16,6 +16,7 @@ from app.repositories.content_repository import (
     list_content_urls,
     list_due_comment_contents,
     list_due_detail_contents,
+    mark_detail_crawl_failed,
     upsert_comments,
     upsert_discovered_posts,
     upsert_post_details,
@@ -124,6 +125,12 @@ def _followup_content_limit(processed_count: int | None) -> int:
     if processed_count is None or processed_count <= 0:
         return 0
     return processed_count
+
+
+def _pipeline_followup_limit(payload: PipelineActionRequest, processed_count: int | None) -> int:
+    baseline = payload.incremental_limits.max_posts
+    discovered = _followup_content_limit(processed_count)
+    return max(discovered, baseline)
 
 
 def _comment_execution_options(
@@ -258,7 +265,7 @@ def execute_full_pipeline_once(payload: PipelineActionRequest) -> PipelineExecut
         stage2_processed = 0
         stage2_succeeded = 0
         stage2_failed = 0
-        followup_limit = _followup_content_limit(stage1_metrics["processed"])
+        followup_limit = _pipeline_followup_limit(payload, stage1_metrics["processed"])
         due_detail_contents = (
             list_due_detail_contents(
                 payload.platform,
@@ -279,14 +286,26 @@ def execute_full_pipeline_once(payload: PipelineActionRequest) -> PipelineExecut
                 )
                 rows = (job2.result or {}).get("raw_rows") or []
                 row = rows[0] if rows else {}
-                metrics = upsert_post_details(
-                    platform=payload.platform,
-                    target_account_id=target_account_id,
-                    row=row,
-                ) if row else {"processed": 0, "succeeded": 0, "failed": 1}
+                if row:
+                    metrics = upsert_post_details(
+                        platform=payload.platform,
+                        target_account_id=target_account_id,
+                        row=row,
+                    )
+                else:
+                    mark_detail_crawl_failed(
+                        platform=payload.platform,
+                        content_id=content["id"],
+                    )
+                    metrics = {"processed": 1, "succeeded": 0, "failed": 1}
                 stage2_processed += metrics["processed"]
                 stage2_succeeded += metrics["succeeded"]
                 stage2_failed += metrics["failed"]
+                if (job2.error or job2.status == "failed") and not row:
+                    mark_detail_crawl_failed(
+                        platform=payload.platform,
+                        content_id=content["id"],
+                    )
                 if job2.error or job2.status == "failed":
                     errors.append(job2.error or f"Job 2 failed for {content['content_url']}")
         stage2_finished = datetime.now(UTC)

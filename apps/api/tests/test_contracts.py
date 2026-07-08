@@ -20,7 +20,6 @@ from app.services.content.schedule import (
     calculate_next_comment_crawl_at,
     initial_maturity_due_at,
     maturity_deadline,
-    schedule_next_comment_crawl,
     schedule_next_detail_crawl,
 )
 from app.services.pipeline.validation import validate_pipeline_payload
@@ -158,14 +157,24 @@ class ContentScheduleTests(unittest.TestCase):
         now = datetime(2026, 7, 3, 8, 0, tzinfo=UTC)
         first_discovered_at = now - timedelta(hours=2)
 
+        self.assertIsNone(calculate_next_comment_crawl_at(None, first_discovered_at, now))
+
+    def test_detail_schedule_retries_unknown_content_in_thirty_minutes(self) -> None:
+        now = datetime(2026, 7, 3, 8, 0, tzinfo=UTC)
+
         self.assertEqual(
-            calculate_next_comment_crawl_at(None, first_discovered_at, now),
-            first_discovered_at + timedelta(hours=6),
+            schedule_next_detail_crawl(
+                published_at=None,
+                first_discovered_at=None,
+                now=now,
+            ),
+            (now + timedelta(minutes=30), False),
         )
 
-    def test_detail_and_comment_schedule_match_policy_for_new_content(self) -> None:
+    def test_immature_content_uses_mature_at_for_next_detail_and_comment_crawl(self) -> None:
         now = datetime(2026, 7, 3, 8, 0, tzinfo=UTC)
         published_at = now - timedelta(hours=3)
+        mature_at = published_at + timedelta(hours=6)
 
         self.assertEqual(
             schedule_next_detail_crawl(
@@ -173,15 +182,11 @@ class ContentScheduleTests(unittest.TestCase):
                 first_discovered_at=None,
                 now=now,
             ),
-            (now + timedelta(hours=6), False),
+            (mature_at, False),
         )
         self.assertEqual(
-            schedule_next_comment_crawl(
-                published_at=published_at,
-                first_discovered_at=None,
-                now=now,
-            ),
-            (now + timedelta(hours=6), False),
+            calculate_next_comment_crawl_at(published_at, None, now),
+            mature_at,
         )
 
 
