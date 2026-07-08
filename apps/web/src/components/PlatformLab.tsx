@@ -1033,6 +1033,7 @@ export default function PlatformLab({
                 <table className="data-table preview-data-table">
                   <thead>
                     <tr>
+                      <th className="preview-row-number">No.</th>
                       {preview.columns.map((column) => (
                         <th key={column}>{column}</th>
                       ))}
@@ -1041,6 +1042,7 @@ export default function PlatformLab({
                   <tbody>
                     {preview.rows.map((row, rowIndex) => (
                       <tr key={`${rowIndex}-${row.join("|")}`}>
+                        <td className="preview-row-number">{rowIndex + 1}</td>
                         {row.map((value, cellIndex) => (
                           <td key={`${rowIndex}-${cellIndex}`}>{value || ""}</td>
                         ))}

@@ -434,6 +434,13 @@ select option:focus {
   white-space: nowrap;
 }
 
+.preview-data-table .preview-row-number {
+  min-width: 64px;
+  width: 64px;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
 th,
 td {
   text-align: left;
