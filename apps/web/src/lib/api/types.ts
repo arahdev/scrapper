@@ -72,6 +72,26 @@ export type SocialTargetAccount = {
   updated_at: string;
 };
 
+export type WorkerSessionStatus = {
+  has_browser: boolean;
+  has_context: boolean;
+  has_page: boolean;
+  url: string;
+  title: string;
+  candidate_count: number;
+  active_index: number;
+  next_button_selector: string;
+  session_state_available: boolean;
+  extraction_mode: ExtractionMode;
+  has_extraction_profile: boolean;
+  storage_state_path: string;
+  headless: boolean;
+  worker_busy: boolean;
+  worker_queued_tasks: number;
+  worker_current_action: string | null;
+  worker_queue_depth: number;
+};
+
 export type TargetScope = "all_active_targets" | "specific_target";
 
 export type PipelineCrawlSettings = {

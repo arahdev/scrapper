@@ -228,6 +228,23 @@ class DatabasePipelineStore:
         items = self.list_executions(platform)
         return items[0] if items else None
 
+    def has_running_execution(self, platform: PlatformName, *, job_type: str | None = None) -> bool:
+        with db_connection() as connection:
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    """
+                    select 1
+                    from social_pipeline_executions
+                    where platform = %s
+                      and status in ('running', 'queued', 'pending')
+                      and (%s::text is null or job_type = %s)
+                    limit 1
+                    """,
+                    (platform, job_type, job_type),
+                )
+                row = cursor.fetchone()
+        return row is not None
+
     def get_retry_request(self, job_id: UUID) -> tuple[str, PipelineActionRequest] | None:
         with db_connection() as connection:
             with connection.cursor() as cursor:

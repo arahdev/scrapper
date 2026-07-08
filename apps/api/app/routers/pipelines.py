@@ -25,6 +25,11 @@ def _submit_full_pipeline(
     payload: PipelineActionRequest,
     background_tasks: BackgroundTasks,
 ) -> PipelineExecutionSummary:
+    if pipeline_store.has_running_execution(payload.platform, job_type="full_pipeline"):
+        raise HTTPException(
+            status_code=409,
+            detail="Full Pipeline masih berjalan untuk platform ini. Tunggu sampai selesai sebelum menjalankan target berikutnya.",
+        )
     summary = submit_full_pipeline_once(payload)
     background_tasks.add_task(
         continue_full_pipeline_once,

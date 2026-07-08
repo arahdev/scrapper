@@ -1,23 +1,9 @@
 import { request, withPlatform } from "./client";
 import { normalizeExtractionMode } from "./normalizers";
-import type { ExtractionMode, PlatformName } from "./types";
+import type { ExtractionMode, PlatformName, WorkerSessionStatus } from "./types";
 
 export function getPlatformLabStatus(platform: PlatformName) {
-  return request<{
-    has_browser: boolean;
-    has_context: boolean;
-    has_page: boolean;
-    url: string;
-    title: string;
-    candidate_count: number;
-    active_index: number;
-    next_button_selector: string;
-    session_state_available: boolean;
-    extraction_mode: ExtractionMode;
-    has_extraction_profile: boolean;
-    storage_state_path: string;
-    headless: boolean;
-  }>(withPlatform("/lab/instagram/status", platform)).then((payload) => ({
+  return request<WorkerSessionStatus>(withPlatform("/lab/instagram/status", platform)).then((payload) => ({
     ...payload,
     extraction_mode: normalizeExtractionMode(payload.extraction_mode),
   }));

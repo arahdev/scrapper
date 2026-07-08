@@ -27,6 +27,7 @@ import {
   type SocialPlatform,
   type SocialTargetAccount,
   type TargetScope,
+  type WorkerSessionStatus,
   runDiscoverOnce,
   runFullPipelineOnce,
 } from "./lib/api";
@@ -61,21 +62,7 @@ type HealthState = {
   environment: string;
 };
 
-type WorkerSessionState = {
-  has_browser: boolean;
-  has_context: boolean;
-  has_page: boolean;
-  url: string;
-  title: string;
-  candidate_count: number;
-  active_index: number;
-  next_button_selector: string;
-  session_state_available: boolean;
-  extraction_mode: ExtractionMode;
-  has_extraction_profile: boolean;
-  storage_state_path: string;
-  headless: boolean;
-};
+type WorkerSessionState = WorkerSessionStatus;
 
 type ActionKind = "discover-once" | "full-pipeline-once" | "start-auto" | "stop-auto";
 const ACTIVE_EXECUTION_STATUSES = new Set(["pending", "queued", "running"]);
@@ -537,7 +524,9 @@ function OperationalApp({ currentUser, onLogout }: OperationalAppProps) {
     activePage === "running-jobs" && (hasActiveProcess || isSubmitting);
   const workerBrowserStatus = workerSession?.has_browser ? "online" : "stopped";
   const workerRuntimeLabel = workerSession?.has_browser
-    ? workerSession.has_page
+    ? workerSession.worker_busy
+      ? "Busy"
+      : workerSession.has_page
       ? "Busy"
       : "Idle"
     : "Stopped";
@@ -1069,6 +1058,19 @@ function OperationalApp({ currentUser, onLogout }: OperationalAppProps) {
                           >
                             Restart Browser
                           </Button>
+                        </div>
+                        <div className="briefing-row">
+                          <span>Worker state</span>
+                          <strong>
+                            {workerSession?.worker_busy ? "busy" : "idle"}
+                            {workerSession && workerSession.worker_queue_depth > 1
+                              ? ` | queued ${workerSession.worker_queued_tasks}`
+                              : ""}
+                          </strong>
+                        </div>
+                        <div className="briefing-row">
+                          <span>Current action</span>
+                          <strong>{workerSession?.worker_current_action || "-"}</strong>
                         </div>
                         <div className="briefing-row">
                           <span>Browser</span>
