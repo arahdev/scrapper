@@ -137,7 +137,7 @@ def session_scroll_auto(payload: dict[str, Any]) -> dict[str, Any]:
                 "stop_after_no_new_items": stop_after_no_new_items,
                 "max_posts": max_posts,
             },
-            extraction_mode=str(initial_preview.get("extraction_mode") or SESSION.extraction_mode),
+            extraction_mode=str(initial_preview.get("extraction_mode") or "comment"),
             should_stop=AUTO_SCROLL_STOP_EVENT.is_set,
         )
     except ValueError as exc:
