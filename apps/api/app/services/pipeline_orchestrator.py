@@ -1,5 +1,5 @@
 from datetime import UTC, datetime
-from uuid import UUID
+from uuid import UUID, uuid4
 
 from app.schemas.jobs import ExtractionMode
 from app.schemas.pipelines import (
