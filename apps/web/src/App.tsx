@@ -35,6 +35,7 @@ import {
   fallbackExecutionFromJob,
   flattenStageProgress,
   formatDate,
+  formatDurationFromDates,
   formatPipelineMode,
   isPositiveInteger,
   isPositiveNumber,
@@ -440,11 +441,21 @@ function OperationalApp({ currentUser, onLogout }: OperationalAppProps) {
       const payload = buildActionPayload();
 
       if (action === "discover-once") {
-        await runDiscoverOnce(payload);
+        const requestPromise = runDiscoverOnce(payload);
+        window.setTimeout(() => {
+          void loadPipelineWorkspace();
+        }, 750);
+        await requestPromise;
         setStatusMessage("Run Discover Once telah dikirim ke backend API.");
       } else if (action === "full-pipeline-once") {
-        await runFullPipelineOnce(payload);
-        setStatusMessage("Run Full Pipeline Once telah dikirim ke backend API.");
+        const summary = await runFullPipelineOnce(payload);
+        setSelectedExecutionJobId(summary.job_id);
+        setLatestExecution(summary);
+        setRecentExecutions((current) => {
+          const next = [summary, ...current.filter((item) => item.job_id !== summary.job_id)];
+          return next.slice(0, 100);
+        });
+        setStatusMessage("Run Full Pipeline Once sudah masuk queue backend dan sedang berjalan.");
       } else if (action === "start-auto") {
         await startAutoPipeline({
           ...payload,
@@ -522,7 +533,8 @@ function OperationalApp({ currentUser, onLogout }: OperationalAppProps) {
     stats.queued > 0 ||
     stats.running > 0 ||
     recentJobRows.some((job) => ACTIVE_EXECUTION_STATUSES.has(job.status.toLowerCase()));
-  const isExecutionHistoryAutoRefreshing = activePage === "running-jobs" && hasActiveProcess;
+  const isExecutionHistoryAutoRefreshing =
+    activePage === "running-jobs" && (hasActiveProcess || isSubmitting);
   const workerBrowserStatus = workerSession?.has_browser ? "online" : "stopped";
   const workerRuntimeLabel = workerSession?.has_browser
     ? workerSession.has_page

@@ -1,6 +1,6 @@
 from uuid import UUID
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, BackgroundTasks, HTTPException
 
 from app.schemas.pipelines import (
     PipelineActionRequest,
@@ -10,14 +10,29 @@ from app.schemas.pipelines import (
 )
 from app.schemas.platforms import PlatformName
 from app.services.pipeline_orchestrator import (
+    continue_full_pipeline_once,
     execute_discover_once,
-    execute_full_pipeline_once,
+    submit_full_pipeline_once,
 )
 from app.repositories.pipeline_repository import pipeline_store
 from app.services.pipeline.validation import validate_pipeline_payload
 from app.clients.worker_client import WorkerClientError
 
 router = APIRouter(prefix="/pipelines/instagram", tags=["pipelines"])
+
+
+def _submit_full_pipeline(
+    payload: PipelineActionRequest,
+    background_tasks: BackgroundTasks,
+) -> PipelineExecutionSummary:
+    summary = submit_full_pipeline_once(payload)
+    background_tasks.add_task(
+        continue_full_pipeline_once,
+        payload,
+        summary.job_id,
+        summary.started_at,
+    )
+    return summary
 
 
 @router.get("/status", response_model=PipelineStatusResponse)
@@ -56,14 +71,17 @@ def run_discover_once(payload: PipelineActionRequest) -> PipelineExecutionSummar
 
 
 @router.post("/run-full-pipeline-once", response_model=PipelineExecutionSummary)
-def run_full_pipeline_once(payload: PipelineActionRequest) -> PipelineExecutionSummary:
+def run_full_pipeline_once(
+    payload: PipelineActionRequest,
+    background_tasks: BackgroundTasks,
+) -> PipelineExecutionSummary:
     try:
         validate_pipeline_payload(
             payload,
             require_specific_target=True,
             require_full_pipeline=True,
         )
-        return execute_full_pipeline_once(payload)
+        return _submit_full_pipeline(payload, background_tasks)
     except ValueError as exc:
         detail = str(exc)
         if detail.startswith("Session untuk social account ini tidak valid:"):
@@ -99,7 +117,11 @@ def stop_auto_pipeline(platform: PlatformName = "instagram") -> PipelineStatusRe
 
 
 @router.post("/jobs/{job_id}/retry", response_model=PipelineExecutionSummary)
-def retry_pipeline_job(job_id: UUID, platform: PlatformName = "instagram") -> PipelineExecutionSummary:
+def retry_pipeline_job(
+    job_id: UUID,
+    background_tasks: BackgroundTasks,
+    platform: PlatformName = "instagram",
+) -> PipelineExecutionSummary:
     retry_request = pipeline_store.get_retry_request(job_id)
     if retry_request is None:
         raise HTTPException(status_code=404, detail="Retry payload untuk job ini tidak ditemukan")
@@ -111,5 +133,5 @@ def retry_pipeline_job(job_id: UUID, platform: PlatformName = "instagram") -> Pi
     if retry_kind == "discover-once":
         return run_discover_once(payload)
     if retry_kind == "full-pipeline-once":
-        return run_full_pipeline_once(payload)
+        return _submit_full_pipeline(payload, background_tasks)
     raise HTTPException(status_code=400, detail="Retry kind tidak didukung")

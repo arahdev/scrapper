@@ -23,7 +23,7 @@ export function getRecentJobs(platform: PlatformName) {
 }
 
 export function runDiscoverOnce(payload: PipelineActionPayload) {
-  return request<any>("/pipelines/instagram/run-discover-once", {
+  return request<PipelineExecutionSummary>("/pipelines/instagram/run-discover-once", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(payload),
@@ -31,7 +31,7 @@ export function runDiscoverOnce(payload: PipelineActionPayload) {
 }
 
 export function runFullPipelineOnce(payload: PipelineActionPayload) {
-  return request<any>("/pipelines/instagram/run-full-pipeline-once", {
+  return request<PipelineExecutionSummary>("/pipelines/instagram/run-full-pipeline-once", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(payload),

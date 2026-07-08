@@ -154,11 +154,68 @@ def _comment_execution_options(
     }
 
 
+def _persist_execution(
+    *,
+    platform: str,
+    summary: PipelineExecutionSummary,
+    payload: PipelineActionRequest,
+    retry_kind: str,
+) -> PipelineExecutionSummary:
+    return pipeline_store.record_execution(
+        platform,
+        summary,
+        retry_kind=retry_kind,
+        retry_payload=payload,
+    )
+
+
+def _build_running_execution_summary(
+    *,
+    job_id,
+    payload: PipelineActionRequest,
+    target: SocialTargetAccountResponse,
+    job_type: str,
+    started_at: datetime,
+    stage_progress: PipelineStageProgress | None = None,
+) -> PipelineExecutionSummary:
+    return PipelineExecutionSummary(
+        job_id=job_id,
+        execution_type="manual_once",
+        job_type=job_type,
+        target_account=f"{target.label} (@{target.username})",
+        status="running",
+        started_at=started_at,
+        finished_at=None,
+        duration=None,
+        error_message=None,
+        found=None,
+        new=None,
+        processed=0,
+        failed=0,
+        stage_progress=stage_progress,
+    )
+
+
 def execute_discover_once(payload: PipelineActionRequest) -> PipelineExecutionSummary:
     started_at = datetime.now(UTC)
     targets = _resolve_targets(payload)
     target = targets[0]
     target_account_id = _target_account_id_for_persistence(payload, target)
+    execution_id = uuid4()
+    summary = _build_running_execution_summary(
+        job_id=execution_id,
+        payload=payload,
+        target=target,
+        job_type="post",
+        started_at=started_at,
+        stage_progress=PipelineStageProgress(job_1=PipelineStage1Progress()),
+    )
+    _persist_execution(
+        platform=payload.platform,
+        summary=summary,
+        payload=payload,
+        retry_kind="discover-once",
+    )
 
     try:
         stage_started_at = datetime.now(UTC)
@@ -184,44 +241,61 @@ def execute_discover_once(payload: PipelineActionRequest) -> PipelineExecutionSu
         stage_finished_at = datetime.now(UTC)
     except (ValueError, WorkerClientError) as exc:
         pipeline_store.mark_error(payload.platform, str(exc))
+        failed_at = datetime.now(UTC)
+        summary = summary.model_copy(
+            update={
+                "status": "failed",
+                "finished_at": failed_at,
+                "duration": _format_duration(started_at, failed_at),
+                "error_message": str(exc),
+                "failed": 1,
+            }
+        )
+        _persist_execution(
+            platform=payload.platform,
+            summary=summary,
+            payload=payload,
+            retry_kind="discover-once",
+        )
         raise
 
     finished_at = datetime.now(UTC)
     failed = 1 if job.error or job.status == "failed" else 0
-    summary = PipelineExecutionSummary(
-        job_id=job.job_id,
-        execution_type="manual_once",
-        job_type="post",
-        target_account=f"{target.label} (@{target.username})",
-        status=job.status,
-        started_at=started_at,
-        finished_at=finished_at,
-        duration=_format_duration(started_at, finished_at),
-        error_message=job.error,
-        found=(job.result or {}).get("candidate_count"),
-        new=persist_metrics["new"],
-        processed=persist_metrics["processed"],
-        failed=failed,
-        stage_progress=PipelineStageProgress(
-            job_1=PipelineStage1Progress(
-                found=(job.result or {}).get("candidate_count"),
-                new=persist_metrics["new"],
-                existing=persist_metrics["existing"],
-                duration=_format_duration(stage_started_at, stage_finished_at),
-            )
-        ),
+    summary = summary.model_copy(
+        update={
+            "status": job.status,
+            "finished_at": finished_at,
+            "duration": _format_duration(started_at, finished_at),
+            "error_message": job.error,
+            "found": (job.result or {}).get("candidate_count"),
+            "new": persist_metrics["new"],
+            "processed": persist_metrics["processed"],
+            "failed": failed,
+            "stage_progress": PipelineStageProgress(
+                job_1=PipelineStage1Progress(
+                    found=(job.result or {}).get("candidate_count"),
+                    new=persist_metrics["new"],
+                    existing=persist_metrics["existing"],
+                    duration=_format_duration(stage_started_at, stage_finished_at),
+                )
+            ),
+        }
     )
     pipeline_store.mark_manual_activity(payload.platform, "Run Discover Once selesai.")
-    return pipeline_store.record_execution(
-        payload.platform,
-        summary,
+    return _persist_execution(
+        platform=payload.platform,
+        summary=summary,
+        payload=payload,
         retry_kind="discover-once",
-        retry_payload=payload,
     )
 
 
-def execute_full_pipeline_once(payload: PipelineActionRequest) -> PipelineExecutionSummary:
-    started_at = datetime.now(UTC)
+def _run_full_pipeline_once(
+    payload: PipelineActionRequest,
+    *,
+    execution_id,
+    started_at: datetime,
+) -> PipelineExecutionSummary:
     targets = _resolve_targets(payload)
     target = targets[0]
 
@@ -230,6 +304,20 @@ def execute_full_pipeline_once(payload: PipelineActionRequest) -> PipelineExecut
     found = None
     processed_total = 0
     target_account_id = _target_account_id_for_persistence(payload, target)
+    summary = _build_running_execution_summary(
+        job_id=execution_id,
+        payload=payload,
+        target=target,
+        job_type="full_pipeline",
+        started_at=started_at,
+        stage_progress=stage_progress,
+    )
+    _persist_execution(
+        platform=payload.platform,
+        summary=summary,
+        payload=payload,
+        retry_kind="full-pipeline-once",
+    )
 
     try:
         stage1_started = datetime.now(UTC)
@@ -257,6 +345,21 @@ def execute_full_pipeline_once(payload: PipelineActionRequest) -> PipelineExecut
             new=stage1_metrics["new"],
             existing=stage1_metrics["existing"],
             duration=_format_duration(stage1_started, stage1_finished),
+        )
+        summary = summary.model_copy(
+            update={
+                "found": found,
+                "new": stage1_metrics["new"],
+                "processed": processed_total,
+                "failed": len(errors),
+                "stage_progress": stage_progress,
+            }
+        )
+        _persist_execution(
+            platform=payload.platform,
+            summary=summary,
+            payload=payload,
+            retry_kind="full-pipeline-once",
         )
         if job1.error or job1.status == "failed":
             errors.append(job1.error or "Job 1 failed")
@@ -315,6 +418,21 @@ def execute_full_pipeline_once(payload: PipelineActionRequest) -> PipelineExecut
             succeeded=stage2_succeeded,
             failed=stage2_failed,
             duration=_format_duration(stage2_started, stage2_finished),
+        )
+        summary = summary.model_copy(
+            update={
+                "found": found,
+                "new": stage1_metrics["new"],
+                "processed": processed_total,
+                "failed": len(errors) + stage2_failed,
+                "stage_progress": stage_progress,
+            }
+        )
+        _persist_execution(
+            platform=payload.platform,
+            summary=summary,
+            payload=payload,
+            retry_kind="full-pipeline-once",
         )
 
         if payload.stage_configs.comments_enabled and payload.stage_configs.comments_config_id is not None:
@@ -377,9 +495,42 @@ def execute_full_pipeline_once(payload: PipelineActionRequest) -> PipelineExecut
                 failed=stage3_failed,
                 duration=_format_duration(stage3_started, stage3_finished),
             )
+            summary = summary.model_copy(
+                update={
+                    "found": found,
+                    "new": stage1_metrics["new"],
+                    "processed": processed_total,
+                    "failed": len(errors) + stage2_failed + stage3_failed,
+                    "stage_progress": stage_progress,
+                }
+            )
+            _persist_execution(
+                platform=payload.platform,
+                summary=summary,
+                payload=payload,
+                retry_kind="full-pipeline-once",
+            )
 
     except (ValueError, WorkerClientError) as exc:
         pipeline_store.mark_error(payload.platform, str(exc))
+        failed_at = datetime.now(UTC)
+        summary = summary.model_copy(
+            update={
+                "status": "failed",
+                "finished_at": failed_at,
+                "duration": _format_duration(started_at, failed_at),
+                "error_message": str(exc),
+                "processed": processed_total,
+                "failed": max(1, len(errors)),
+                "stage_progress": stage_progress,
+            }
+        )
+        _persist_execution(
+            platform=payload.platform,
+            summary=summary,
+            payload=payload,
+            retry_kind="full-pipeline-once",
+        )
         raise
 
     if not errors and payload.target_account_id == target.id:
@@ -388,26 +539,61 @@ def execute_full_pipeline_once(payload: PipelineActionRequest) -> PipelineExecut
     finished_at = datetime.now(UTC)
     error_message = " | ".join(errors) if errors else None
     status = "failed" if errors else "succeeded"
-    summary = PipelineExecutionSummary(
-        job_id=uuid4(),
-        execution_type="manual_once",
-        job_type="full_pipeline",
-        target_account=f"{target.label} (@{target.username})",
-        status=status,
-        started_at=started_at,
-        finished_at=finished_at,
-        duration=_format_duration(started_at, finished_at),
-        error_message=error_message,
-        found=found,
-        new=stage_progress.job_1.new if stage_progress.job_1 else None,
-        processed=processed_total,
-        failed=len(errors),
-        stage_progress=stage_progress,
+    summary = summary.model_copy(
+        update={
+            "status": status,
+            "finished_at": finished_at,
+            "duration": _format_duration(started_at, finished_at),
+            "error_message": error_message,
+            "found": found,
+            "new": stage_progress.job_1.new if stage_progress.job_1 else None,
+            "processed": processed_total,
+            "failed": len(errors),
+            "stage_progress": stage_progress,
+        }
     )
     pipeline_store.mark_manual_activity(payload.platform, "Run Full Pipeline Once selesai.")
-    return pipeline_store.record_execution(
-        payload.platform,
-        summary,
+    return _persist_execution(
+        platform=payload.platform,
+        summary=summary,
+        payload=payload,
         retry_kind="full-pipeline-once",
-        retry_payload=payload,
+    )
+
+
+def execute_full_pipeline_once(payload: PipelineActionRequest) -> PipelineExecutionSummary:
+    return _run_full_pipeline_once(
+        payload,
+        execution_id=uuid4(),
+        started_at=datetime.now(UTC),
+    )
+
+
+def submit_full_pipeline_once(payload: PipelineActionRequest) -> PipelineExecutionSummary:
+    started_at = datetime.now(UTC)
+    targets = _resolve_targets(payload)
+    target = targets[0]
+    summary = _build_running_execution_summary(
+        job_id=uuid4(),
+        payload=payload,
+        target=target,
+        job_type="full_pipeline",
+        started_at=started_at,
+        stage_progress=PipelineStageProgress(),
+    )
+    _persist_execution(
+        platform=payload.platform,
+        summary=summary,
+        payload=payload,
+        retry_kind="full-pipeline-once",
+    )
+    pipeline_store.mark_manual_activity(payload.platform, "Run Full Pipeline Once sedang berjalan.")
+    return summary
+
+
+def continue_full_pipeline_once(payload: PipelineActionRequest, execution_id, started_at: datetime) -> None:
+    _run_full_pipeline_once(
+        payload,
+        execution_id=execution_id,
+        started_at=started_at,
     )
