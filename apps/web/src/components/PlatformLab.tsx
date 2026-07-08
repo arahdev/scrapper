@@ -302,7 +302,7 @@ export default function PlatformLab({
     }
     previewRefreshInFlightRef.current = true;
     try {
-      const data = await refreshPlatformLab(platform);
+      const data = await refreshPlatformLab(platform, false);
       if (autoScrollRef.current) {
         handlePreview(data);
       }
@@ -415,7 +415,7 @@ export default function PlatformLab({
 
   async function refreshPreview() {
     const data = await runAction("Mengambil ulang preview dari halaman aktif...", () =>
-      refreshPlatformLab(platform),
+      refreshPlatformLab(platform, true),
     );
     handlePreview(data);
     setStatus("Preview berhasil diperbarui.");

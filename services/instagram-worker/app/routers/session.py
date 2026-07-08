@@ -60,9 +60,9 @@ def session_browser_stop() -> dict[str, Any]:
 
 
 @router.post("/session/refresh")
-def session_refresh() -> dict[str, Any]:
+def session_refresh(payload: dict[str, Any] | None = None) -> dict[str, Any]:
     try:
-        return SESSION.refresh()
+        return SESSION.refresh(scroll_into_view=bool((payload or {}).get("scroll_into_view", True)))
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 

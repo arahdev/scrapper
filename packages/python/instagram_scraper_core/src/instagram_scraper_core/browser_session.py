@@ -26,7 +26,7 @@ class BrowserSessionSettings:
     base_dir: Path
     storage_state_path: str
     playwright_timeout_ms: int = 30000
-    max_preview_rows: int = 50
+    max_preview_rows: int | None = None
     max_candidates: int = 8
     max_columns: int = 16
 
@@ -245,12 +245,12 @@ class BrowserTableSession:
             self.active_index = (self.active_index - 1) % len(self.candidates)
             return self.preview()
 
-    def refresh(self) -> dict[str, Any]:
+    def refresh(self, scroll_into_view: bool = True) -> dict[str, Any]:
         with self._lock:
             self._ensure_page()
             self._wait_ready()
             self._scan_candidates(preferred_selector=self._active_selector())
-            return self.preview()
+            return self._preview_payload(scroll_into_view=scroll_into_view)
 
     def preview(self, scroll_into_view: bool = True) -> dict[str, Any]:
         with self._lock:
@@ -408,8 +408,16 @@ class BrowserTableSession:
             "columns": columns,
             "column_paths": column_paths,
             "rows": rows,
-            "raw_rows": transformed_rows[: self.settings.max_preview_rows],
-            "source_raw_rows": raw_rows[: self.settings.max_preview_rows],
+            "raw_rows": (
+                transformed_rows
+                if self.settings.max_preview_rows is None
+                else transformed_rows[: self.settings.max_preview_rows]
+            ),
+            "source_raw_rows": (
+                raw_rows
+                if self.settings.max_preview_rows is None
+                else raw_rows[: self.settings.max_preview_rows]
+            ),
             "extracted_row_count": len(transformed_rows),
             "source_row_count": len(raw_rows),
             "next_button_selector": self.next_button_selector,
@@ -556,7 +564,7 @@ def _tabularize_rows(
     rows: list[dict[str, Any]],
     *,
     max_columns: int,
-    max_preview_rows: int,
+    max_preview_rows: int | None,
     selected_columns: list[dict[str, str]] | None = None,
 ) -> tuple[list[str], list[list[str]], list[str]]:
     if not rows:
@@ -598,8 +606,9 @@ def _tabularize_rows(
             )
             columns.append(column_name)
 
+    preview_rows = rows if max_preview_rows is None else rows[:max_preview_rows]
     table_rows: list[list[str]] = []
-    for row in rows[:max_preview_rows]:
+    for row in preview_rows:
         values: list[str] = []
         for index, path in enumerate(ordered_paths):
             value = row.get(path, "")
@@ -664,7 +673,7 @@ def _build_transform_debug(
     transformed_rows: list[dict[str, Any]],
     *,
     selected_columns: list[dict[str, str]] | None = None,
-    max_rows: int = 50,
+    max_rows: int | None = None,
 ) -> list[dict[str, Any]]:
     if not selected_columns:
         return []
@@ -680,9 +689,11 @@ def _build_transform_debug(
     if not debug_columns:
         return []
 
+    source_preview_rows = source_rows if max_rows is None else source_rows[:max_rows]
+    transformed_preview_rows = transformed_rows if max_rows is None else transformed_rows[:max_rows]
     items: list[dict[str, Any]] = []
     for index, (source_row, transformed_row) in enumerate(
-        zip(source_rows[:max_rows], transformed_rows[:max_rows], strict=False)
+        zip(source_preview_rows, transformed_preview_rows, strict=False)
     ):
         fields: list[dict[str, str]] = []
         for path, label in debug_columns:
@@ -1925,35 +1936,40 @@ SCROLL_SCRIPT = """
   const beforeRowCount = rows.length;
   const beforeTop = isWindowScroll ? window.scrollY : scrollNode.scrollTop;
   const viewportHeight = isWindowScroll ? window.innerHeight : scrollNode.clientHeight;
-  const delta = Math.max(600, Math.floor(viewportHeight * 0.9));
+  const delta = Math.max(320, Math.floor(viewportHeight * 0.72));
   const beforeScrollHeight = scrollNode.scrollHeight;
   let currentTop = beforeTop;
   let afterRowCount = beforeRowCount;
   let attempts = 0;
+  let deepestTop = beforeTop;
+  let requestedTop = beforeTop;
 
-  for (let index = 0; index < 4; index += 1) {
+  for (let index = 0; index < 6; index += 1) {
     attempts += 1;
+    const nextMaxTop = isWindowScroll
+      ? Math.max(0, scrollNode.scrollHeight - window.innerHeight)
+      : Math.max(0, scrollNode.scrollHeight - scrollNode.clientHeight);
+    requestedTop = Math.min(nextMaxTop, Math.max(requestedTop, deepestTop, currentTop) + delta);
+
     if (isWindowScroll) {
-      window.scrollBy(0, delta);
+      window.scrollTo(0, requestedTop);
     } else {
-      scrollNode.scrollTop = scrollNode.scrollTop + delta;
+      scrollNode.scrollTop = requestedTop;
     }
 
     await delay(350);
     currentTop = isWindowScroll ? window.scrollY : scrollNode.scrollTop;
+    deepestTop = Math.max(deepestTop, currentTop);
     afterRowCount = container ? rowAnalysis(container).length : 0;
 
     if (afterRowCount > beforeRowCount) {
       break;
     }
 
-    if (currentTop <= beforeTop && index > 0) {
+    if (currentTop + 2 < deepestTop && index > 0) {
       break;
     }
 
-    const nextMaxTop = isWindowScroll
-      ? Math.max(0, scrollNode.scrollHeight - window.innerHeight)
-      : Math.max(0, scrollNode.scrollHeight - scrollNode.clientHeight);
     if (currentTop >= nextMaxTop) {
       break;
     }
@@ -1995,6 +2011,8 @@ SCROLL_SCRIPT = """
     scroll_height_after: afterScrollHeight,
     before_top: beforeTop,
     after_top: currentTop,
+    deepest_top: deepestTop,
+    requested_top: requestedTop,
     moved: currentTop > beforeTop,
     reached_end: currentTop >= maxTop && afterRowCount <= beforeRowCount && afterScrollHeight <= beforeScrollHeight,
     max_top: maxTop,

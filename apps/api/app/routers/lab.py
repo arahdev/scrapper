@@ -158,9 +158,11 @@ def lab_browser_stop(platform: PlatformName = "instagram") -> dict[str, Any]:
 
 
 @router.post("/refresh")
-def lab_refresh(platform: PlatformName = "instagram") -> dict[str, Any]:
+def lab_refresh(payload: dict[str, Any] | None = None, platform: PlatformName = "instagram") -> dict[str, Any]:
+    request_payload = dict(payload or {})
+    resolved_platform = str(request_payload.get("platform") or platform)
     try:
-        return post_platform_session_action(platform, "/session/refresh")
+        return post_platform_session_action(resolved_platform, "/session/refresh", request_payload)
     except WorkerClientError as exc:
         raise HTTPException(status_code=502, detail=str(exc)) from exc
 

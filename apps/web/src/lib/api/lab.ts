@@ -69,9 +69,14 @@ export function stopPlatformLabBrowser(platform: PlatformName) {
   });
 }
 
-export function refreshPlatformLab(platform: PlatformName) {
-  return request<any>(withPlatform("/lab/instagram/refresh", platform), {
+export function refreshPlatformLab(platform: PlatformName, scrollIntoView = true) {
+  return request<any>("/lab/instagram/refresh", {
     method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      platform,
+      scroll_into_view: scrollIntoView,
+    }),
   });
 }
 

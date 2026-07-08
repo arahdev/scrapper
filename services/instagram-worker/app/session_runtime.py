@@ -146,8 +146,8 @@ class SessionRuntime:
             extraction_profile,
         )
 
-    def refresh(self) -> dict:
-        return self._run("refresh", self._session.refresh)
+    def refresh(self, scroll_into_view: bool = True) -> dict:
+        return self._run("refresh", self._session.refresh, scroll_into_view)
 
     def next_candidate(self) -> dict:
         return self._run("next_candidate", self._session.next_candidate)
