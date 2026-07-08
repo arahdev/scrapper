@@ -1073,6 +1073,18 @@ function OperationalApp({ currentUser, onLogout }: OperationalAppProps) {
                           <strong>{workerSession?.worker_current_action || "-"}</strong>
                         </div>
                         <div className="briefing-row">
+                          <span>Action started</span>
+                          <strong>{formatDate(workerSession?.worker_action_started_at || null)}</strong>
+                        </div>
+                        <div className="briefing-row">
+                          <span>Last completed</span>
+                          <strong>{formatDate(workerSession?.worker_last_completed_at || null)}</strong>
+                        </div>
+                        <div className="briefing-row">
+                          <span>Last worker error</span>
+                          <strong>{workerSession?.worker_last_error || "-"}</strong>
+                        </div>
+                        <div className="briefing-row">
                           <span>Browser</span>
                           <strong>{workerSession?.has_browser ? "Open" : "Closed"}</strong>
                         </div>

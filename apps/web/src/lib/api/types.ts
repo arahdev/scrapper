@@ -89,6 +89,9 @@ export type WorkerSessionStatus = {
   worker_busy: boolean;
   worker_queued_tasks: number;
   worker_current_action: string | null;
+  worker_action_started_at: string | null;
+  worker_last_completed_at: string | null;
+  worker_last_error: string | null;
   worker_queue_depth: number;
 };
 

@@ -1,5 +1,6 @@
 import sys
 from concurrent.futures import ThreadPoolExecutor
+from datetime import UTC, datetime
 from pathlib import Path
 import threading
 
@@ -37,6 +38,9 @@ class SessionRuntime:
         self._state_lock = threading.Lock()
         self._queued_tasks = 0
         self._active_action: str | None = None
+        self._action_started_at: datetime | None = None
+        self._last_completed_at: datetime | None = None
+        self._last_error: str | None = None
         self._last_status: dict = {
             "has_browser": False,
             "has_context": False,
@@ -65,6 +69,13 @@ class SessionRuntime:
                 "worker_busy": self._active_action is not None,
                 "worker_queued_tasks": self._queued_tasks,
                 "worker_current_action": self._active_action,
+                "worker_action_started_at": (
+                    self._action_started_at.isoformat() if self._action_started_at is not None else None
+                ),
+                "worker_last_completed_at": (
+                    self._last_completed_at.isoformat() if self._last_completed_at is not None else None
+                ),
+                "worker_last_error": self._last_error,
                 "worker_queue_depth": self._queued_tasks + (1 if self._active_action is not None else 0),
             }
             status_snapshot = dict(self._last_status)
@@ -82,13 +93,23 @@ class SessionRuntime:
             with self._state_lock:
                 self._queued_tasks -= 1
                 self._active_action = action_name
+                self._action_started_at = datetime.now(UTC)
+                self._last_error = None
             try:
                 result = func(*args, **kwargs)
                 self._session_snapshot()
+                with self._state_lock:
+                    self._last_completed_at = datetime.now(UTC)
                 return result
+            except Exception as exc:
+                with self._state_lock:
+                    self._last_completed_at = datetime.now(UTC)
+                    self._last_error = str(exc)
+                raise
             finally:
                 with self._state_lock:
                     self._active_action = None
+                    self._action_started_at = None
 
         future = self._executor.submit(wrapped)
         result = future.result()

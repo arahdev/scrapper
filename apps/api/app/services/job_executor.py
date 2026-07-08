@@ -5,6 +5,7 @@ from app.repositories.extraction_config_repository import get_extraction_config
 from app.services.extraction_profiles import build_extraction_profile_payload
 from app.repositories.job_repository import job_store
 from app.clients.worker_client import (
+    WorkerClientError,
     execute_platform_job,
 )
 
@@ -42,22 +43,30 @@ def run_platform_job(
     )
     job_store.update(job.job_id, status="running")
 
-    worker_result = execute_platform_job(
-        account.platform,
-        {
-            "job_id": str(job.job_id),
-            "account_id": str(account_id),
-            "service": job.service,
-            "target_url": job.target_url,
-            "status": "running",
-            "created_at": job.created_at.isoformat(),
-            "extraction_mode": job.extraction_mode,
-            "extraction_profile": (
-                build_extraction_profile_payload(extraction_config) if extraction_config else None
-            ),
-            "execution_options": execution_options,
-        },
-    )
+    try:
+        worker_result = execute_platform_job(
+            account.platform,
+            {
+                "job_id": str(job.job_id),
+                "account_id": str(account_id),
+                "service": job.service,
+                "target_url": job.target_url,
+                "status": "running",
+                "created_at": job.created_at.isoformat(),
+                "extraction_mode": job.extraction_mode,
+                "extraction_profile": (
+                    build_extraction_profile_payload(extraction_config) if extraction_config else None
+                ),
+                "execution_options": execution_options,
+            },
+        )
+    except WorkerClientError as exc:
+        job_store.update(
+            job.job_id,
+            status="failed",
+            error=str(exc),
+        )
+        raise
 
     return job_store.update(
         job.job_id,
