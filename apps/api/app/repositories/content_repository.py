@@ -671,6 +671,9 @@ def finalize_comment_crawl(
             total_collected = max(previous_collected, int(collected_comments or 0))
             progress_made = total_collected > previous_collected
             no_progress_runs = 0 if progress_made else int(existing_no_progress_runs or 0) + 1
+            effective_status_reason = status_reason
+            if not progress_made and status_reason == "target_comment_count_reached":
+                effective_status_reason = "target_count_reached_without_saved_progress"
             next_comment_crawl_at, is_engagement_final = _schedule_next_comment_crawl(
                 published_at=published_at,
                 first_discovered_at=first_discovered_at,
@@ -679,7 +682,7 @@ def finalize_comment_crawl(
             tolerance_reached = (
                 target_comments is not None
                 and target_comments > 0
-                and status_reason == "reached_end"
+                and effective_status_reason == "reached_end"
                 and (total_collected / target_comments) >= COMMENT_TARGET_TOLERANCE_RATIO
             )
             if target_comments is not None and total_collected >= target_comments:
@@ -698,7 +701,7 @@ def finalize_comment_crawl(
                 next_comment_crawl_at = None
             else:
                 comment_status = "PARTIAL"
-                effective_reason = status_reason or "target_not_reached"
+                effective_reason = effective_status_reason or "target_not_reached"
             cursor.execute(
                 """
                 update social_contents
