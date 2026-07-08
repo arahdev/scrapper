@@ -73,6 +73,8 @@ type ColumnDraft = {
   enabled: boolean;
 };
 
+const AUTO_SCROLL_PREVIEW_REFRESH_MS = 2500;
+
 export default function PlatformLab({
   accounts,
   platform,
@@ -105,6 +107,8 @@ export default function PlatformLab({
   const [autoScrollRunning, setAutoScrollRunning] = useState(false);
   const [busy, setBusy] = useState(false);
   const autoScrollRef = useRef(false);
+  const previewRefreshTimerRef = useRef<number | null>(null);
+  const previewRefreshInFlightRef = useRef(false);
   const labLocked = activeJobCount > 0;
   const interactionDisabled = busy || autoScrollRunning || labLocked;
   const {
@@ -228,6 +232,15 @@ export default function PlatformLab({
     );
   }, [columnDrafts.length, extractionFieldOptions]);
 
+  useEffect(() => {
+    return () => {
+      autoScrollRef.current = false;
+      if (previewRefreshTimerRef.current !== null) {
+        window.clearTimeout(previewRefreshTimerRef.current);
+      }
+    };
+  }, []);
+
   function handlePreview(data: PreviewPayload) {
     setPreview(data);
     setSessionStatus((current) =>
@@ -262,6 +275,43 @@ export default function PlatformLab({
       setColumnDrafts(nextColumns.filter((item) => item.sourcePath));
       if (data.active_candidate?.selector) {
         setConfigName((current) => current || `Config ${data.active_index ?? 0}`);
+      }
+    }
+  }
+
+  function clearPreviewRefreshTimer() {
+    if (previewRefreshTimerRef.current !== null) {
+      window.clearTimeout(previewRefreshTimerRef.current);
+      previewRefreshTimerRef.current = null;
+    }
+  }
+
+  function schedulePreviewRefresh(delayMs = AUTO_SCROLL_PREVIEW_REFRESH_MS) {
+    clearPreviewRefreshTimer();
+    if (!autoScrollRef.current) {
+      return;
+    }
+    previewRefreshTimerRef.current = window.setTimeout(() => {
+      void refreshPreviewWhileScrolling();
+    }, delayMs);
+  }
+
+  async function refreshPreviewWhileScrolling() {
+    if (!autoScrollRef.current || previewRefreshInFlightRef.current) {
+      return;
+    }
+    previewRefreshInFlightRef.current = true;
+    try {
+      const data = await refreshPlatformLab(platform);
+      if (autoScrollRef.current) {
+        handlePreview(data);
+      }
+    } catch {
+      // Best effort only while auto scroll is still running.
+    } finally {
+      previewRefreshInFlightRef.current = false;
+      if (autoScrollRef.current) {
+        schedulePreviewRefresh();
       }
     }
   }
@@ -446,10 +496,11 @@ export default function PlatformLab({
     setAutoScrollRunning(true);
     autoScrollRef.current = true;
     setBusy(true);
-    setStatus("Scroll otomatis berjalan...");
+    setStatus("Scroll otomatis berjalan. Preview akan diperbarui bertahap...");
 
     try {
       await onSelectAccount(selectedAccountId);
+      schedulePreviewRefresh(0);
       const data = await scrollPlatformLabAuto(platform, {
         min_delay: parseDelay(minDelay, 1),
         max_delay: Math.max(parseDelay(minDelay, 1), parseDelay(maxDelay, 2)),
@@ -479,6 +530,7 @@ export default function PlatformLab({
       setStatus(`Gagal scroll otomatis: ${text}`);
     } finally {
       autoScrollRef.current = false;
+      clearPreviewRefreshTimer();
       setAutoScrollRunning(false);
       setBusy(false);
     }
@@ -486,6 +538,7 @@ export default function PlatformLab({
 
   async function stopAutoScroll() {
     autoScrollRef.current = false;
+    clearPreviewRefreshTimer();
     setAutoScrollRunning(false);
     try {
       await stopPlatformLabAutoScroll(platform);
