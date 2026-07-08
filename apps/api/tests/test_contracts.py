@@ -15,6 +15,9 @@ from app.schemas.pipelines import (
     PipelineStageConfigSelection,
 )
 from app.services.content.schedule import (
+    calculate_mature_at,
+    calculate_maturity_status,
+    calculate_next_comment_crawl_at,
     initial_maturity_due_at,
     maturity_deadline,
     schedule_next_comment_crawl,
@@ -122,6 +125,22 @@ class ContentScheduleTests(unittest.TestCase):
 
         self.assertEqual(maturity_deadline(now), now + timedelta(hours=6))
 
+    def test_calculate_mature_at_returns_none_without_published_at(self) -> None:
+        self.assertIsNone(calculate_mature_at(None))
+
+    def test_calculate_maturity_status_tracks_unknown_immature_and_mature(self) -> None:
+        now = datetime(2026, 7, 3, 8, 0, tzinfo=UTC)
+
+        self.assertEqual(calculate_maturity_status(None, now), "UNKNOWN")
+        self.assertEqual(
+            calculate_maturity_status(now - timedelta(hours=3), now),
+            "IMMATURE",
+        )
+        self.assertEqual(
+            calculate_maturity_status(now - timedelta(hours=7), now),
+            "MATURE",
+        )
+
     def test_initial_due_at_uses_now_when_content_is_mature(self) -> None:
         now = datetime(2026, 7, 3, 8, 0, tzinfo=UTC)
         published_at = now - timedelta(hours=7)
@@ -133,6 +152,15 @@ class ContentScheduleTests(unittest.TestCase):
                 now=now,
             ),
             now,
+        )
+
+    def test_next_comment_crawl_at_falls_back_to_first_discovered_at(self) -> None:
+        now = datetime(2026, 7, 3, 8, 0, tzinfo=UTC)
+        first_discovered_at = now - timedelta(hours=2)
+
+        self.assertEqual(
+            calculate_next_comment_crawl_at(None, first_discovered_at, now),
+            first_discovered_at + timedelta(hours=6),
         )
 
     def test_detail_and_comment_schedule_match_policy_for_new_content(self) -> None:

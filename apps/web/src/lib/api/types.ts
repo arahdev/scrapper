@@ -4,6 +4,7 @@ export type ExtractionMode =
   | "comment";
 
 export type PlatformName = string;
+export type SocialContentMaturityStatus = "UNKNOWN" | "IMMATURE" | "MATURE";
 
 export type AuthUser = {
   id: string;
