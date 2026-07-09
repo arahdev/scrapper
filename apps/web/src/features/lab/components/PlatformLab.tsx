@@ -25,12 +25,12 @@ import {
   listExtractionFieldOptions,
   type ExtractionFieldOption,
   updateExtractionConfig,
-} from "../lib/api";
-import { Button } from "./ui/button";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "./ui/card";
-import { Checkbox } from "./ui/checkbox";
-import { Input } from "./ui/input";
-import { Select } from "./ui/select";
+} from "../../../lib/api";
+import { Button } from "../../../components/ui/button";
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "../../../components/ui/card";
+import { Checkbox } from "../../../components/ui/checkbox";
+import { Input } from "../../../components/ui/input";
+import { Select } from "../../../components/ui/select";
 import {
   EXTRACTION_FIELD_GROUPS,
   extractionConfigOptionLabel,
@@ -38,8 +38,8 @@ import {
   renderSummary,
   resolveFieldOptionValue,
   usesTargetAccount,
-} from "./lab/helpers";
-import type { NextButtonResult, PreviewPayload } from "./lab/types";
+} from "./helpers";
+import type { NextButtonResult, PreviewPayload } from "./types";
 import { usePlatformLab } from "../hooks/usePlatformLab";
 
 type SessionStatus = {

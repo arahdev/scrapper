@@ -1,4 +1,4 @@
-import type { AuthUser } from "../lib/api";
+import type { AuthUser } from "../../../lib/api";
 import UserManagementPageComponent from "../components/UserManagementPage";
 
 type UserManagementPageProps = {

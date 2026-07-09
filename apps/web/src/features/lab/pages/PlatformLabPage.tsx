@@ -3,7 +3,7 @@ import type {
   PlatformName,
   SocialAccount,
   SocialTargetAccount,
-} from "../lib/api";
+} from "../../../lib/api";
 import PlatformLab from "../components/PlatformLab";
 
 type PlatformLabPageProps = {

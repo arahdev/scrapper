@@ -1,4 +1,4 @@
-import type { PlatformName, SocialAccount } from "../lib/api";
+import type { PlatformName, SocialAccount } from "../../../lib/api";
 import PlatformAccountsPageComponent from "../components/PlatformAccountsPage";
 
 type PlatformAccountsPageProps = {

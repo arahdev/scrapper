@@ -1,10 +1,10 @@
 import { FormEvent, useState } from "react";
 
-import { createUser, updateUserStatus, type AuthUser } from "../lib/api";
-import { formatDate } from "../lib/app-helpers";
-import { Button } from "./ui/button";
-import { Card, CardContent, CardHeader, CardTitle } from "./ui/card";
-import { Input } from "./ui/input";
+import { createUser, updateUserStatus, type AuthUser } from "../../../lib/api";
+import { formatDate } from "../../../lib/app-helpers";
+import { Button } from "../../../components/ui/button";
+import { Card, CardContent, CardHeader, CardTitle } from "../../../components/ui/card";
+import { Input } from "../../../components/ui/input";
 
 type UserManagementPageProps = {
   currentUser: AuthUser;

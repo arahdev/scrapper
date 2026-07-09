@@ -8,7 +8,7 @@ import {
   logout as logoutRequest,
   persistAuthSession,
   type AuthUser,
-} from "../lib/api";
+} from "../../../lib/api";
 
 type AuthStatus = "loading" | "authenticated" | "anonymous";
 

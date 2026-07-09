@@ -1,7 +1,7 @@
 import { useState } from "react";
 
-import type { PlatformName } from "../lib/api";
-import type { PageId } from "../lib/app-helpers";
+import type { PlatformName } from "../../lib/api";
+import type { PageId } from "../../lib/app-helpers";
 
 export function usePlatformBootstrap() {
   const [activePlatform, setActivePlatform] = useState<PlatformName>("instagram");

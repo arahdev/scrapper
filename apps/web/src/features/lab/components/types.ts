@@ -1,4 +1,4 @@
-import type { ExtractionMode } from "../../lib/api";
+import type { ExtractionMode } from "../../../lib/api";
 
 export type Candidate = {
   selector?: string;

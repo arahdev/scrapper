@@ -3,7 +3,7 @@ import type {
   ExtractionFieldOption,
   ExtractionMode,
   PlatformName,
-} from "../../lib/api";
+} from "../../../lib/api";
 import type { PreviewPayload } from "./types";
 
 export const EXTRACTION_FIELD_GROUPS: Array<{

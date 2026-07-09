@@ -3,7 +3,7 @@ import type {
   ExtractionMode,
   SocialAccount,
   SocialTargetAccount,
-} from "../lib/api";
+} from "../../../lib/api";
 
 type UsePlatformLabOptions = {
   accounts: SocialAccount[];

@@ -26,7 +26,7 @@ import {
   type SocialPlatform,
   type SocialTargetAccount,
   type TargetScope,
-} from "../lib/api";
+} from "../../../lib/api";
 import {
   fallbackExecutionFromJob,
   isPositiveInteger,
@@ -34,7 +34,7 @@ import {
   platformLabel,
   type JobSummary,
   type RecentJobRow,
-} from "../lib/app-helpers";
+} from "../../../lib/app-helpers";
 
 type HealthState = {
   status: string;

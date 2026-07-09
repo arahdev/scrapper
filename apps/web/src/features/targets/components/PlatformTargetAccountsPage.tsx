@@ -4,10 +4,10 @@ import {
   deletePlatformTargetAccount,
   type PlatformName,
   type SocialTargetAccount,
-} from "../lib/api";
-import { Button } from "./ui/button";
-import { Card, CardContent, CardHeader, CardTitle } from "./ui/card";
-import { Input } from "./ui/input";
+} from "../../../lib/api";
+import { Button } from "../../../components/ui/button";
+import { Card, CardContent, CardHeader, CardTitle } from "../../../components/ui/card";
+import { Input } from "../../../components/ui/input";
 
 type PlatformTargetAccountsPageProps = {
   platform: PlatformName;
