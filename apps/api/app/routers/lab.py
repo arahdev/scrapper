@@ -1,4 +1,13 @@
-from app.features.lab import router as _impl
-from app.features.lab.router import ACTIVE_JOB_CONFLICT_DETAIL, _ensure_lab_unlocked, router
+from fastapi import HTTPException
 
-job_store = _impl.job_store
+from app.features.lab import service as _service
+from app.features.lab.router import ACTIVE_JOB_CONFLICT_DETAIL, router
+
+job_store = _service.job_store
+
+
+def _ensure_lab_unlocked(platform: str = "instagram") -> None:
+    try:
+        _service.ensure_lab_unlocked(platform)
+    except _service.LabConflictError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc

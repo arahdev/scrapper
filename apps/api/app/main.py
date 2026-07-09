@@ -15,13 +15,13 @@ from app.response import (
 from app.schemas.response import ApiSuccessResponse, STANDARD_ERROR_RESPONSES
 from app.features.accounts.router import router as accounts_router
 from app.features.auth.router import router as auth_router
+from app.features.extraction_configs.router import router as extraction_configs_router
+from app.features.jobs.router import router as jobs_router
 from app.features.lab.router import router as lab_router
 from app.features.pipeline.router import router as pipelines_router
 from app.features.targets.router import router as targets_router
 from app.features.users.router import router as users_router
-from app.routers.extraction_configs import router as extraction_configs_router
 from app.routers.health import router as health_router
-from app.routers.jobs import router as jobs_router
 from app.routers.platforms import router as platforms_router
 from app.features.auth.dependencies import get_current_user
 
