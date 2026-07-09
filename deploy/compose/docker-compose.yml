@@ -33,10 +33,6 @@ services:
     restart: unless-stopped
     env_file:
       - ../env/instagram-worker.env
-    expose:
-      - "8010"
-    ports:
-      - "8010:8010"
     depends_on:
       db:
         condition: service_healthy
