@@ -7,6 +7,12 @@ services:
     restart: unless-stopped
     env_file:
       - ../env/postgres.env
+    command:
+      - postgres
+      - -c
+      - timezone=Asia/Jakarta
+      - -c
+      - log_timezone=Asia/Jakarta
     ports:
       - "127.0.0.1:5432:5432"
     healthcheck:

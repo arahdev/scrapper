@@ -43,14 +43,52 @@ export function clearStoredAuthTokens() {
 async function parseError(response: Response): Promise<Error> {
   let detail = `Request failed with status ${response.status}`;
   try {
-    const payload = (await response.json()) as { detail?: string };
-    if (payload.detail) {
+    const payload = (await response.json()) as {
+      detail?: string;
+      message?: string;
+      errors?: Array<{
+        field?: string | null;
+        message?: string;
+        code?: string;
+      }>;
+    };
+    if (Array.isArray(payload.errors) && payload.errors.length > 0) {
+      const firstError = payload.errors[0];
+      const errorMessage = firstError?.message || payload.message;
+      if (errorMessage) {
+        detail = firstError?.field ? `${firstError.field}: ${errorMessage}` : errorMessage;
+      }
+    } else if (payload.message) {
+      detail = payload.message;
+    } else if (payload.detail) {
       detail = payload.detail;
     }
   } catch {
     // Ignore non-JSON error bodies.
   }
   return new Error(detail);
+}
+
+type ApiEnvelope<T> = {
+  success: boolean;
+  message: string;
+  data: T;
+  meta: unknown;
+  errors: unknown;
+};
+
+function isApiEnvelope<T>(payload: unknown): payload is ApiEnvelope<T> {
+  if (!payload || typeof payload !== "object") {
+    return false;
+  }
+  return "success" in payload && "data" in payload;
+}
+
+function unwrapResponsePayload<T>(payload: unknown): T {
+  if (isApiEnvelope<T>(payload)) {
+    return payload.data;
+  }
+  return payload as T;
 }
 
 async function attemptRefreshToken(): Promise<boolean> {
@@ -62,9 +100,9 @@ async function attemptRefreshToken(): Promise<boolean> {
     return false;
   }
 
-  const payload = (await response.json()) as {
+  const payload = unwrapResponsePayload<{
     access_token: string;
-  };
+  }>(await response.json());
   storeAuthTokens(payload.access_token);
   return true;
 }
@@ -108,7 +146,7 @@ export async function request<T>(
     }
     throw await parseError(response);
   }
-  return (await response.json()) as T;
+  return unwrapResponsePayload<T>(await response.json());
 }
 
 export function withPlatform(path: string, platform: PlatformName) {
