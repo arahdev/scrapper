@@ -1,7 +1,16 @@
-from fastapi import Depends, FastAPI
+import logging
+
+from fastapi import Depends, FastAPI, Request
+from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
+from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from app.config import settings
+from app.response import (
+    http_exception_handler,
+    request_validation_exception_handler,
+    unhandled_exception_handler,
+)
 from app.routers.accounts import router as accounts_router
 from app.routers.auth import router as auth_router
 from app.routers.extraction_configs import router as extraction_configs_router
@@ -13,6 +22,8 @@ from app.routers.platforms import router as platforms_router
 from app.routers.targets import router as targets_router
 from app.routers.users import router as users_router
 from app.services.auth.dependencies import get_current_user
+
+logger = logging.getLogger(__name__)
 
 app = FastAPI(title="Analytics API", version="0.1.0")
 
@@ -34,6 +45,21 @@ app.include_router(pipelines_router, dependencies=[Depends(get_current_user)])
 app.include_router(platforms_router, dependencies=[Depends(get_current_user)])
 app.include_router(targets_router, dependencies=[Depends(get_current_user)])
 app.include_router(users_router)
+
+
+@app.exception_handler(StarletteHTTPException)
+async def handle_http_exception(request: Request, exc: StarletteHTTPException):
+    return await http_exception_handler(request, exc)
+
+
+@app.exception_handler(RequestValidationError)
+async def handle_request_validation_exception(request: Request, exc: RequestValidationError):
+    return await request_validation_exception_handler(request, exc)
+
+
+@app.exception_handler(Exception)
+async def handle_unhandled_exception(request: Request, exc: Exception):
+    return await unhandled_exception_handler(request, exc, logger=logger)
 
 
 @app.get("/")

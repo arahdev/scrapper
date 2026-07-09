@@ -1,16 +1,23 @@
 import os
+from asyncio import run
 from datetime import UTC, datetime, timedelta
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 from uuid import uuid4
 
 from fastapi import HTTPException
+from fastapi.exceptions import RequestValidationError
 
 os.environ.setdefault("AUTH_JWT_SECRET", "test-suite-secret-0123456789abcdef")
 os.environ.setdefault("API_CORS_ALLOWED_ORIGINS", "http://localhost:5173")
 
 from app.main import app
 from app.clients.worker_client import WorkerClientError, _request_json
+from app.response import (
+    http_exception_handler,
+    request_validation_exception_handler,
+    unhandled_exception_handler,
+)
 from app.routers.lab import ACTIVE_JOB_CONFLICT_DETAIL, _ensure_lab_unlocked
 from app.schemas.accounts import SocialAccountSessionImportRequest
 from app.schemas.pipelines import (
@@ -63,6 +70,78 @@ class ApiRouteContractTests(unittest.TestCase):
         }
 
         self.assertTrue(expected_routes.issubset(routes))
+
+
+class ApiErrorResponseContractTests(unittest.TestCase):
+    def test_http_exception_uses_standard_error_envelope(self) -> None:
+        request = Mock(method="GET")
+        request.url.path = "/social-accounts"
+        response = run(
+            http_exception_handler(
+                request,
+                HTTPException(status_code=400, detail="Unsupported platform: unknown"),
+            )
+        )
+
+        self.assertEqual(response.status_code, 400)
+        payload = response.body.decode("utf-8")
+        self.assertIn('"success":false', payload)
+        self.assertIn('"message":"Unsupported platform: unknown"', payload)
+        self.assertIn('"data":null', payload)
+        self.assertIn('"meta":null', payload)
+        self.assertIn('"errors":null', payload)
+
+    def test_validation_error_uses_standard_error_envelope(self) -> None:
+        request = Mock(method="POST")
+        request.url.path = "/auth/login"
+        response = run(
+            request_validation_exception_handler(
+                request,
+                RequestValidationError(
+                    [
+                        {
+                            "type": "missing",
+                            "loc": ("body", "email"),
+                            "msg": "Field required",
+                            "input": {},
+                        },
+                        {
+                            "type": "missing",
+                            "loc": ("body", "password"),
+                            "msg": "Field required",
+                            "input": {},
+                        },
+                    ]
+                ),
+            )
+        )
+
+        self.assertEqual(response.status_code, 422)
+        payload = response.body.decode("utf-8")
+        self.assertIn('"success":false', payload)
+        self.assertIn('"message":"Validasi gagal"', payload)
+        self.assertIn('"field":"email"', payload)
+        self.assertIn('"field":"password"', payload)
+        self.assertIn('"code":"VALIDATION_ERROR"', payload)
+
+    def test_unhandled_exception_hides_internal_details(self) -> None:
+        request = Mock(method="GET")
+        request.url.path = "/__tests/unhandled-error"
+        logger = Mock()
+        response = run(
+            unhandled_exception_handler(
+                request,
+                RuntimeError("database exploded"),
+                logger=logger,
+            )
+        )
+
+        self.assertEqual(response.status_code, 500)
+        payload = response.body.decode("utf-8")
+        self.assertIn('"message":"Terjadi kesalahan pada server."', payload)
+        self.assertIn('"code":"INTERNAL_SERVER_ERROR"', payload)
+        self.assertNotIn("database exploded", payload)
+        logger.exception.assert_called_once()
 
 
 class UserManagementServiceTests(unittest.TestCase):
