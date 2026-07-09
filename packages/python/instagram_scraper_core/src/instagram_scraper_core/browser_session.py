@@ -51,6 +51,15 @@ class BrowserTableSession:
         self.current_extraction_profile: dict[str, Any] | None = None
         self._scan_script = self._build_scan_script()
 
+    def _launch_browser(self):
+        return self.playwright.chromium.launch(
+            headless=self.headless,
+            args=[
+                "--no-sandbox",
+                "--disable-dev-shm-usage",
+            ],
+        )
+
     def status(self) -> dict[str, Any]:
         with self._lock:
             return {
@@ -99,7 +108,7 @@ class BrowserTableSession:
 
             self.headless = requested_headless
             self.playwright = sync_playwright().start()
-            self.browser = self.playwright.chromium.launch(headless=self.headless)
+            self.browser = self._launch_browser()
             return self.status()
 
     def restart_browser(self, headless: bool = True) -> dict[str, Any]:
@@ -108,7 +117,7 @@ class BrowserTableSession:
             self._teardown_browser()
             self.headless = bool(headless)
             self.playwright = sync_playwright().start()
-            self.browser = self.playwright.chromium.launch(headless=self.headless)
+            self.browser = self._launch_browser()
             return self.status()
 
     def _teardown_browser(self) -> None:
@@ -145,7 +154,7 @@ class BrowserTableSession:
         if self.browser is None:
             self.headless = requested_headless
             self.playwright = sync_playwright().start()
-            self.browser = self.playwright.chromium.launch(headless=self.headless)
+            self.browser = self._launch_browser()
             return
 
         if headless is not None and self.headless != requested_headless:
@@ -153,7 +162,7 @@ class BrowserTableSession:
             self._teardown_browser()
             self.headless = requested_headless
             self.playwright = sync_playwright().start()
-            self.browser = self.playwright.chromium.launch(headless=self.headless)
+            self.browser = self._launch_browser()
 
     def _ensure_context_and_page(self) -> None:
         if self.browser is None:

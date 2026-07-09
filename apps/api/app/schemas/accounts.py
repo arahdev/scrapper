@@ -51,3 +51,9 @@ class SocialAccountListResponse(BaseModel):
 
 class SocialAccountSelectRequest(BaseModel):
     account_id: UUID
+
+
+class SocialAccountSessionImportRequest(BaseModel):
+    sessionid: str | None = None
+    cookie_header: str | None = None
+    cookies: dict[str, str] | None = None

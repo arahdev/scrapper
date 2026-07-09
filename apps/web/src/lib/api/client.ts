@@ -11,7 +11,10 @@ declare global {
 const runtimeApiBaseUrl =
   typeof window !== "undefined" ? window.__APP_CONFIG__?.VITE_API_BASE_URL : undefined;
 
-const API_BASE_URL = runtimeApiBaseUrl ?? import.meta.env.VITE_API_BASE_URL ?? "http://localhost:8000";
+const API_BASE_URL =
+  runtimeApiBaseUrl ??
+  import.meta.env.VITE_API_BASE_URL ??
+  "https://api.socialintelligence.my.id";
 export const AUTH_TOKEN_STORAGE_KEY = "analytics_access_token";
 export const REFRESH_TOKEN_STORAGE_KEY = "analytics_refresh_token";
 

@@ -28,3 +28,9 @@ class WorkerExecutionResult(BaseModel):
     status: JobStatus
     result: dict[str, Any] | None = None
     error: str | None = None
+
+
+class AuthSessionImportRequest(BaseModel):
+    sessionid: str | None = None
+    cookie_header: str | None = None
+    cookies: dict[str, str] | None = None

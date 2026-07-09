@@ -62,6 +62,12 @@ export type SocialAccount = {
   updated_at: string;
 };
 
+export type SocialAccountSessionImportPayload = {
+  sessionid?: string | null;
+  cookie_header?: string | null;
+  cookies?: Record<string, string> | null;
+};
+
 export type SocialTargetAccount = {
   id: number;
   platform: PlatformName;

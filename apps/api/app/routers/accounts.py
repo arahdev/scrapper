@@ -6,6 +6,7 @@ from app.schemas.accounts import (
     SocialAccountCreateRequest,
     SocialAccountListResponse,
     SocialAccountResponse,
+    SocialAccountSessionImportRequest,
     SocialAccountUpdateRequest,
 )
 from app.schemas.platforms import PlatformName
@@ -165,6 +166,26 @@ def account_auth_session_check(account_id: UUID, platform: PlatformName = "insta
     except WorkerClientError as exc:
         raise HTTPException(status_code=502, detail=str(exc)) from exc
     return {"account": updated, "auth": payload}
+
+
+@router.post("/{account_id}/auth/session/import")
+def account_auth_session_import(
+    account_id: UUID,
+    payload: SocialAccountSessionImportRequest,
+    platform: PlatformName = "instagram",
+) -> dict[str, object]:
+    account = _get_required_account(account_id, platform)
+    try:
+        select_account_for_worker(account)
+        auth_payload = post_platform_auth_action(
+            account.platform,
+            "/auth/session/import",
+            payload.model_dump(),
+        )
+        updated = _update_account_from_auth_status(account_id, auth_payload, platform)
+    except WorkerClientError as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+    return {"account": updated, "auth": auth_payload}
 
 
 @router.post("/{account_id}/auth/logout")

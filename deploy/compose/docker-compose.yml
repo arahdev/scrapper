@@ -1,12 +1,14 @@
+name: scrapper
+
 services:
   db:
-    image: postgres:16
+    image: postgres:16.14-trixie@sha256:be01cf82fc7dbba824acf0a82e150b4b360f3ff93c6631d7844af431e841a95c
     container_name: scrapper_db
     restart: unless-stopped
     env_file:
       - ../env/postgres.env
     ports:
-      - "5432:5432"
+      - "127.0.0.1:5432:5432"
     healthcheck:
       test:
         - CMD-SHELL
@@ -21,15 +23,15 @@ services:
       - app_network
 
   instagram-worker:
+    image: scrapper-instagram-worker:latest
     build:
       context: ../..
       dockerfile: services/instagram-worker/Dockerfile
     container_name: scrapper_instagram_worker
     restart: unless-stopped
+    shm_size: "1gb"
     env_file:
       - ../env/instagram-worker.env
-    ports:
-      - "8010:8010"
     depends_on:
       db:
         condition: service_healthy
@@ -49,6 +51,7 @@ services:
       - app_network
 
   api:
+    image: scrapper-api:latest
     build:
       context: ../..
       dockerfile: apps/api/Dockerfile
@@ -57,7 +60,7 @@ services:
     env_file:
       - ../env/api.env
     ports:
-      - "8000:8000"
+      - "127.0.0.1:8000:8000"
     depends_on:
       db:
         condition: service_healthy
@@ -77,11 +80,12 @@ services:
       - app_network
 
   web:
+    image: scrapper-web:latest
     build:
       context: ../..
       dockerfile: apps/web/Dockerfile
       args:
-        VITE_API_BASE_URL: http://localhost:8000
+        VITE_API_BASE_URL: https://api.socialintelligence.my.id
     container_name: scrapper_web
     restart: unless-stopped
     env_file:
@@ -92,10 +96,25 @@ services:
     networks:
       - app_network
 
+  landing:
+    image: scrapper-landing:latest
+    build:
+      context: ../..
+      dockerfile: apps/landing/Dockerfile
+    container_name: scrapper_landing
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:4173:80"
+    networks:
+      - app_network
+
 networks:
   app_network:
+    name: scrapper_app_network
     driver: bridge
 
 volumes:
   postgres_data:
+    name: scrapper_postgres_data
   instagram_storage:
+    name: scrapper_instagram_storage

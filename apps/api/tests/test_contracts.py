@@ -8,6 +8,7 @@ from fastapi import HTTPException
 from app.main import app
 from app.clients.worker_client import WorkerClientError, _request_json
 from app.routers.lab import ACTIVE_JOB_CONFLICT_DETAIL, _ensure_lab_unlocked
+from app.schemas.accounts import SocialAccountSessionImportRequest
 from app.schemas.pipelines import (
     PipelineActionRequest,
     PipelineCrawlSettings,
@@ -53,6 +54,17 @@ class ApiRouteContractTests(unittest.TestCase):
         }
 
         self.assertTrue(expected_routes.issubset(routes))
+
+
+class SocialAccountSessionImportRequestTests(unittest.TestCase):
+    def test_session_import_request_accepts_sessionid_and_cookie_header(self) -> None:
+        payload = SocialAccountSessionImportRequest(
+            sessionid="abc123",
+            cookie_header="sessionid=abc123; csrftoken=csrf456",
+        )
+
+        self.assertEqual(payload.sessionid, "abc123")
+        self.assertIn("csrftoken=csrf456", payload.cookie_header or "")
 
 
 class PipelineValidationTests(unittest.TestCase):

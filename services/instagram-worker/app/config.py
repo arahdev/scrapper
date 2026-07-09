@@ -21,6 +21,12 @@ class Settings(BaseSettings):
     def storage_path(self) -> Path:
         return Path(self.storage_state_path)
 
+    @property
+    def playwright_launch_args(self) -> list[str]:
+        return [
+            "--no-sandbox",
+            "--disable-dev-shm-usage",
+        ]
+
 
 settings = Settings()
-
