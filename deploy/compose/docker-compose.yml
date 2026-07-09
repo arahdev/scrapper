@@ -7,8 +7,6 @@ services:
     restart: unless-stopped
     env_file:
       - ../env/postgres.env
-    expose:
-      - "5432"
     ports:
       - "127.0.0.1:5432:5432"
     healthcheck:
@@ -60,8 +58,6 @@ services:
     restart: unless-stopped
     env_file:
       - ../env/api.env
-    expose:
-      - "8000"
     ports:
       - "127.0.0.1:8000:8000"
     depends_on:
@@ -106,8 +102,8 @@ services:
       dockerfile: apps/landing/Dockerfile
     container_name: scrapper_landing
     restart: unless-stopped
-    expose:
-      - "80"
+    ports:
+      - "127.0.0.1:4173:80"
     networks:
       - app_network
 
