@@ -29,6 +29,7 @@ services:
       dockerfile: services/instagram-worker/Dockerfile
     container_name: scrapper_instagram_worker
     restart: unless-stopped
+    shm_size: "1gb"
     env_file:
       - ../env/instagram-worker.env
     depends_on:

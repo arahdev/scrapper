@@ -7,7 +7,8 @@ COPY services/instagram-worker/constraints.txt ./
 COPY services/instagram-worker/app ./app
 COPY packages ./packages
 
-RUN pip install --no-cache-dir -c constraints.txt .
+RUN pip install --no-cache-dir -c constraints.txt . \
+    && python -m playwright install --with-deps chromium
 
 EXPOSE 8010
 

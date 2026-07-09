@@ -32,6 +32,13 @@ LOGIN_SESSION_SAVED = "LOGIN_SESSION_SAVED"
 LOGIN_PENDING = "LOGIN_PENDING"
 
 
+def _launch_browser(playwright, headless: bool):
+    return playwright.chromium.launch(
+        headless=headless,
+        args=settings.playwright_launch_args,
+    )
+
+
 class InstagramAuthRuntime:
     def __init__(self) -> None:
         self.current_storage_state_path = settings.storage_state_path
@@ -104,7 +111,7 @@ class InstagramAuthRuntime:
         self._close_login_browser()
         self.ensure_directories()
         self.playwright = sync_playwright().start()
-        self.browser = self.playwright.chromium.launch(headless=False)
+        self.browser = _launch_browser(self.playwright, headless=False)
         self.context = self.browser.new_context()
         self.page = self.context.new_page()
         self.page.set_default_timeout(settings.playwright_timeout_ms)
@@ -194,7 +201,7 @@ class InstagramAuthRuntime:
         context = None
         try:
             playwright = sync_playwright().start()
-            browser = playwright.chromium.launch(headless=True)
+            browser = _launch_browser(playwright, headless=True)
             context = browser.new_context(storage_state=str(self.storage_state_file))
             page = context.new_page()
             page.set_default_timeout(settings.playwright_timeout_ms)
