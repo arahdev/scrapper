@@ -1,16 +1,12 @@
 import type { AuthUser } from "./lib/api";
 import AppLoadingScreen from "./app/components/AppLoadingScreen";
+import OperationalPageContent from "./app/components/OperationalPageContent";
 import OperationalShell from "./app/components/OperationalShell";
 import { usePlatformBootstrap } from "./app/hooks/usePlatformBootstrap";
 import { useAuthSession } from "./features/auth/hooks/useAuthSession";
 import LoginPage from "./features/auth/pages/LoginPage";
-import PlatformLabPage from "./features/lab/pages/PlatformLabPage";
 import { usePipelineDashboard } from "./features/pipeline/hooks/usePipelineDashboard";
-import RunningJobsPage from "./features/pipeline/pages/RunningJobsPage";
-import PlatformAccountsPage from "./features/platform-accounts/pages/PlatformAccountsPage";
-import PlatformTargetAccountsPage from "./features/targets/pages/PlatformTargetAccountsPage";
 import { useUserManagement } from "./features/user-management/hooks/useUserManagement";
-import UserManagementPage from "./features/user-management/pages/UserManagementPage";
 
 export default function App() {
   const { error, signIn, signOut, status, user } = useAuthSession();
@@ -130,102 +126,78 @@ function OperationalApp({ currentUser, onLogout }: OperationalAppProps) {
       onToggleSidebar={() => setIsSidebarCollapsed((current) => !current)}
       platforms={platforms}
     >
-        {activePage === "running-jobs" ? (
-          <RunningJobsPage
-            activePlatform={activePlatform}
-            platforms={platforms}
-            healthStatus={health?.status || null}
-            stats={stats}
-            selectedAccountId={selectedAccountId}
-            validAccounts={validAccounts}
-            onSelectAccount={handleSelectAccount}
-            targetScope={targetScope}
-            onTargetScopeChange={setTargetScope}
-            activeTargetCount={activeTargetCount}
-            selectedTargetAccountId={selectedTargetAccountId}
-            onSelectedTargetAccountChange={setSelectedTargetAccountId}
-            targetAccounts={targetAccounts}
-            pipelineTargetUrl={pipelineTargetUrl}
-            specificTargetCrawlMode={specificTargetCrawlMode}
-            hasLastCrawledAtField={hasLastCrawledAtField}
-            maxScroll={maxScroll}
-            onMaxScrollChange={setMaxScroll}
-            stopAfterNoNew={stopAfterNoNew}
-            onStopAfterNoNewChange={setStopAfterNoNew}
-            minDelay={minDelay}
-            onMinDelayChange={setMinDelay}
-            maxDelay={maxDelay}
-            onMaxDelayChange={setMaxDelay}
-            initialMaxPosts={initialMaxPosts}
-            onInitialMaxPostsChange={setInitialMaxPosts}
-            incrementalMaxPosts={incrementalMaxPosts}
-            onIncrementalMaxPostsChange={setIncrementalMaxPosts}
-            selectedDiscoverConfigId={selectedDiscoverConfigId}
-            onSelectedDiscoverConfigIdChange={setSelectedDiscoverConfigId}
-            discoverConfigs={discoverConfigs}
-            selectedCaptionConfigId={selectedCaptionConfigId}
-            onSelectedCaptionConfigIdChange={setSelectedCaptionConfigId}
-            captionConfigs={captionConfigs}
-            selectedCommentsConfigId={selectedCommentsConfigId}
-            onSelectedCommentsConfigIdChange={setSelectedCommentsConfigId}
-            commentConfigs={commentConfigs}
-            runCommentStage={runCommentStage}
-            onRunCommentStageChange={setRunCommentStage}
-            isSubmitting={isSubmitting}
-            onExecuteAction={executeAction}
-            onSync={refreshOperationalData}
-            workerBrowserStatus={workerBrowserStatus}
-            workerRuntimeLabel={workerRuntimeLabel}
-            workerSessionBusy={workerSessionBusy}
-            onRefreshWorkerSession={refreshWorkerSession}
-            onRestartWorkerBrowserSession={restartWorkerBrowserSession}
-            workerSession={workerSession}
-            workerSessionApiUnavailable={workerSessionApiUnavailable}
-            effectivePipelineMode={effectivePipelineMode}
-            pipelineStatus={pipelineStatus}
-            statusMessage={statusMessage}
-            pipelineApiUnavailable={pipelineApiUnavailable}
-            selectedExecution={selectedExecution}
-            recentJobRows={recentJobRows}
-            isExecutionHistoryAutoRefreshing={isExecutionHistoryAutoRefreshing}
-            onSelectExecutionJob={setSelectedExecutionJobId}
-            onRetryJob={handleRetryJob}
-            onCopyError={handleCopyError}
-          />
-        ) : activePage === "user-management" ? (
-          <UserManagementPage
-            currentUser={currentUser}
-            users={users}
-            onRefreshUsers={refreshOperationalData}
-          />
-        ) : activePage === "instagram-auth" ? (
-          <PlatformAccountsPage
-            accounts={accounts}
-            platform={activePlatform}
-            selectedAccountId={selectedAccountId}
-            onSelectAccount={handleSelectAccount}
-            onRefreshAccounts={refreshOperationalData}
-          />
-        ) : activePage === "instagram-targets" ? (
-          <PlatformTargetAccountsPage
-            platform={activePlatform}
-            targets={targetAccounts}
-            onRefreshTargets={refreshOperationalData}
-          />
-        ) : (
-          <PlatformLabPage
-            accounts={accounts}
-            platform={activePlatform}
-            extractionConfigs={extractionConfigs}
-            targets={targetAccounts}
-            activeJobCount={stats.queued + stats.running}
-            selectedAccountId={selectedAccountId}
-            onSelectAccount={handleSelectAccount}
-            onRefreshConfigs={refreshOperationalData}
-          />
-        )}
+      <OperationalPageContent
+        accounts={accounts}
+        activePage={activePage}
+        activePlatform={activePlatform}
+        activeTargetCount={activeTargetCount}
+        captionConfigs={captionConfigs}
+        commentConfigs={commentConfigs}
+        currentUser={currentUser}
+        discoverConfigs={discoverConfigs}
+        effectivePipelineMode={effectivePipelineMode}
+        extractionConfigs={extractionConfigs}
+        hasLastCrawledAtField={hasLastCrawledAtField}
+        healthStatus={health?.status || null}
+        incrementalMaxPosts={incrementalMaxPosts}
+        initialMaxPosts={initialMaxPosts}
+        isExecutionHistoryAutoRefreshing={isExecutionHistoryAutoRefreshing}
+        isSubmitting={isSubmitting}
+        maxDelay={maxDelay}
+        maxScroll={maxScroll}
+        minDelay={minDelay}
+        onCopyError={handleCopyError}
+        onExecuteAction={executeAction}
+        onInitialMaxPostsChange={setInitialMaxPosts}
+        onIncrementalMaxPostsChange={setIncrementalMaxPosts}
+        onMaxDelayChange={setMaxDelay}
+        onMaxScrollChange={setMaxScroll}
+        onMinDelayChange={setMinDelay}
+        onRefreshAccounts={refreshOperationalData}
+        onRefreshConfigs={refreshOperationalData}
+        onRefreshTargets={refreshOperationalData}
+        onRefreshUsers={refreshOperationalData}
+        onRetryJob={handleRetryJob}
+        onRunCommentStageChange={setRunCommentStage}
+        onSelectAccount={handleSelectAccount}
+        onSelectExecutionJob={setSelectedExecutionJobId}
+        onSelectedCaptionConfigIdChange={setSelectedCaptionConfigId}
+        onSelectedCommentsConfigIdChange={setSelectedCommentsConfigId}
+        onSelectedDiscoverConfigIdChange={setSelectedDiscoverConfigId}
+        onSelectedTargetAccountChange={setSelectedTargetAccountId}
+        onStopAfterNoNewChange={setStopAfterNoNew}
+        onSync={refreshOperationalData}
+        onTargetScopeChange={setTargetScope}
+        onRefreshWorkerSession={refreshWorkerSession}
+        onRestartWorkerBrowserSession={restartWorkerBrowserSession}
+        pipelineApiUnavailable={pipelineApiUnavailable}
+        pipelineStatus={pipelineStatus}
+        pipelineTargetUrl={pipelineTargetUrl}
+        platforms={platforms}
+        recentJobRows={recentJobRows}
+        runCommentStage={runCommentStage}
+        selectedAccountId={selectedAccountId}
+        selectedCaptionConfigId={selectedCaptionConfigId}
+        selectedCommentsConfigId={selectedCommentsConfigId}
+        selectedDiscoverConfigId={selectedDiscoverConfigId}
+        selectedExecution={selectedExecution}
+        selectedTargetAccountId={selectedTargetAccountId}
+        specificTargetCrawlMode={specificTargetCrawlMode}
+        stats={stats}
+        statusMessage={statusMessage}
+        stopAfterNoNew={stopAfterNoNew}
+        targetAccounts={targetAccounts}
+        targetScope={targetScope}
+        users={users}
+        validAccounts={validAccounts}
+        workerBrowserStatus={workerBrowserStatus}
+        workerRuntimeLabel={workerRuntimeLabel}
+        workerSession={workerSession}
+        workerSessionApiUnavailable={workerSessionApiUnavailable}
+        workerSessionBusy={workerSessionBusy}
+      />
 
-        {visibleError ? <p className="error-banner">{visibleError}</p> : null}
+      {visibleError ? <p className="error-banner">{visibleError}</p> : null}
     </OperationalShell>
   );
 }
