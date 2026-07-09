@@ -2,7 +2,6 @@ import { useEffect, useState } from "react";
 
 import {
   AUTH_TOKEN_STORAGE_KEY,
-  bootstrapAdmin,
   clearStoredAuthTokens,
   fetchCurrentUser,
   login as loginRequest,
@@ -52,18 +51,6 @@ export function useAuthSession() {
     setError(null);
   }
 
-  async function bootstrap(email: string, password: string, displayName: string) {
-    const response = await bootstrapAdmin({
-      email,
-      password,
-      display_name: displayName.trim() || null,
-    });
-    persistAuthSession(response);
-    setUser(response.user);
-    setStatus("authenticated");
-    setError(null);
-  }
-
   async function signOut() {
     try {
       const refreshToken = window.localStorage.getItem(REFRESH_TOKEN_STORAGE_KEY);
@@ -81,7 +68,6 @@ export function useAuthSession() {
   }
 
   return {
-    bootstrap,
     error,
     signIn,
     signOut,

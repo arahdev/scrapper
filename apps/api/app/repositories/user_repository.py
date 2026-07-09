@@ -29,6 +29,17 @@ def count_users() -> int:
     return int(row[0]) if row else 0
 
 
+def count_active_users_by_role(role: str) -> int:
+    with db_connection() as connection:
+        with connection.cursor() as cursor:
+            cursor.execute(
+                "select count(*) from app_users where role = %s and is_active = true",
+                (role,),
+            )
+            row = cursor.fetchone()
+    return int(row[0]) if row else 0
+
+
 def create_user(
     *,
     email: str,
@@ -95,6 +106,41 @@ def get_user_by_id(user_id: UUID) -> AuthUserResponse | None:
                 (user_id,),
             )
             row = cursor.fetchone()
+    return _row_to_user(row) if row else None
+
+
+def list_users() -> list[AuthUserResponse]:
+    with db_connection() as connection:
+        with connection.cursor() as cursor:
+            cursor.execute(
+                """
+                select id, email, display_name, role, is_active,
+                       last_login_at, created_at, updated_at
+                from app_users
+                order by created_at asc, email asc
+                """
+            )
+            rows = cursor.fetchall()
+    return [_row_to_user(row) for row in rows]
+
+
+def set_user_active(user_id: UUID, is_active: bool) -> AuthUserResponse | None:
+    timestamp = datetime.now(UTC)
+    with db_connection() as connection:
+        with connection.cursor() as cursor:
+            cursor.execute(
+                """
+                update app_users
+                set is_active = %s,
+                    updated_at = %s
+                where id = %s
+                returning id, email, display_name, role, is_active,
+                          last_login_at, created_at, updated_at
+                """,
+                (is_active, timestamp, user_id),
+            )
+            row = cursor.fetchone()
+        connection.commit()
     return _row_to_user(row) if row else None
 
 

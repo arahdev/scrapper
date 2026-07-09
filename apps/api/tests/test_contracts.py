@@ -23,9 +23,12 @@ from app.services.content.schedule import (
     maturity_deadline,
     schedule_next_detail_crawl,
 )
+from app.services.auth.admin_users import update_user_status
 from app.services.pipeline.validation import validate_pipeline_payload
 from app.services.pipeline_orchestrator import _discover_execution_options, _followup_content_limit
 from app.schemas.targets import SocialTargetAccountResponse
+from app.schemas.auth import AuthUserResponse
+from app.schemas.users import UserStatusUpdateRequest
 
 
 class ApiRouteContractTests(unittest.TestCase):
@@ -44,6 +47,7 @@ class ApiRouteContractTests(unittest.TestCase):
             "/social-target-accounts",
             "/social-extraction-configs",
             "/jobs",
+            "/users",
             "/lab/instagram/status",
             "/lab/instagram/open",
             "/lab/instagram/scroll-auto",
@@ -54,6 +58,35 @@ class ApiRouteContractTests(unittest.TestCase):
         }
 
         self.assertTrue(expected_routes.issubset(routes))
+
+
+class UserManagementServiceTests(unittest.TestCase):
+    def _user(self, *, is_active: bool = True) -> AuthUserResponse:
+        now = datetime(2026, 7, 3, 8, 0, tzinfo=UTC)
+        return AuthUserResponse(
+            id=uuid4(),
+            email="admin@example.com",
+            display_name="Admin",
+            role="admin",
+            is_active=is_active,
+            last_login_at=None,
+            created_at=now,
+            updated_at=now,
+        )
+
+    @patch("app.services.auth.admin_users.user_repository.count_active_users_by_role")
+    @patch("app.services.auth.admin_users.user_repository.get_user_by_id")
+    def test_cannot_disable_last_active_admin(self, get_user_by_id, count_active_users_by_role) -> None:
+        current_user = self._user()
+        get_user_by_id.return_value = current_user
+        count_active_users_by_role.return_value = 1
+
+        with self.assertRaisesRegex(HTTPException, "Admin aktif terakhir tidak bisa dinonaktifkan."):
+            update_user_status(
+                current_user.id,
+                UserStatusUpdateRequest(is_active=False),
+                current_user,
+            )
 
 
 class SocialAccountSessionImportRequestTests(unittest.TestCase):

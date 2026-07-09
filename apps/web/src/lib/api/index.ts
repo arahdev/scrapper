@@ -14,3 +14,4 @@ export * from "./lab";
 export * from "./pipeline";
 export * from "./platforms";
 export * from "./targets";
+export * from "./users";

@@ -26,6 +26,10 @@ export type AuthTokenResponse = {
   user: AuthUser;
 };
 
+export type UserListResponse = {
+  items: AuthUser[];
+};
+
 export type SocialPlatform = {
   name: string;
   display_name: string;

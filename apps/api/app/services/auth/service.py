@@ -26,7 +26,7 @@ from app.services.auth.security import (
 EMAIL_PATTERN = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 
 
-def _normalize_email(email: str) -> str:
+def normalize_email(email: str) -> str:
     normalized = email.strip().lower()
     if not EMAIL_PATTERN.match(normalized):
         raise HTTPException(
@@ -36,7 +36,7 @@ def _normalize_email(email: str) -> str:
     return normalized
 
 
-def _validate_password_strength(password: str) -> None:
+def validate_password_strength(password: str) -> None:
     if len(password) < 12:
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
@@ -81,8 +81,8 @@ def bootstrap_admin(payload: AuthBootstrapRequest) -> AuthTokenResponse:
             detail="Bootstrap sudah tidak tersedia karena user sudah ada.",
         )
 
-    email = _normalize_email(payload.email)
-    _validate_password_strength(payload.password)
+    email = normalize_email(payload.email)
+    validate_password_strength(payload.password)
     user = user_repository.create_user(
         email=email,
         password_hash=hash_password(payload.password),
@@ -94,7 +94,7 @@ def bootstrap_admin(payload: AuthBootstrapRequest) -> AuthTokenResponse:
 
 
 def authenticate_user(payload: AuthLoginRequest) -> AuthTokenResponse:
-    email = _normalize_email(payload.email)
+    email = normalize_email(payload.email)
     user_record = user_repository.get_user_by_email(email)
     if not user_record:
         raise HTTPException(
