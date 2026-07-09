@@ -161,6 +161,37 @@ class ApiSuccessResponseContractTests(unittest.TestCase):
         routes = {route.path for route in app.routes}
         self.assertIn("/", routes)
 
+    def test_openapi_documents_success_envelope_for_auth_login(self) -> None:
+        schema = app.openapi()
+
+        login_response_schema = schema["paths"]["/auth/login"]["post"]["responses"]["200"]["content"][
+            "application/json"
+        ]["schema"]
+        validation_response_schema = schema["paths"]["/auth/login"]["post"]["responses"]["422"]["content"][
+            "application/json"
+        ]["schema"]
+
+        self.assertEqual(
+            login_response_schema["$ref"],
+            "#/components/schemas/ApiSuccessResponse_AuthTokenResponse_",
+        )
+        self.assertEqual(
+            validation_response_schema["$ref"],
+            "#/components/schemas/ApiErrorResponse",
+        )
+
+    def test_openapi_documents_success_envelope_for_lab_status(self) -> None:
+        schema = app.openapi()
+
+        lab_response_schema = schema["paths"]["/lab/instagram/status"]["get"]["responses"]["200"]["content"][
+            "application/json"
+        ]["schema"]
+
+        self.assertEqual(
+            lab_response_schema["$ref"],
+            "#/components/schemas/ApiSuccessResponse_dict_str__Any__",
+        )
+
 
 class UserManagementServiceTests(unittest.TestCase):
     def _user(self, *, is_active: bool = True) -> AuthUserResponse:

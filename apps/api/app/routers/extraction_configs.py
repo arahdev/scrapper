@@ -10,6 +10,7 @@ from app.schemas.extraction_configs import (
     ExtractionConfigResponse,
 )
 from app.schemas.extraction_fields import ExtractionFieldOptionListResponse
+from app.schemas.response import ApiSuccessResponse, STANDARD_ERROR_RESPONSES
 from app.repositories.extraction_config_repository import (
     create_extraction_config,
     delete_extraction_config,
@@ -19,10 +20,14 @@ from app.repositories.extraction_config_repository import (
 from app.repositories.extraction_field_repository import list_extraction_fields
 from app.repositories.platform_repository import require_social_platform
 
-router = APIRouter(prefix="/social-extraction-configs", tags=["social-extraction-configs"])
+router = APIRouter(
+    prefix="/social-extraction-configs",
+    tags=["social-extraction-configs"],
+    responses=STANDARD_ERROR_RESPONSES,
+)
 
 
-@router.get("", response_model=ExtractionConfigListResponse)
+@router.get("", response_model=ApiSuccessResponse[ExtractionConfigListResponse])
 def list_configs(platform: PlatformName = "instagram"):
     try:
         return success_response(
@@ -33,7 +38,7 @@ def list_configs(platform: PlatformName = "instagram"):
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
-@router.get("/field-options", response_model=ExtractionFieldOptionListResponse)
+@router.get("/field-options", response_model=ApiSuccessResponse[ExtractionFieldOptionListResponse])
 def list_field_options(platform: PlatformName = "instagram"):
     try:
         require_social_platform(platform)
@@ -45,7 +50,7 @@ def list_field_options(platform: PlatformName = "instagram"):
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
-@router.post("", response_model=ExtractionConfigResponse)
+@router.post("", response_model=ApiSuccessResponse[ExtractionConfigResponse], status_code=201)
 def create_config(payload: ExtractionConfigCreateRequest):
     try:
         return created_response(
@@ -63,7 +68,7 @@ def create_config(payload: ExtractionConfigCreateRequest):
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
-@router.put("/{config_id}", response_model=ExtractionConfigResponse)
+@router.put("/{config_id}", response_model=ApiSuccessResponse[ExtractionConfigResponse])
 def update_config(
     config_id: UUID,
     payload: ExtractionConfigCreateRequest,
@@ -85,7 +90,7 @@ def update_config(
     return success_response(updated, message="Extraction config berhasil diperbarui.")
 
 
-@router.delete("/{config_id}")
+@router.delete("/{config_id}", response_model=ApiSuccessResponse[dict[str, bool]])
 def remove_config(config_id: UUID, platform: PlatformName = "instagram"):
     try:
         deleted = delete_extraction_config(config_id, platform)

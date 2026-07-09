@@ -7,6 +7,7 @@ from psycopg.errors import UniqueViolation
 
 from app.response import created_response, success_response
 from app.schemas.auth import AuthUserResponse
+from app.schemas.response import ApiSuccessResponse, STANDARD_ERROR_RESPONSES
 from app.schemas.users import UserCreateRequest, UserListResponse, UserStatusUpdateRequest
 from app.services.auth.admin_users import (
     create_managed_user,
@@ -15,10 +16,10 @@ from app.services.auth.admin_users import (
 )
 from app.services.auth.dependencies import require_admin_user
 
-router = APIRouter(prefix="/users", tags=["users"])
+router = APIRouter(prefix="/users", tags=["users"], responses=STANDARD_ERROR_RESPONSES)
 
 
-@router.get("", response_model=UserListResponse, dependencies=[Depends(require_admin_user)])
+@router.get("", response_model=ApiSuccessResponse[UserListResponse], dependencies=[Depends(require_admin_user)])
 def list_users():
     return success_response(
         UserListResponse(items=list_managed_users()),
@@ -28,7 +29,7 @@ def list_users():
 
 @router.post(
     "",
-    response_model=AuthUserResponse,
+    response_model=ApiSuccessResponse[AuthUserResponse],
     status_code=201,
     dependencies=[Depends(require_admin_user)],
 )
@@ -45,7 +46,7 @@ def create_user(payload: UserCreateRequest) -> AuthUserResponse:
         ) from exc
 
 
-@router.patch("/{user_id}", response_model=AuthUserResponse)
+@router.patch("/{user_id}", response_model=ApiSuccessResponse[AuthUserResponse])
 def patch_user_status(
     user_id: UUID,
     payload: UserStatusUpdateRequest,

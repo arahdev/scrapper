@@ -5,6 +5,7 @@ from fastapi import APIRouter, HTTPException
 
 from app.response import success_response
 from app.schemas.platforms import PlatformName
+from app.schemas.response import ApiSuccessResponse, STANDARD_ERROR_RESPONSES
 from app.services.accounts.sessions import (
     check_saved_session_for_account,
     select_account_for_worker,
@@ -20,7 +21,9 @@ from app.clients.worker_client import (
     post_platform_session_action,
 )
 
-router = APIRouter(prefix="/lab/instagram", tags=["lab"])
+LabPayload = dict[str, Any]
+
+router = APIRouter(prefix="/lab/instagram", tags=["lab"], responses=STANDARD_ERROR_RESPONSES)
 
 ACTIVE_JOB_CONFLICT_DETAIL = (
     "Instagram Lab dikunci sementara karena masih ada running job atau queued job aktif. "
@@ -77,7 +80,7 @@ def _ensure_lab_unlocked(platform: PlatformName = "instagram") -> None:
         raise HTTPException(status_code=409, detail=ACTIVE_JOB_CONFLICT_DETAIL)
 
 
-@router.get("/status")
+@router.get("/status", response_model=ApiSuccessResponse[LabPayload])
 def lab_status(platform: PlatformName = "instagram") -> dict[str, Any]:
     try:
         return success_response(
@@ -88,7 +91,7 @@ def lab_status(platform: PlatformName = "instagram") -> dict[str, Any]:
         raise HTTPException(status_code=502, detail=str(exc)) from exc
 
 
-@router.post("/open")
+@router.post("/open", response_model=ApiSuccessResponse[LabPayload])
 def lab_open(payload: dict[str, Any]) -> dict[str, Any]:
     platform = str(payload.get("platform") or "instagram")
     account_id = str(payload.get("account_id") or "").strip()
@@ -120,7 +123,7 @@ def lab_open(payload: dict[str, Any]) -> dict[str, Any]:
         raise HTTPException(status_code=502, detail=str(exc)) from exc
 
 
-@router.post("/browser/start")
+@router.post("/browser/start", response_model=ApiSuccessResponse[LabPayload])
 def lab_browser_start(payload: dict[str, Any]) -> dict[str, Any]:
     platform = str(payload.get("platform") or "instagram")
     account_id = str(payload.get("account_id") or "").strip()
@@ -141,7 +144,7 @@ def lab_browser_start(payload: dict[str, Any]) -> dict[str, Any]:
         raise HTTPException(status_code=502, detail=str(exc)) from exc
 
 
-@router.post("/browser/restart")
+@router.post("/browser/restart", response_model=ApiSuccessResponse[LabPayload])
 def lab_browser_restart(payload: dict[str, Any]) -> dict[str, Any]:
     platform = str(payload.get("platform") or "instagram")
     account_id = str(payload.get("account_id") or "").strip()
@@ -162,7 +165,7 @@ def lab_browser_restart(payload: dict[str, Any]) -> dict[str, Any]:
         raise HTTPException(status_code=502, detail=str(exc)) from exc
 
 
-@router.post("/browser/stop")
+@router.post("/browser/stop", response_model=ApiSuccessResponse[LabPayload])
 def lab_browser_stop(platform: PlatformName = "instagram") -> dict[str, Any]:
     try:
         return success_response(
@@ -173,7 +176,7 @@ def lab_browser_stop(platform: PlatformName = "instagram") -> dict[str, Any]:
         raise HTTPException(status_code=502, detail=str(exc)) from exc
 
 
-@router.post("/refresh")
+@router.post("/refresh", response_model=ApiSuccessResponse[LabPayload])
 def lab_refresh(payload: dict[str, Any] | None = None, platform: PlatformName = "instagram") -> dict[str, Any]:
     request_payload = dict(payload or {})
     resolved_platform = str(request_payload.get("platform") or platform)
@@ -186,7 +189,7 @@ def lab_refresh(payload: dict[str, Any] | None = None, platform: PlatformName = 
         raise HTTPException(status_code=502, detail=str(exc)) from exc
 
 
-@router.post("/next-table")
+@router.post("/next-table", response_model=ApiSuccessResponse[LabPayload])
 def lab_next_table(platform: PlatformName = "instagram") -> dict[str, Any]:
     try:
         return success_response(
@@ -197,7 +200,7 @@ def lab_next_table(platform: PlatformName = "instagram") -> dict[str, Any]:
         raise HTTPException(status_code=502, detail=str(exc)) from exc
 
 
-@router.post("/prev-table")
+@router.post("/prev-table", response_model=ApiSuccessResponse[LabPayload])
 def lab_prev_table(platform: PlatformName = "instagram") -> dict[str, Any]:
     try:
         return success_response(
@@ -208,7 +211,7 @@ def lab_prev_table(platform: PlatformName = "instagram") -> dict[str, Any]:
         raise HTTPException(status_code=502, detail=str(exc)) from exc
 
 
-@router.post("/find-next-buttons")
+@router.post("/find-next-buttons", response_model=ApiSuccessResponse[LabPayload])
 def lab_find_next_buttons(platform: PlatformName = "instagram") -> dict[str, Any]:
     try:
         return success_response(
@@ -219,7 +222,7 @@ def lab_find_next_buttons(platform: PlatformName = "instagram") -> dict[str, Any
         raise HTTPException(status_code=502, detail=str(exc)) from exc
 
 
-@router.post("/set-next-button")
+@router.post("/set-next-button", response_model=ApiSuccessResponse[LabPayload])
 def lab_set_next_button(payload: dict[str, Any]) -> dict[str, Any]:
     platform = str(payload.get("platform") or "instagram")
     try:
@@ -231,7 +234,7 @@ def lab_set_next_button(payload: dict[str, Any]) -> dict[str, Any]:
         raise HTTPException(status_code=502, detail=str(exc)) from exc
 
 
-@router.post("/click-next")
+@router.post("/click-next", response_model=ApiSuccessResponse[LabPayload])
 def lab_click_next(platform: PlatformName = "instagram") -> dict[str, Any]:
     try:
         return success_response(
@@ -242,7 +245,7 @@ def lab_click_next(platform: PlatformName = "instagram") -> dict[str, Any]:
         raise HTTPException(status_code=502, detail=str(exc)) from exc
 
 
-@router.post("/scroll-once")
+@router.post("/scroll-once", response_model=ApiSuccessResponse[LabPayload])
 def lab_scroll_once(payload: dict[str, Any]) -> dict[str, Any]:
     platform = str(payload.get("platform") or "instagram")
     try:
@@ -254,7 +257,7 @@ def lab_scroll_once(payload: dict[str, Any]) -> dict[str, Any]:
         raise HTTPException(status_code=502, detail=str(exc)) from exc
 
 
-@router.post("/scroll-auto")
+@router.post("/scroll-auto", response_model=ApiSuccessResponse[LabPayload])
 def lab_scroll_auto(payload: dict[str, Any]) -> dict[str, Any]:
     platform = str(payload.get("platform") or "instagram")
     try:
@@ -266,7 +269,7 @@ def lab_scroll_auto(payload: dict[str, Any]) -> dict[str, Any]:
         raise HTTPException(status_code=502, detail=str(exc)) from exc
 
 
-@router.post("/scroll-auto/stop")
+@router.post("/scroll-auto/stop", response_model=ApiSuccessResponse[LabPayload])
 def lab_scroll_auto_stop(platform: PlatformName = "instagram") -> dict[str, Any]:
     try:
         return success_response(
@@ -277,7 +280,7 @@ def lab_scroll_auto_stop(platform: PlatformName = "instagram") -> dict[str, Any]
         raise HTTPException(status_code=502, detail=str(exc)) from exc
 
 
-@router.post("/close")
+@router.post("/close", response_model=ApiSuccessResponse[LabPayload])
 def lab_close(platform: PlatformName = "instagram") -> dict[str, Any]:
     try:
         return success_response(
@@ -288,7 +291,7 @@ def lab_close(platform: PlatformName = "instagram") -> dict[str, Any]:
         raise HTTPException(status_code=502, detail=str(exc)) from exc
 
 
-@router.post("/set-extraction-mode")
+@router.post("/set-extraction-mode", response_model=ApiSuccessResponse[LabPayload])
 def lab_set_extraction_mode(payload: dict[str, Any]) -> dict[str, Any]:
     platform = str(payload.get("platform") or "instagram")
     try:
@@ -300,7 +303,7 @@ def lab_set_extraction_mode(payload: dict[str, Any]) -> dict[str, Any]:
         raise HTTPException(status_code=502, detail=str(exc)) from exc
 
 
-@router.post("/set-extraction-profile")
+@router.post("/set-extraction-profile", response_model=ApiSuccessResponse[LabPayload])
 def lab_set_extraction_profile(payload: dict[str, Any]) -> dict[str, Any]:
     platform = str(payload.get("platform") or "instagram")
     extraction_config_id = str(payload.get("extraction_config_id") or "").strip()
@@ -327,7 +330,7 @@ def lab_set_extraction_profile(payload: dict[str, Any]) -> dict[str, Any]:
         raise HTTPException(status_code=502, detail=str(exc)) from exc
 
 
-@router.post("/account/select")
+@router.post("/account/select", response_model=ApiSuccessResponse[LabPayload])
 def lab_select_account(payload: dict[str, Any]) -> dict[str, Any]:
     storage_state_path = str(payload.get("storage_state_path") or "").strip()
     if not storage_state_path:
@@ -342,7 +345,7 @@ def lab_select_account(payload: dict[str, Any]) -> dict[str, Any]:
         raise HTTPException(status_code=502, detail=str(exc)) from exc
 
 
-@router.post("/auth/login/start")
+@router.post("/auth/login/start", response_model=ApiSuccessResponse[LabPayload])
 def lab_auth_login_start(platform: PlatformName = "instagram") -> dict[str, Any]:
     try:
         return success_response(
@@ -353,7 +356,7 @@ def lab_auth_login_start(platform: PlatformName = "instagram") -> dict[str, Any]
         raise HTTPException(status_code=502, detail=str(exc)) from exc
 
 
-@router.get("/auth/login/status")
+@router.get("/auth/login/status", response_model=ApiSuccessResponse[LabPayload])
 def lab_auth_login_status(platform: PlatformName = "instagram") -> dict[str, Any]:
     try:
         return success_response(
@@ -364,7 +367,7 @@ def lab_auth_login_status(platform: PlatformName = "instagram") -> dict[str, Any
         raise HTTPException(status_code=502, detail=str(exc)) from exc
 
 
-@router.post("/auth/login/save")
+@router.post("/auth/login/save", response_model=ApiSuccessResponse[LabPayload])
 def lab_auth_login_save(platform: PlatformName = "instagram") -> dict[str, Any]:
     try:
         return success_response(
@@ -375,7 +378,7 @@ def lab_auth_login_save(platform: PlatformName = "instagram") -> dict[str, Any]:
         raise HTTPException(status_code=502, detail=str(exc)) from exc
 
 
-@router.post("/auth/login/cancel")
+@router.post("/auth/login/cancel", response_model=ApiSuccessResponse[LabPayload])
 def lab_auth_login_cancel(platform: PlatformName = "instagram") -> dict[str, Any]:
     try:
         return success_response(
@@ -386,7 +389,7 @@ def lab_auth_login_cancel(platform: PlatformName = "instagram") -> dict[str, Any
         raise HTTPException(status_code=502, detail=str(exc)) from exc
 
 
-@router.get("/auth/session/check")
+@router.get("/auth/session/check", response_model=ApiSuccessResponse[LabPayload])
 def lab_auth_session_check(platform: PlatformName = "instagram") -> dict[str, Any]:
     try:
         return success_response(
@@ -397,7 +400,7 @@ def lab_auth_session_check(platform: PlatformName = "instagram") -> dict[str, An
         raise HTTPException(status_code=502, detail=str(exc)) from exc
 
 
-@router.post("/auth/session/import")
+@router.post("/auth/session/import", response_model=ApiSuccessResponse[LabPayload])
 def lab_auth_session_import(payload: dict[str, Any], platform: PlatformName = "instagram") -> dict[str, Any]:
     try:
         return success_response(
@@ -408,7 +411,7 @@ def lab_auth_session_import(payload: dict[str, Any], platform: PlatformName = "i
         raise HTTPException(status_code=502, detail=str(exc)) from exc
 
 
-@router.post("/auth/logout")
+@router.post("/auth/logout", response_model=ApiSuccessResponse[LabPayload])
 def lab_auth_logout(platform: PlatformName = "instagram") -> dict[str, Any]:
     try:
         return success_response(

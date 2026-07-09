@@ -3,6 +3,7 @@ from psycopg.errors import UniqueViolation
 
 from app.response import created_response, success_response
 from app.schemas.platforms import PlatformName
+from app.schemas.response import ApiSuccessResponse, STANDARD_ERROR_RESPONSES
 from app.schemas.targets import (
     SocialTargetAccountCreateRequest,
     SocialTargetAccountListResponse,
@@ -14,10 +15,14 @@ from app.repositories.target_account_repository import (
     list_social_target_accounts,
 )
 
-router = APIRouter(prefix="/social-target-accounts", tags=["social-target-accounts"])
+router = APIRouter(
+    prefix="/social-target-accounts",
+    tags=["social-target-accounts"],
+    responses=STANDARD_ERROR_RESPONSES,
+)
 
 
-@router.get("", response_model=SocialTargetAccountListResponse)
+@router.get("", response_model=ApiSuccessResponse[SocialTargetAccountListResponse])
 def list_target_accounts(platform: PlatformName = "instagram"):
     try:
         return success_response(
@@ -28,7 +33,7 @@ def list_target_accounts(platform: PlatformName = "instagram"):
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
-@router.post("", response_model=SocialTargetAccountResponse)
+@router.post("", response_model=ApiSuccessResponse[SocialTargetAccountResponse], status_code=201)
 def create_target_account(
     payload: SocialTargetAccountCreateRequest,
 ):
@@ -43,7 +48,7 @@ def create_target_account(
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
-@router.delete("/{target_account_id}")
+@router.delete("/{target_account_id}", response_model=ApiSuccessResponse[dict[str, bool]])
 def remove_target_account(
     target_account_id: int,
     platform: PlatformName = "instagram",

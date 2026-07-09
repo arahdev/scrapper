@@ -12,6 +12,7 @@ from app.response import (
     success_response,
     unhandled_exception_handler,
 )
+from app.schemas.response import ApiSuccessResponse, STANDARD_ERROR_RESPONSES
 from app.routers.accounts import router as accounts_router
 from app.routers.auth import router as auth_router
 from app.routers.extraction_configs import router as extraction_configs_router
@@ -63,7 +64,7 @@ async def handle_unhandled_exception(request: Request, exc: Exception):
     return await unhandled_exception_handler(request, exc, logger=logger)
 
 
-@app.get("/")
+@app.get("/", response_model=ApiSuccessResponse[dict[str, str]], responses=STANDARD_ERROR_RESPONSES)
 def root():
     return success_response(
         {

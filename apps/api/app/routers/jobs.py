@@ -6,14 +6,15 @@ from app.schemas.jobs import (
     JobExecutionResponse,
     JobListResponse,
 )
+from app.schemas.response import ApiSuccessResponse, STANDARD_ERROR_RESPONSES
 from app.repositories.job_repository import job_store
 from app.services.job_executor import run_platform_job
 from app.clients.worker_client import WorkerClientError
 
-router = APIRouter(prefix="/jobs", tags=["jobs"])
+router = APIRouter(prefix="/jobs", tags=["jobs"], responses=STANDARD_ERROR_RESPONSES)
 
 
-@router.get("", response_model=JobListResponse)
+@router.get("", response_model=ApiSuccessResponse[JobListResponse])
 def list_jobs():
     return success_response(
         JobListResponse(items=job_store.list()),
@@ -21,7 +22,7 @@ def list_jobs():
     )
 
 
-@router.post("", response_model=JobExecutionResponse)
+@router.post("", response_model=ApiSuccessResponse[JobExecutionResponse], status_code=201)
 def create_job(payload: JobCreateRequest):
     try:
         job = run_platform_job(

@@ -3,6 +3,7 @@ from uuid import UUID
 from fastapi import APIRouter, HTTPException
 
 from app.response import created_response, success_response
+from app.schemas.response import ApiSuccessResponse, STANDARD_ERROR_RESPONSES
 from app.schemas.accounts import (
     SocialAccountCreateRequest,
     SocialAccountListResponse,
@@ -28,10 +29,10 @@ from app.clients.worker_client import (
     post_platform_auth_action,
 )
 
-router = APIRouter(prefix="/social-accounts", tags=["social-accounts"])
+router = APIRouter(prefix="/social-accounts", tags=["social-accounts"], responses=STANDARD_ERROR_RESPONSES)
 
 
-@router.get("", response_model=SocialAccountListResponse)
+@router.get("", response_model=ApiSuccessResponse[SocialAccountListResponse])
 def list_accounts(platform: PlatformName = "instagram"):
     try:
         return success_response(
@@ -42,7 +43,7 @@ def list_accounts(platform: PlatformName = "instagram"):
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
-@router.post("", response_model=SocialAccountResponse)
+@router.post("", response_model=ApiSuccessResponse[SocialAccountResponse], status_code=201)
 def create_account(payload: SocialAccountCreateRequest):
     try:
         return created_response(
@@ -53,7 +54,7 @@ def create_account(payload: SocialAccountCreateRequest):
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
-@router.patch("/{account_id}", response_model=SocialAccountResponse)
+@router.patch("/{account_id}", response_model=ApiSuccessResponse[SocialAccountResponse])
 def patch_account(
     account_id: UUID,
     payload: SocialAccountUpdateRequest,
@@ -73,7 +74,7 @@ def patch_account(
     return success_response(account, message="Social account berhasil diperbarui.")
 
 
-@router.delete("/{account_id}")
+@router.delete("/{account_id}", response_model=ApiSuccessResponse[dict[str, bool]])
 def remove_account(account_id: UUID, platform: PlatformName = "instagram"):
     try:
         deleted = delete_social_account(account_id, platform)
@@ -105,7 +106,7 @@ def _update_account_from_auth_status(
     return updated
 
 
-@router.post("/{account_id}/select")
+@router.post("/{account_id}/select", response_model=ApiSuccessResponse[dict[str, object]])
 def select_account(account_id: UUID, platform: PlatformName = "instagram") -> dict[str, object]:
     account = _get_required_account(account_id, platform)
     try:
@@ -118,7 +119,7 @@ def select_account(account_id: UUID, platform: PlatformName = "instagram") -> di
     )
 
 
-@router.post("/{account_id}/auth/login/start")
+@router.post("/{account_id}/auth/login/start", response_model=ApiSuccessResponse[dict[str, object]])
 def account_auth_login_start(account_id: UUID, platform: PlatformName = "instagram") -> dict[str, object]:
     account = _get_required_account(account_id, platform)
     try:
@@ -133,7 +134,7 @@ def account_auth_login_start(account_id: UUID, platform: PlatformName = "instagr
     )
 
 
-@router.get("/{account_id}/auth/login/status")
+@router.get("/{account_id}/auth/login/status", response_model=ApiSuccessResponse[dict[str, object]])
 def account_auth_login_status(account_id: UUID, platform: PlatformName = "instagram") -> dict[str, object]:
     account = _get_required_account(account_id, platform)
     try:
@@ -148,7 +149,7 @@ def account_auth_login_status(account_id: UUID, platform: PlatformName = "instag
     )
 
 
-@router.post("/{account_id}/auth/login/save")
+@router.post("/{account_id}/auth/login/save", response_model=ApiSuccessResponse[dict[str, object]])
 def account_auth_login_save(account_id: UUID, platform: PlatformName = "instagram") -> dict[str, object]:
     account = _get_required_account(account_id, platform)
     try:
@@ -163,7 +164,7 @@ def account_auth_login_save(account_id: UUID, platform: PlatformName = "instagra
     )
 
 
-@router.post("/{account_id}/auth/login/cancel")
+@router.post("/{account_id}/auth/login/cancel", response_model=ApiSuccessResponse[dict[str, object]])
 def account_auth_login_cancel(account_id: UUID, platform: PlatformName = "instagram") -> dict[str, object]:
     account = _get_required_account(account_id, platform)
     try:
@@ -178,7 +179,7 @@ def account_auth_login_cancel(account_id: UUID, platform: PlatformName = "instag
     )
 
 
-@router.get("/{account_id}/auth/session/check")
+@router.get("/{account_id}/auth/session/check", response_model=ApiSuccessResponse[dict[str, object]])
 def account_auth_session_check(account_id: UUID, platform: PlatformName = "instagram") -> dict[str, object]:
     account = _get_required_account(account_id, platform)
     try:
@@ -193,7 +194,7 @@ def account_auth_session_check(account_id: UUID, platform: PlatformName = "insta
     )
 
 
-@router.post("/{account_id}/auth/session/import")
+@router.post("/{account_id}/auth/session/import", response_model=ApiSuccessResponse[dict[str, object]])
 def account_auth_session_import(
     account_id: UUID,
     payload: SocialAccountSessionImportRequest,
@@ -216,7 +217,7 @@ def account_auth_session_import(
     )
 
 
-@router.post("/{account_id}/auth/logout")
+@router.post("/{account_id}/auth/logout", response_model=ApiSuccessResponse[dict[str, object]])
 def account_auth_logout(account_id: UUID, platform: PlatformName = "instagram") -> dict[str, object]:
     account = _get_required_account(account_id, platform)
     try:

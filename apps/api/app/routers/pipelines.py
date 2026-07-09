@@ -10,6 +10,7 @@ from app.schemas.pipelines import (
     PipelineStatusResponse,
 )
 from app.schemas.platforms import PlatformName
+from app.schemas.response import ApiSuccessResponse, STANDARD_ERROR_RESPONSES
 from app.services.pipeline_orchestrator import (
     continue_full_pipeline_once,
     execute_discover_once,
@@ -19,7 +20,7 @@ from app.repositories.pipeline_repository import pipeline_store
 from app.services.pipeline.validation import validate_pipeline_payload
 from app.clients.worker_client import WorkerClientError
 
-router = APIRouter(prefix="/pipelines/instagram", tags=["pipelines"])
+router = APIRouter(prefix="/pipelines/instagram", tags=["pipelines"], responses=STANDARD_ERROR_RESPONSES)
 
 
 def _submit_full_pipeline(
@@ -41,7 +42,7 @@ def _submit_full_pipeline(
     return summary
 
 
-@router.get("/status", response_model=PipelineStatusResponse)
+@router.get("/status", response_model=ApiSuccessResponse[PipelineStatusResponse])
 def get_pipeline_status(platform: PlatformName = "instagram"):
     return success_response(
         pipeline_store.get_status(platform),
@@ -49,7 +50,7 @@ def get_pipeline_status(platform: PlatformName = "instagram"):
     )
 
 
-@router.get("/executions/latest", response_model=PipelineExecutionSummary | None)
+@router.get("/executions/latest", response_model=ApiSuccessResponse[PipelineExecutionSummary | None])
 def get_latest_execution(platform: PlatformName = "instagram"):
     return success_response(
         pipeline_store.latest_execution(platform),
@@ -57,7 +58,7 @@ def get_latest_execution(platform: PlatformName = "instagram"):
     )
 
 
-@router.get("/executions", response_model=PipelineExecutionListResponse)
+@router.get("/executions", response_model=ApiSuccessResponse[PipelineExecutionListResponse])
 def get_recent_executions(platform: PlatformName = "instagram"):
     return success_response(
         PipelineExecutionListResponse(items=pipeline_store.list_executions(platform)),
@@ -65,7 +66,7 @@ def get_recent_executions(platform: PlatformName = "instagram"):
     )
 
 
-@router.post("/run-discover-once", response_model=PipelineExecutionSummary)
+@router.post("/run-discover-once", response_model=ApiSuccessResponse[PipelineExecutionSummary])
 def run_discover_once(payload: PipelineActionRequest):
     try:
         validate_pipeline_payload(
@@ -88,7 +89,7 @@ def run_discover_once(payload: PipelineActionRequest):
         raise HTTPException(status_code=502, detail=str(exc)) from exc
 
 
-@router.post("/run-full-pipeline-once", response_model=PipelineExecutionSummary)
+@router.post("/run-full-pipeline-once", response_model=ApiSuccessResponse[PipelineExecutionSummary])
 def run_full_pipeline_once(
     payload: PipelineActionRequest,
     background_tasks: BackgroundTasks,
@@ -114,7 +115,7 @@ def run_full_pipeline_once(
         raise HTTPException(status_code=502, detail=str(exc)) from exc
 
 
-@router.post("/auto/start", response_model=PipelineStatusResponse)
+@router.post("/auto/start", response_model=ApiSuccessResponse[PipelineStatusResponse])
 def start_auto_pipeline(payload: PipelineActionRequest):
     try:
         validate_pipeline_payload(
@@ -135,7 +136,7 @@ def start_auto_pipeline(payload: PipelineActionRequest):
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
-@router.post("/auto/stop", response_model=PipelineStatusResponse)
+@router.post("/auto/stop", response_model=ApiSuccessResponse[PipelineStatusResponse])
 def stop_auto_pipeline(platform: PlatformName = "instagram"):
     return success_response(
         pipeline_store.stop_auto(platform),
@@ -143,7 +144,7 @@ def stop_auto_pipeline(platform: PlatformName = "instagram"):
     )
 
 
-@router.post("/jobs/{job_id}/retry", response_model=PipelineExecutionSummary)
+@router.post("/jobs/{job_id}/retry", response_model=ApiSuccessResponse[PipelineExecutionSummary])
 def retry_pipeline_job(
     job_id: UUID,
     background_tasks: BackgroundTasks,
