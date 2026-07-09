@@ -1,3 +1,5 @@
+name: scrapper
+
 services:
   db:
     image: postgres:16.14-trixie@sha256:be01cf82fc7dbba824acf0a82e150b4b360f3ff93c6631d7844af431e841a95c
@@ -21,6 +23,7 @@ services:
       - app_network
 
   instagram-worker:
+    image: scrapper-instagram-worker:latest
     build:
       context: ../..
       dockerfile: services/instagram-worker/Dockerfile
@@ -49,6 +52,7 @@ services:
       - app_network
 
   api:
+    image: scrapper-api:latest
     build:
       context: ../..
       dockerfile: apps/api/Dockerfile
@@ -77,6 +81,7 @@ services:
       - app_network
 
   web:
+    image: scrapper-web:latest
     build:
       context: ../..
       dockerfile: apps/web/Dockerfile
@@ -94,8 +99,11 @@ services:
 
 networks:
   app_network:
+    name: scrapper_app_network
     driver: bridge
 
 volumes:
   postgres_data:
+    name: scrapper_postgres_data
   instagram_storage:
+    name: scrapper_instagram_storage
