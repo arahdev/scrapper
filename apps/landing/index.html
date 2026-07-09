@@ -3,96 +3,158 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Scrapper Platform</title>
+    <title>Social Intelligence</title>
     <meta
       name="description"
-      content="Unified scraping workspace for account discovery, extraction pipelines, and operator-friendly job monitoring."
+      content="Social Intelligence helps teams turn social platform activity into structured data workflows with clear orchestration, monitoring, and scale-ready architecture."
     />
     <link rel="stylesheet" href="./styles.css" />
   </head>
   <body>
     <div class="page-shell">
       <header class="hero">
-        <nav class="topbar">
-          <div class="brand">
-            <span class="brand-mark">S</span>
-            <span class="brand-text">Scrapper Platform</span>
+        <nav class="topbar" aria-label="Primary">
+          <a class="brand" href="#top" aria-label="Social Intelligence home">
+            <span class="brand-mark">SI</span>
+            <span class="brand-text">Social Intelligence</span>
+          </a>
+          <div class="nav-links">
+            <a class="nav-link" href="#capabilities">Capabilities</a>
+            <a class="nav-link" href="#workflow">Workflow</a>
+            <a class="nav-link" href="#architecture">Architecture</a>
           </div>
-          <a class="nav-link" href="#features">Features</a>
         </nav>
 
-        <div class="hero-content">
-          <p class="eyebrow">Social data operations, streamlined</p>
-          <h1>Run scraping workflows without juggling tools and tabs.</h1>
-          <p class="hero-copy">
-            Centralize account targeting, extraction setup, worker execution,
-            and operational visibility in one project workspace.
-          </p>
-          <div class="hero-actions">
-            <a class="button button-primary" href="https://app.socialintelligence.my.id">
-              Open Admin App
-            </a>
-            <a class="button button-secondary" href="#highlights">
-              Explore Highlights
-            </a>
+        <div class="hero-layout" id="top">
+          <div class="hero-copy-block">
+            <p class="eyebrow">Operational data platform</p>
+            <h1>Build a reliable pipeline for social data collection and execution.</h1>
+            <p class="hero-copy">
+              Social Intelligence brings targeting, extraction planning, worker
+              execution, and run visibility into one structured workflow built
+              for real operator teams.
+            </p>
+            <div class="hero-actions">
+              <a class="button button-primary" href="#capabilities">See Capabilities</a>
+              <a class="button button-secondary" href="#workflow">How It Works</a>
+            </div>
           </div>
+
+          <aside class="hero-panel" aria-label="Platform summary">
+            <div class="signal-row">
+              <span class="signal-label">Core stack</span>
+              <strong>API, worker, admin, landing</strong>
+            </div>
+            <div class="signal-row">
+              <span class="signal-label">Execution model</span>
+              <strong>Shared processing core for lab and jobs</strong>
+            </div>
+            <div class="signal-row">
+              <span class="signal-label">Design goal</span>
+              <strong>Scalable toward multi-platform intelligence</strong>
+            </div>
+            <div class="panel-divider"></div>
+            <p class="panel-note">
+              Keep public communication separate from operator tooling while
+              preserving a clean deployment story across the full platform.
+            </p>
+          </aside>
         </div>
       </header>
 
       <main>
-        <section class="highlights" id="highlights">
-          <article class="highlight-card">
-            <p class="card-kicker">Targeting</p>
-            <h2>Organize target accounts and extraction intent</h2>
+        <section class="capabilities" id="capabilities">
+          <div class="section-heading">
+            <p class="eyebrow">Capabilities</p>
+            <h2>A cleaner way to move from target selection to execution insight.</h2>
             <p>
-              Keep operator workflows focused with clear account, config, and
-              pipeline entry points.
+              Each layer stays focused: the interface guides operations, the API
+              orchestrates business flow, and the worker handles runtime-heavy
+              extraction logic.
             </p>
-          </article>
-          <article class="highlight-card">
-            <p class="card-kicker">Automation</p>
-            <h2>Drive jobs through a dedicated API and worker boundary</h2>
-            <p>
-              Separate orchestration from browser runtime while preserving one
-              execution flow for lab and running jobs.
-            </p>
-          </article>
-          <article class="highlight-card">
-            <p class="card-kicker">Visibility</p>
-            <h2>Keep the team close to the state of every run</h2>
-            <p>
-              Make it easier to review health, iterate on extraction settings,
-              and scale toward multi-platform workers.
-            </p>
-          </article>
+          </div>
+
+          <div class="capability-grid">
+            <article class="feature-card">
+              <span class="feature-index">01</span>
+              <h3>Targeting that stays organized</h3>
+              <p>
+                Structure account lists, extraction intent, and configuration
+                choices so teams can iterate without operational clutter.
+              </p>
+            </article>
+            <article class="feature-card">
+              <span class="feature-index">02</span>
+              <h3>Execution boundaries that stay healthy</h3>
+              <p>
+                Keep orchestration in the API layer and browser-heavy automation
+                in the worker layer for better maintainability and reuse.
+              </p>
+            </article>
+            <article class="feature-card">
+              <span class="feature-index">03</span>
+              <h3>Monitoring built for operators</h3>
+              <p>
+                Review health, execution status, and extraction outcomes without
+                losing track of what changed between runs.
+              </p>
+            </article>
+          </div>
         </section>
 
-        <section class="features" id="features">
-          <div class="section-copy">
-            <p class="eyebrow">Why this split works</p>
-            <h2>Landing page for external visitors, admin app for operators.</h2>
+        <section class="workflow" id="workflow">
+          <div class="section-heading compact">
+            <p class="eyebrow">Workflow</p>
+            <h2>One operational loop, from setup to review.</h2>
           </div>
-          <div class="feature-list">
+
+          <div class="workflow-grid">
+            <article class="workflow-step">
+              <span class="step-number">1</span>
+              <h3>Define targets</h3>
+              <p>Capture the accounts, scope, and extraction objectives for the run.</p>
+            </article>
+            <article class="workflow-step">
+              <span class="step-number">2</span>
+              <h3>Configure extraction</h3>
+              <p>Set mode, limits, and processing expectations before execution begins.</p>
+            </article>
+            <article class="workflow-step">
+              <span class="step-number">3</span>
+              <h3>Run through worker services</h3>
+              <p>Execute against a dedicated runtime that shares core logic across contexts.</p>
+            </article>
+            <article class="workflow-step">
+              <span class="step-number">4</span>
+              <h3>Review output and iterate</h3>
+              <p>Use the results to refine targeting, performance, and extraction rules.</p>
+            </article>
+          </div>
+        </section>
+
+        <section class="architecture" id="architecture">
+          <div class="architecture-copy">
+            <p class="eyebrow">Architecture</p>
+            <h2>Designed to separate concerns without slowing the team down.</h2>
+            <p>
+              The public landing page introduces the platform, the admin app
+              supports operators, the API coordinates business logic, and worker
+              services handle specialized execution. That split keeps the system
+              easier to scale, reason about, and evolve over time.
+            </p>
+          </div>
+          <div class="architecture-points">
             <article>
-              <h3>Lightweight stack</h3>
-              <p>
-                Plain HTML, CSS, and JavaScript keep the landing page fast and
-                easy to maintain.
-              </p>
+              <h3>Public-facing clarity</h3>
+              <p>Landing content stays independent from internal workflows and auth state.</p>
             </article>
             <article>
-              <h3>Independent deployment</h3>
-              <p>
-                Shipping the public-facing page as its own service avoids mixing
-                marketing content with authenticated admin workflows.
-              </p>
+              <h3>Deployment flexibility</h3>
+              <p>Each surface can be routed, versioned, and scaled according to its own needs.</p>
             </article>
             <article>
-              <h3>Simple upgrade path</h3>
-              <p>
-                If you later need forms, analytics, or reverse proxy routing,
-                this service can evolve without touching the admin frontend.
-              </p>
+              <h3>Future-ready foundation</h3>
+              <p>Platform boundaries make it easier to expand from one worker pattern to many.</p>
             </article>
           </div>
         </section>
