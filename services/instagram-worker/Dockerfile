@@ -3,10 +3,10 @@ FROM python:3.12-slim
 WORKDIR /app
 
 COPY services/instagram-worker/pyproject.toml ./
-RUN pip install --no-cache-dir .
-
 COPY services/instagram-worker/app ./app
 COPY packages ./packages
+
+RUN pip install --no-cache-dir .
 
 EXPOSE 8010
 
