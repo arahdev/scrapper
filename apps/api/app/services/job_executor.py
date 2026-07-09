@@ -68,9 +68,16 @@ def run_platform_job(
         )
         raise
 
-    return job_store.update(
+    stored_job = job_store.update(
         job.job_id,
         status=worker_result.get("status", "failed"),
         result=worker_result.get("result"),
         error=worker_result.get("error"),
+    )
+    return stored_job.model_copy(
+        update={
+            # Return the full worker payload to in-process callers like pipeline orchestration,
+            # while the persisted job summary in the database stays compact.
+            "result": worker_result.get("result"),
+        }
     )

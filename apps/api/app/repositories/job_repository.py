@@ -91,7 +91,7 @@ def _summarize_job_result(result: Any) -> dict[str, Any] | None:
 
     active_candidate = result.get("active_candidate")
     if isinstance(active_candidate, dict):
-        candidate_keys = ("selector", "row_count", "area", "score")
+        candidate_keys = ("row_count", "area", "score")
         summary["active_candidate"] = {
             key: active_candidate.get(key) for key in candidate_keys if key in active_candidate
         }
