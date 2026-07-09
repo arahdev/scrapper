@@ -66,7 +66,8 @@ type WorkerSessionState = WorkerSessionStatus;
 
 type ActionKind = "discover-once" | "full-pipeline-once" | "start-auto" | "stop-auto";
 const ACTIVE_EXECUTION_STATUSES = new Set(["pending", "queued", "running"]);
-const AUTO_REFRESH_INTERVAL_MS = 5000;
+const ACTIVE_AUTO_REFRESH_INTERVAL_MS = 30000;
+const IDLE_AUTO_REFRESH_INTERVAL_MS = 60000;
 
 const INITIAL_LIMIT_DEFAULTS = {
   max_posts: 300,
@@ -528,7 +529,11 @@ function OperationalApp({ currentUser, onLogout }: OperationalAppProps) {
     stats.running > 0 ||
     recentJobRows.some((job) => ACTIVE_EXECUTION_STATUSES.has(job.status.toLowerCase()));
   const isExecutionHistoryAutoRefreshing =
-    activePage === "running-jobs" && (hasActiveProcess || isSubmitting);
+    activePage === "running-jobs";
+  const executionHistoryAutoRefreshIntervalMs =
+    hasActiveProcess || isSubmitting
+      ? ACTIVE_AUTO_REFRESH_INTERVAL_MS
+      : IDLE_AUTO_REFRESH_INTERVAL_MS;
   const workerBrowserStatus = workerSession?.has_browser ? "online" : "stopped";
   const workerRuntimeLabel = workerSession?.has_browser
     ? workerSession.worker_busy
@@ -563,10 +568,10 @@ function OperationalApp({ currentUser, onLogout }: OperationalAppProps) {
       void loadDashboard().finally(() => {
         isAutoRefreshingRef.current = false;
       });
-    }, AUTO_REFRESH_INTERVAL_MS);
+    }, executionHistoryAutoRefreshIntervalMs);
 
     return () => window.clearInterval(intervalId);
-  }, [activePlatform, isExecutionHistoryAutoRefreshing]);
+  }, [activePlatform, executionHistoryAutoRefreshIntervalMs, isExecutionHistoryAutoRefreshing]);
 
   return (
     <div

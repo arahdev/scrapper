@@ -43,7 +43,8 @@ type HealthState = {
 
 type ActionKind = "discover-once" | "full-pipeline-once" | "start-auto" | "stop-auto";
 const ACTIVE_EXECUTION_STATUSES = new Set(["pending", "queued", "running"]);
-const AUTO_REFRESH_INTERVAL_MS = 5000;
+const ACTIVE_AUTO_REFRESH_INTERVAL_MS = 30000;
+const IDLE_AUTO_REFRESH_INTERVAL_MS = 60000;
 
 const INITIAL_LIMIT_DEFAULTS = {
   max_posts: 300,
@@ -415,6 +416,9 @@ export function usePipelineDashboard({
     stats.queued > 0 ||
     stats.running > 0 ||
     recentJobRows.some((job) => ACTIVE_EXECUTION_STATUSES.has(job.status.toLowerCase()));
+  const autoRefreshIntervalMs = hasActiveProcess
+    ? ACTIVE_AUTO_REFRESH_INTERVAL_MS
+    : IDLE_AUTO_REFRESH_INTERVAL_MS;
   const commentsConfig =
     commentConfigs.find((config) => config.id === selectedCommentsConfigId) || null;
   const hasLastCrawledAtField = selectedTargetAccount
@@ -429,10 +433,6 @@ export function usePipelineDashboard({
         : "Initial Crawl";
 
   useEffect(() => {
-    if (!hasActiveProcess) {
-      return;
-    }
-
     const intervalId = window.setInterval(() => {
       if (isAutoRefreshingRef.current) {
         return;
@@ -441,10 +441,10 @@ export function usePipelineDashboard({
       void loadDashboard().finally(() => {
         isAutoRefreshingRef.current = false;
       });
-    }, AUTO_REFRESH_INTERVAL_MS);
+    }, autoRefreshIntervalMs);
 
     return () => window.clearInterval(intervalId);
-  }, [activePlatform, hasActiveProcess]);
+  }, [activePlatform, autoRefreshIntervalMs]);
 
   return {
     accounts,
