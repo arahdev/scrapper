@@ -110,74 +110,95 @@ export default function OperationalApp({ currentUser, onLogout }: OperationalApp
       platforms={platforms}
     >
       <OperationalPageContent
-        accounts={accounts}
         activePage={activePage}
-        activePlatform={activePlatform}
-        activeTargetCount={activeTargetCount}
-        captionConfigs={captionConfigs}
-        commentConfigs={commentConfigs}
-        currentUser={currentUser}
-        discoverConfigs={discoverConfigs}
-        effectivePipelineMode={effectivePipelineMode}
-        extractionConfigs={extractionConfigs}
-        hasLastCrawledAtField={hasLastCrawledAtField}
-        healthStatus={health?.status || null}
-        incrementalMaxPosts={incrementalMaxPosts}
-        initialMaxPosts={initialMaxPosts}
-        isExecutionHistoryAutoRefreshing={isExecutionHistoryAutoRefreshing}
-        isSubmitting={isSubmitting}
-        maxDelay={maxDelay}
-        maxScroll={maxScroll}
-        minDelay={minDelay}
-        onCopyError={handleCopyError}
-        onExecuteAction={executeAction}
-        onInitialMaxPostsChange={setInitialMaxPosts}
-        onIncrementalMaxPostsChange={setIncrementalMaxPosts}
-        onMaxDelayChange={setMaxDelay}
-        onMaxScrollChange={setMaxScroll}
-        onMinDelayChange={setMinDelay}
-        onRefreshAccounts={refreshOperationalData}
-        onRefreshConfigs={refreshOperationalData}
-        onRefreshTargets={refreshOperationalData}
-        onRefreshUsers={refreshOperationalData}
-        onRetryJob={handleRetryJob}
-        onRunCommentStageChange={setRunCommentStage}
-        onSelectAccount={handleSelectAccount}
-        onSelectExecutionJob={setSelectedExecutionJobId}
-        onSelectedCaptionConfigIdChange={setSelectedCaptionConfigId}
-        onSelectedCommentsConfigIdChange={setSelectedCommentsConfigId}
-        onSelectedDiscoverConfigIdChange={setSelectedDiscoverConfigId}
-        onSelectedTargetAccountChange={setSelectedTargetAccountId}
-        onStopAfterNoNewChange={setStopAfterNoNew}
-        onSync={refreshOperationalData}
-        onTargetScopeChange={setTargetScope}
-        onRefreshWorkerSession={refreshWorkerSession}
-        onRestartWorkerBrowserSession={restartWorkerBrowserSession}
-        pipelineApiUnavailable={pipelineApiUnavailable}
-        pipelineStatus={pipelineStatus}
-        pipelineTargetUrl={pipelineTargetUrl}
-        platforms={platforms}
-        recentJobRows={recentJobRows}
-        runCommentStage={runCommentStage}
-        selectedAccountId={selectedAccountId}
-        selectedCaptionConfigId={selectedCaptionConfigId}
-        selectedCommentsConfigId={selectedCommentsConfigId}
-        selectedDiscoverConfigId={selectedDiscoverConfigId}
-        selectedExecution={selectedExecution}
-        selectedTargetAccountId={selectedTargetAccountId}
-        specificTargetCrawlMode={specificTargetCrawlMode}
-        stats={stats}
-        statusMessage={statusMessage}
-        stopAfterNoNew={stopAfterNoNew}
-        targetAccounts={targetAccounts}
-        targetScope={targetScope}
-        users={users}
-        validAccounts={validAccounts}
-        workerBrowserStatus={workerBrowserStatus}
-        workerRuntimeLabel={workerRuntimeLabel}
-        workerSession={workerSession}
-        workerSessionApiUnavailable={workerSessionApiUnavailable}
-        workerSessionBusy={workerSessionBusy}
+        accountsPageProps={{
+          accounts,
+          platform: activePlatform,
+          selectedAccountId,
+          onSelectAccount: handleSelectAccount,
+          onRefreshAccounts: refreshOperationalData,
+        }}
+        labPageProps={{
+          accounts,
+          platform: activePlatform,
+          extractionConfigs,
+          targets: targetAccounts,
+          activeJobCount: stats.queued + stats.running,
+          selectedAccountId,
+          onSelectAccount: handleSelectAccount,
+          onRefreshConfigs: refreshOperationalData,
+        }}
+        runningJobsPageProps={{
+          activePlatform,
+          platforms,
+          healthStatus: health?.status || null,
+          stats,
+          selectedAccountId,
+          validAccounts,
+          onSelectAccount: handleSelectAccount,
+          targetScope,
+          onTargetScopeChange: setTargetScope,
+          activeTargetCount,
+          selectedTargetAccountId,
+          onSelectedTargetAccountChange: setSelectedTargetAccountId,
+          targetAccounts,
+          pipelineTargetUrl,
+          specificTargetCrawlMode,
+          hasLastCrawledAtField,
+          maxScroll,
+          onMaxScrollChange: setMaxScroll,
+          stopAfterNoNew,
+          onStopAfterNoNewChange: setStopAfterNoNew,
+          minDelay,
+          onMinDelayChange: setMinDelay,
+          maxDelay,
+          onMaxDelayChange: setMaxDelay,
+          initialMaxPosts,
+          onInitialMaxPostsChange: setInitialMaxPosts,
+          incrementalMaxPosts,
+          onIncrementalMaxPostsChange: setIncrementalMaxPosts,
+          selectedDiscoverConfigId,
+          onSelectedDiscoverConfigIdChange: setSelectedDiscoverConfigId,
+          discoverConfigs,
+          selectedCaptionConfigId,
+          onSelectedCaptionConfigIdChange: setSelectedCaptionConfigId,
+          captionConfigs,
+          selectedCommentsConfigId,
+          onSelectedCommentsConfigIdChange: setSelectedCommentsConfigId,
+          commentConfigs,
+          runCommentStage,
+          onRunCommentStageChange: setRunCommentStage,
+          isSubmitting,
+          onExecuteAction: executeAction,
+          onSync: refreshOperationalData,
+          workerBrowserStatus,
+          workerRuntimeLabel,
+          workerSessionBusy,
+          onRefreshWorkerSession: refreshWorkerSession,
+          onRestartWorkerBrowserSession: restartWorkerBrowserSession,
+          workerSession,
+          workerSessionApiUnavailable,
+          effectivePipelineMode,
+          pipelineStatus,
+          statusMessage,
+          pipelineApiUnavailable,
+          selectedExecution,
+          recentJobRows,
+          isExecutionHistoryAutoRefreshing,
+          onSelectExecutionJob: setSelectedExecutionJobId,
+          onRetryJob: handleRetryJob,
+          onCopyError: handleCopyError,
+        }}
+        targetsPageProps={{
+          platform: activePlatform,
+          targets: targetAccounts,
+          onRefreshTargets: refreshOperationalData,
+        }}
+        userManagementPageProps={{
+          currentUser,
+          users,
+          onRefreshUsers: refreshOperationalData,
+        }}
       />
 
       {visibleError ? <p className="error-banner">{visibleError}</p> : null}

@@ -6,7 +6,7 @@ import type {
 } from "../../../lib/api";
 import PlatformLab from "../components/PlatformLab";
 
-type PlatformLabPageProps = {
+export type PlatformLabPageProps = {
   accounts: SocialAccount[];
   platform: PlatformName;
   extractionConfigs: ExtractionConfig[];

@@ -1,7 +1,7 @@
 import type { PlatformName, SocialAccount } from "../../../lib/api";
 import PlatformAccountsPageComponent from "../components/PlatformAccountsPage";
 
-type PlatformAccountsPageProps = {
+export type PlatformAccountsPageProps = {
   accounts: SocialAccount[];
   platform: PlatformName;
   selectedAccountId: string;

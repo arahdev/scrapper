@@ -1,7 +1,7 @@
 import type { PlatformName, SocialTargetAccount } from "../../../lib/api";
 import PlatformTargetAccountsPageComponent from "../components/PlatformTargetAccountsPage";
 
-type PlatformTargetAccountsPageProps = {
+export type PlatformTargetAccountsPageProps = {
   platform: PlatformName;
   targets: SocialTargetAccount[];
   onRefreshTargets: () => Promise<void>;

@@ -19,7 +19,6 @@ import {
   startAutoPipeline,
   stopAutoPipeline,
   type ExtractionConfig,
-  type PipelineActionPayload,
   type PipelineExecutionSummary,
   type PipelineStatus,
   type PipelineStatusMode,
@@ -30,46 +29,24 @@ import {
   type TargetScope,
   type WorkerSessionStatus,
 } from "../../../lib/api";
+import { fallbackExecutionFromJob, type JobSummary, type RecentJobRow } from "../../../lib/app-helpers";
 import {
-  fallbackExecutionFromJob,
-  isPositiveInteger,
-  isPositiveNumber,
-  platformLabel,
-  type JobSummary,
-  type RecentJobRow,
-} from "../../../lib/app-helpers";
-
-type HealthState = {
-  status: string;
-  environment: string;
-};
-
-type ActionKind = "discover-once" | "full-pipeline-once" | "start-auto" | "stop-auto";
-
-const ACTIVE_EXECUTION_STATUSES = new Set(["pending", "queued", "running"]);
-const ACTIVE_AUTO_REFRESH_INTERVAL_MS = 30000;
-const IDLE_AUTO_REFRESH_INTERVAL_MS = 60000;
-
-const INITIAL_LIMIT_DEFAULTS = {
-  max_posts: 300,
-} as const;
-
-const INCREMENTAL_LIMIT_DEFAULTS = {
-  max_posts: 30,
-} as const;
-
-const CRAWL_SETTINGS_DEFAULTS = {
-  max_scroll: 50,
-  stop_after_no_new_items: 5,
-  min_delay: 10.0,
-  max_delay: 20.0,
-} as const;
-
-type UsePipelineDashboardOptions = {
-  activePlatform: PlatformName;
-  activePage: string;
-  setActivePlatform: (platform: PlatformName) => void;
-};
+  buildActionPayload,
+  deriveCrawlMode,
+  derivePipelineStats,
+  validateBeforeAction,
+} from "./pipelineDashboard.helpers";
+import {
+  ACTIVE_AUTO_REFRESH_INTERVAL_MS,
+  ACTIVE_EXECUTION_STATUSES,
+  type ActionKind,
+  CRAWL_SETTINGS_DEFAULTS,
+  IDLE_AUTO_REFRESH_INTERVAL_MS,
+  INITIAL_LIMIT_DEFAULTS,
+  INCREMENTAL_LIMIT_DEFAULTS,
+  type HealthState,
+  type UsePipelineDashboardOptions,
+} from "./pipelineDashboard.types";
 
 export function usePipelineDashboard({
   activePlatform,
@@ -257,94 +234,46 @@ export function usePipelineDashboard({
     }
   }
 
-  function buildActionPayload(): PipelineActionPayload {
-    return {
-      platform: activePlatform,
-      account_id: selectedAccountId,
-      target_scope: targetScope,
-      target_account_id:
-        targetScope === "specific_target" && selectedTargetAccountId
-          ? Number(selectedTargetAccountId)
-          : null,
-      crawl_settings: {
-        max_scroll: Number(maxScroll),
-        stop_after_no_new_items: Number(stopAfterNoNew),
-        min_delay: Number(minDelay),
-        max_delay: Number(maxDelay),
-      },
-      initial_limits: {
-        max_posts: Number(initialMaxPosts),
-      },
-      incremental_limits: {
-        max_posts: Number(incrementalMaxPosts),
-      },
-      stage_configs: {
-        discover_config_id: selectedDiscoverConfigId,
-        caption_config_id: selectedCaptionConfigId || null,
-        comments_config_id: runCommentStage ? selectedCommentsConfigId || null : null,
-        comments_enabled: runCommentStage,
-      },
-    };
-  }
-
-  function validateBeforeAction(action: ActionKind) {
-    if (!selectedAccountId) {
-      throw new Error(
-        `Pilih account ${platformLabel(activePlatform, platforms)} sebelum menjalankan action.`,
-      );
-    }
-    if (!selectedDiscoverConfigId) {
-      throw new Error("Config Job 1 wajib dipilih.");
-    }
-    const requiresFullPipelineConfig =
-      action === "full-pipeline-once" || action === "start-auto";
-    if (requiresFullPipelineConfig && !selectedCaptionConfigId) {
-      throw new Error("Config Job 2 wajib dipilih untuk full pipeline.");
-    }
-    if (requiresFullPipelineConfig && runCommentStage && !selectedCommentsConfigId) {
-      throw new Error("Config Job 3 wajib dipilih saat comments aktif.");
-    }
-
-    const integerInputs = [
-      { label: "max_scroll", value: maxScroll },
-      { label: "stop_after_no_new_items", value: stopAfterNoNew },
-      { label: "Initial max_posts", value: initialMaxPosts },
-      { label: "Incremental max_posts", value: incrementalMaxPosts },
-    ];
-    const invalidInput = integerInputs.find((item) => !isPositiveInteger(item.value));
-    if (invalidInput) {
-      throw new Error(`${invalidInput.label} harus angka lebih dari 0.`);
-    }
-    const delayInputs = [
-      { label: "jeda min", value: minDelay },
-      { label: "jeda max", value: maxDelay },
-    ];
-    const invalidDelayInput = delayInputs.find((item) => !isPositiveNumber(item.value));
-    if (invalidDelayInput) {
-      throw new Error(`${invalidDelayInput.label} harus angka lebih dari 0.`);
-    }
-    if (Number(maxDelay) < Number(minDelay)) {
-      throw new Error("jeda max harus lebih besar atau sama dengan jeda min.");
-    }
-
-    if (action === "discover-once" || action === "full-pipeline-once") {
-      if (targetScope !== "specific_target") {
-        throw new Error("Run Once dipakai untuk Specific Target agar manual testing lebih jelas.");
-      }
-      if (!selectedTargetAccountId) {
-        throw new Error("Pilih registered target account untuk Run Once.");
-      }
-    }
-  }
-
   async function executeAction(action: ActionKind) {
     setIsSubmitting(true);
     setError(null);
     setStatusMessage(null);
     try {
-      validateBeforeAction(action);
+      validateBeforeAction({
+        action,
+        activePlatform,
+        platforms,
+        selectedAccountId,
+        selectedDiscoverConfigId,
+        selectedCaptionConfigId,
+        selectedCommentsConfigId,
+        runCommentStage,
+        maxScroll,
+        stopAfterNoNew,
+        initialMaxPosts,
+        incrementalMaxPosts,
+        minDelay,
+        maxDelay,
+        targetScope,
+        selectedTargetAccountId,
+      });
       await handleSelectAccount(selectedAccountId);
-      const payload = buildActionPayload();
+      const payload = buildActionPayload({
+        activePlatform,
+        selectedAccountId,
+        targetScope,
+        selectedTargetAccountId,
+        maxScroll,
+        stopAfterNoNew,
+        minDelay,
+        maxDelay,
+        initialMaxPosts,
+        incrementalMaxPosts,
+        selectedDiscoverConfigId,
+        selectedCaptionConfigId,
+        selectedCommentsConfigId,
+        runCommentStage,
+      });
 
       if (action === "discover-once") {
         const requestPromise = runDiscoverOnce(payload);
@@ -410,14 +339,7 @@ export function usePipelineDashboard({
   }
 
   const visibleJobs = jobs.filter((job) => job.service === activePlatform);
-  const stats = useMemo(() => {
-    const queued = visibleJobs.filter((job) => job.status === "queued").length;
-    const running = visibleJobs.filter((job) => job.status === "running").length;
-    const succeeded = visibleJobs.filter((job) => job.status === "succeeded").length;
-    const failed = visibleJobs.filter((job) => job.status === "failed").length;
-
-    return { queued, running, succeeded, failed };
-  }, [visibleJobs]);
+  const stats = useMemo(() => derivePipelineStats(visibleJobs), [visibleJobs]);
 
   const fallbackRecentRows = useMemo(
     () => visibleJobs.map((job) => fallbackExecutionFromJob(job)),
@@ -450,16 +372,7 @@ export function usePipelineDashboard({
       ? "Busy"
       : "Idle"
     : "Stopped";
-  const hasLastCrawledAtField = selectedTargetAccount
-    ? Object.prototype.hasOwnProperty.call(selectedTargetAccount, "last_crawled_at")
-    : false;
-  const specificTargetCrawlMode = !selectedTargetAccount
-    ? "Unknown"
-    : !hasLastCrawledAtField
-      ? "Unknown"
-      : selectedTargetAccount.last_crawled_at
-        ? "Incremental Crawl"
-        : "Initial Crawl";
+  const { hasLastCrawledAtField, specificTargetCrawlMode } = deriveCrawlMode(selectedTargetAccount);
 
   useEffect(() => {
     void loadDashboard();

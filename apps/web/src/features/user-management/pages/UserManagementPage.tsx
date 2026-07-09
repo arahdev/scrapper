@@ -1,7 +1,7 @@
 import type { AuthUser } from "../../../lib/api";
 import UserManagementPageComponent from "../components/UserManagementPage";
 
-type UserManagementPageProps = {
+export type UserManagementPageProps = {
   currentUser: AuthUser;
   users: AuthUser[];
   onRefreshUsers: () => Promise<void>;

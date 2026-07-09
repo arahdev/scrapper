@@ -27,7 +27,7 @@ import { Select } from "../../../components/ui/select";
 
 type ActionKind = "discover-once" | "full-pipeline-once" | "start-auto" | "stop-auto";
 
-type RunningJobsPageProps = {
+export type RunningJobsPageProps = {
   activePlatform: PlatformName;
   platforms: SocialPlatform[];
   healthStatus: string | null;
