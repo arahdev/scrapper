@@ -1,6 +1,5 @@
 from datetime import UTC, datetime
 from typing import Any
-from uuid import UUID, uuid4
 
 from app.db import db_connection
 from app.schemas.platforms import PlatformName
@@ -110,14 +109,13 @@ def create_social_target_account(
             cursor.execute(
                 f"""
                 insert into social_target_accounts (
-                    id, platform, label, username, target_url, created_at, updated_at
-                ) values (%s, %s, %s, %s, %s, %s, %s)
+                    platform, label, username, target_url, created_at, updated_at
+                ) values (%s, %s, %s, %s, %s, %s)
                 returning id, platform, label, username, target_url,
                           {is_active_select}, {last_crawled_select},
                           created_at, updated_at
                 """,
                 (
-                    uuid4(),
                     platform,
                     cleaned_label,
                     normalized_username,
@@ -133,7 +131,7 @@ def create_social_target_account(
 
 
 def get_social_target_account(
-    target_account_id: UUID,
+    target_account_id: int,
     platform: PlatformName = "instagram",
 ) -> SocialTargetAccountResponse | None:
     require_social_platform(platform)
@@ -157,7 +155,7 @@ def get_social_target_account(
 
 
 def delete_social_target_account(
-    target_account_id: UUID,
+    target_account_id: int,
     platform: PlatformName = "instagram",
 ) -> bool:
     require_social_platform(platform)
@@ -173,7 +171,7 @@ def delete_social_target_account(
 
 
 def update_target_account_last_crawled_at(
-    target_account_id: UUID,
+    target_account_id: int,
     *,
     platform: PlatformName = "instagram",
     last_crawled_at: datetime | None = None,

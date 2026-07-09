@@ -1,5 +1,4 @@
 from datetime import datetime
-from uuid import UUID
 
 from pydantic import BaseModel
 
@@ -13,7 +12,7 @@ class SocialTargetAccountCreateRequest(BaseModel):
 
 
 class SocialTargetAccountResponse(BaseModel):
-    id: UUID
+    id: int
     platform: PlatformName = "instagram"
     label: str
     username: str

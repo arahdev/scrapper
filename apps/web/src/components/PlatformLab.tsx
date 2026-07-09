@@ -157,10 +157,10 @@ export default function PlatformLab({
   }, [platform]);
 
   useEffect(() => {
-    if (selectedTargetId && targets.some((target) => target.id === selectedTargetId)) {
+    if (selectedTargetId && targets.some((target) => String(target.id) === selectedTargetId)) {
       return;
     }
-    setSelectedTargetId(targets[0]?.id || "");
+    setSelectedTargetId(targets[0] ? String(targets[0].id) : "");
   }, [selectedTargetId, targets]);
 
   useEffect(() => {
@@ -785,7 +785,7 @@ export default function PlatformLab({
                 >
                   <option value="">Pilih target account</option>
                   {targets.map((target) => (
-                    <option key={target.id} value={target.id}>
+                    <option key={target.id} value={String(target.id)}>
                       {target.label} (@{target.username})
                     </option>
                   ))}

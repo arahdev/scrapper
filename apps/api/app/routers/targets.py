@@ -1,5 +1,3 @@
-from uuid import UUID
-
 from fastapi import APIRouter, HTTPException
 from psycopg.errors import UniqueViolation
 
@@ -40,7 +38,7 @@ def create_target_account(
 
 @router.delete("/{target_account_id}")
 def remove_target_account(
-    target_account_id: UUID,
+    target_account_id: int,
     platform: PlatformName = "instagram",
 ) -> dict[str, bool]:
     try:

@@ -26,7 +26,7 @@ export function usePlatformLab({
 }: UsePlatformLabOptions) {
   const validAccounts = accounts.filter((account) => account.session_status === "VALID");
   const selectedAccount = accounts.find((item) => item.id === selectedAccountId) || null;
-  const selectedTarget = targets.find((item) => item.id === selectedTargetId) || null;
+  const selectedTarget = targets.find((item) => String(item.id) === selectedTargetId) || null;
   const filteredExtractionConfigs = extractionConfigs.filter(
     (config) => config.extraction_mode === extractionMode,
   );

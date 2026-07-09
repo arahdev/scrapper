@@ -1,5 +1,5 @@
 from datetime import UTC, datetime
-from uuid import UUID, uuid4
+from uuid import uuid4
 
 from app.schemas.jobs import ExtractionMode
 from app.schemas.pipelines import (
@@ -85,7 +85,7 @@ def _run_stage(
 def _target_account_id_for_persistence(
     payload: PipelineActionRequest,
     target: SocialTargetAccountResponse,
-) -> UUID | None:
+) -> int | None:
     return payload.target_account_id if payload.target_account_id == target.id else None
 
 
@@ -93,7 +93,7 @@ def _discover_execution_options(
     payload: PipelineActionRequest,
     target: SocialTargetAccountResponse,
     *,
-    target_account_id: UUID | None,
+    target_account_id: int | None,
 ) -> dict[str, object]:
     crawl_settings = payload.crawl_settings
     if target.last_crawled_at is None:

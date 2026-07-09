@@ -33,7 +33,7 @@ class PipelineActionRequest(BaseModel):
     platform: PlatformName = "instagram"
     account_id: UUID
     target_scope: PipelineTargetScope
-    target_account_id: UUID | None = None
+    target_account_id: int | None = None
     crawl_settings: PipelineCrawlSettings
     initial_limits: PipelineLimits
     incremental_limits: PipelineLimits

@@ -139,7 +139,7 @@ class DatabaseJobStore:
         service: ServiceName,
         target_url: str,
         extraction_mode: ExtractionMode,
-        target_account_id: UUID | None = None,
+        target_account_id: int | None = None,
         config_id: UUID | None = None,
     ) -> JobResponse:
         job_id = uuid4()

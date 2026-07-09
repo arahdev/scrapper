@@ -114,7 +114,7 @@ export function usePipelineDashboard({
     (config) => config.extraction_mode === "comment",
   );
   const selectedTargetAccount =
-    targetAccounts.find((target) => target.id === selectedTargetAccountId) || null;
+    targetAccounts.find((target) => String(target.id) === selectedTargetAccountId) || null;
   const pipelineTargetUrl = selectedTargetAccount?.target_url || "";
   const activeTargetCount = targetAccounts.filter((target) => target.is_active !== false).length;
 
@@ -172,10 +172,15 @@ export function usePipelineDashboard({
         return nextValidAccounts[0]?.id || "";
       });
       setSelectedTargetAccountId((current) => {
-        if (current && targetAccountsResponse.items.some((item) => item.id === current)) {
+        if (
+          current &&
+          targetAccountsResponse.items.some((item) => String(item.id) === current)
+        ) {
           return current;
         }
-        return targetAccountsResponse.items[0]?.id || "";
+        return targetAccountsResponse.items[0]
+          ? String(targetAccountsResponse.items[0].id)
+          : "";
       });
       await loadPipelineWorkspace();
       setError(null);
@@ -244,7 +249,9 @@ export function usePipelineDashboard({
       account_id: selectedAccountId,
       target_scope: targetScope,
       target_account_id:
-        targetScope === "specific_target" ? selectedTargetAccountId || null : null,
+        targetScope === "specific_target" && selectedTargetAccountId
+          ? Number(selectedTargetAccountId)
+          : null,
       crawl_settings: {
         max_scroll: Number(maxScroll),
         stop_after_no_new_items: Number(stopAfterNoNew),

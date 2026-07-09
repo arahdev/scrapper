@@ -61,7 +61,7 @@ class PipelineValidationTests(unittest.TestCase):
             platform="instagram",
             account_id=uuid4(),
             target_scope=target_scope,
-            target_account_id=uuid4(),
+            target_account_id=101,
             crawl_settings=PipelineCrawlSettings(
                 max_scroll=10,
                 stop_after_no_new_items=3,
@@ -197,7 +197,7 @@ class PipelineOrchestratorOptionTests(unittest.TestCase):
             platform="instagram",
             account_id=uuid4(),
             target_scope="specific_target",
-            target_account_id=uuid4(),
+            target_account_id=101,
             crawl_settings=PipelineCrawlSettings(
                 max_scroll=10,
                 stop_after_no_new_items=3,
@@ -217,7 +217,7 @@ class PipelineOrchestratorOptionTests(unittest.TestCase):
     def test_discover_execution_options_use_initial_limits_for_first_crawl(self) -> None:
         payload = self._payload()
         target = SocialTargetAccountResponse(
-            id=uuid4(),
+            id=101,
             platform="instagram",
             label="Target",
             username="target",
@@ -243,7 +243,7 @@ class PipelineOrchestratorOptionTests(unittest.TestCase):
     def test_discover_execution_options_use_incremental_limits_for_recrawl(self) -> None:
         payload = self._payload()
         target = SocialTargetAccountResponse(
-            id=uuid4(),
+            id=101,
             platform="instagram",
             label="Target",
             username="target",

@@ -1,7 +1,6 @@
 from datetime import UTC, datetime, timedelta
 from typing import Any
 from urllib.parse import urljoin
-from uuid import UUID
 
 from app.db import db_connection
 from app.schemas.platforms import PlatformName
@@ -115,7 +114,7 @@ def _row_to_content_item(row: tuple[Any, ...]) -> dict[str, Any]:
 def upsert_discovered_posts(
     *,
     platform: PlatformName,
-    target_account_id: UUID | None,
+    target_account_id: int | None,
     rows: list[dict[str, Any]],
 ) -> dict[str, int]:
     inserted = 0
@@ -219,7 +218,7 @@ def upsert_discovered_posts(
 def upsert_post_details(
     *,
     platform: PlatformName,
-    target_account_id: UUID | None,
+    target_account_id: int | None,
     row: dict[str, Any],
 ) -> dict[str, int]:
     content_url = _normalize_content_url(platform, row.get("post_url"))
@@ -402,7 +401,7 @@ def get_content_comment_count_by_url(platform: PlatformName, content_url: str) -
 def list_content_urls(
     platform: PlatformName,
     *,
-    target_account_id: UUID | None = None,
+    target_account_id: int | None = None,
 ) -> list[str]:
     with db_connection() as connection:
         with connection.cursor() as cursor:
@@ -411,7 +410,7 @@ def list_content_urls(
                 select content_url
                 from social_contents
                 where platform = %s
-                  and (%s::uuid is null or target_account_id = %s::uuid)
+                  and (%s::bigint is null or target_account_id = %s::bigint)
                 order by first_discovered_at asc, id asc
                 """,
                 (platform, target_account_id, target_account_id),
@@ -424,7 +423,7 @@ def list_due_detail_contents(
     platform: PlatformName,
     *,
     limit: int,
-    target_account_id: UUID | None = None,
+    target_account_id: int | None = None,
 ) -> list[dict[str, Any]]:
     with db_connection() as connection:
         with connection.cursor() as cursor:
@@ -454,7 +453,7 @@ def list_due_detail_contents(
                       and coalesce(is_engagement_final, false) = false
                     )
                   )
-                  and (%s::uuid is null or target_account_id = %s::uuid)
+                  and (%s::bigint is null or target_account_id = %s::bigint)
                 order by first_discovered_at asc
                 limit %s
                 """,
@@ -480,7 +479,7 @@ def list_due_comment_contents(
     platform: PlatformName,
     *,
     limit: int,
-    target_account_id: UUID | None = None,
+    target_account_id: int | None = None,
 ) -> list[dict[str, Any]]:
     with db_connection() as connection:
         with connection.cursor() as cursor:
@@ -499,7 +498,7 @@ def list_due_comment_contents(
                   and comment_status = any(%s::text[])
                   and coalesce(comment_count, 0) > 0
                   and next_comment_crawl_at <= now()
-                  and (%s::uuid is null or target_account_id = %s::uuid)
+                  and (%s::bigint is null or target_account_id = %s::bigint)
                 order by next_comment_crawl_at asc, first_discovered_at asc
                 limit %s
                 """,

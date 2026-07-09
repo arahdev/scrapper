@@ -63,7 +63,7 @@ export type SocialAccount = {
 };
 
 export type SocialTargetAccount = {
-  id: string;
+  id: number;
   platform: PlatformName;
   label: string;
   username: string;
@@ -121,7 +121,7 @@ export type PipelineActionPayload = {
   platform: PlatformName;
   account_id: string;
   target_scope: TargetScope;
-  target_account_id?: string | null;
+  target_account_id?: number | null;
   crawl_settings: PipelineCrawlSettings;
   initial_limits: PipelineLimits;
   incremental_limits: PipelineLimits;

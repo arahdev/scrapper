@@ -21,7 +21,7 @@ export function createPlatformTargetAccount(
 
 export function deletePlatformTargetAccount(
   platform: PlatformName,
-  targetAccountId: string,
+  targetAccountId: number,
 ) {
   return request<{ deleted: boolean }>(
     withPlatform(`/social-target-accounts/${targetAccountId}`, platform),

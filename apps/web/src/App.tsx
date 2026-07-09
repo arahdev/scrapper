@@ -166,7 +166,7 @@ function OperationalApp({ currentUser, onLogout }: OperationalAppProps) {
     (config) => config.extraction_mode === "comment",
   );
   const selectedTargetAccount =
-    targetAccounts.find((target) => target.id === selectedTargetAccountId) || null;
+    targetAccounts.find((target) => String(target.id) === selectedTargetAccountId) || null;
   const pipelineTargetUrl = selectedTargetAccount?.target_url || "";
   const activeTargetCount = targetAccounts.filter((target) => target.is_active !== false).length;
 
@@ -233,10 +233,15 @@ function OperationalApp({ currentUser, onLogout }: OperationalAppProps) {
         return nextValidAccounts[0]?.id || "";
       });
       setSelectedTargetAccountId((current) => {
-        if (current && targetAccountsResponse.items.some((item) => item.id === current)) {
+        if (
+          current &&
+          targetAccountsResponse.items.some((item) => String(item.id) === current)
+        ) {
           return current;
         }
-        return targetAccountsResponse.items[0]?.id || "";
+        return targetAccountsResponse.items[0]
+          ? String(targetAccountsResponse.items[0].id)
+          : "";
       });
       const workerSessionResponse = workerSessionResult[1];
       setWorkerSessionApiUnavailable(workerSessionResponse.status !== "fulfilled");
@@ -346,7 +351,9 @@ function OperationalApp({ currentUser, onLogout }: OperationalAppProps) {
       account_id: selectedAccountId,
       target_scope: targetScope,
       target_account_id:
-        targetScope === "specific_target" ? selectedTargetAccountId || null : null,
+        targetScope === "specific_target" && selectedTargetAccountId
+          ? Number(selectedTargetAccountId)
+          : null,
       crawl_settings: {
         max_scroll: Number(maxScroll),
         stop_after_no_new_items: Number(stopAfterNoNew),
@@ -798,7 +805,7 @@ function OperationalApp({ currentUser, onLogout }: OperationalAppProps) {
                               >
                                 <option value="">Pilih target account</option>
                                 {targetAccounts.map((target) => (
-                                  <option key={target.id} value={target.id}>
+                                  <option key={target.id} value={String(target.id)}>
                                     {target.label} (@{target.username})
                                   </option>
                                 ))}
