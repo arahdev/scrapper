@@ -56,6 +56,15 @@ def _content_shortcode_from_url(url: str) -> str | None:
     return parts[-1] if parts else None
 
 
+def _build_content_external_id(target_account_id: int | None, shortcode: str | None) -> str | None:
+    if target_account_id is None:
+        return None
+    normalized_shortcode = _clean(shortcode)
+    if not normalized_shortcode:
+        return None
+    return f"{target_account_id}-{normalized_shortcode}"
+
+
 def _normalize_content_url(platform: PlatformName, url: Any) -> str:
     text = _clean(url)
     if not text:
@@ -128,14 +137,18 @@ def upsert_discovered_posts(
                 content_url = _normalize_content_url(platform, row.get("post_url"))
                 if not content_url:
                     continue
+                shortcode = _content_shortcode_from_url(content_url)
+                external_id = _build_content_external_id(target_account_id, shortcode)
+                if not external_id:
+                    continue
                 processed += 1
                 cursor.execute(
                     """
                     select id
                     from social_contents
-                    where platform = %s and content_url = %s
+                    where platform = %s and external_id = %s
                     """,
-                    (platform, content_url),
+                    (platform, external_id),
                 )
                 found = cursor.fetchone()
                 if found:
@@ -144,6 +157,8 @@ def upsert_discovered_posts(
                         """
                         update social_contents
                         set target_account_id = coalesce(%s, target_account_id),
+                            external_id = coalesce(%s, external_id),
+                            shortcode = coalesce(%s, shortcode),
                             content_type = coalesce(nullif(%s, ''), content_type),
                             media_type = coalesce(nullif(%s, ''), media_type),
                             author_username = coalesce(nullif(%s, ''), author_username),
@@ -153,10 +168,12 @@ def upsert_discovered_posts(
                             maturity_status = coalesce(nullif(maturity_status, ''), 'UNKNOWN'),
                             last_seen_at = %s,
                             updated_at = %s
-                        where platform = %s and content_url = %s
+                        where platform = %s and external_id = %s
                         """,
                         (
                             target_account_id,
+                            external_id,
+                            shortcode,
                             _clean(row.get("content_type")),
                             _clean(row.get("media_type")),
                             _clean(row.get("username")),
@@ -164,7 +181,7 @@ def upsert_discovered_posts(
                             now,
                             now,
                             platform,
-                            content_url,
+                            external_id,
                         ),
                     )
                     continue
@@ -187,8 +204,8 @@ def upsert_discovered_posts(
                     (
                         platform,
                         target_account_id,
-                        None,
-                        _content_shortcode_from_url(content_url),
+                        external_id,
+                        shortcode,
                         content_url,
                         _clean(row.get("content_type")) or None,
                         _clean(row.get("media_type")) or None,
@@ -224,6 +241,10 @@ def upsert_post_details(
     content_url = _normalize_content_url(platform, row.get("post_url"))
     if not content_url:
         return {"processed": 0, "succeeded": 0, "failed": 1}
+    shortcode = _content_shortcode_from_url(content_url)
+    external_id = _build_content_external_id(target_account_id, shortcode)
+    if not external_id:
+        return {"processed": 0, "succeeded": 0, "failed": 1}
 
     now = datetime.now(UTC)
     detail_status = _detail_status_for_row(row)
@@ -236,9 +257,9 @@ def upsert_post_details(
                 select first_discovered_at, published_at, comment_status,
                        last_comment_crawled_at, next_comment_crawl_at, comment_status_reason
                 from social_contents
-                where platform = %s and content_url = %s
+                where platform = %s and external_id = %s
                 """,
-                (platform, content_url),
+                (platform, external_id),
             )
             existing = cursor.fetchone()
             first_discovered_at = existing[0] if existing else None
@@ -286,8 +307,11 @@ def upsert_post_details(
                     %s, %s, %s, %s, %s, %s,
                     %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s
                 )
-                on conflict (platform, content_url) do update
+                on conflict (platform, external_id) do update
                 set target_account_id = coalesce(excluded.target_account_id, social_contents.target_account_id),
+                    external_id = coalesce(excluded.external_id, social_contents.external_id),
+                    shortcode = coalesce(excluded.shortcode, social_contents.shortcode),
+                    content_url = coalesce(excluded.content_url, social_contents.content_url),
                     content_type = coalesce(excluded.content_type, social_contents.content_type),
                     author_username = coalesce(excluded.author_username, social_contents.author_username),
                     caption = coalesce(excluded.caption, social_contents.caption),
@@ -335,8 +359,8 @@ def upsert_post_details(
                 (
                     platform,
                     target_account_id,
-                    None,
-                    _content_shortcode_from_url(content_url),
+                    external_id,
+                    shortcode,
                     content_url,
                     _clean(row.get("content_type")) or None,
                     _clean(row.get("username")) or None,

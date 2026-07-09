@@ -86,7 +86,7 @@ def _target_account_id_for_persistence(
     payload: PipelineActionRequest,
     target: SocialTargetAccountResponse,
 ) -> int | None:
-    return payload.target_account_id if payload.target_account_id == target.id else None
+    return target.id
 
 
 def _discover_execution_options(
