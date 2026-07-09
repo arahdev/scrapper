@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
-import { listUsers, type AuthUser, type PlatformName } from "./lib/api";
-import { pageTitle, platformLabel } from "./lib/app-helpers";
+import { listUsers, type AuthUser } from "./lib/api";
+import OperationalShell from "./app/components/OperationalShell";
 import { usePlatformBootstrap } from "./app/hooks/usePlatformBootstrap";
 import { useAuthSession } from "./features/auth/hooks/useAuthSession";
 import LoginPage from "./features/auth/pages/LoginPage";
@@ -10,9 +10,7 @@ import RunningJobsPage from "./features/pipeline/pages/RunningJobsPage";
 import PlatformAccountsPage from "./features/platform-accounts/pages/PlatformAccountsPage";
 import PlatformTargetAccountsPage from "./features/targets/pages/PlatformTargetAccountsPage";
 import UserManagementPage from "./features/user-management/pages/UserManagementPage";
-import { Button } from "./components/ui/button";
 import { Card, CardContent } from "./components/ui/card";
-import { Select } from "./components/ui/select";
 
 export default function App() {
   const { error, signIn, signOut, status, user } = useAuthSession();
@@ -143,139 +141,20 @@ function OperationalApp({ currentUser, onLogout }: OperationalAppProps) {
   const visibleError = error || usersError;
 
   return (
-    <div
-      className={`app-shell grid min-h-screen ${
-        isSidebarCollapsed
-          ? "lg:grid-cols-[96px_minmax(0,1fr)]"
-          : "lg:grid-cols-[288px_minmax(0,1fr)]"
-      }`}
+    <OperationalShell
+      activePage={activePage}
+      activePlatform={activePlatform}
+      currentUser={currentUser}
+      healthEnvironment={health?.environment || null}
+      healthStatus={health?.status || null}
+      isSidebarCollapsed={isSidebarCollapsed}
+      onLogout={onLogout}
+      onRefreshData={refreshOperationalData}
+      onSetActivePage={setActivePage}
+      onSetActivePlatform={setActivePlatform}
+      onToggleSidebar={() => setIsSidebarCollapsed((current) => !current)}
+      platforms={platforms}
     >
-      <aside
-        className={`app-sidebar top-0 flex h-auto flex-col gap-6 border-b border-white/10 bg-[linear-gradient(180deg,rgba(18,44,34,0.97)_0%,rgba(19,57,43,0.96)_100%)] px-[22px] py-7 text-[#eef5ef] lg:sticky lg:h-screen lg:border-b-0 lg:border-r lg:border-r-white/10 ${
-          isSidebarCollapsed ? "sidebar-collapsed" : ""
-        }`}
-      >
-        <div className="sidebar-header">
-          <div className="sidebar-brand">
-            <p className="eyebrow">Analytics Console</p>
-            <h1>Operations</h1>
-            <p className="sidebar-copy">
-              Dashboard operasional untuk orchestrasi scraping, monitoring worker, dan lab eksplorasi extractor.
-            </p>
-          </div>
-          <button
-            type="button"
-            className="sidebar-toggle"
-            onClick={() => setIsSidebarCollapsed((current) => !current)}
-            aria-label={isSidebarCollapsed ? "Expand left sidebar" : "Collapse left sidebar"}
-            aria-pressed={isSidebarCollapsed}
-            title={isSidebarCollapsed ? "Expand sidebar" : "Collapse sidebar"}
-          >
-            {isSidebarCollapsed ? ">" : "<"}
-          </button>
-        </div>
-
-        <nav className="sidebar-nav" aria-label="Primary">
-          <button
-            type="button"
-            className={`nav-item ${activePage === "running-jobs" ? "active" : ""}`}
-            onClick={() => setActivePage("running-jobs")}
-            title="Running Jobs"
-          >
-            <span className="nav-kicker">01</span>
-            <span className="nav-label">Running Jobs</span>
-          </button>
-          <button
-            type="button"
-            className={`nav-item ${activePage === "user-management" ? "active" : ""}`}
-            onClick={() => setActivePage("user-management")}
-            title="User Management"
-          >
-            <span className="nav-kicker">02</span>
-            <span className="nav-label">User Management</span>
-          </button>
-          <button
-            type="button"
-            className={`nav-item ${activePage === "instagram-auth" ? "active" : ""}`}
-            onClick={() => setActivePage("instagram-auth")}
-            title={`${platformLabel(activePlatform, platforms)} Auth`}
-          >
-            <span className="nav-kicker">03</span>
-            <span className="nav-label">{platformLabel(activePlatform, platforms)} Auth</span>
-          </button>
-          <button
-            type="button"
-            className={`nav-item ${activePage === "instagram-lab" ? "active" : ""}`}
-            onClick={() => setActivePage("instagram-lab")}
-            title={`${platformLabel(activePlatform, platforms)} Lab`}
-          >
-            <span className="nav-kicker">04</span>
-            <span className="nav-label">{platformLabel(activePlatform, platforms)} Lab</span>
-          </button>
-          <button
-            type="button"
-            className={`nav-item ${activePage === "instagram-targets" ? "active" : ""}`}
-            onClick={() => setActivePage("instagram-targets")}
-            title={`${platformLabel(activePlatform, platforms)} Targets`}
-          >
-            <span className="nav-kicker">05</span>
-            <span className="nav-label">{platformLabel(activePlatform, platforms)} Targets</span>
-          </button>
-        </nav>
-
-        <div className="sidebar-status mt-auto rounded-[20px] border border-white/10 bg-white/5 p-4">
-          <p className="mini-label">API</p>
-          <p className="sidebar-metric">
-            {health?.status === "ok" ? "Healthy" : "Unknown"}
-          </p>
-          <p className="sidebar-subtle">
-            Environment: {health?.environment || "loading"}
-          </p>
-          <div className="mt-4 border-t border-white/10 pt-4">
-            <p className="mini-label">Signed In</p>
-            <p className="m-0 truncate font-semibold">{currentUser.display_name || currentUser.email}</p>
-            <p className="sidebar-subtle truncate">{currentUser.role}</p>
-            <button
-              type="button"
-              className="mt-3 w-full rounded-full border border-white/15 bg-white/10 px-4 py-2 text-sm font-semibold text-white transition hover:bg-white/15"
-              onClick={onLogout}
-            >
-              Logout
-            </button>
-          </div>
-        </div>
-      </aside>
-
-      <main className="px-4 pb-8 pt-4 sm:px-[18px] sm:pb-10 sm:pt-5 lg:px-7 lg:pb-12 lg:pt-6">
-        <header className="mb-6 flex flex-col items-stretch justify-between gap-4 lg:flex-row lg:items-start">
-          <div>
-            <p className="mini-label">Analytics Dashboard</p>
-            <h2 className="m-0 text-[1.8rem] leading-none sm:text-[2.2rem] lg:text-[clamp(1.8rem,4vw,2.8rem)]">
-              {pageTitle(activePage, activePlatform, platforms)}
-            </h2>
-          </div>
-          <div className="flex items-center gap-3">
-            {activePage !== "user-management" ? (
-              <Select
-                className="min-w-[180px] rounded-full border-[rgba(29,107,79,0.16)] bg-white/80 font-semibold text-[var(--accent-ink)] shadow-[0_10px_24px_rgba(25,44,32,0.06)]"
-                value={activePlatform}
-                onChange={(event) => setActivePlatform(event.target.value as PlatformName)}
-              >
-                {platforms.map((platform) => (
-                  <option key={platform.name} value={platform.name}>
-                    {platform.display_name}
-                  </option>
-                ))}
-              </Select>
-            ) : null}
-            {activePage !== "instagram-lab" ? (
-              <Button variant="secondary" type="button" onClick={() => void refreshOperationalData()}>
-                Refresh Data
-              </Button>
-            ) : null}
-          </div>
-        </header>
-
         {activePage === "running-jobs" ? (
           <RunningJobsPage
             activePlatform={activePlatform}
@@ -372,7 +251,6 @@ function OperationalApp({ currentUser, onLogout }: OperationalAppProps) {
         )}
 
         {visibleError ? <p className="error-banner">{visibleError}</p> : null}
-      </main>
-    </div>
+    </OperationalShell>
   );
 }
