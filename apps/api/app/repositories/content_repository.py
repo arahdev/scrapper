@@ -65,6 +65,21 @@ def _build_content_external_id(target_account_id: int | None, shortcode: str | N
     return f"{target_account_id}-{normalized_shortcode}"
 
 
+def _build_comment_external_id(
+    target_account_id: int | None,
+    comment_external_id: str | None,
+) -> str | None:
+    if target_account_id is None:
+        return None
+    normalized_comment_external_id = _clean(comment_external_id)
+    if not normalized_comment_external_id:
+        return None
+    prefix = f"{target_account_id}-"
+    if normalized_comment_external_id.startswith(prefix):
+        return normalized_comment_external_id
+    return f"{prefix}{normalized_comment_external_id}"
+
+
 def _normalize_content_url(platform: PlatformName, url: Any) -> str:
     text = _clean(url)
     if not text:
@@ -597,6 +612,16 @@ def upsert_comments(
 
     with db_connection() as connection:
         with connection.cursor() as cursor:
+            cursor.execute(
+                """
+                select target_account_id
+                from social_contents
+                where id = %s and platform = %s
+                """,
+                (content_id, platform),
+            )
+            content_row = cursor.fetchone()
+            target_account_id = int(content_row[0]) if content_row and content_row[0] is not None else None
             for row in rows:
                 comment_text = field(row, "comment_text", "content")
                 username = field(row, "username")
@@ -607,6 +632,13 @@ def upsert_comments(
                 comment_external_id = field(row, "comment_external_id")
                 if not comment_external_id:
                     comment_external_id = comment_url or f"{username}:{comment_text[:80]}"
+                comment_external_id = _build_comment_external_id(
+                    target_account_id,
+                    comment_external_id,
+                )
+                if not comment_external_id:
+                    failed += 1
+                    continue
                 try:
                     cursor.execute(
                         """
