@@ -1,9 +1,9 @@
 from __future__ import annotations
 
-from __future__ import annotations
-
 from fastapi import APIRouter, Cookie, Depends, Request, Response
 
+from app.config import settings
+from app.response import created_response, success_response
 from app.schemas.auth import (
     AuthBootstrapRequest,
     AuthLoginRequest,
@@ -16,7 +16,6 @@ from app.schemas.auth import (
 from app.services.auth.dependencies import get_current_user
 from app.services.auth.security import refresh_cookie_max_age
 from app.services.auth.service import authenticate_user, bootstrap_admin, refresh_auth_session, revoke_refresh_token
-from app.config import settings
 
 router = APIRouter(prefix="/auth", tags=["auth"])
 
@@ -51,41 +50,43 @@ def _clear_refresh_cookie(response: Response) -> None:
 
 
 @router.post("/bootstrap", response_model=AuthTokenResponse, status_code=201)
-def bootstrap(payload: AuthBootstrapRequest, response: Response) -> AuthTokenResponse:
+def bootstrap(payload: AuthBootstrapRequest) -> Response:
     auth_response = bootstrap_admin(payload)
+    response = created_response(auth_response, message="Bootstrap admin berhasil.")
     _set_refresh_cookie(response, auth_response.refresh_token)
-    return auth_response
+    return response
 
 
 @router.post("/login", response_model=AuthTokenResponse)
-def login(payload: AuthLoginRequest, request: Request, response: Response) -> AuthTokenResponse:
+def login(payload: AuthLoginRequest, request: Request) -> Response:
     auth_response = authenticate_user(payload, client_ip=_client_ip_from_request(request))
+    response = success_response(auth_response, message="Login berhasil.")
     _set_refresh_cookie(response, auth_response.refresh_token)
-    return auth_response
+    return response
 
 
 @router.post("/refresh", response_model=AuthTokenResponse)
 def refresh(
-    response: Response,
     payload: AuthRefreshRequest | None = None,
     refresh_token_cookie: str | None = Cookie(default=None, alias=settings.auth_refresh_cookie_name),
-) -> AuthTokenResponse:
+) -> Response:
     auth_response = refresh_auth_session(payload, refresh_token_from_cookie=refresh_token_cookie)
+    response = success_response(auth_response, message="Token berhasil diperbarui.")
     _set_refresh_cookie(response, auth_response.refresh_token)
-    return auth_response
+    return response
 
 
 @router.get("/me", response_model=AuthUserResponse)
-def me(current_user: AuthUserResponse = Depends(get_current_user)) -> AuthUserResponse:
-    return current_user
+def me(current_user: AuthUserResponse = Depends(get_current_user)) -> Response:
+    return success_response(current_user, message="Profil user berhasil diambil.")
 
 
 @router.post("/logout", response_model=AuthLogoutResponse)
 def logout(
-    response: Response,
     payload: AuthLogoutRequest | None = None,
     refresh_token_cookie: str | None = Cookie(default=None, alias=settings.auth_refresh_cookie_name),
-) -> AuthLogoutResponse:
+) -> Response:
     revoke_refresh_token((payload.refresh_token if payload else None) or refresh_token_cookie)
+    response = success_response(AuthLogoutResponse(logged_out=True), message="Logout berhasil.")
     _clear_refresh_cookie(response)
-    return AuthLogoutResponse(logged_out=True)
+    return response

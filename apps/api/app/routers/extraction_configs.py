@@ -2,6 +2,7 @@ from uuid import UUID
 
 from fastapi import APIRouter, HTTPException
 
+from app.response import created_response, success_response
 from app.schemas.platforms import PlatformName
 from app.schemas.extraction_configs import (
     ExtractionConfigCreateRequest,
@@ -22,32 +23,41 @@ router = APIRouter(prefix="/social-extraction-configs", tags=["social-extraction
 
 
 @router.get("", response_model=ExtractionConfigListResponse)
-def list_configs(platform: PlatformName = "instagram") -> ExtractionConfigListResponse:
+def list_configs(platform: PlatformName = "instagram"):
     try:
-        return ExtractionConfigListResponse(items=list_extraction_configs(platform))
+        return success_response(
+            ExtractionConfigListResponse(items=list_extraction_configs(platform)),
+            message="Daftar extraction config berhasil diambil.",
+        )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
 @router.get("/field-options", response_model=ExtractionFieldOptionListResponse)
-def list_field_options(platform: PlatformName = "instagram") -> ExtractionFieldOptionListResponse:
+def list_field_options(platform: PlatformName = "instagram"):
     try:
         require_social_platform(platform)
-        return ExtractionFieldOptionListResponse(items=list_extraction_fields())
+        return success_response(
+            ExtractionFieldOptionListResponse(items=list_extraction_fields()),
+            message="Opsi field extraction berhasil diambil.",
+        )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
 @router.post("", response_model=ExtractionConfigResponse)
-def create_config(payload: ExtractionConfigCreateRequest) -> ExtractionConfigResponse:
+def create_config(payload: ExtractionConfigCreateRequest):
     try:
-        return create_extraction_config(
-            platform=payload.platform,
-            name=payload.name,
-            extraction_mode=payload.extraction_mode,
-            candidate_selector=payload.candidate_selector,
-            columns=[item.model_dump() for item in payload.columns],
-            next_button_selector=payload.next_button_selector,
+        return created_response(
+            create_extraction_config(
+                platform=payload.platform,
+                name=payload.name,
+                extraction_mode=payload.extraction_mode,
+                candidate_selector=payload.candidate_selector,
+                columns=[item.model_dump() for item in payload.columns],
+                next_button_selector=payload.next_button_selector,
+            ),
+            message="Extraction config berhasil dibuat.",
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
@@ -72,15 +82,15 @@ def update_config(
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     if updated is None:
         raise HTTPException(status_code=404, detail="Social extraction config not found")
-    return updated
+    return success_response(updated, message="Extraction config berhasil diperbarui.")
 
 
 @router.delete("/{config_id}")
-def remove_config(config_id: UUID, platform: PlatformName = "instagram") -> dict[str, bool]:
+def remove_config(config_id: UUID, platform: PlatformName = "instagram"):
     try:
         deleted = delete_extraction_config(config_id, platform)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     if not deleted:
         raise HTTPException(status_code=404, detail="Social extraction config not found")
-    return {"deleted": True}
+    return success_response({"deleted": True}, message="Extraction config berhasil dihapus.")

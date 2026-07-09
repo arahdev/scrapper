@@ -2,6 +2,7 @@ from uuid import UUID
 
 from fastapi import APIRouter, HTTPException
 
+from app.response import created_response, success_response
 from app.schemas.accounts import (
     SocialAccountCreateRequest,
     SocialAccountListResponse,
@@ -31,17 +32,23 @@ router = APIRouter(prefix="/social-accounts", tags=["social-accounts"])
 
 
 @router.get("", response_model=SocialAccountListResponse)
-def list_accounts(platform: PlatformName = "instagram") -> SocialAccountListResponse:
+def list_accounts(platform: PlatformName = "instagram"):
     try:
-        return SocialAccountListResponse(items=list_social_accounts(platform))
+        return success_response(
+            SocialAccountListResponse(items=list_social_accounts(platform)),
+            message="Daftar social account berhasil diambil.",
+        )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
 @router.post("", response_model=SocialAccountResponse)
-def create_account(payload: SocialAccountCreateRequest) -> SocialAccountResponse:
+def create_account(payload: SocialAccountCreateRequest):
     try:
-        return create_social_account(payload.label, payload.username, payload.platform)
+        return created_response(
+            create_social_account(payload.label, payload.username, payload.platform),
+            message="Social account berhasil dibuat.",
+        )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
@@ -51,7 +58,7 @@ def patch_account(
     account_id: UUID,
     payload: SocialAccountUpdateRequest,
     platform: PlatformName = "instagram",
-) -> SocialAccountResponse:
+) -> object:
     try:
         account = update_social_account(
             account_id,
@@ -63,18 +70,18 @@ def patch_account(
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     if account is None:
         raise HTTPException(status_code=404, detail="Social account not found")
-    return account
+    return success_response(account, message="Social account berhasil diperbarui.")
 
 
 @router.delete("/{account_id}")
-def remove_account(account_id: UUID, platform: PlatformName = "instagram") -> dict[str, bool]:
+def remove_account(account_id: UUID, platform: PlatformName = "instagram"):
     try:
         deleted = delete_social_account(account_id, platform)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     if not deleted:
         raise HTTPException(status_code=404, detail="Social account not found")
-    return {"deleted": True}
+    return success_response({"deleted": True}, message="Social account berhasil dihapus.")
 
 
 def _get_required_account(account_id: UUID, platform: PlatformName = "instagram") -> SocialAccountResponse:
@@ -105,7 +112,10 @@ def select_account(account_id: UUID, platform: PlatformName = "instagram") -> di
         result = select_account_for_worker(account)
     except WorkerClientError as exc:
         raise HTTPException(status_code=502, detail=str(exc)) from exc
-    return {"account": account, "worker": result}
+    return success_response(
+        {"account": account, "worker": result},
+        message="Social account berhasil dipilih.",
+    )
 
 
 @router.post("/{account_id}/auth/login/start")
@@ -117,7 +127,10 @@ def account_auth_login_start(account_id: UUID, platform: PlatformName = "instagr
         updated = _update_account_from_auth_status(account_id, payload, platform)
     except WorkerClientError as exc:
         raise HTTPException(status_code=502, detail=str(exc)) from exc
-    return {"account": updated, "auth": payload}
+    return success_response(
+        {"account": updated, "auth": payload},
+        message="Login social account berhasil dimulai.",
+    )
 
 
 @router.get("/{account_id}/auth/login/status")
@@ -129,7 +142,10 @@ def account_auth_login_status(account_id: UUID, platform: PlatformName = "instag
         updated = _update_account_from_auth_status(account_id, payload, platform)
     except WorkerClientError as exc:
         raise HTTPException(status_code=502, detail=str(exc)) from exc
-    return {"account": updated, "auth": payload}
+    return success_response(
+        {"account": updated, "auth": payload},
+        message="Status login social account berhasil diambil.",
+    )
 
 
 @router.post("/{account_id}/auth/login/save")
@@ -141,7 +157,10 @@ def account_auth_login_save(account_id: UUID, platform: PlatformName = "instagra
         updated = _update_account_from_auth_status(account_id, payload, platform)
     except WorkerClientError as exc:
         raise HTTPException(status_code=502, detail=str(exc)) from exc
-    return {"account": updated, "auth": payload}
+    return success_response(
+        {"account": updated, "auth": payload},
+        message="Session login social account berhasil disimpan.",
+    )
 
 
 @router.post("/{account_id}/auth/login/cancel")
@@ -153,7 +172,10 @@ def account_auth_login_cancel(account_id: UUID, platform: PlatformName = "instag
         updated = _update_account_from_auth_status(account_id, payload, platform)
     except WorkerClientError as exc:
         raise HTTPException(status_code=502, detail=str(exc)) from exc
-    return {"account": updated, "auth": payload}
+    return success_response(
+        {"account": updated, "auth": payload},
+        message="Login social account berhasil dibatalkan.",
+    )
 
 
 @router.get("/{account_id}/auth/session/check")
@@ -165,7 +187,10 @@ def account_auth_session_check(account_id: UUID, platform: PlatformName = "insta
         updated = _update_account_from_auth_status(account_id, payload, platform)
     except WorkerClientError as exc:
         raise HTTPException(status_code=502, detail=str(exc)) from exc
-    return {"account": updated, "auth": payload}
+    return success_response(
+        {"account": updated, "auth": payload},
+        message="Status session social account berhasil diperiksa.",
+    )
 
 
 @router.post("/{account_id}/auth/session/import")
@@ -185,7 +210,10 @@ def account_auth_session_import(
         updated = _update_account_from_auth_status(account_id, auth_payload, platform)
     except WorkerClientError as exc:
         raise HTTPException(status_code=502, detail=str(exc)) from exc
-    return {"account": updated, "auth": auth_payload}
+    return success_response(
+        {"account": updated, "auth": auth_payload},
+        message="Session social account berhasil diimpor.",
+    )
 
 
 @router.post("/{account_id}/auth/logout")
@@ -197,4 +225,7 @@ def account_auth_logout(account_id: UUID, platform: PlatformName = "instagram") 
         updated = _update_account_from_auth_status(account_id, payload, platform)
     except WorkerClientError as exc:
         raise HTTPException(status_code=502, detail=str(exc)) from exc
-    return {"account": updated, "auth": payload}
+    return success_response(
+        {"account": updated, "auth": payload},
+        message="Logout social account berhasil.",
+    )

@@ -1,5 +1,6 @@
 from fastapi import APIRouter, HTTPException
 
+from app.response import created_response, success_response
 from app.schemas.jobs import (
     JobCreateRequest,
     JobExecutionResponse,
@@ -13,12 +14,15 @@ router = APIRouter(prefix="/jobs", tags=["jobs"])
 
 
 @router.get("", response_model=JobListResponse)
-def list_jobs() -> JobListResponse:
-    return JobListResponse(items=job_store.list())
+def list_jobs():
+    return success_response(
+        JobListResponse(items=job_store.list()),
+        message="Daftar job berhasil diambil.",
+    )
 
 
 @router.post("", response_model=JobExecutionResponse)
-def create_job(payload: JobCreateRequest) -> JobExecutionResponse:
+def create_job(payload: JobCreateRequest):
     try:
         job = run_platform_job(
             account_id=payload.account_id,
@@ -36,4 +40,7 @@ def create_job(payload: JobCreateRequest) -> JobExecutionResponse:
         raise HTTPException(status_code=400, detail=detail) from exc
     except WorkerClientError as exc:
         raise HTTPException(status_code=502, detail=str(exc)) from exc
-    return JobExecutionResponse(job=job)
+    return created_response(
+        JobExecutionResponse(job=job),
+        message="Job berhasil dibuat.",
+    )

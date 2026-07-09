@@ -5,6 +5,7 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, HTTPException, status
 from psycopg.errors import UniqueViolation
 
+from app.response import created_response, success_response
 from app.schemas.auth import AuthUserResponse
 from app.schemas.users import UserCreateRequest, UserListResponse, UserStatusUpdateRequest
 from app.services.auth.admin_users import (
@@ -18,8 +19,11 @@ router = APIRouter(prefix="/users", tags=["users"])
 
 
 @router.get("", response_model=UserListResponse, dependencies=[Depends(require_admin_user)])
-def list_users() -> UserListResponse:
-    return UserListResponse(items=list_managed_users())
+def list_users():
+    return success_response(
+        UserListResponse(items=list_managed_users()),
+        message="Daftar user berhasil diambil.",
+    )
 
 
 @router.post(
@@ -30,7 +34,10 @@ def list_users() -> UserListResponse:
 )
 def create_user(payload: UserCreateRequest) -> AuthUserResponse:
     try:
-        return create_managed_user(payload)
+        return created_response(
+            create_managed_user(payload),
+            message="User berhasil dibuat.",
+        )
     except UniqueViolation as exc:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
@@ -43,5 +50,8 @@ def patch_user_status(
     user_id: UUID,
     payload: UserStatusUpdateRequest,
     current_user: AuthUserResponse = Depends(require_admin_user),
-) -> AuthUserResponse:
-    return update_user_status(user_id, payload, current_user)
+):
+    return success_response(
+        update_user_status(user_id, payload, current_user),
+        message="Status user berhasil diperbarui.",
+    )
