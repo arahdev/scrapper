@@ -18,7 +18,7 @@ Root project tetap:
 - `apps/`
 - `services/`
 - `packages/`
-- `infra/`
+- `deploy/`
 - `docs/`
 
 Jangan pindahkan atau rename struktur root tersebut.

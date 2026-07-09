@@ -1,0 +1,29 @@
+services:
+  db:
+    environment:
+      POSTGRES_INITDB_ARGS: --data-checksums
+
+  api:
+    environment:
+      APP_ENV: development
+
+  instagram-worker:
+    environment:
+      APP_ENV: development
+
+  web:
+    build:
+      target: dev
+    environment:
+      NODE_ENV: development
+    command: ["npm", "run", "dev", "--", "--host", "0.0.0.0"]
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - wget -qO- http://127.0.0.1:5173/ >/dev/null 2>&1
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+    ports:
+      - "5173:5173"

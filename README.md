@@ -15,8 +15,9 @@ packages/
   python/
     instagram_scraper_core/
                         Shared Python browser session + extraction logic
-infra/
+deploy/
   compose/              Runtime composition lokal
+  env/                  Environment file per service
 docs/
   architecture.md       Boundary sistem target
   migration-instagram-poc.md
