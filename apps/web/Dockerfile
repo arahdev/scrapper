@@ -15,7 +15,7 @@ CMD ["npm", "run", "dev", "--", "--host", "0.0.0.0"]
 
 FROM base AS build
 
-ARG VITE_API_BASE_URL=http://localhost:8000
+ARG VITE_API_BASE_URL=https://api.socialintelligence.my.id
 ENV VITE_API_BASE_URL=${VITE_API_BASE_URL}
 
 COPY apps/web .
