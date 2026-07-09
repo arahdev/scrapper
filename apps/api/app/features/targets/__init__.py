@@ -1,0 +1,1 @@
+"""Targets feature module."""

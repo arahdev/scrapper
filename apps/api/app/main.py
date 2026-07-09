@@ -13,17 +13,17 @@ from app.response import (
     unhandled_exception_handler,
 )
 from app.schemas.response import ApiSuccessResponse, STANDARD_ERROR_RESPONSES
-from app.routers.accounts import router as accounts_router
-from app.routers.auth import router as auth_router
+from app.features.accounts.router import router as accounts_router
+from app.features.auth.router import router as auth_router
+from app.features.lab.router import router as lab_router
+from app.features.pipeline.router import router as pipelines_router
+from app.features.targets.router import router as targets_router
+from app.features.users.router import router as users_router
 from app.routers.extraction_configs import router as extraction_configs_router
 from app.routers.health import router as health_router
 from app.routers.jobs import router as jobs_router
-from app.routers.lab import router as lab_router
-from app.routers.pipelines import router as pipelines_router
 from app.routers.platforms import router as platforms_router
-from app.routers.targets import router as targets_router
-from app.routers.users import router as users_router
-from app.services.auth.dependencies import get_current_user
+from app.features.auth.dependencies import get_current_user
 
 logger = logging.getLogger(__name__)
 
