@@ -1,5 +1,6 @@
 import json
 from datetime import UTC, datetime
+from typing import Any
 from uuid import UUID, uuid4
 
 from app.db import db_connection
@@ -21,6 +22,81 @@ def _row_to_job(row: tuple[object, ...]) -> JobResponse:
         error=row[7],
         updated_at=row[8],
     )
+
+
+def _summarize_scroll_payload(scroll: Any) -> dict[str, Any] | None:
+    if not isinstance(scroll, dict):
+        return None
+    keys = (
+        "target",
+        "target_class",
+        "before_top",
+        "after_top",
+        "max_top",
+        "deepest_top",
+        "requested_top",
+        "row_count_before",
+        "row_count_after",
+        "scroll_height_before",
+        "scroll_height_after",
+        "attempts",
+        "waited_for_growth",
+        "moved",
+        "reached_end",
+    )
+    summary = {key: scroll.get(key) for key in keys if key in scroll}
+    return summary or None
+
+
+def _summarize_job_result(result: Any) -> dict[str, Any] | None:
+    if result is None:
+        return None
+    if not isinstance(result, dict):
+        return {"value": result}
+
+    summary: dict[str, Any] = {}
+    direct_keys = (
+        "url",
+        "title",
+        "candidate_count",
+        "active_index",
+        "extracted_row_count",
+        "source_row_count",
+        "next_button_selector",
+        "extraction_mode",
+        "headless",
+        "message",
+        "worker_busy",
+        "worker_queued_tasks",
+        "worker_current_action",
+        "worker_action_started_at",
+        "worker_last_completed_at",
+        "worker_last_error",
+        "worker_queue_depth",
+    )
+    for key in direct_keys:
+        if key in result:
+            summary[key] = result.get(key)
+
+    for key in ("rows", "raw_rows", "source_raw_rows", "transform_debug"):
+        if key in result and isinstance(result.get(key), list):
+            summary[f"{key}_count"] = len(result.get(key) or [])
+
+    if isinstance(result.get("scroll_plan"), dict):
+        summary["scroll_plan"] = result.get("scroll_plan")
+
+    scroll_summary = _summarize_scroll_payload(result.get("scroll"))
+    if scroll_summary is not None:
+        summary["scroll"] = scroll_summary
+
+    active_candidate = result.get("active_candidate")
+    if isinstance(active_candidate, dict):
+        candidate_keys = ("selector", "row_count", "area", "score")
+        summary["active_candidate"] = {
+            key: active_candidate.get(key) for key in candidate_keys if key in active_candidate
+        }
+
+    return summary or {}
 
 
 class DatabaseJobStore:
@@ -121,6 +197,7 @@ class DatabaseJobStore:
         status = str(changes.get("status", job.status))
         result = changes.get("result", job.result)
         error = changes.get("error", job.error)
+        summarized_result = _summarize_job_result(result)
         updated_at = datetime.now(UTC)
         finished_at = updated_at if status in {"succeeded", "failed"} else None
         started_at = updated_at if status == "running" else None
@@ -142,7 +219,7 @@ class DatabaseJobStore:
                     """,
                     (
                         status,
-                        json.dumps(result) if result is not None else None,
+                        json.dumps(summarized_result) if summarized_result is not None else None,
                         error,
                         started_at,
                         finished_at,
