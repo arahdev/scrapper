@@ -202,6 +202,17 @@ Flow comment crawling:
    - beberapa scroll berturut-turut tidak menambah row baru, atau
    - area comment sudah `reached_end`
 
+### Catatan Development: Running Job vs Lab
+
+Temuan penting dari troubleshooting comment crawl Instagram:
+
+- `Instagram Lab` dan `Running Jobs` memang memakai core worker yang sama untuk comment scroll.
+- Kasus `Lab aman` tetapi `Running Job` berhenti lebih cepat dengan `reached_end` terbukti bukan karena selector/config berbeda, melainkan karena timing panel comment pada konteks headless dan fresh-open.
+- Akar masalahnya adalah heuristik stop (`reached_end` dan `stop_after_no_new_items`) bisa aktif terlalu cepat sebelum panel comment benar-benar stabil.
+- Perbaikan yang efektif adalah menambahkan fase warm-up/stabilization di core comment loop worker. Beberapa putaran awal scroll tetap dijalankan, tetapi belum boleh menghentikan loop karena `reached_end` atau stagnation.
+- Insight ini penting dijaga: jika muncul regresi serupa di masa depan, prioritaskan audit timing/stabilization dan heuristik stop di core worker, bukan langsung memecah flow Lab dan Running Jobs menjadi dua algoritma berbeda.
+- `comment_count` dari Instagram juga perlu dipahami sebagai total parent comment + reply. Untuk crawl yang saat ini fokus ke parent comments, angka tersebut lebih aman diperlakukan sebagai target referensi/upper bound, bukan bukti bahwa semua item harus selalu bisa terkumpul sebagai row komentar unik.
+
 ## Advanced Limits Saat Ini
 
 Yang sudah aktif dipakai backend:

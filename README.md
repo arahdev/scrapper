@@ -53,6 +53,12 @@ Prinsipnya:
 - `Running Jobs` berfungsi sebagai orchestration wrapper dari API/pipeline.
 - Perubahan perilaku crawl seperti `max_scroll`, target item, stagnation limit, delay, dan `scroll_plan` harus dilakukan di core worker service lalu dipakai ulang oleh kedua flow tersebut.
 
+Catatan penting dari troubleshooting comment crawl:
+
+- Jika `Instagram Lab` aman tetapi `Running Jobs` berhenti terlalu cepat dengan `reached_end`, prioritaskan audit timing/stabilization panel comment dan heuristik stop di core worker.
+- Hindari memecah algoritma scroll Lab dan Running Jobs menjadi dua code path berbeda hanya untuk mengatasi kasus tersebut.
+- Untuk Instagram comments, `comment_count` perlu dipahami sebagai total parent comment + reply, sehingga lebih aman diperlakukan sebagai target referensi daripada jaminan jumlah komentar unik yang pasti bisa tersimpan.
+
 Dengan aturan ini, jika perilaku scraping diuji benar di Lab, implementasi yang sama dapat diterapkan ke Running Jobs tanpa membuat atau memelihara dua code path yang berbeda.
 
 Aturan ini juga menjadi dasar untuk ekspansi multi-platform. Jika nanti ditambahkan worker seperti Threads atau Twitter, yang diduplikasi seharusnya hanya wrapper/platform adapter dan concern DOM atau session yang memang spesifik platform. Contract API, pola Lab vs Running Jobs, dan konsep core processing harus tetap seragam agar platform baru tidak mendorong backend kembali ke hardcode per platform.

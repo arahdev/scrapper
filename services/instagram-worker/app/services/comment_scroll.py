@@ -17,6 +17,7 @@ def run_comment_scroll_loop(
     max_scroll = max(0, int(options.get("max_scroll") or 0))
     stop_after_no_new_items = max(1, int(options.get("stop_after_no_new_items") or 3))
     reached_end_confirmations = max(1, int(options.get("reached_end_confirmations") or 3))
+    warmup_scroll_rounds = max(0, int(options.get("warmup_scroll_rounds") or 2))
     target_comment_count = options.get("target_comment_count")
     if target_comment_count is not None:
         target_comment_count = max(0, int(target_comment_count))
@@ -59,14 +60,15 @@ def run_comment_scroll_loop(
         elif not progress_made:
             reached_end_streak = 0
         current_count = max(current_count, next_count)
+        in_warmup = attempt < warmup_scroll_rounds
 
         if target_comment_count is not None and current_count >= target_comment_count:
             stop_reason = "target_comment_count_reached"
             break
-        if no_new_streak >= stop_after_no_new_items:
+        if not in_warmup and no_new_streak >= stop_after_no_new_items:
             stop_reason = "stop_after_no_new_items"
             break
-        if reached_end_streak >= reached_end_confirmations:
+        if not in_warmup and reached_end_streak >= reached_end_confirmations:
             stop_reason = "reached_end"
             break
     else:
@@ -78,6 +80,7 @@ def run_comment_scroll_loop(
         "target_comment_count": target_comment_count,
         "stop_after_no_new_items": stop_after_no_new_items,
         "reached_end_confirmations": reached_end_confirmations,
+        "warmup_scroll_rounds": warmup_scroll_rounds,
         "max_scroll": max_scroll,
         "stop_reason": stop_reason,
     }
