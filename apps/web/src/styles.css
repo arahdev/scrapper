@@ -249,12 +249,28 @@ textarea {
   color: var(--accent-ink);
 }
 
+.status-pill.status-manual,
+.status-pill.status-auto_running {
+  background: rgba(29, 107, 79, 0.14);
+  color: var(--accent-ink);
+}
+
 .status-pill.status-queued {
   background: rgba(97, 112, 99, 0.12);
   color: #3f4e41;
 }
 
+.status-pill.status-stopped {
+  background: rgba(97, 112, 99, 0.12);
+  color: #3f4e41;
+}
+
 .status-pill.status-failed {
+  background: rgba(161, 62, 43, 0.12);
+  color: var(--danger);
+}
+
+.status-pill.status-error {
   background: rgba(161, 62, 43, 0.12);
   color: var(--danger);
 }
@@ -310,6 +326,26 @@ select option:focus {
   flex-wrap: wrap;
 }
 
+.pipeline-side-grid {
+  display: grid;
+  gap: 18px;
+}
+
+.pipeline-limit-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
+}
+
+.pipeline-limit-block {
+  display: grid;
+  gap: 12px;
+  padding: 14px;
+  border: 1px solid rgba(29, 107, 79, 0.08);
+  border-radius: 18px;
+  background: rgba(255, 255, 255, 0.66);
+}
+
 .briefing-content {
   display: grid;
   gap: 14px;
@@ -337,6 +373,16 @@ select option:focus {
   padding: 14px;
   background: rgba(29, 107, 79, 0.06);
   color: var(--accent-ink);
+  line-height: 1.6;
+}
+
+.status-warning {
+  margin: 0;
+  border-radius: 16px;
+  padding: 12px 14px;
+  background: rgba(159, 75, 40, 0.1);
+  border: 1px solid rgba(159, 75, 40, 0.14);
+  color: var(--warn);
   line-height: 1.6;
 }
 
@@ -388,6 +434,13 @@ select option:focus {
   white-space: nowrap;
 }
 
+.preview-data-table .preview-row-number {
+  min-width: 64px;
+  width: 64px;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
 th,
 td {
   text-align: left;
@@ -418,6 +471,25 @@ th {
 .target-action-cell {
   width: 120px;
   white-space: nowrap;
+}
+
+.table-actions {
+  display: grid;
+  gap: 8px;
+}
+
+.table-action-link {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--accent);
+  text-align: left;
+  cursor: pointer;
+}
+
+.table-action-link:hover {
+  color: var(--accent-ink);
+  text-decoration: underline;
 }
 
 .status-failed {
@@ -628,6 +700,10 @@ th {
   }
 
   .overview-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .pipeline-limit-grid {
     grid-template-columns: 1fr;
   }
 }

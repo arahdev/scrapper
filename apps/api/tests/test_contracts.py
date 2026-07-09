@@ -1,0 +1,298 @@
+from datetime import UTC, datetime, timedelta
+import unittest
+from unittest.mock import patch
+from uuid import uuid4
+
+from fastapi import HTTPException
+
+from app.main import app
+from app.clients.worker_client import WorkerClientError, _request_json
+from app.routers.lab import ACTIVE_JOB_CONFLICT_DETAIL, _ensure_lab_unlocked
+from app.schemas.pipelines import (
+    PipelineActionRequest,
+    PipelineCrawlSettings,
+    PipelineLimits,
+    PipelineStageConfigSelection,
+)
+from app.services.content.schedule import (
+    calculate_mature_at,
+    calculate_maturity_status,
+    calculate_next_comment_crawl_at,
+    initial_maturity_due_at,
+    maturity_deadline,
+    schedule_next_detail_crawl,
+)
+from app.services.pipeline.validation import validate_pipeline_payload
+from app.services.pipeline_orchestrator import _discover_execution_options, _followup_content_limit
+from app.schemas.targets import SocialTargetAccountResponse
+
+
+class ApiRouteContractTests(unittest.TestCase):
+    def test_core_routes_are_registered(self) -> None:
+        routes = {route.path for route in app.routes}
+
+        expected_routes = {
+            "/auth/bootstrap",
+            "/auth/login",
+            "/auth/logout",
+            "/auth/me",
+            "/auth/refresh",
+            "/health",
+            "/social-platforms",
+            "/social-accounts",
+            "/social-target-accounts",
+            "/social-extraction-configs",
+            "/jobs",
+            "/lab/instagram/status",
+            "/lab/instagram/open",
+            "/lab/instagram/scroll-auto",
+            "/lab/instagram/scroll-auto/stop",
+            "/pipelines/instagram/status",
+            "/pipelines/instagram/run-discover-once",
+            "/pipelines/instagram/run-full-pipeline-once",
+        }
+
+        self.assertTrue(expected_routes.issubset(routes))
+
+
+class PipelineValidationTests(unittest.TestCase):
+    def _payload(self, *, target_scope: str = "specific_target") -> PipelineActionRequest:
+        return PipelineActionRequest(
+            platform="instagram",
+            account_id=uuid4(),
+            target_scope=target_scope,
+            target_account_id=101,
+            crawl_settings=PipelineCrawlSettings(
+                max_scroll=10,
+                stop_after_no_new_items=3,
+                min_delay=1.0,
+                max_delay=2.0,
+            ),
+            initial_limits=PipelineLimits(max_posts=30),
+            incremental_limits=PipelineLimits(max_posts=10),
+            stage_configs=PipelineStageConfigSelection(
+                discover_config_id=uuid4(),
+                caption_config_id=uuid4(),
+                comments_config_id=uuid4(),
+                comments_enabled=True,
+            ),
+        )
+
+    def test_valid_run_once_payload_passes(self) -> None:
+        validate_pipeline_payload(
+            self._payload(),
+            require_specific_target=True,
+            require_full_pipeline=True,
+        )
+
+    def test_run_once_requires_specific_target_scope(self) -> None:
+        with self.assertRaisesRegex(ValueError, "Run Once hanya boleh memakai specific_target."):
+            validate_pipeline_payload(
+                self._payload(target_scope="all_active_targets"),
+                require_specific_target=True,
+                require_full_pipeline=True,
+            )
+
+    def test_full_pipeline_requires_caption_config(self) -> None:
+        payload = self._payload()
+        payload.stage_configs.caption_config_id = None
+
+        with self.assertRaisesRegex(ValueError, "Config Job 2 wajib dipilih."):
+            validate_pipeline_payload(
+                payload,
+                require_specific_target=True,
+                require_full_pipeline=True,
+            )
+
+    def test_run_once_requires_target_selection(self) -> None:
+        payload = self._payload()
+        payload.target_account_id = None
+
+        with self.assertRaisesRegex(
+            ValueError,
+            "Pilih registered target account untuk Run Once.",
+        ):
+            validate_pipeline_payload(
+                payload,
+                require_specific_target=True,
+                require_full_pipeline=False,
+            )
+
+
+class ContentScheduleTests(unittest.TestCase):
+    def test_maturity_deadline_keeps_six_hour_delay(self) -> None:
+        now = datetime(2026, 7, 3, 8, 0, tzinfo=UTC)
+
+        self.assertEqual(maturity_deadline(now), now + timedelta(hours=6))
+
+    def test_calculate_mature_at_returns_none_without_published_at(self) -> None:
+        self.assertIsNone(calculate_mature_at(None))
+
+    def test_calculate_maturity_status_tracks_unknown_immature_and_mature(self) -> None:
+        now = datetime(2026, 7, 3, 8, 0, tzinfo=UTC)
+
+        self.assertEqual(calculate_maturity_status(None, now), "UNKNOWN")
+        self.assertEqual(
+            calculate_maturity_status(now - timedelta(hours=3), now),
+            "IMMATURE",
+        )
+        self.assertEqual(
+            calculate_maturity_status(now - timedelta(hours=7), now),
+            "MATURE",
+        )
+
+    def test_initial_due_at_uses_now_when_content_is_mature(self) -> None:
+        now = datetime(2026, 7, 3, 8, 0, tzinfo=UTC)
+        published_at = now - timedelta(hours=7)
+
+        self.assertEqual(
+            initial_maturity_due_at(
+                published_at=published_at,
+                first_discovered_at=None,
+                now=now,
+            ),
+            now,
+        )
+
+    def test_next_comment_crawl_at_falls_back_to_first_discovered_at(self) -> None:
+        now = datetime(2026, 7, 3, 8, 0, tzinfo=UTC)
+        first_discovered_at = now - timedelta(hours=2)
+
+        self.assertIsNone(calculate_next_comment_crawl_at(None, first_discovered_at, now))
+
+    def test_detail_schedule_retries_unknown_content_in_thirty_minutes(self) -> None:
+        now = datetime(2026, 7, 3, 8, 0, tzinfo=UTC)
+
+        self.assertEqual(
+            schedule_next_detail_crawl(
+                published_at=None,
+                first_discovered_at=None,
+                now=now,
+            ),
+            (now + timedelta(minutes=30), False),
+        )
+
+    def test_immature_content_uses_mature_at_for_next_detail_and_comment_crawl(self) -> None:
+        now = datetime(2026, 7, 3, 8, 0, tzinfo=UTC)
+        published_at = now - timedelta(hours=3)
+        mature_at = published_at + timedelta(hours=6)
+
+        self.assertEqual(
+            schedule_next_detail_crawl(
+                published_at=published_at,
+                first_discovered_at=None,
+                now=now,
+            ),
+            (mature_at, False),
+        )
+        self.assertEqual(
+            calculate_next_comment_crawl_at(published_at, None, now),
+            mature_at,
+        )
+
+
+class PipelineOrchestratorOptionTests(unittest.TestCase):
+    def _payload(self) -> PipelineActionRequest:
+        return PipelineActionRequest(
+            platform="instagram",
+            account_id=uuid4(),
+            target_scope="specific_target",
+            target_account_id=101,
+            crawl_settings=PipelineCrawlSettings(
+                max_scroll=10,
+                stop_after_no_new_items=3,
+                min_delay=1.0,
+                max_delay=2.0,
+            ),
+            initial_limits=PipelineLimits(max_posts=30),
+            incremental_limits=PipelineLimits(max_posts=10),
+            stage_configs=PipelineStageConfigSelection(
+                discover_config_id=uuid4(),
+                caption_config_id=uuid4(),
+                comments_config_id=uuid4(),
+                comments_enabled=True,
+            ),
+        )
+
+    def test_discover_execution_options_use_initial_limits_for_first_crawl(self) -> None:
+        payload = self._payload()
+        target = SocialTargetAccountResponse(
+            id=101,
+            platform="instagram",
+            label="Target",
+            username="target",
+            target_url="https://instagram.com/target",
+            is_active=True,
+            last_crawled_at=None,
+            created_at=datetime.now(UTC),
+            updated_at=datetime.now(UTC),
+        )
+
+        options = _discover_execution_options(payload, target, target_account_id=payload.target_account_id)
+
+        self.assertEqual(options["max_scroll"], payload.crawl_settings.max_scroll)
+        self.assertEqual(options["max_posts"], payload.initial_limits.max_posts)
+        self.assertEqual(
+            options["stop_after_no_new_items"],
+            payload.crawl_settings.stop_after_no_new_items,
+        )
+        self.assertEqual(options["min_delay"], payload.crawl_settings.min_delay)
+        self.assertEqual(options["max_delay"], payload.crawl_settings.max_delay)
+        self.assertNotIn("max_new_posts", options)
+
+    def test_discover_execution_options_use_incremental_limits_for_recrawl(self) -> None:
+        payload = self._payload()
+        target = SocialTargetAccountResponse(
+            id=101,
+            platform="instagram",
+            label="Target",
+            username="target",
+            target_url="https://instagram.com/target",
+            is_active=True,
+            last_crawled_at=datetime.now(UTC),
+            created_at=datetime.now(UTC),
+            updated_at=datetime.now(UTC),
+        )
+
+        with patch(
+            "app.services.pipeline_orchestrator.list_content_urls",
+            return_value=["https://instagram.com/p/abc"],
+        ):
+            options = _discover_execution_options(
+                payload,
+                target,
+                target_account_id=payload.target_account_id,
+            )
+
+        self.assertEqual(options["max_scroll"], payload.crawl_settings.max_scroll)
+        self.assertEqual(options["max_new_posts"], payload.incremental_limits.max_posts)
+        self.assertEqual(options["stop_after_existing_items"], 15)
+        self.assertEqual(options["known_post_urls"], ["https://instagram.com/p/abc"])
+
+    def test_followup_limit_uses_discovered_count_when_available(self) -> None:
+        self.assertEqual(_followup_content_limit(12), 12)
+        self.assertEqual(_followup_content_limit(0), 0)
+
+
+class LabLockTests(unittest.TestCase):
+    def test_lab_is_locked_when_active_jobs_exist(self) -> None:
+        with patch("app.routers.lab.job_store.has_active_jobs", return_value=True):
+            with self.assertRaises(HTTPException) as context:
+                _ensure_lab_unlocked("instagram")
+
+        self.assertEqual(context.exception.status_code, 409)
+        self.assertEqual(context.exception.detail, ACTIVE_JOB_CONFLICT_DETAIL)
+
+
+class WorkerClientTests(unittest.TestCase):
+    def test_timeout_is_mapped_to_worker_client_error(self) -> None:
+        with patch("app.clients.worker_client.get_worker_url", return_value="http://worker"), patch(
+            "app.clients.worker_client.request.urlopen",
+            side_effect=TimeoutError("timed out"),
+        ):
+            with self.assertRaisesRegex(WorkerClientError, "Worker request timed out after"):
+                _request_json("instagram", "POST", "/jobs/execute", {})
+
+
+if __name__ == "__main__":
+    unittest.main()

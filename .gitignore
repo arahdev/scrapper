@@ -14,3 +14,5 @@ __pycache__/
 venv/
 coverage/
 storage/instagram/accounts/
+deploy/env/*.env
+!deploy/env/*.env.example

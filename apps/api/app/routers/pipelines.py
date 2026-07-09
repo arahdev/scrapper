@@ -1,0 +1,142 @@
+from uuid import UUID
+
+from fastapi import APIRouter, BackgroundTasks, HTTPException
+
+from app.schemas.pipelines import (
+    PipelineActionRequest,
+    PipelineExecutionListResponse,
+    PipelineExecutionSummary,
+    PipelineStatusResponse,
+)
+from app.schemas.platforms import PlatformName
+from app.services.pipeline_orchestrator import (
+    continue_full_pipeline_once,
+    execute_discover_once,
+    submit_full_pipeline_once,
+)
+from app.repositories.pipeline_repository import pipeline_store
+from app.services.pipeline.validation import validate_pipeline_payload
+from app.clients.worker_client import WorkerClientError
+
+router = APIRouter(prefix="/pipelines/instagram", tags=["pipelines"])
+
+
+def _submit_full_pipeline(
+    payload: PipelineActionRequest,
+    background_tasks: BackgroundTasks,
+) -> PipelineExecutionSummary:
+    if pipeline_store.has_running_execution(payload.platform, job_type="full_pipeline"):
+        raise HTTPException(
+            status_code=409,
+            detail="Full Pipeline masih berjalan untuk platform ini. Tunggu sampai selesai sebelum menjalankan target berikutnya.",
+        )
+    summary = submit_full_pipeline_once(payload)
+    background_tasks.add_task(
+        continue_full_pipeline_once,
+        payload,
+        summary.job_id,
+        summary.started_at,
+    )
+    return summary
+
+
+@router.get("/status", response_model=PipelineStatusResponse)
+def get_pipeline_status(platform: PlatformName = "instagram") -> PipelineStatusResponse:
+    return pipeline_store.get_status(platform)
+
+
+@router.get("/executions/latest", response_model=PipelineExecutionSummary | None)
+def get_latest_execution(platform: PlatformName = "instagram") -> PipelineExecutionSummary | None:
+    return pipeline_store.latest_execution(platform)
+
+
+@router.get("/executions", response_model=PipelineExecutionListResponse)
+def get_recent_executions(platform: PlatformName = "instagram") -> PipelineExecutionListResponse:
+    return PipelineExecutionListResponse(items=pipeline_store.list_executions(platform))
+
+
+@router.post("/run-discover-once", response_model=PipelineExecutionSummary)
+def run_discover_once(payload: PipelineActionRequest) -> PipelineExecutionSummary:
+    try:
+        validate_pipeline_payload(
+            payload,
+            require_specific_target=True,
+            require_full_pipeline=False,
+        )
+        return execute_discover_once(payload)
+    except ValueError as exc:
+        detail = str(exc)
+        if detail.startswith("Session untuk social account ini tidak valid:"):
+            raise HTTPException(status_code=409, detail=detail) from exc
+        if detail == "Social target account not found" or detail == "Social account not found":
+            raise HTTPException(status_code=404, detail=detail) from exc
+        raise HTTPException(status_code=400, detail=detail) from exc
+    except WorkerClientError as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+
+
+@router.post("/run-full-pipeline-once", response_model=PipelineExecutionSummary)
+def run_full_pipeline_once(
+    payload: PipelineActionRequest,
+    background_tasks: BackgroundTasks,
+) -> PipelineExecutionSummary:
+    try:
+        validate_pipeline_payload(
+            payload,
+            require_specific_target=True,
+            require_full_pipeline=True,
+        )
+        return _submit_full_pipeline(payload, background_tasks)
+    except ValueError as exc:
+        detail = str(exc)
+        if detail.startswith("Session untuk social account ini tidak valid:"):
+            raise HTTPException(status_code=409, detail=detail) from exc
+        if detail == "Social target account not found" or detail == "Social account not found":
+            raise HTTPException(status_code=404, detail=detail) from exc
+        raise HTTPException(status_code=400, detail=detail) from exc
+    except WorkerClientError as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+
+
+@router.post("/auto/start", response_model=PipelineStatusResponse)
+def start_auto_pipeline(payload: PipelineActionRequest) -> PipelineStatusResponse:
+    try:
+        validate_pipeline_payload(
+            payload,
+            require_specific_target=False,
+            require_full_pipeline=True,
+        )
+        if payload.target_scope != "all_active_targets":
+            raise ValueError("Start Auto Pipeline harus memakai all_active_targets.")
+        return pipeline_store.start_auto(
+            payload.platform,
+            message="Auto Pipeline aktif dan siap memproses semua active targets.",
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.post("/auto/stop", response_model=PipelineStatusResponse)
+def stop_auto_pipeline(platform: PlatformName = "instagram") -> PipelineStatusResponse:
+    return pipeline_store.stop_auto(platform)
+
+
+@router.post("/jobs/{job_id}/retry", response_model=PipelineExecutionSummary)
+def retry_pipeline_job(
+    job_id: UUID,
+    background_tasks: BackgroundTasks,
+    platform: PlatformName = "instagram",
+) -> PipelineExecutionSummary:
+    retry_request = pipeline_store.get_retry_request(job_id)
+    if retry_request is None:
+        raise HTTPException(status_code=404, detail="Retry payload untuk job ini tidak ditemukan")
+
+    retry_kind, payload = retry_request
+    if payload.platform != platform:
+        raise HTTPException(status_code=400, detail="Platform mismatch")
+
+    if retry_kind == "discover-once":
+        return run_discover_once(payload)
+    if retry_kind == "full-pipeline-once":
+        return _submit_full_pipeline(payload, background_tasks)
+    raise HTTPException(status_code=400, detail="Retry kind tidak didukung")

@@ -46,7 +46,7 @@ export default function PlatformTargetAccountsPage({
     }
   }
 
-  async function handleDeleteTarget(targetAccountId: string) {
+  async function handleDeleteTarget(targetAccountId: number) {
     setBusy(true);
     setStatus("Menghapus target account...");
     try {

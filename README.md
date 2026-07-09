@@ -15,8 +15,9 @@ packages/
   python/
     instagram_scraper_core/
                         Shared Python browser session + extraction logic
-infra/
+deploy/
   compose/              Runtime composition lokal
+  env/                  Environment file per service
 docs/
   architecture.md       Boundary sistem target
   migration-instagram-poc.md
@@ -30,6 +31,38 @@ instagram_poc/          POC lama, belum dimigrasikan penuh
 - `services/instagram-worker` fokus pada eksekusi scraping Instagram
 - `packages/schemas` menyimpan kontrak data lintas aplikasi
 - `packages/python/instagram_scraper_core` menyimpan logic scraping reusable
+
+## Extraction Modes
+
+Mode ekstraksi yang dipakai lintas frontend, API, worker, dan config database:
+
+- `post`: discovery daftar post dari profile target
+- `caption`: ekstraksi detail post / caption
+- `comment`: ekstraksi comment post
+
+Mode lama seperti `instagram_profile_posts`, `instagram_post_captions`, dan `generic`
+sudah dimigrasikan ke penamaan yang lebih pendek lewat Alembic.
+
+## Core Processing Rule
+
+Untuk crawl/scroll otomatis Instagram, `Instagram Lab` dan `Running Jobs` harus berbagi core processing yang sama di worker service, bukan punya dua algoritma terpisah.
+
+Prinsipnya:
+
+- `services/instagram-worker/app/services/` adalah source of truth untuk loop scroll dan stop logic.
+- `Instagram Lab` berfungsi sebagai test bench/interaktif wrapper.
+- `Running Jobs` berfungsi sebagai orchestration wrapper dari API/pipeline.
+- Perubahan perilaku crawl seperti `max_scroll`, target item, stagnation limit, delay, dan `scroll_plan` harus dilakukan di core worker service lalu dipakai ulang oleh kedua flow tersebut.
+
+Catatan penting dari troubleshooting comment crawl:
+
+- Jika `Instagram Lab` aman tetapi `Running Jobs` berhenti terlalu cepat dengan `reached_end`, prioritaskan audit timing/stabilization panel comment dan heuristik stop di core worker.
+- Hindari memecah algoritma scroll Lab dan Running Jobs menjadi dua code path berbeda hanya untuk mengatasi kasus tersebut.
+- Untuk Instagram comments, `comment_count` perlu dipahami sebagai total parent comment + reply, sehingga lebih aman diperlakukan sebagai target referensi daripada jaminan jumlah komentar unik yang pasti bisa tersimpan.
+
+Dengan aturan ini, jika perilaku scraping diuji benar di Lab, implementasi yang sama dapat diterapkan ke Running Jobs tanpa membuat atau memelihara dua code path yang berbeda.
+
+Aturan ini juga menjadi dasar untuk ekspansi multi-platform. Jika nanti ditambahkan worker seperti Threads atau Twitter, yang diduplikasi seharusnya hanya wrapper/platform adapter dan concern DOM atau session yang memang spesifik platform. Contract API, pola Lab vs Running Jobs, dan konsep core processing harus tetap seragam agar platform baru tidak mendorong backend kembali ke hardcode per platform.
 
 ## Langkah Berikutnya
 

@@ -10,7 +10,7 @@ from app.schemas.extraction_configs import (
     ExtractionConfigResponse,
     ExtractionMode,
 )
-from app.services.platform_store import require_social_platform
+from app.repositories.platform_repository import require_social_platform
 
 
 def _row_to_extraction_config(row: tuple[Any, ...]) -> ExtractionConfigResponse:

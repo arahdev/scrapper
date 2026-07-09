@@ -1,7 +1,7 @@
 from fastapi import APIRouter
 
 from app.schemas.platforms import SocialPlatformListResponse
-from app.services.platform_store import list_social_platforms
+from app.repositories.platform_repository import list_social_platforms
 
 router = APIRouter(prefix="/social-platforms", tags=["social-platforms"])
 

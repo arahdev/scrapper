@@ -13,10 +13,12 @@ import {
   openPlatformLab,
   refreshPlatformLab,
   restartPlatformLabBrowser,
+  scrollPlatformLabAuto,
   scrollPlatformLabOnce,
   setPlatformExtractionMode,
   setPlatformExtractionProfile,
   setPlatformNextButton,
+  stopPlatformLabAutoScroll,
   startPlatformLabBrowser,
   stopPlatformLabBrowser,
   switchPlatformCandidate,
@@ -29,38 +31,16 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "./ui/
 import { Checkbox } from "./ui/checkbox";
 import { Input } from "./ui/input";
 import { Select } from "./ui/select";
-
-type Candidate = {
-  selector?: string;
-  row_count?: number;
-  area?: number;
-  score?: number;
-  sample_texts?: string[];
-};
-
-type PreviewPayload = {
-  url?: string;
-  title?: string;
-  candidate_count?: number;
-  active_index?: number;
-  active_candidate?: Candidate | null;
-  columns?: string[];
-  column_paths?: string[];
-  rows?: string[][];
-  raw_rows?: Array<Record<string, string>>;
-  extracted_row_count?: number;
-  message?: string;
-  scroll?: Record<string, unknown> | null;
-  extraction_mode?: ExtractionMode;
-  source_row_count?: number;
-  next_button_selector?: string;
-  headless?: boolean;
-};
-
-type NextButtonResult = {
-  items?: Array<{ selector?: string; text?: string }>;
-  selected?: string;
-};
+import {
+  EXTRACTION_FIELD_GROUPS,
+  extractionConfigOptionLabel,
+  platformDisplayLabel,
+  renderSummary,
+  resolveFieldOptionValue,
+  usesTargetAccount,
+} from "./lab/helpers";
+import type { NextButtonResult, PreviewPayload } from "./lab/types";
+import { usePlatformLab } from "../hooks/usePlatformLab";
 
 type SessionStatus = {
   has_browser: boolean;
@@ -81,6 +61,7 @@ type PlatformLabProps = {
   platform: PlatformName;
   extractionConfigs: ExtractionConfig[];
   targets: SocialTargetAccount[];
+  activeJobCount: number;
   selectedAccountId: string;
   onSelectAccount: (accountId: string) => Promise<void>;
   onRefreshConfigs: () => Promise<void>;
@@ -92,125 +73,18 @@ type ColumnDraft = {
   enabled: boolean;
 };
 
-const EXTRACTION_FIELD_GROUPS: Array<{
-  table: ExtractionFieldOption["table"];
-  title: string;
-}> = [
-  { table: "social_contents", title: "social_contents" },
-  { table: "social_comments", title: "social_comments" },
-];
-
-function platformDisplayLabel(platform: PlatformName) {
-  if (platform === "twitter") {
-    return "Twitter / X";
-  }
-  if (platform === "threads") {
-    return "Threads";
-  }
-  return "Instagram";
-}
-
-function normalizeFieldKey(value: string) {
-  return value.trim().toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_+|_+$/g, "");
-}
-
-function resolveFieldOptionValue(
-  options: ExtractionFieldOption[],
-  sourcePath: string,
-  fallbackLabel: string,
-) {
-  const normalizedCandidates = [fallbackLabel, sourcePath]
-    .map(normalizeFieldKey)
-    .filter(Boolean);
-  for (const candidate of normalizedCandidates) {
-    const option = options.find((item) => item.column === candidate);
-    if (option) {
-      return option.column;
-    }
-  }
-  return "";
-}
-
-function usesTargetAccount(mode: ExtractionMode) {
-  return mode === "instagram_profile_posts";
-}
-
-function formatConfigTimestamp(value: string) {
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) {
-    return value;
-  }
-  return new Intl.DateTimeFormat("id-ID", {
-    dateStyle: "medium",
-    timeStyle: "short",
-  }).format(date);
-}
-
-function extractionConfigOptionLabel(
-  config: ExtractionConfig,
-  configs: ExtractionConfig[],
-) {
-  const duplicateCount = configs.filter(
-    (item) =>
-      item.extraction_mode === config.extraction_mode &&
-      item.name.trim().toLowerCase() === config.name.trim().toLowerCase(),
-  ).length;
-  if (duplicateCount <= 1) {
-    return config.name;
-  }
-  return `${config.name} (${formatConfigTimestamp(config.created_at)})`;
-}
-
-function renderSummary(data: PreviewPayload | null) {
-  if (!data || !data.active_candidate) {
-    return data?.message || "Belum ada kandidat aktif.";
-  }
-
-  const candidate = data.active_candidate;
-  const lines = [
-    `Kandidat ${(data.active_index ?? 0) + 1}/${data.candidate_count ?? 0}`,
-    `Rows terdeteksi: ${candidate.row_count ?? 0}`,
-    `Rows ekstraksi: ${data.extracted_row_count ?? 0}`,
-    `Area: ${candidate.area ?? 0}`,
-    `Score: ${candidate.score ?? 0}`,
-    `Selector: ${candidate.selector || "-"}`,
-  ];
-
-  const samples = candidate.sample_texts ?? [];
-  if (samples.length) {
-    lines.push("", "Sample:");
-    samples.forEach((sample, index) => {
-      lines.push(`${index + 1}. ${sample}`);
-    });
-  }
-
-  const scroll = data.scroll ?? null;
-  if (scroll) {
-    lines.push("");
-    lines.push(`Scroll target: ${String(scroll.target || "-")}`);
-    lines.push(`Pakai last row: ${scroll.used_last_row ? "ya" : "tidak"}`);
-    lines.push(`Attempt: ${String(scroll.attempts || 0)}`);
-    lines.push(
-      `Rows before/after: ${String(scroll.row_count_before || 0)}/${String(scroll.row_count_after || 0)}`,
-    );
-    lines.push(`Wait growth: ${scroll.waited_for_growth ? "ya" : "tidak"}`);
-    lines.push(`Moved: ${scroll.moved ? "ya" : "tidak"}`);
-    lines.push(`Reached end: ${scroll.reached_end ? "ya" : "tidak"}`);
-  }
-
-  return lines.join("\n");
-}
+const AUTO_SCROLL_PREVIEW_REFRESH_MS = 2500;
 
 export default function PlatformLab({
   accounts,
   platform,
   extractionConfigs,
   targets,
+  activeJobCount,
   selectedAccountId,
   onSelectAccount,
   onRefreshConfigs,
 }: PlatformLabProps) {
-  const validAccounts = accounts.filter((account) => account.session_status === "VALID");
   const [targetUrl, setTargetUrl] = useState("https://www.instagram.com/");
   const [selectedTargetId, setSelectedTargetId] = useState("");
   const [selectedExtractionConfigId, setSelectedExtractionConfigId] = useState("");
@@ -219,27 +93,40 @@ export default function PlatformLab({
   const [headless, setHeadless] = useState(true);
   const [extractionFieldOptions, setExtractionFieldOptions] = useState<ExtractionFieldOption[]>([]);
   const [status, setStatus] = useState("Belum ada halaman yang dibuka.");
-  const [extractionMode, setExtractionMode] = useState<ExtractionMode>("generic");
+  const [extractionMode, setExtractionMode] = useState<ExtractionMode>("comment");
   const [preview, setPreview] = useState<PreviewPayload | null>(null);
   const [nextButtons, setNextButtons] = useState<Array<{ selector?: string; text?: string }>>([]);
   const [selectedNext, setSelectedNext] = useState("");
   const [sessionStatus, setSessionStatus] = useState<SessionStatus | null>(null);
   const [minDelay, setMinDelay] = useState("10");
   const [maxDelay, setMaxDelay] = useState("20");
+  const [maxScroll, setMaxScroll] = useState("50");
+  const [maxItem, setMaxItem] = useState("300");
   const [stableRoundsLimit, setStableRoundsLimit] = useState("5");
   const [stopWhenStable, setStopWhenStable] = useState(true);
   const [autoScrollRunning, setAutoScrollRunning] = useState(false);
   const [busy, setBusy] = useState(false);
   const autoScrollRef = useRef(false);
-
-  const selectedAccount = accounts.find((item) => item.id === selectedAccountId) || null;
-  const selectedTarget = targets.find((item) => item.id === selectedTargetId) || null;
-  const filteredExtractionConfigs = extractionConfigs.filter(
-    (config) => config.extraction_mode === extractionMode,
-  );
-  const selectedExtractionConfig =
-    filteredExtractionConfigs.find((config) => config.id === selectedExtractionConfigId) || null;
-  const isSavedConfigSelected = Boolean(selectedExtractionConfig);
+  const previewRefreshTimerRef = useRef<number | null>(null);
+  const previewRefreshInFlightRef = useRef(false);
+  const labLocked = activeJobCount > 0;
+  const interactionDisabled = busy || autoScrollRunning || labLocked;
+  const {
+    filteredExtractionConfigs,
+    isSavedConfigSelected,
+    selectedAccount,
+    selectedExtractionConfig,
+    selectedTarget,
+    validAccounts,
+  } = usePlatformLab({
+    accounts,
+    extractionConfigs,
+    targets,
+    selectedAccountId,
+    selectedTargetId,
+    selectedExtractionConfigId,
+    extractionMode,
+  });
 
   useEffect(() => {
     async function loadStatus() {
@@ -270,10 +157,10 @@ export default function PlatformLab({
   }, [platform]);
 
   useEffect(() => {
-    if (selectedTargetId && targets.some((target) => target.id === selectedTargetId)) {
+    if (selectedTargetId && targets.some((target) => String(target.id) === selectedTargetId)) {
       return;
     }
-    setSelectedTargetId(targets[0]?.id || "");
+    setSelectedTargetId(targets[0] ? String(targets[0].id) : "");
   }, [selectedTargetId, targets]);
 
   useEffect(() => {
@@ -345,6 +232,15 @@ export default function PlatformLab({
     );
   }, [columnDrafts.length, extractionFieldOptions]);
 
+  useEffect(() => {
+    return () => {
+      autoScrollRef.current = false;
+      if (previewRefreshTimerRef.current !== null) {
+        window.clearTimeout(previewRefreshTimerRef.current);
+      }
+    };
+  }, []);
+
   function handlePreview(data: PreviewPayload) {
     setPreview(data);
     setSessionStatus((current) =>
@@ -379,6 +275,43 @@ export default function PlatformLab({
       setColumnDrafts(nextColumns.filter((item) => item.sourcePath));
       if (data.active_candidate?.selector) {
         setConfigName((current) => current || `Config ${data.active_index ?? 0}`);
+      }
+    }
+  }
+
+  function clearPreviewRefreshTimer() {
+    if (previewRefreshTimerRef.current !== null) {
+      window.clearTimeout(previewRefreshTimerRef.current);
+      previewRefreshTimerRef.current = null;
+    }
+  }
+
+  function schedulePreviewRefresh(delayMs = AUTO_SCROLL_PREVIEW_REFRESH_MS) {
+    clearPreviewRefreshTimer();
+    if (!autoScrollRef.current) {
+      return;
+    }
+    previewRefreshTimerRef.current = window.setTimeout(() => {
+      void refreshPreviewWhileScrolling();
+    }, delayMs);
+  }
+
+  async function refreshPreviewWhileScrolling() {
+    if (!autoScrollRef.current || previewRefreshInFlightRef.current) {
+      return;
+    }
+    previewRefreshInFlightRef.current = true;
+    try {
+      const data = await refreshPlatformLab(platform, false);
+      if (autoScrollRef.current) {
+        handlePreview(data);
+      }
+    } catch {
+      // Best effort only while auto scroll is still running.
+    } finally {
+      previewRefreshInFlightRef.current = false;
+      if (autoScrollRef.current) {
+        schedulePreviewRefresh();
       }
     }
   }
@@ -482,7 +415,7 @@ export default function PlatformLab({
 
   async function refreshPreview() {
     const data = await runAction("Mengambil ulang preview dari halaman aktif...", () =>
-      refreshPlatformLab(platform),
+      refreshPlatformLab(platform, true),
     );
     handlePreview(data);
     setStatus("Preview berhasil diperbarui.");
@@ -563,62 +496,55 @@ export default function PlatformLab({
     setAutoScrollRunning(true);
     autoScrollRef.current = true;
     setBusy(true);
-    setStatus("Scroll otomatis berjalan...");
-
-    const stopAtStable = stopWhenStable;
-    const stableLimit = parsePositiveInteger(stableRoundsLimit, 5);
-    let lastExtractedRowCount = -1;
-    let stableRounds = 0;
+    setStatus("Scroll otomatis berjalan. Preview akan diperbarui bertahap...");
 
     try {
       await onSelectAccount(selectedAccountId);
-      while (autoScrollRef.current) {
-        const data = await scrollOnce();
-        const scrollInfo = data.scroll ?? {};
-        const extractedRowCount = data.extracted_row_count ?? 0;
-
-        if (stopAtStable) {
-          if (extractedRowCount <= lastExtractedRowCount) {
-            stableRounds += 1;
-          } else {
-            stableRounds = 0;
-          }
-          lastExtractedRowCount = extractedRowCount;
-
-          if (stableRounds >= stableLimit) {
-            setStatus(
-              `Scroll otomatis selesai: data tidak bertambah selama ${stableLimit} putaran.`,
-            );
-            break;
-          }
-        }
-
-        if (!scrollInfo.moved || scrollInfo.reached_end) {
-          setStatus("Scroll otomatis selesai: area scroll sudah mencapai akhir.");
-          break;
-        }
-
+      schedulePreviewRefresh(0);
+      const data = await scrollPlatformLabAuto(platform, {
+        min_delay: parseDelay(minDelay, 1),
+        max_delay: Math.max(parseDelay(minDelay, 1), parseDelay(maxDelay, 2)),
+        max_scroll: parsePositiveInteger(maxScroll, 50),
+        stop_after_no_new_items: stopWhenStable
+          ? parsePositiveInteger(stableRoundsLimit, 5)
+          : 9999,
+        max_posts: parsePositiveInteger(maxItem, 300),
+      });
+      handlePreview(data);
+      const scrollPlan = data.scroll_plan ?? {};
+      const stopReason = String(scrollPlan.stop_reason || "completed");
+      const totalRows = Number(data.extracted_row_count || 0);
+      if (stopReason === "stop_after_no_new_items") {
         setStatus(
-          `Scroll otomatis berjalan... top ${String(scrollInfo.after_top || 0)}/${String(
-            scrollInfo.max_top || 0,
-          )} | rows ${extractedRowCount} | delta ${String(
-            scrollInfo.row_count_before || 0,
-          )}->${String(scrollInfo.row_count_after || 0)} | stagnan ${stableRounds}/${stableLimit}`,
+          `Scroll otomatis selesai: data tidak bertambah selama ${String(
+            scrollPlan.stop_after_no_new_items || stableRoundsLimit,
+          )} putaran.`,
         );
+      } else if (stopReason === "cancelled") {
+        setStatus("Scroll otomatis dihentikan.");
+      } else {
+        setStatus(`Scroll otomatis selesai: ${stopReason} | rows ${String(totalRows)}.`);
       }
     } catch (error) {
       const text = error instanceof Error ? error.message : String(error);
       setStatus(`Gagal scroll otomatis: ${text}`);
     } finally {
       autoScrollRef.current = false;
+      clearPreviewRefreshTimer();
       setAutoScrollRunning(false);
       setBusy(false);
     }
   }
 
-  function stopAutoScroll() {
+  async function stopAutoScroll() {
     autoScrollRef.current = false;
+    clearPreviewRefreshTimer();
     setAutoScrollRunning(false);
+    try {
+      await stopPlatformLabAutoScroll(platform);
+    } catch {
+      // Best effort only.
+    }
     setStatus("Scroll otomatis dihentikan.");
   }
 
@@ -806,14 +732,14 @@ export default function PlatformLab({
             <div className="button-grid-two">
               <Button
                 onClick={() => void startChromium()}
-                disabled={busy || autoScrollRunning || Boolean(sessionStatus?.has_browser)}
+                disabled={interactionDisabled || Boolean(sessionStatus?.has_browser)}
               >
                 Start Chromium
               </Button>
               <Button
                 variant="secondary"
                 onClick={() => void stopChromium()}
-                disabled={busy || autoScrollRunning || !sessionStatus?.has_browser}
+                disabled={interactionDisabled || !sessionStatus?.has_browser}
               >
                 Stop Chromium
               </Button>
@@ -821,7 +747,7 @@ export default function PlatformLab({
                 variant="secondary"
                 className="col-span-2"
                 onClick={() => void restartChromium()}
-                disabled={busy || autoScrollRunning || !sessionStatus?.has_browser}
+                disabled={interactionDisabled || !sessionStatus?.has_browser}
               >
                 Restart Chromium
               </Button>
@@ -833,6 +759,12 @@ export default function PlatformLab({
           <CardContent className="grid gap-2 p-4">
             <p className="status-label">Status</p>
             <p className="status-text">{status}</p>
+            {labLocked ? (
+              <p className="status-warning">
+                Instagram Lab dikunci sementara karena masih ada {activeJobCount} job aktif di
+                Running Jobs. Tunggu sampai semua proses selesai sebelum memakai session Lab.
+              </p>
+            ) : null}
           </CardContent>
         </Card>
 
@@ -853,7 +785,7 @@ export default function PlatformLab({
                 >
                   <option value="">Pilih target account</option>
                   {targets.map((target) => (
-                    <option key={target.id} value={target.id}>
+                    <option key={target.id} value={String(target.id)}>
                       {target.label} (@{target.username})
                     </option>
                   ))}
@@ -889,11 +821,9 @@ export default function PlatformLab({
                   void changeExtractionMode(event.target.value as ExtractionMode)
                 }
               >
-                <option value="generic">Generic</option>
-                <option value="instagram_profile_posts">Instagram Profile Posts</option>
-                <option value="instagram_post_captions">
-                  Instagram Post Captions
-                </option>
+                <option value="comment">Comment</option>
+                <option value="post">Post</option>
+                <option value="caption">Caption</option>
               </Select>
             </label>
 
@@ -915,28 +845,28 @@ export default function PlatformLab({
             <div className="button-grid-two">
               <Button
                 onClick={() => void openPage()}
-                disabled={busy || autoScrollRunning || !sessionStatus?.has_browser}
+                disabled={interactionDisabled || !sessionStatus?.has_browser}
               >
                 Start Flow
               </Button>
               <Button
                 variant="secondary"
                 onClick={() => void refreshPreview()}
-                disabled={busy || autoScrollRunning || !sessionStatus?.has_page}
+                disabled={interactionDisabled || !sessionStatus?.has_page}
               >
                 Refresh Preview
               </Button>
               <Button
                 variant="secondary"
                 onClick={() => void changeCandidate("prev")}
-                disabled={busy || autoScrollRunning || !sessionStatus?.has_page}
+                disabled={interactionDisabled || !sessionStatus?.has_page}
               >
                 Kandidat Sebelumnya
               </Button>
               <Button
                 variant="secondary"
                 onClick={() => void changeCandidate("next")}
-                disabled={busy || autoScrollRunning || !sessionStatus?.has_page}
+                disabled={interactionDisabled || !sessionStatus?.has_page}
               >
                 Kandidat Berikutnya
               </Button>
@@ -1014,7 +944,7 @@ export default function PlatformLab({
               <Button
                 variant="secondary"
                 onClick={() => void saveExtractionConfig()}
-                disabled={busy || autoScrollRunning}
+                disabled={interactionDisabled}
               >
                 {isSavedConfigSelected ? "Update Config" : "Simpan Config"}
               </Button>
@@ -1022,7 +952,7 @@ export default function PlatformLab({
                 <Button
                   variant="secondary"
                   onClick={() => void deleteSelectedConfig()}
-                  disabled={busy || autoScrollRunning}
+                  disabled={interactionDisabled}
                 >
                   Hapus Config
                 </Button>
@@ -1039,7 +969,7 @@ export default function PlatformLab({
         </div>
 
         <div className="button-grid-two">
-          <Button variant="secondary" onClick={() => void loadNextButtons()} disabled={busy || autoScrollRunning}>
+          <Button variant="secondary" onClick={() => void loadNextButtons()} disabled={interactionDisabled}>
             Temukan Tombol Next
           </Button>
           <Select value={selectedNext} onChange={(event) => setSelectedNext(event.target.value)}>
@@ -1055,10 +985,10 @@ export default function PlatformLab({
               );
             })}
           </Select>
-          <Button variant="secondary" onClick={() => void applyNextButton()} disabled={busy || autoScrollRunning}>
+          <Button variant="secondary" onClick={() => void applyNextButton()} disabled={interactionDisabled}>
             Pakai Selector Next
           </Button>
-          <Button variant="secondary" onClick={() => void clickNext()} disabled={busy || autoScrollRunning}>
+          <Button variant="secondary" onClick={() => void clickNext()} disabled={interactionDisabled}>
             Klik Next
           </Button>
         </div>
@@ -1081,8 +1011,19 @@ export default function PlatformLab({
           </label>
         </div>
 
+        <div className="delay-grid">
+          <label className="grid gap-2">
+            <span className="text-sm text-[var(--muted)]">max_scroll</span>
+            <Input value={maxScroll} onChange={(event) => setMaxScroll(event.target.value)} />
+          </label>
+          <label className="grid gap-2">
+            <span className="text-sm text-[var(--muted)]">max_item</span>
+            <Input value={maxItem} onChange={(event) => setMaxItem(event.target.value)} />
+          </label>
+        </div>
+
         <div className="button-grid-two">
-          <Button onClick={() => void startAutoScroll()} disabled={busy || autoScrollRunning}>
+          <Button onClick={() => void startAutoScroll()} disabled={interactionDisabled}>
             Mulai Scroll Otomatis
           </Button>
           <Button
@@ -1145,6 +1086,7 @@ export default function PlatformLab({
                 <table className="data-table preview-data-table">
                   <thead>
                     <tr>
+                      <th className="preview-row-number">No.</th>
                       {preview.columns.map((column) => (
                         <th key={column}>{column}</th>
                       ))}
@@ -1153,6 +1095,7 @@ export default function PlatformLab({
                   <tbody>
                     {preview.rows.map((row, rowIndex) => (
                       <tr key={`${rowIndex}-${row.join("|")}`}>
+                        <td className="preview-row-number">{rowIndex + 1}</td>
                         {row.map((value, cellIndex) => (
                           <td key={`${rowIndex}-${cellIndex}`}>{value || ""}</td>
                         ))}

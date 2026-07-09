@@ -7,3 +7,9 @@ Saat kebutuhan bertambah, schema di sini bisa dijadikan sumber generation untuk:
 - type TypeScript di frontend
 - model validasi di backend
 - contract test antarlayanan
+
+Konvensi `extraction_mode` yang dipakai saat ini:
+
+- `post`
+- `caption`
+- `comment`

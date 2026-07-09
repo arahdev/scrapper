@@ -4,28 +4,27 @@ from uuid import UUID
 from fastapi import APIRouter, HTTPException
 
 from app.schemas.platforms import PlatformName
-from app.services.account_store import get_social_account, update_social_account_status
-from app.services.extraction_config_store import get_extraction_config
-from app.services.worker_client import (
+from app.services.accounts.sessions import (
+    check_saved_session_for_account,
+    select_account_for_worker,
+)
+from app.repositories.account_repository import get_social_account
+from app.repositories.extraction_config_repository import get_extraction_config
+from app.repositories.job_repository import job_store
+from app.services.extraction_profiles import build_extraction_profile_payload
+from app.clients.worker_client import (
     WorkerClientError,
-    get_platform_auth_status,
     get_platform_session_status,
     post_platform_auth_action,
     post_platform_session_action,
-    select_platform_account,
 )
 
 router = APIRouter(prefix="/lab/instagram", tags=["lab"])
 
-
-def _build_extraction_profile_payload(config) -> dict[str, object]:
-    return {
-        "name": config.name,
-        "extraction_mode": config.extraction_mode,
-        "candidate_selector": config.candidate_selector,
-        "next_button_selector": config.next_button_selector,
-        "columns": [column.model_dump() for column in config.columns],
-    }
+ACTIVE_JOB_CONFLICT_DETAIL = (
+    "Instagram Lab dikunci sementara karena masih ada running job atau queued job aktif. "
+    "Tunggu Running Jobs selesai sebelum membuka session Lab."
+)
 
 
 def _resolve_account(account_id: str, platform: PlatformName = "instagram"):
@@ -51,15 +50,15 @@ def _preflight_account_session(
 ) -> None:
     account = _resolve_account(account_id, platform)
     try:
-        select_platform_account(account.platform, account.storage_state_path)
-        if not require_valid_session:
+        if require_valid_session:
+            auth_status = check_saved_session_for_account(account)
+        else:
+            select_account_for_worker(account)
             return
-        auth_status = get_platform_auth_status(account.platform, "/auth/session/check")
     except WorkerClientError as exc:
         raise HTTPException(status_code=502, detail=str(exc)) from exc
 
     session_status = str(auth_status.get("status") or "UNKNOWN_ERROR")
-    update_social_account_status(account.id, session_status=session_status, platform=account.platform)
     if session_status in {"NETWORK_TIMEOUT", "UNKNOWN_ERROR"}:
         raise HTTPException(
             status_code=502,
@@ -70,6 +69,11 @@ def _preflight_account_session(
             status_code=409,
             detail=f"Session untuk social account ini tidak valid: {session_status}",
         )
+
+
+def _ensure_lab_unlocked(platform: PlatformName = "instagram") -> None:
+    if job_store.has_active_jobs(platform):
+        raise HTTPException(status_code=409, detail=ACTIVE_JOB_CONFLICT_DETAIL)
 
 
 @router.get("/status")
@@ -86,6 +90,7 @@ def lab_open(payload: dict[str, Any]) -> dict[str, Any]:
     account_id = str(payload.get("account_id") or "").strip()
     if not account_id:
         raise HTTPException(status_code=400, detail="account_id_required")
+    _ensure_lab_unlocked(platform)
     _preflight_account_session(account_id, platform)
     extraction_config_id = str(payload.get("extraction_config_id") or "").strip()
     if extraction_config_id:
@@ -95,12 +100,12 @@ def lab_open(payload: dict[str, Any]) -> dict[str, Any]:
             raise HTTPException(status_code=400, detail="extraction_config_id_invalid") from exc
         if config is None:
             raise HTTPException(status_code=404, detail="Social extraction config not found")
-        requested_mode = str(payload.get("extraction_mode") or "generic")
+        requested_mode = str(payload.get("extraction_mode") or "comment")
         if config.extraction_mode != requested_mode:
             raise HTTPException(status_code=400, detail="Extraction config mode mismatch")
         payload = {
             **payload,
-            "extraction_profile": _build_extraction_profile_payload(config),
+            "extraction_profile": build_extraction_profile_payload(config),
         }
     try:
         return post_platform_session_action(platform, "/session/open", payload)
@@ -114,6 +119,7 @@ def lab_browser_start(payload: dict[str, Any]) -> dict[str, Any]:
     account_id = str(payload.get("account_id") or "").strip()
     if not account_id:
         raise HTTPException(status_code=400, detail="account_id_required")
+    _ensure_lab_unlocked(platform)
     _preflight_account_session(account_id, platform, require_valid_session=False)
     try:
         return post_platform_session_action(
@@ -131,6 +137,7 @@ def lab_browser_restart(payload: dict[str, Any]) -> dict[str, Any]:
     account_id = str(payload.get("account_id") or "").strip()
     if not account_id:
         raise HTTPException(status_code=400, detail="account_id_required")
+    _ensure_lab_unlocked(platform)
     _preflight_account_session(account_id, platform, require_valid_session=False)
     try:
         return post_platform_session_action(
@@ -151,9 +158,11 @@ def lab_browser_stop(platform: PlatformName = "instagram") -> dict[str, Any]:
 
 
 @router.post("/refresh")
-def lab_refresh(platform: PlatformName = "instagram") -> dict[str, Any]:
+def lab_refresh(payload: dict[str, Any] | None = None, platform: PlatformName = "instagram") -> dict[str, Any]:
+    request_payload = dict(payload or {})
+    resolved_platform = str(request_payload.get("platform") or platform)
     try:
-        return post_platform_session_action(platform, "/session/refresh")
+        return post_platform_session_action(resolved_platform, "/session/refresh", request_payload)
     except WorkerClientError as exc:
         raise HTTPException(status_code=502, detail=str(exc)) from exc
 
@@ -208,6 +217,23 @@ def lab_scroll_once(payload: dict[str, Any]) -> dict[str, Any]:
         raise HTTPException(status_code=502, detail=str(exc)) from exc
 
 
+@router.post("/scroll-auto")
+def lab_scroll_auto(payload: dict[str, Any]) -> dict[str, Any]:
+    platform = str(payload.get("platform") or "instagram")
+    try:
+        return post_platform_session_action(platform, "/session/scroll-auto", payload)
+    except WorkerClientError as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+
+
+@router.post("/scroll-auto/stop")
+def lab_scroll_auto_stop(platform: PlatformName = "instagram") -> dict[str, Any]:
+    try:
+        return post_platform_session_action(platform, "/session/scroll-auto/stop")
+    except WorkerClientError as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+
+
 @router.post("/close")
 def lab_close(platform: PlatformName = "instagram") -> dict[str, Any]:
     try:
@@ -237,7 +263,7 @@ def lab_set_extraction_profile(payload: dict[str, Any]) -> dict[str, Any]:
             raise HTTPException(status_code=400, detail="extraction_config_id_invalid") from exc
         if config is None:
             raise HTTPException(status_code=404, detail="Social extraction config not found")
-        extraction_profile = _build_extraction_profile_payload(config)
+        extraction_profile = build_extraction_profile_payload(config)
 
     try:
         return post_platform_session_action(

@@ -1,0 +1,59 @@
+import { request, withPlatform } from "./client";
+import type {
+  PipelineActionPayload,
+  PipelineExecutionSummary,
+  PipelineStatus,
+  PlatformName,
+} from "./types";
+
+export function getPipelineStatus(platform: PlatformName) {
+  return request<PipelineStatus>(withPlatform("/pipelines/instagram/status", platform));
+}
+
+export function getLatestExecution(platform: PlatformName) {
+  return request<PipelineExecutionSummary | null>(
+    withPlatform("/pipelines/instagram/executions/latest", platform),
+  );
+}
+
+export function getRecentJobs(platform: PlatformName) {
+  return request<{ items: PipelineExecutionSummary[] }>(
+    withPlatform("/pipelines/instagram/executions", platform),
+  );
+}
+
+export function runDiscoverOnce(payload: PipelineActionPayload) {
+  return request<PipelineExecutionSummary>("/pipelines/instagram/run-discover-once", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+}
+
+export function runFullPipelineOnce(payload: PipelineActionPayload) {
+  return request<PipelineExecutionSummary>("/pipelines/instagram/run-full-pipeline-once", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+}
+
+export function startAutoPipeline(payload: PipelineActionPayload) {
+  return request<any>("/pipelines/instagram/auto/start", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+}
+
+export function stopAutoPipeline(platform: PlatformName) {
+  return request<any>(withPlatform("/pipelines/instagram/auto/stop", platform), {
+    method: "POST",
+  });
+}
+
+export function retryJob(platform: PlatformName, jobId: string) {
+  return request<any>(withPlatform(`/pipelines/instagram/jobs/${jobId}/retry`, platform), {
+    method: "POST",
+  });
+}
