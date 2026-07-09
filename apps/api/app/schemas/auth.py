@@ -29,7 +29,7 @@ class AuthUserResponse(BaseModel):
 
 
 class AuthRefreshRequest(BaseModel):
-    refresh_token: str = Field(min_length=16, max_length=512)
+    refresh_token: str | None = Field(default=None, min_length=16, max_length=512)
 
 
 class AuthTokenResponse(BaseModel):

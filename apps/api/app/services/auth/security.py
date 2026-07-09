@@ -107,6 +107,10 @@ def refresh_token_expires_at() -> datetime:
     return datetime.now(UTC) + timedelta(days=settings.auth_refresh_token_ttl_days)
 
 
+def refresh_cookie_max_age() -> int:
+    return settings.auth_refresh_token_ttl_days * 24 * 60 * 60
+
+
 def decode_access_token(token: str) -> dict[str, Any]:
     try:
         header_text, payload_text, signature_text = token.split(".", 2)

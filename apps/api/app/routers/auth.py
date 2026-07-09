@@ -1,6 +1,8 @@
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends
+from __future__ import annotations
+
+from fastapi import APIRouter, Cookie, Depends, Request, Response
 
 from app.schemas.auth import (
     AuthBootstrapRequest,
@@ -12,24 +14,65 @@ from app.schemas.auth import (
     AuthUserResponse,
 )
 from app.services.auth.dependencies import get_current_user
+from app.services.auth.security import refresh_cookie_max_age
 from app.services.auth.service import authenticate_user, bootstrap_admin, refresh_auth_session, revoke_refresh_token
+from app.config import settings
 
 router = APIRouter(prefix="/auth", tags=["auth"])
 
 
+def _client_ip_from_request(request: Request) -> str | None:
+    forwarded_for = request.headers.get("x-forwarded-for", "")
+    if forwarded_for.strip():
+        return forwarded_for.split(",")[0].strip()
+    return request.client.host if request.client else None
+
+
+def _set_refresh_cookie(response: Response, refresh_token: str) -> None:
+    response.set_cookie(
+        key=settings.auth_refresh_cookie_name,
+        value=refresh_token,
+        max_age=refresh_cookie_max_age(),
+        httponly=True,
+        secure=settings.auth_refresh_cookie_secure,
+        samesite=settings.auth_refresh_cookie_samesite,
+        path="/auth",
+    )
+
+
+def _clear_refresh_cookie(response: Response) -> None:
+    response.delete_cookie(
+        key=settings.auth_refresh_cookie_name,
+        httponly=True,
+        secure=settings.auth_refresh_cookie_secure,
+        samesite=settings.auth_refresh_cookie_samesite,
+        path="/auth",
+    )
+
+
 @router.post("/bootstrap", response_model=AuthTokenResponse, status_code=201)
-def bootstrap(payload: AuthBootstrapRequest) -> AuthTokenResponse:
-    return bootstrap_admin(payload)
+def bootstrap(payload: AuthBootstrapRequest, response: Response) -> AuthTokenResponse:
+    auth_response = bootstrap_admin(payload)
+    _set_refresh_cookie(response, auth_response.refresh_token)
+    return auth_response
 
 
 @router.post("/login", response_model=AuthTokenResponse)
-def login(payload: AuthLoginRequest) -> AuthTokenResponse:
-    return authenticate_user(payload)
+def login(payload: AuthLoginRequest, request: Request, response: Response) -> AuthTokenResponse:
+    auth_response = authenticate_user(payload, client_ip=_client_ip_from_request(request))
+    _set_refresh_cookie(response, auth_response.refresh_token)
+    return auth_response
 
 
 @router.post("/refresh", response_model=AuthTokenResponse)
-def refresh(payload: AuthRefreshRequest) -> AuthTokenResponse:
-    return refresh_auth_session(payload)
+def refresh(
+    response: Response,
+    payload: AuthRefreshRequest | None = None,
+    refresh_token_cookie: str | None = Cookie(default=None, alias=settings.auth_refresh_cookie_name),
+) -> AuthTokenResponse:
+    auth_response = refresh_auth_session(payload, refresh_token_from_cookie=refresh_token_cookie)
+    _set_refresh_cookie(response, auth_response.refresh_token)
+    return auth_response
 
 
 @router.get("/me", response_model=AuthUserResponse)
@@ -38,6 +81,11 @@ def me(current_user: AuthUserResponse = Depends(get_current_user)) -> AuthUserRe
 
 
 @router.post("/logout", response_model=AuthLogoutResponse)
-def logout(payload: AuthLogoutRequest | None = None) -> AuthLogoutResponse:
-    revoke_refresh_token(payload.refresh_token if payload else None)
+def logout(
+    response: Response,
+    payload: AuthLogoutRequest | None = None,
+    refresh_token_cookie: str | None = Cookie(default=None, alias=settings.auth_refresh_cookie_name),
+) -> AuthLogoutResponse:
+    revoke_refresh_token((payload.refresh_token if payload else None) or refresh_token_cookie)
+    _clear_refresh_cookie(response)
     return AuthLogoutResponse(logged_out=True)

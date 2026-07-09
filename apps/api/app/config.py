@@ -1,3 +1,8 @@
+from __future__ import annotations
+
+from typing import Literal
+
+from pydantic import model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -5,9 +10,16 @@ class Settings(BaseSettings):
     app_name: str = "analytics-api"
     app_env: str = "development"
     database_url: str = "postgresql://postgres:postgres@localhost:5432/analytics"
-    auth_jwt_secret: str = "change-me-in-production"
+    auth_jwt_secret: str = ""
     auth_access_token_ttl_minutes: int = 60
     auth_refresh_token_ttl_days: int = 30
+    auth_refresh_cookie_name: str = "analytics_refresh_token"
+    auth_refresh_cookie_secure: bool = True
+    auth_refresh_cookie_samesite: Literal["lax", "strict", "none"] = "lax"
+    auth_login_max_failures: int = 5
+    auth_login_window_minutes: int = 15
+    auth_login_lockout_minutes: int = 15
+    api_cors_allowed_origins: str = ""
     worker_request_timeout_seconds: int = 900
 
     model_config = SettingsConfigDict(
@@ -15,6 +27,46 @@ class Settings(BaseSettings):
         env_prefix="",
         extra="ignore",
     )
+
+    @property
+    def cors_allowed_origins(self) -> list[str]:
+        return [
+            origin.strip()
+            for origin in self.api_cors_allowed_origins.split(",")
+            if origin.strip()
+        ]
+
+    @model_validator(mode="after")
+    def validate_security_settings(self) -> "Settings":
+        invalid_secrets = {
+            "",
+            "change-me-in-production",
+            "replace-with-a-long-random-secret",
+            "set-me",
+        }
+        if self.auth_jwt_secret.strip() in invalid_secrets:
+            raise ValueError(
+                "AUTH_JWT_SECRET wajib di-set ke secret acak yang kuat sebelum API dijalankan."
+            )
+
+        origins = self.cors_allowed_origins
+        if not origins:
+            raise ValueError(
+                "API_CORS_ALLOWED_ORIGINS wajib di-set ke origin frontend yang diizinkan."
+            )
+        if "*" in origins:
+            raise ValueError("API_CORS_ALLOWED_ORIGINS tidak boleh memakai wildcard '*'.")
+
+        if self.auth_refresh_cookie_samesite == "none" and not self.auth_refresh_cookie_secure:
+            raise ValueError("AUTH_REFRESH_COOKIE_SECURE wajib true saat SameSite=None dipakai.")
+
+        if self.auth_login_max_failures < 1:
+            raise ValueError("AUTH_LOGIN_MAX_FAILURES minimal 1.")
+        if self.auth_login_window_minutes < 1:
+            raise ValueError("AUTH_LOGIN_WINDOW_MINUTES minimal 1.")
+        if self.auth_login_lockout_minutes < 1:
+            raise ValueError("AUTH_LOGIN_LOCKOUT_MINUTES minimal 1.")
+        return self
 
 
 settings = Settings()

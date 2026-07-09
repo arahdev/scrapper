@@ -7,7 +7,6 @@ import {
   login as loginRequest,
   logout as logoutRequest,
   persistAuthSession,
-  REFRESH_TOKEN_STORAGE_KEY,
   type AuthUser,
 } from "../lib/api";
 
@@ -21,8 +20,7 @@ export function useAuthSession() {
   useEffect(() => {
     async function loadCurrentUser() {
       const token = window.localStorage.getItem(AUTH_TOKEN_STORAGE_KEY);
-      const refreshToken = window.localStorage.getItem(REFRESH_TOKEN_STORAGE_KEY);
-      if (!token || !refreshToken) {
+      if (!token) {
         setStatus("anonymous");
         return;
       }
@@ -53,12 +51,7 @@ export function useAuthSession() {
 
   async function signOut() {
     try {
-      const refreshToken = window.localStorage.getItem(REFRESH_TOKEN_STORAGE_KEY);
-      if (refreshToken) {
-        await logoutRequest(refreshToken);
-      } else {
-        await logoutRequest(null);
-      }
+      await logoutRequest(null);
     } catch {
       // Local sign-out still completes even if the API is unavailable.
     }
