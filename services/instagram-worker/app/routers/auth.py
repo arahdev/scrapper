@@ -2,6 +2,7 @@ from typing import Any
 
 from fastapi import APIRouter, HTTPException
 
+from app.contracts import AuthSessionImportRequest
 from app.auth_runtime import AUTH_RUNTIME
 
 router = APIRouter(tags=["auth"])
@@ -40,6 +41,16 @@ def auth_login_cancel() -> dict[str, Any]:
 def auth_session_check() -> dict[str, Any]:
     try:
         return AUTH_RUNTIME.check_saved_session()
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=str(exc)) from exc
+
+
+@router.post("/auth/session/import")
+def auth_session_import(payload: AuthSessionImportRequest) -> dict[str, Any]:
+    try:
+        return AUTH_RUNTIME.import_session(payload)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
     except Exception as exc:
         raise HTTPException(status_code=500, detail=str(exc)) from exc
 

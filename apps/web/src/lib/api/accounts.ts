@@ -1,5 +1,9 @@
 import { request, withPlatform } from "./client";
-import type { PlatformName, SocialAccount } from "./types";
+import type {
+  PlatformName,
+  SocialAccount,
+  SocialAccountSessionImportPayload,
+} from "./types";
 
 export function listPlatformAccounts(platform: PlatformName) {
   return request<{ items: SocialAccount[] }>(withPlatform("/social-accounts", platform));
@@ -68,6 +72,21 @@ export function cancelPlatformLogin(platform: PlatformName, accountId: string) {
 
 export function checkPlatformSavedSession(accountId: string) {
   return request<any>(`/social-accounts/${accountId}/auth/session/check`);
+}
+
+export function importPlatformSession(
+  platform: PlatformName,
+  accountId: string,
+  payload: SocialAccountSessionImportPayload,
+) {
+  return request<any>(
+    withPlatform(`/social-accounts/${accountId}/auth/session/import`, platform),
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    },
+  );
 }
 
 export function logoutPlatformSession(platform: PlatformName, accountId: string) {

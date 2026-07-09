@@ -327,6 +327,14 @@ def lab_auth_session_check(platform: PlatformName = "instagram") -> dict[str, An
         raise HTTPException(status_code=502, detail=str(exc)) from exc
 
 
+@router.post("/auth/session/import")
+def lab_auth_session_import(payload: dict[str, Any], platform: PlatformName = "instagram") -> dict[str, Any]:
+    try:
+        return post_platform_auth_action(platform, "/auth/session/import", payload)
+    except WorkerClientError as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+
+
 @router.post("/auth/logout")
 def lab_auth_logout(platform: PlatformName = "instagram") -> dict[str, Any]:
     try:

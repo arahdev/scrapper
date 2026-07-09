@@ -546,6 +546,18 @@ th {
   margin-bottom: 14px;
 }
 
+.account-login-options {
+  display: grid;
+  gap: 12px;
+  margin-top: 10px;
+  padding-top: 14px;
+  border-top: 1px solid var(--line);
+}
+
+.compact-form {
+  gap: 12px;
+}
+
 .lab-sidebar {
   position: sticky;
   top: 20px;

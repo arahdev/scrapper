@@ -1,11 +1,13 @@
 from pathlib import Path
 from typing import Any
 from concurrent.futures import ThreadPoolExecutor
+import json
 
 from playwright.sync_api import TimeoutError as PlaywrightTimeoutError
 from playwright.sync_api import sync_playwright
 
 from app.config import settings
+from app.contracts import AuthSessionImportRequest
 from app.session_runtime import ROOT_DIR
 
 LOGIN_FORM_SELECTOR = [
@@ -30,6 +32,9 @@ UNKNOWN_ERROR = "UNKNOWN_ERROR"
 VALID = "VALID"
 LOGIN_SESSION_SAVED = "LOGIN_SESSION_SAVED"
 LOGIN_PENDING = "LOGIN_PENDING"
+COOKIE_DOMAIN = ".instagram.com"
+COOKIE_PATH = "/"
+HTTP_ONLY_COOKIE_NAMES = {"sessionid"}
 
 
 def _launch_browser(playwright, headless: bool):
@@ -192,6 +197,37 @@ class InstagramAuthRuntime:
     def check_saved_session(self) -> dict[str, Any]:
         return self._run(self._check_saved_session)
 
+    def import_session(self, payload: AuthSessionImportRequest) -> dict[str, Any]:
+        return self._run(self._import_session, payload)
+
+    def _import_session(self, payload: AuthSessionImportRequest) -> dict[str, Any]:
+        cookies = self._normalize_imported_cookies(payload)
+        self._close_login_browser()
+        self.ensure_directories()
+        with self.storage_state_file.open("w", encoding="utf-8") as handle:
+            json.dump(
+                {
+                    "cookies": [
+                        self._build_playwright_cookie(name, value)
+                        for name, value in cookies.items()
+                    ],
+                    "origins": [],
+                },
+                handle,
+            )
+
+        result = self._check_saved_session()
+        if result.get("status") == VALID:
+            return {
+                **result,
+                "status": LOGIN_SESSION_SAVED,
+                "imported_cookie_names": list(cookies.keys()),
+            }
+        return {
+            **result,
+            "imported_cookie_names": list(cookies.keys()),
+        }
+
     def _check_saved_session(self) -> dict[str, Any]:
         if not self.storage_state_file.exists():
             return self.login_status_payload(status=SESSION_NOT_FOUND)
@@ -249,6 +285,50 @@ class InstagramAuthRuntime:
             return self.detect_page_status()
         finally:
             self.page = original_page
+
+    def _normalize_imported_cookies(self, payload: AuthSessionImportRequest) -> dict[str, str]:
+        cookies: dict[str, str] = {}
+        if payload.cookie_header:
+            cookies.update(self._parse_cookie_header(payload.cookie_header))
+        if payload.cookies:
+            cookies.update(
+                {
+                    str(name).strip(): str(value).strip()
+                    for name, value in payload.cookies.items()
+                    if str(name).strip() and str(value).strip()
+                }
+            )
+        if payload.sessionid and payload.sessionid.strip():
+            cookies["sessionid"] = payload.sessionid.strip()
+
+        if not cookies.get("sessionid"):
+            raise ValueError("Cookie sessionid wajib diisi untuk import session.")
+        return cookies
+
+    def _parse_cookie_header(self, cookie_header: str) -> dict[str, str]:
+        cookies: dict[str, str] = {}
+        for chunk in cookie_header.split(";"):
+            part = chunk.strip()
+            if not part or "=" not in part:
+                continue
+            name, value = part.split("=", 1)
+            key = name.strip()
+            normalized_value = value.strip()
+            if key and normalized_value:
+                cookies[key] = normalized_value
+        return cookies
+
+    def _build_playwright_cookie(self, name: str, value: str) -> dict[str, Any]:
+        return {
+            "name": name,
+            "value": value,
+            "domain": COOKIE_DOMAIN,
+            "path": COOKIE_PATH,
+            "expires": -1,
+            "httpOnly": name in HTTP_ONLY_COOKIE_NAMES,
+            "secure": True,
+            "sameSite": "Lax",
+        }
 
 
 AUTH_RUNTIME = InstagramAuthRuntime()
