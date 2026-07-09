@@ -97,6 +97,16 @@ services:
     networks:
       - app_network
 
+  landing:
+    image: scrapper-landing:latest
+    build:
+      context: ../..
+      dockerfile: apps/landing/Dockerfile
+    container_name: scrapper_landing
+    restart: unless-stopped
+    networks:
+      - app_network
+
 networks:
   app_network:
     name: scrapper_app_network

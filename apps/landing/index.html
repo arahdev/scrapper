@@ -1,0 +1,104 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Scrapper Platform</title>
+    <meta
+      name="description"
+      content="Unified scraping workspace for account discovery, extraction pipelines, and operator-friendly job monitoring."
+    />
+    <link rel="stylesheet" href="./styles.css" />
+  </head>
+  <body>
+    <div class="page-shell">
+      <header class="hero">
+        <nav class="topbar">
+          <div class="brand">
+            <span class="brand-mark">S</span>
+            <span class="brand-text">Scrapper Platform</span>
+          </div>
+          <a class="nav-link" href="#features">Features</a>
+        </nav>
+
+        <div class="hero-content">
+          <p class="eyebrow">Social data operations, streamlined</p>
+          <h1>Run scraping workflows without juggling tools and tabs.</h1>
+          <p class="hero-copy">
+            Centralize account targeting, extraction setup, worker execution,
+            and operational visibility in one project workspace.
+          </p>
+          <div class="hero-actions">
+            <a class="button button-primary" href="http://localhost:5173">
+              Open Admin App
+            </a>
+            <a class="button button-secondary" href="#highlights">
+              Explore Highlights
+            </a>
+          </div>
+        </div>
+      </header>
+
+      <main>
+        <section class="highlights" id="highlights">
+          <article class="highlight-card">
+            <p class="card-kicker">Targeting</p>
+            <h2>Organize target accounts and extraction intent</h2>
+            <p>
+              Keep operator workflows focused with clear account, config, and
+              pipeline entry points.
+            </p>
+          </article>
+          <article class="highlight-card">
+            <p class="card-kicker">Automation</p>
+            <h2>Drive jobs through a dedicated API and worker boundary</h2>
+            <p>
+              Separate orchestration from browser runtime while preserving one
+              execution flow for lab and running jobs.
+            </p>
+          </article>
+          <article class="highlight-card">
+            <p class="card-kicker">Visibility</p>
+            <h2>Keep the team close to the state of every run</h2>
+            <p>
+              Make it easier to review health, iterate on extraction settings,
+              and scale toward multi-platform workers.
+            </p>
+          </article>
+        </section>
+
+        <section class="features" id="features">
+          <div class="section-copy">
+            <p class="eyebrow">Why this split works</p>
+            <h2>Landing page for external visitors, admin app for operators.</h2>
+          </div>
+          <div class="feature-list">
+            <article>
+              <h3>Lightweight stack</h3>
+              <p>
+                Plain HTML, CSS, and JavaScript keep the landing page fast and
+                easy to maintain.
+              </p>
+            </article>
+            <article>
+              <h3>Independent deployment</h3>
+              <p>
+                Shipping the public-facing page as its own service avoids mixing
+                marketing content with authenticated admin workflows.
+              </p>
+            </article>
+            <article>
+              <h3>Simple upgrade path</h3>
+              <p>
+                If you later need forms, analytics, or reverse proxy routing,
+                this service can evolve without touching the admin frontend.
+              </p>
+            </article>
+          </div>
+        </section>
+      </main>
+    </div>
+
+    <script src="./script.js"></script>
+  </body>
+</html>
