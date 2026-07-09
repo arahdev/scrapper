@@ -16,6 +16,7 @@ from app.clients.worker_client import WorkerClientError, _request_json
 from app.response import (
     http_exception_handler,
     request_validation_exception_handler,
+    success_response,
     unhandled_exception_handler,
 )
 from app.routers.lab import ACTIVE_JOB_CONFLICT_DETAIL, _ensure_lab_unlocked
@@ -142,6 +143,23 @@ class ApiErrorResponseContractTests(unittest.TestCase):
         self.assertIn('"code":"INTERNAL_SERVER_ERROR"', payload)
         self.assertNotIn("database exploded", payload)
         logger.exception.assert_called_once()
+
+
+class ApiSuccessResponseContractTests(unittest.TestCase):
+    def test_success_response_uses_standard_success_envelope(self) -> None:
+        response = success_response({"status": "ok"}, message="Berhasil.")
+
+        self.assertEqual(response.status_code, 200)
+        payload = response.body.decode("utf-8")
+        self.assertIn('"success":true', payload)
+        self.assertIn('"message":"Berhasil."', payload)
+        self.assertIn('"data":{"status":"ok"}', payload)
+        self.assertIn('"meta":null', payload)
+        self.assertIn('"errors":null', payload)
+
+    def test_root_route_is_registered(self) -> None:
+        routes = {route.path for route in app.routes}
+        self.assertIn("/", routes)
 
 
 class UserManagementServiceTests(unittest.TestCase):

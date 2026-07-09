@@ -9,6 +9,7 @@ from app.config import settings
 from app.response import (
     http_exception_handler,
     request_validation_exception_handler,
+    success_response,
     unhandled_exception_handler,
 )
 from app.routers.accounts import router as accounts_router
@@ -63,8 +64,11 @@ async def handle_unhandled_exception(request: Request, exc: Exception):
 
 
 @app.get("/")
-def root() -> dict[str, str]:
-    return {
-        "name": settings.app_name,
-        "environment": settings.app_env,
-    }
+def root():
+    return success_response(
+        {
+            "name": settings.app_name,
+            "environment": settings.app_env,
+        },
+        message="API root berhasil diambil.",
+    )
