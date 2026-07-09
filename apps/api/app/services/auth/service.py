@@ -22,11 +22,16 @@ from app.services.auth.security import (
     refresh_token_expires_at,
     verify_password,
 )
+from app.services.auth.login_throttle import (
+    ensure_login_allowed,
+    record_login_failure,
+    reset_login_failures,
+)
 
 EMAIL_PATTERN = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 
 
-def _normalize_email(email: str) -> str:
+def normalize_email(email: str) -> str:
     normalized = email.strip().lower()
     if not EMAIL_PATTERN.match(normalized):
         raise HTTPException(
@@ -36,7 +41,7 @@ def _normalize_email(email: str) -> str:
     return normalized
 
 
-def _validate_password_strength(password: str) -> None:
+def validate_password_strength(password: str) -> None:
     if len(password) < 12:
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
@@ -81,8 +86,8 @@ def bootstrap_admin(payload: AuthBootstrapRequest) -> AuthTokenResponse:
             detail="Bootstrap sudah tidak tersedia karena user sudah ada.",
         )
 
-    email = _normalize_email(payload.email)
-    _validate_password_strength(payload.password)
+    email = normalize_email(payload.email)
+    validate_password_strength(payload.password)
     user = user_repository.create_user(
         email=email,
         password_hash=hash_password(payload.password),
@@ -93,31 +98,55 @@ def bootstrap_admin(payload: AuthBootstrapRequest) -> AuthTokenResponse:
     return response
 
 
-def authenticate_user(payload: AuthLoginRequest) -> AuthTokenResponse:
-    email = _normalize_email(payload.email)
+def _invalid_login_exception() -> HTTPException:
+    return HTTPException(
+        status_code=status.HTTP_401_UNAUTHORIZED,
+        detail="Email atau password salah.",
+        headers={"WWW-Authenticate": "Bearer"},
+    )
+
+
+def authenticate_user(payload: AuthLoginRequest, *, client_ip: str | None = None) -> AuthTokenResponse:
+    ensure_login_allowed(payload.email, client_ip)
+    email = normalize_email(payload.email)
     user_record = user_repository.get_user_by_email(email)
     if not user_record:
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Email atau password salah.",
-            headers={"WWW-Authenticate": "Bearer"},
-        )
+        locked_until = record_login_failure(email, client_ip)
+        if locked_until:
+            from app.services.auth.login_throttle import _lockout_exception
+
+            raise _lockout_exception(locked_until)
+        raise _invalid_login_exception()
 
     user, password_hash = user_record
     if not user.is_active or not verify_password(payload.password, password_hash):
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Email atau password salah.",
-            headers={"WWW-Authenticate": "Bearer"},
-        )
+        locked_until = record_login_failure(email, client_ip)
+        if locked_until:
+            from app.services.auth.login_throttle import _lockout_exception
 
+            raise _lockout_exception(locked_until)
+        raise _invalid_login_exception()
+
+    reset_login_failures(email, client_ip)
     user = user_repository.update_last_login_at(user.id) or user
     response, _ = _issue_session(user)
     return response
 
 
-def refresh_auth_session(payload: AuthRefreshRequest) -> AuthTokenResponse:
-    token_hash = hash_refresh_token(payload.refresh_token)
+def refresh_auth_session(
+    payload: AuthRefreshRequest | None,
+    *,
+    refresh_token_from_cookie: str | None = None,
+) -> AuthTokenResponse:
+    refresh_token = (payload.refresh_token if payload else None) or refresh_token_from_cookie
+    if not refresh_token:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Refresh token tidak valid atau sudah kedaluwarsa.",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+
+    token_hash = hash_refresh_token(refresh_token)
     token_record = auth_repository.get_refresh_token(token_hash)
     if token_record is None:
         raise HTTPException(

@@ -1,9 +1,13 @@
+import os
 from datetime import UTC, datetime, timedelta
 import unittest
 from unittest.mock import patch
 from uuid import uuid4
 
 from fastapi import HTTPException
+
+os.environ.setdefault("AUTH_JWT_SECRET", "test-suite-secret-0123456789abcdef")
+os.environ.setdefault("API_CORS_ALLOWED_ORIGINS", "http://localhost:5173")
 
 from app.main import app
 from app.clients.worker_client import WorkerClientError, _request_json
@@ -23,9 +27,13 @@ from app.services.content.schedule import (
     maturity_deadline,
     schedule_next_detail_crawl,
 )
+from app.services.auth.admin_users import update_user_status
+from app.services.auth.login_throttle import ensure_login_allowed, record_login_failure, reset_login_failures
 from app.services.pipeline.validation import validate_pipeline_payload
 from app.services.pipeline_orchestrator import _discover_execution_options, _followup_content_limit
 from app.schemas.targets import SocialTargetAccountResponse
+from app.schemas.auth import AuthUserResponse
+from app.schemas.users import UserStatusUpdateRequest
 
 
 class ApiRouteContractTests(unittest.TestCase):
@@ -44,6 +52,7 @@ class ApiRouteContractTests(unittest.TestCase):
             "/social-target-accounts",
             "/social-extraction-configs",
             "/jobs",
+            "/users",
             "/lab/instagram/status",
             "/lab/instagram/open",
             "/lab/instagram/scroll-auto",
@@ -54,6 +63,75 @@ class ApiRouteContractTests(unittest.TestCase):
         }
 
         self.assertTrue(expected_routes.issubset(routes))
+
+
+class UserManagementServiceTests(unittest.TestCase):
+    def _user(self, *, is_active: bool = True) -> AuthUserResponse:
+        now = datetime(2026, 7, 3, 8, 0, tzinfo=UTC)
+        return AuthUserResponse(
+            id=uuid4(),
+            email="admin@example.com",
+            display_name="Admin",
+            role="admin",
+            is_active=is_active,
+            last_login_at=None,
+            created_at=now,
+            updated_at=now,
+        )
+
+    @patch("app.services.auth.admin_users.user_repository.count_active_users_by_role")
+    @patch("app.services.auth.admin_users.user_repository.get_user_by_id")
+    def test_cannot_disable_last_active_admin(self, get_user_by_id, count_active_users_by_role) -> None:
+        current_user = self._user()
+        get_user_by_id.return_value = current_user
+        count_active_users_by_role.return_value = 1
+
+        with self.assertRaisesRegex(HTTPException, "Admin aktif terakhir tidak bisa dinonaktifkan."):
+            update_user_status(
+                current_user.id,
+                UserStatusUpdateRequest(is_active=False),
+                current_user,
+            )
+
+
+class LoginThrottleTests(unittest.TestCase):
+    @patch("app.services.auth.login_throttle.login_throttle_repository.clear_login_throttle")
+    def test_reset_login_failures_clears_email_and_ip(self, clear_login_throttle) -> None:
+        reset_login_failures("admin@example.com", "10.0.0.1")
+
+        self.assertEqual(clear_login_throttle.call_count, 2)
+
+    @patch("app.services.auth.login_throttle.login_throttle_repository.get_login_throttle")
+    @patch("app.services.auth.login_throttle.login_throttle_repository.upsert_login_throttle")
+    def test_record_login_failure_returns_lockout_when_threshold_reached(
+        self,
+        upsert_login_throttle,
+        get_login_throttle,
+    ) -> None:
+        now = datetime.now(UTC)
+        get_login_throttle.return_value = {
+            "failure_count": 4,
+            "last_failed_at": now,
+            "locked_until": None,
+        }
+
+        locked_until = record_login_failure("admin@example.com", "10.0.0.1")
+
+        self.assertIsNotNone(locked_until)
+        self.assertEqual(upsert_login_throttle.call_count, 2)
+
+    @patch("app.services.auth.login_throttle.login_throttle_repository.get_login_throttle")
+    def test_ensure_login_allowed_raises_when_locked(self, get_login_throttle) -> None:
+        get_login_throttle.return_value = {
+            "failure_count": 5,
+            "last_failed_at": datetime.now(UTC),
+            "locked_until": datetime.now(UTC) + timedelta(minutes=5),
+        }
+
+        with self.assertRaises(HTTPException) as context:
+            ensure_login_allowed("admin@example.com", "10.0.0.1")
+
+        self.assertEqual(context.exception.status_code, 429)
 
 
 class SocialAccountSessionImportRequestTests(unittest.TestCase):

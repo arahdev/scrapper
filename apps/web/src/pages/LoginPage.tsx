@@ -6,17 +6,12 @@ import { Input } from "../components/ui/input";
 
 type LoginPageProps = {
   error: string | null;
-  onBootstrap: (email: string, password: string, displayName: string) => Promise<void>;
   onLogin: (email: string, password: string) => Promise<void>;
 };
 
-type AuthMode = "login" | "bootstrap";
-
-export default function LoginPage({ error, onBootstrap, onLogin }: LoginPageProps) {
-  const [mode, setMode] = useState<AuthMode>("login");
+export default function LoginPage({ error, onLogin }: LoginPageProps) {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
-  const [displayName, setDisplayName] = useState("");
   const [localError, setLocalError] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
 
@@ -25,11 +20,7 @@ export default function LoginPage({ error, onBootstrap, onLogin }: LoginPageProp
     setIsSubmitting(true);
     setLocalError(null);
     try {
-      if (mode === "bootstrap") {
-        await onBootstrap(email, password, displayName);
-      } else {
-        await onLogin(email, password);
-      }
+      await onLogin(email, password);
     } catch (submitError) {
       setLocalError(submitError instanceof Error ? submitError.message : String(submitError));
     } finally {
@@ -50,39 +41,7 @@ export default function LoginPage({ error, onBootstrap, onLogin }: LoginPageProp
           </p>
         </CardHeader>
         <CardContent>
-          <div className="mb-5 grid grid-cols-2 gap-2 rounded-full border border-[var(--line)] bg-white/70 p-1">
-            <button
-              type="button"
-              className={`rounded-full px-4 py-2 text-sm font-semibold ${
-                mode === "login" ? "bg-[var(--accent)] text-white" : "text-[var(--muted)]"
-              }`}
-              onClick={() => setMode("login")}
-            >
-              Login
-            </button>
-            <button
-              type="button"
-              className={`rounded-full px-4 py-2 text-sm font-semibold ${
-                mode === "bootstrap" ? "bg-[var(--accent)] text-white" : "text-[var(--muted)]"
-              }`}
-              onClick={() => setMode("bootstrap")}
-            >
-              First Admin
-            </button>
-          </div>
-
           <form className="grid gap-4" onSubmit={(event) => void handleSubmit(event)}>
-            {mode === "bootstrap" ? (
-              <label className="grid gap-2" htmlFor="display-name">
-                <span>Display Name</span>
-                <Input
-                  id="display-name"
-                  autoComplete="name"
-                  value={displayName}
-                  onChange={(event) => setDisplayName(event.target.value)}
-                />
-              </label>
-            ) : null}
             <label className="grid gap-2" htmlFor="email">
               <span>Email</span>
               <Input
@@ -98,11 +57,10 @@ export default function LoginPage({ error, onBootstrap, onLogin }: LoginPageProp
               <span>Password</span>
               <Input
                 id="password"
-                autoComplete={mode === "bootstrap" ? "new-password" : "current-password"}
+                autoComplete="current-password"
                 type="password"
                 value={password}
                 onChange={(event) => setPassword(event.target.value)}
-                minLength={mode === "bootstrap" ? 12 : 1}
                 required
               />
             </label>
@@ -110,7 +68,7 @@ export default function LoginPage({ error, onBootstrap, onLogin }: LoginPageProp
             {visibleError ? <p className="status-text text-[var(--danger)]">{visibleError}</p> : null}
 
             <Button type="submit" disabled={isSubmitting}>
-              {isSubmitting ? "Processing..." : mode === "bootstrap" ? "Create Admin" : "Login"}
+              {isSubmitting ? "Processing..." : "Login"}
             </Button>
           </form>
         </CardContent>

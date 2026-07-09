@@ -2,13 +2,11 @@ import { useEffect, useState } from "react";
 
 import {
   AUTH_TOKEN_STORAGE_KEY,
-  bootstrapAdmin,
   clearStoredAuthTokens,
   fetchCurrentUser,
   login as loginRequest,
   logout as logoutRequest,
   persistAuthSession,
-  REFRESH_TOKEN_STORAGE_KEY,
   type AuthUser,
 } from "../lib/api";
 
@@ -22,8 +20,7 @@ export function useAuthSession() {
   useEffect(() => {
     async function loadCurrentUser() {
       const token = window.localStorage.getItem(AUTH_TOKEN_STORAGE_KEY);
-      const refreshToken = window.localStorage.getItem(REFRESH_TOKEN_STORAGE_KEY);
-      if (!token || !refreshToken) {
+      if (!token) {
         setStatus("anonymous");
         return;
       }
@@ -52,26 +49,9 @@ export function useAuthSession() {
     setError(null);
   }
 
-  async function bootstrap(email: string, password: string, displayName: string) {
-    const response = await bootstrapAdmin({
-      email,
-      password,
-      display_name: displayName.trim() || null,
-    });
-    persistAuthSession(response);
-    setUser(response.user);
-    setStatus("authenticated");
-    setError(null);
-  }
-
   async function signOut() {
     try {
-      const refreshToken = window.localStorage.getItem(REFRESH_TOKEN_STORAGE_KEY);
-      if (refreshToken) {
-        await logoutRequest(refreshToken);
-      } else {
-        await logoutRequest(null);
-      }
+      await logoutRequest(null);
     } catch {
       // Local sign-out still completes even if the API is unavailable.
     }
@@ -81,7 +61,6 @@ export function useAuthSession() {
   }
 
   return {
-    bootstrap,
     error,
     signIn,
     signOut,

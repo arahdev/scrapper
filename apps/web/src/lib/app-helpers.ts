@@ -24,7 +24,12 @@ export type JobSummary = {
   extraction_mode: ExtractionMode;
 };
 
-export type PageId = "running-jobs" | "instagram-auth" | "instagram-targets" | "instagram-lab";
+export type PageId =
+  | "running-jobs"
+  | "user-management"
+  | "instagram-auth"
+  | "instagram-targets"
+  | "instagram-lab";
 
 export type RecentJobRow = PipelineExecutionSummary & {
   source: "pipeline" | "jobs-fallback";
@@ -53,6 +58,9 @@ export function platformLabel(platform: PlatformName, platforms: SocialPlatform[
 export function pageTitle(page: PageId, platform: PlatformName, platforms: SocialPlatform[]) {
   if (page === "running-jobs") {
     return `${platformLabel(platform, platforms)} Operational Workspace`;
+  }
+  if (page === "user-management") {
+    return "User Management";
   }
   if (page === "instagram-auth") {
     return `${platformLabel(platform, platforms)} Account Session Manager`;

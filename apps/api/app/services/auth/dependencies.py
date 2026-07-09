@@ -29,3 +29,12 @@ def get_current_user(
         ) from exc
 
     return get_user_for_subject(str(payload["sub"]))
+
+
+def require_admin_user(current_user: AuthUserResponse = Depends(get_current_user)) -> AuthUserResponse:
+    if current_user.role.strip().lower() != "admin":
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Hanya admin yang boleh mengakses fitur ini.",
+        )
+    return current_user

@@ -19,6 +19,7 @@ Project ini diarahkan menjadi dashboard analytics dengan beberapa collector/scra
 - FastAPI sebagai backend-for-frontend
 - Auth, validasi request, orchestration, dan query result
 - Satu pintu untuk semua service internal
+- Detail auth login dan kontrol security ada di `docs/auth-security.md`
 
 ### `services/instagram-worker`
 

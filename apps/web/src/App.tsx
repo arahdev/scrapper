@@ -8,6 +8,7 @@ import {
   getPlatformLabStatus,
   getPipelineStatus,
   getRecentJobs,
+  listUsers,
   listSocialPlatforms,
   type PlatformName,
   listPlatformAccounts,
@@ -50,6 +51,7 @@ import LoginPage from "./pages/LoginPage";
 import PlatformAccountsPage from "./pages/PlatformAccountsPage";
 import PlatformLabPage from "./pages/PlatformLabPage";
 import PlatformTargetAccountsPage from "./pages/PlatformTargetAccountsPage";
+import UserManagementPage from "./pages/UserManagementPage";
 import { Button } from "./components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "./components/ui/card";
 import { Checkbox } from "./components/ui/checkbox";
@@ -85,7 +87,7 @@ const CRAWL_SETTINGS_DEFAULTS = {
 } as const;
 
 export default function App() {
-  const { bootstrap, error, signIn, signOut, status, user } = useAuthSession();
+  const { error, signIn, signOut, status, user } = useAuthSession();
 
   if (status === "loading") {
     return (
@@ -101,7 +103,7 @@ export default function App() {
   }
 
   if (!user) {
-    return <LoginPage error={error} onBootstrap={bootstrap} onLogin={signIn} />;
+    return <LoginPage error={error} onLogin={signIn} />;
   }
 
   return <OperationalApp currentUser={user} onLogout={() => void signOut()} />;
@@ -122,6 +124,7 @@ function OperationalApp({ currentUser, onLogout }: OperationalAppProps) {
     setIsSidebarCollapsed,
   } = usePlatformBootstrap();
   const [platforms, setPlatforms] = useState<SocialPlatform[]>([]);
+  const [users, setUsers] = useState<AuthUser[]>([]);
   const [health, setHealth] = useState<HealthState | null>(null);
   const [jobs, setJobs] = useState<JobSummary[]>([]);
   const [accounts, setAccounts] = useState<SocialAccount[]>([]);
@@ -198,6 +201,7 @@ function OperationalApp({ currentUser, onLogout }: OperationalAppProps) {
         fetchHealth(),
         fetchJobs(),
         listSocialPlatforms(),
+        listUsers(),
         listPlatformAccounts(activePlatform),
         listPlatformTargetAccounts(activePlatform),
         listExtractionConfigs(activePlatform),
@@ -214,6 +218,7 @@ function OperationalApp({ currentUser, onLogout }: OperationalAppProps) {
         healthResponse,
         jobsResponse,
         platformsResponse,
+        usersResponse,
         accountsResponse,
         targetAccountsResponse,
         extractionConfigsResponse,
@@ -221,6 +226,7 @@ function OperationalApp({ currentUser, onLogout }: OperationalAppProps) {
       setHealth(healthResponse);
       setJobs(jobsResponse.items);
       setPlatforms(platformsResponse.items);
+      setUsers(usersResponse.items);
       setAccounts(accountsResponse.items);
       setTargetAccounts(targetAccountsResponse.items);
       setExtractionConfigs(extractionConfigsResponse.items);
@@ -618,11 +624,20 @@ function OperationalApp({ currentUser, onLogout }: OperationalAppProps) {
           </button>
           <button
             type="button"
+            className={`nav-item ${activePage === "user-management" ? "active" : ""}`}
+            onClick={() => setActivePage("user-management")}
+            title="User Management"
+          >
+            <span className="nav-kicker">02</span>
+            <span className="nav-label">User Management</span>
+          </button>
+          <button
+            type="button"
             className={`nav-item ${activePage === "instagram-auth" ? "active" : ""}`}
             onClick={() => setActivePage("instagram-auth")}
             title={`${platformLabel(activePlatform, platforms)} Auth`}
           >
-            <span className="nav-kicker">02</span>
+            <span className="nav-kicker">03</span>
             <span className="nav-label">{platformLabel(activePlatform, platforms)} Auth</span>
           </button>
           <button
@@ -631,7 +646,7 @@ function OperationalApp({ currentUser, onLogout }: OperationalAppProps) {
             onClick={() => setActivePage("instagram-lab")}
             title={`${platformLabel(activePlatform, platforms)} Lab`}
           >
-            <span className="nav-kicker">03</span>
+            <span className="nav-kicker">04</span>
             <span className="nav-label">{platformLabel(activePlatform, platforms)} Lab</span>
           </button>
           <button
@@ -640,7 +655,7 @@ function OperationalApp({ currentUser, onLogout }: OperationalAppProps) {
             onClick={() => setActivePage("instagram-targets")}
             title={`${platformLabel(activePlatform, platforms)} Targets`}
           >
-            <span className="nav-kicker">04</span>
+            <span className="nav-kicker">05</span>
             <span className="nav-label">{platformLabel(activePlatform, platforms)} Targets</span>
           </button>
         </nav>
@@ -677,17 +692,19 @@ function OperationalApp({ currentUser, onLogout }: OperationalAppProps) {
             </h2>
           </div>
           <div className="flex items-center gap-3">
-            <Select
-              className="min-w-[180px] rounded-full border-[rgba(29,107,79,0.16)] bg-white/80 font-semibold text-[var(--accent-ink)] shadow-[0_10px_24px_rgba(25,44,32,0.06)]"
-              value={activePlatform}
-              onChange={(event) => setActivePlatform(event.target.value as PlatformName)}
-            >
-              {platforms.map((platform) => (
-                <option key={platform.name} value={platform.name}>
-                  {platform.display_name}
-                </option>
-              ))}
-            </Select>
+            {activePage !== "user-management" ? (
+              <Select
+                className="min-w-[180px] rounded-full border-[rgba(29,107,79,0.16)] bg-white/80 font-semibold text-[var(--accent-ink)] shadow-[0_10px_24px_rgba(25,44,32,0.06)]"
+                value={activePlatform}
+                onChange={(event) => setActivePlatform(event.target.value as PlatformName)}
+              >
+                {platforms.map((platform) => (
+                  <option key={platform.name} value={platform.name}>
+                    {platform.display_name}
+                  </option>
+                ))}
+              </Select>
+            ) : null}
             {activePage !== "instagram-lab" ? (
               <Button variant="secondary" type="button" onClick={() => void loadDashboard()}>
                 Refresh Data
@@ -1396,6 +1413,12 @@ function OperationalApp({ currentUser, onLogout }: OperationalAppProps) {
               </Card>
             </section>
           </>
+        ) : activePage === "user-management" ? (
+          <UserManagementPage
+            currentUser={currentUser}
+            users={users}
+            onRefreshUsers={loadDashboard}
+          />
         ) : activePage === "instagram-auth" ? (
           <PlatformAccountsPage
             accounts={accounts}

@@ -25,19 +25,11 @@ function getStoredAccessToken() {
   return window.localStorage.getItem(AUTH_TOKEN_STORAGE_KEY);
 }
 
-function getStoredRefreshToken() {
-  if (typeof window === "undefined") {
-    return null;
-  }
-  return window.localStorage.getItem(REFRESH_TOKEN_STORAGE_KEY);
-}
-
-function storeAuthTokens(accessToken: string, refreshToken: string) {
+function storeAuthTokens(accessToken: string) {
   if (typeof window === "undefined") {
     return;
   }
   window.localStorage.setItem(AUTH_TOKEN_STORAGE_KEY, accessToken);
-  window.localStorage.setItem(REFRESH_TOKEN_STORAGE_KEY, refreshToken);
 }
 
 export function clearStoredAuthTokens() {
@@ -62,15 +54,9 @@ async function parseError(response: Response): Promise<Error> {
 }
 
 async function attemptRefreshToken(): Promise<boolean> {
-  const refreshToken = getStoredRefreshToken();
-  if (!refreshToken) {
-    return false;
-  }
-
   const response = await fetch(`${API_BASE_URL}/auth/refresh`, {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ refresh_token: refreshToken }),
+    credentials: "include",
   });
   if (!response.ok) {
     return false;
@@ -78,9 +64,8 @@ async function attemptRefreshToken(): Promise<boolean> {
 
   const payload = (await response.json()) as {
     access_token: string;
-    refresh_token: string;
   };
-  storeAuthTokens(payload.access_token, payload.refresh_token);
+  storeAuthTokens(payload.access_token);
   return true;
 }
 
@@ -88,8 +73,8 @@ type RequestOptions = {
   retryOnAuthError?: boolean;
 };
 
-export function persistAuthSession(payload: { access_token: string; refresh_token: string }) {
-  storeAuthTokens(payload.access_token, payload.refresh_token);
+export function persistAuthSession(payload: { access_token: string }) {
+  storeAuthTokens(payload.access_token);
 }
 
 export async function request<T>(
@@ -105,6 +90,7 @@ export async function request<T>(
   const response = await fetch(`${API_BASE_URL}${path}`, {
     ...init,
     headers,
+    credentials: "include",
   });
   if (!response.ok) {
     const canRetry =
