@@ -1,5 +1,5 @@
-import { useEffect, useState } from "react";
-import { listUsers, type AuthUser } from "./lib/api";
+import type { AuthUser } from "./lib/api";
+import AppLoadingScreen from "./app/components/AppLoadingScreen";
 import OperationalShell from "./app/components/OperationalShell";
 import { usePlatformBootstrap } from "./app/hooks/usePlatformBootstrap";
 import { useAuthSession } from "./features/auth/hooks/useAuthSession";
@@ -9,23 +9,14 @@ import { usePipelineDashboard } from "./features/pipeline/hooks/usePipelineDashb
 import RunningJobsPage from "./features/pipeline/pages/RunningJobsPage";
 import PlatformAccountsPage from "./features/platform-accounts/pages/PlatformAccountsPage";
 import PlatformTargetAccountsPage from "./features/targets/pages/PlatformTargetAccountsPage";
+import { useUserManagement } from "./features/user-management/hooks/useUserManagement";
 import UserManagementPage from "./features/user-management/pages/UserManagementPage";
-import { Card, CardContent } from "./components/ui/card";
 
 export default function App() {
   const { error, signIn, signOut, status, user } = useAuthSession();
 
   if (status === "loading") {
-    return (
-      <main className="grid min-h-screen place-items-center px-4 py-8">
-        <Card className="w-full max-w-[360px] border-[var(--line)] bg-[rgba(255,255,252,0.9)] text-center">
-          <CardContent className="p-6">
-            <p className="mini-label">Analytics Console</p>
-            <p className="m-0 font-semibold">Checking session...</p>
-          </CardContent>
-        </Card>
-      </main>
-    );
+    return <AppLoadingScreen />;
   }
 
   if (!user) {
@@ -49,8 +40,7 @@ function OperationalApp({ currentUser, onLogout }: OperationalAppProps) {
     isSidebarCollapsed,
     setIsSidebarCollapsed,
   } = usePlatformBootstrap();
-  const [users, setUsers] = useState<AuthUser[]>([]);
-  const [usersError, setUsersError] = useState<string | null>(null);
+  const { loadUsers, users, usersError } = useUserManagement();
   const {
     accounts,
     activeTargetCount,
@@ -119,24 +109,9 @@ function OperationalApp({ currentUser, onLogout }: OperationalAppProps) {
     setActivePlatform,
   });
 
-  async function loadUsers() {
-    try {
-      const usersResponse = await listUsers();
-      setUsers(usersResponse.items);
-      setUsersError(null);
-    } catch (loadError) {
-      setUsersError(loadError instanceof Error ? loadError.message : String(loadError));
-      throw loadError;
-    }
-  }
-
   async function refreshOperationalData() {
     await Promise.all([loadDashboard(), loadUsers()]);
   }
-
-  useEffect(() => {
-    void loadUsers().catch(() => {});
-  }, []);
 
   const visibleError = error || usersError;
 
