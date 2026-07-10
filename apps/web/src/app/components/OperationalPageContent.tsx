@@ -1,0 +1,48 @@
+import type { PageId } from "../../lib/app-helpers";
+import RunningJobsPage, { type RunningJobsPageProps } from "../../features/pipeline/pages/RunningJobsPage";
+import PlatformAccountsPage, {
+  type PlatformAccountsPageProps,
+} from "../../features/platform-accounts/pages/PlatformAccountsPage";
+import PlatformTargetAccountsPage, {
+  type PlatformTargetAccountsPageProps,
+} from "../../features/targets/pages/PlatformTargetAccountsPage";
+import PlatformLabPage, { type PlatformLabPageProps } from "../../features/lab/pages/PlatformLabPage";
+import UserManagementPage, {
+  type UserManagementPageProps,
+} from "../../features/user-management/pages/UserManagementPage";
+
+type OperationalPageContentProps = {
+  activePage: PageId;
+  accountsPageProps: PlatformAccountsPageProps;
+  labPageProps: PlatformLabPageProps;
+  runningJobsPageProps: RunningJobsPageProps;
+  targetsPageProps: PlatformTargetAccountsPageProps;
+  userManagementPageProps: UserManagementPageProps;
+};
+
+export default function OperationalPageContent({
+  activePage,
+  accountsPageProps,
+  labPageProps,
+  runningJobsPageProps,
+  targetsPageProps,
+  userManagementPageProps,
+}: OperationalPageContentProps) {
+  if (activePage === "running-jobs") {
+    return <RunningJobsPage {...runningJobsPageProps} />;
+  }
+
+  if (activePage === "user-management") {
+    return <UserManagementPage {...userManagementPageProps} />;
+  }
+
+  if (activePage === "instagram-auth") {
+    return <PlatformAccountsPage {...accountsPageProps} />;
+  }
+
+  if (activePage === "instagram-targets") {
+    return <PlatformTargetAccountsPage {...targetsPageProps} />;
+  }
+
+  return <PlatformLabPage {...labPageProps} />;
+}

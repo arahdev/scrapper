@@ -1,4 +1,4 @@
-from app.schemas.platforms import PlatformName
+from app.features.shared.platforms import PlatformName
 from app.repositories.platform_repository import require_social_platform
 
 

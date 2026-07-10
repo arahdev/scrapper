@@ -1,4 +1,4 @@
-from app.schemas.pipelines import PipelineActionRequest
+from app.features.pipeline.schemas import PipelineActionRequest
 
 
 def validate_pipeline_payload(

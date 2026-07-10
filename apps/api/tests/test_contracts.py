@@ -13,19 +13,25 @@ os.environ.setdefault("API_CORS_ALLOWED_ORIGINS", "http://localhost:5173")
 
 from app.main import app
 from app.clients.worker_client import WorkerClientError, _request_json
+from app.features.accounts.schemas import SocialAccountSessionImportRequest
+from app.features.auth.login_throttle import ensure_login_allowed, record_login_failure, reset_login_failures
+from app.features.auth.schemas import AuthUserResponse
+from app.features.lab.errors import LabConflictError
+from app.features.lab.service import ACTIVE_JOB_CONFLICT_DETAIL, ensure_lab_unlocked
+from app.features.pipeline.schemas import (
+    PipelineActionRequest,
+    PipelineCrawlSettings,
+    PipelineLimits,
+    PipelineStageConfigSelection,
+)
+from app.features.targets.schemas import SocialTargetAccountResponse
+from app.features.users.schemas import UserStatusUpdateRequest
+from app.features.users.service import update_user_status
 from app.response import (
     http_exception_handler,
     request_validation_exception_handler,
     success_response,
     unhandled_exception_handler,
-)
-from app.routers.lab import ACTIVE_JOB_CONFLICT_DETAIL, _ensure_lab_unlocked
-from app.schemas.accounts import SocialAccountSessionImportRequest
-from app.schemas.pipelines import (
-    PipelineActionRequest,
-    PipelineCrawlSettings,
-    PipelineLimits,
-    PipelineStageConfigSelection,
 )
 from app.services.content.schedule import (
     calculate_mature_at,
@@ -35,13 +41,11 @@ from app.services.content.schedule import (
     maturity_deadline,
     schedule_next_detail_crawl,
 )
-from app.services.auth.admin_users import update_user_status
-from app.services.auth.login_throttle import ensure_login_allowed, record_login_failure, reset_login_failures
 from app.services.pipeline.validation import validate_pipeline_payload
-from app.services.pipeline_orchestrator import _discover_execution_options, _followup_content_limit
-from app.schemas.targets import SocialTargetAccountResponse
-from app.schemas.auth import AuthUserResponse
-from app.schemas.users import UserStatusUpdateRequest
+from app.services.pipeline.execution import (
+    discover_execution_options as _discover_execution_options,
+    followup_content_limit as _followup_content_limit,
+)
 
 
 class ApiRouteContractTests(unittest.TestCase):
@@ -207,8 +211,8 @@ class UserManagementServiceTests(unittest.TestCase):
             updated_at=now,
         )
 
-    @patch("app.services.auth.admin_users.user_repository.count_active_users_by_role")
-    @patch("app.services.auth.admin_users.user_repository.get_user_by_id")
+    @patch("app.features.users.service.user_repository.count_active_users_by_role")
+    @patch("app.features.users.service.user_repository.get_user_by_id")
     def test_cannot_disable_last_active_admin(self, get_user_by_id, count_active_users_by_role) -> None:
         current_user = self._user()
         get_user_by_id.return_value = current_user
@@ -223,14 +227,14 @@ class UserManagementServiceTests(unittest.TestCase):
 
 
 class LoginThrottleTests(unittest.TestCase):
-    @patch("app.services.auth.login_throttle.login_throttle_repository.clear_login_throttle")
+    @patch("app.features.auth.login_throttle.login_throttle_repository.clear_login_throttle")
     def test_reset_login_failures_clears_email_and_ip(self, clear_login_throttle) -> None:
         reset_login_failures("admin@example.com", "10.0.0.1")
 
         self.assertEqual(clear_login_throttle.call_count, 2)
 
-    @patch("app.services.auth.login_throttle.login_throttle_repository.get_login_throttle")
-    @patch("app.services.auth.login_throttle.login_throttle_repository.upsert_login_throttle")
+    @patch("app.features.auth.login_throttle.login_throttle_repository.get_login_throttle")
+    @patch("app.features.auth.login_throttle.login_throttle_repository.upsert_login_throttle")
     def test_record_login_failure_returns_lockout_when_threshold_reached(
         self,
         upsert_login_throttle,
@@ -248,7 +252,7 @@ class LoginThrottleTests(unittest.TestCase):
         self.assertIsNotNone(locked_until)
         self.assertEqual(upsert_login_throttle.call_count, 2)
 
-    @patch("app.services.auth.login_throttle.login_throttle_repository.get_login_throttle")
+    @patch("app.features.auth.login_throttle.login_throttle_repository.get_login_throttle")
     def test_ensure_login_allowed_raises_when_locked(self, get_login_throttle) -> None:
         get_login_throttle.return_value = {
             "failure_count": 5,
@@ -473,7 +477,7 @@ class PipelineOrchestratorOptionTests(unittest.TestCase):
         )
 
         with patch(
-            "app.services.pipeline_orchestrator.list_content_urls",
+            "app.services.pipeline.execution.list_content_urls",
             return_value=["https://instagram.com/p/abc"],
         ):
             options = _discover_execution_options(
@@ -494,12 +498,11 @@ class PipelineOrchestratorOptionTests(unittest.TestCase):
 
 class LabLockTests(unittest.TestCase):
     def test_lab_is_locked_when_active_jobs_exist(self) -> None:
-        with patch("app.routers.lab.job_store.has_active_jobs", return_value=True):
-            with self.assertRaises(HTTPException) as context:
-                _ensure_lab_unlocked("instagram")
+        with patch("app.features.lab.service.job_store.has_active_jobs", return_value=True):
+            with self.assertRaises(LabConflictError) as context:
+                ensure_lab_unlocked("instagram")
 
-        self.assertEqual(context.exception.status_code, 409)
-        self.assertEqual(context.exception.detail, ACTIVE_JOB_CONFLICT_DETAIL)
+        self.assertEqual(str(context.exception), ACTIVE_JOB_CONFLICT_DETAIL)
 
 
 class WorkerClientTests(unittest.TestCase):

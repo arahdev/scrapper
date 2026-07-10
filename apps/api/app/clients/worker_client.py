@@ -4,7 +4,7 @@ from typing import Any
 from urllib import error, request
 
 from app.config import settings
-from app.schemas.platforms import PlatformName
+from app.features.shared.platforms import PlatformName
 from app.services.platform_registry import get_worker_url
 
 

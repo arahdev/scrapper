@@ -3,8 +3,8 @@ from datetime import UTC, datetime, timedelta
 from uuid import UUID
 
 from app.db import db_connection
-from app.schemas.pipelines import PipelineActionRequest, PipelineExecutionSummary, PipelineStatusResponse
-from app.schemas.platforms import PlatformName
+from app.features.pipeline.schemas import PipelineActionRequest, PipelineExecutionSummary, PipelineStatusResponse
+from app.features.shared.platforms import PlatformName
 
 
 def _default_status() -> PipelineStatusResponse:

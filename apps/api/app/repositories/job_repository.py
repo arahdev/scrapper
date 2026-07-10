@@ -4,7 +4,7 @@ from typing import Any
 from uuid import UUID, uuid4
 
 from app.db import db_connection
-from app.schemas.jobs import ExtractionMode, JobResponse, ServiceName
+from app.features.jobs.schemas import ExtractionMode, JobResponse, ServiceName
 
 
 def _row_to_job(row: tuple[object, ...]) -> JobResponse:

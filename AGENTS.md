@@ -72,6 +72,19 @@ Area backend yang sudah modular:
 - `app/routers/platforms.py`
 - `app/main.py`
 
+Catatan modular backend terbaru:
+
+- Source of truth domain baru berada di `app/features/<domain>/`.
+- Pola default feature: `router.py`, `service.py`, `repository.py`, `schemas.py`.
+- Jika domain butuh concern tambahan, boleh tambah file spesifik seperti `dependencies.py`, `security.py`, `helpers.py`, `auth_actions.py`, `session_actions.py`, atau `errors.py`, tetapi tetap dalam folder feature yang sama.
+- Shared schema lintas domain berada di `app/features/shared/`.
+- `app/schemas/*` sekarang diperlakukan sebagai compatibility facade. Untuk kode internal baru, utamakan import langsung dari `app.features.<domain>.schemas` atau `app.features.shared.*`.
+- `app/routers/*` yang hanya berisi `from app.features... import router` diperlakukan sebagai compatibility facade. Untuk registration baru di `app/main.py`, utamakan import langsung dari `app.features.<domain>.router`.
+- `app/services/*` lama yang hanya me-reexport logic feature diperlakukan sebagai compatibility facade. Jangan tambah business logic baru ke facade tersebut.
+- `app/repositories/*` tetap menjadi rumah SQL/raw persistence. `app/features/<domain>/repository.py` berfungsi sebagai domain barrel menuju repository shared yang relevan, bukan tempat menaruh SQL baru.
+- Jika menambah module backend baru, hindari langsung membuat facade baru di `app/schemas/*` atau `app/routers/*` kecuali memang dibutuhkan untuk compatibility bertahap.
+- Sebelum menghapus facade lama, pastikan seluruh import internal, test, dan patch path sudah pindah ke jalur `app.features.*` atau `app.features.shared.*`.
+
 ### Instagram Worker: `services/instagram-worker`
 
 - `app/main.py` hanya bootstrap FastAPI dan include router.
@@ -116,6 +129,13 @@ Refactor hanya bila ada kebutuhan nyata:
 - Ada test/validasi yang cukup untuk area berisiko.
 
 Jangan refactor bila hanya rename, membuat folder lebih dalam, atau area sudah punya boundary jelas.
+
+Untuk migrasi modular backend, urutan refactor yang diutamakan:
+
+- Pindahkan source of truth ke `app/features/<domain>/`.
+- Pertahankan facade lama di `app/routers/*`, `app/schemas/*`, atau `app/services/*` bila masih ada referensi.
+- Bersihkan import internal ke `app.features.*` dan `app.features.shared.*` terlebih dahulu.
+- Hapus facade lama hanya setelah referensinya benar-benar nol dan validasi backend tetap hijau.
 
 ## Kontrak Yang Harus Dijaga
 

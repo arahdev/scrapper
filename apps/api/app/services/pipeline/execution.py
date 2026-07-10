@@ -1,0 +1,559 @@
+from __future__ import annotations
+
+from datetime import UTC, datetime
+from uuid import uuid4
+
+from app.clients.worker_client import WorkerClientError
+from app.repositories.content_repository import (
+    finalize_comment_crawl,
+    list_content_urls,
+    list_due_comment_contents,
+    list_due_detail_contents,
+    mark_detail_crawl_failed,
+    upsert_comments,
+    upsert_discovered_posts,
+    upsert_post_details,
+)
+from app.repositories.extraction_config_repository import get_extraction_config
+from app.repositories.pipeline_repository import pipeline_store
+from app.repositories.target_account_repository import (
+    get_social_target_account,
+    list_social_target_accounts,
+    update_target_account_last_crawled_at,
+)
+from app.features.jobs.schemas import ExtractionMode
+from app.features.jobs.service import run_platform_job
+from app.features.pipeline.schemas import PipelineActionRequest, PipelineExecutionSummary, PipelineStageProgress
+from app.features.targets.schemas import SocialTargetAccountResponse
+from app.services.pipeline.helpers import (
+    build_running_execution_summary,
+    format_duration,
+    stage1_progress,
+    stage2_progress,
+    stage3_progress,
+)
+
+MAX_COMMENT_CRAWL_TARGET = 1000
+DEFAULT_INCREMENTAL_EXISTING_LIMIT = 15
+
+
+def resolve_targets(payload: PipelineActionRequest) -> list[SocialTargetAccountResponse]:
+    if payload.target_scope == "all_active_targets":
+        targets = list_social_target_accounts(payload.platform)
+        if not targets:
+            raise ValueError("Belum ada active target account untuk Auto Pipeline.")
+        return targets
+
+    if payload.target_account_id is not None:
+        target = get_social_target_account(payload.target_account_id, payload.platform)
+        if target is None:
+            raise ValueError("Social target account not found")
+        return [target]
+
+    raise ValueError("Pilih registered target account untuk Run Once.")
+
+
+def run_stage(
+    *,
+    payload: PipelineActionRequest,
+    target_url: str,
+    extraction_mode: ExtractionMode,
+    extraction_config_id,
+    target_account_id=None,
+    execution_options: dict[str, object] | None = None,
+):
+    return run_platform_job(
+        account_id=payload.account_id,
+        service=payload.platform,
+        target_url=target_url,
+        extraction_mode=extraction_mode,
+        extraction_config_id=extraction_config_id,
+        target_account_id=target_account_id,
+        execution_options=execution_options,
+    )
+
+
+def target_account_id_for_persistence(target: SocialTargetAccountResponse) -> int | None:
+    return target.id
+
+
+def discover_execution_options(
+    payload: PipelineActionRequest,
+    target: SocialTargetAccountResponse,
+    *,
+    target_account_id: int | None,
+) -> dict[str, object]:
+    crawl_settings = payload.crawl_settings
+    if target.last_crawled_at is None:
+        return {
+            "max_scroll": crawl_settings.max_scroll,
+            "max_posts": payload.initial_limits.max_posts,
+            "stop_after_no_new_items": crawl_settings.stop_after_no_new_items,
+            "min_delay": crawl_settings.min_delay,
+            "max_delay": crawl_settings.max_delay,
+        }
+
+    execution_options: dict[str, object] = {
+        "max_scroll": crawl_settings.max_scroll,
+        "max_new_posts": payload.incremental_limits.max_posts,
+        "stop_after_existing_items": DEFAULT_INCREMENTAL_EXISTING_LIMIT,
+        "stop_after_no_new_items": crawl_settings.stop_after_no_new_items,
+        "min_delay": crawl_settings.min_delay,
+        "max_delay": crawl_settings.max_delay,
+    }
+    if target_account_id is not None:
+        execution_options["known_post_urls"] = list_content_urls(
+            payload.platform,
+            target_account_id=target_account_id,
+        )
+    return execution_options
+
+
+def followup_content_limit(processed_count: int | None) -> int:
+    if processed_count is None or processed_count <= 0:
+        return 0
+    return processed_count
+
+
+def pipeline_followup_limit(payload: PipelineActionRequest, processed_count: int | None) -> int:
+    baseline = payload.incremental_limits.max_posts
+    discovered = followup_content_limit(processed_count)
+    return max(discovered, baseline)
+
+
+def comment_execution_options(
+    payload: PipelineActionRequest,
+    *,
+    comment_count: int | None,
+) -> dict[str, object]:
+    crawl_settings = payload.crawl_settings
+    return {
+        "auto_scroll_comments": True,
+        "target_comment_count": (
+            min(int(comment_count), MAX_COMMENT_CRAWL_TARGET)
+            if comment_count is not None
+            else None
+        ),
+        "max_scroll": crawl_settings.max_scroll,
+        "stop_after_no_new_items": crawl_settings.stop_after_no_new_items,
+        "min_delay": crawl_settings.min_delay,
+        "max_delay": crawl_settings.max_delay,
+    }
+
+
+def persist_execution(
+    *,
+    platform: str,
+    summary: PipelineExecutionSummary,
+    payload: PipelineActionRequest,
+    retry_kind: str,
+) -> PipelineExecutionSummary:
+    return pipeline_store.record_execution(
+        platform,
+        summary,
+        retry_kind=retry_kind,
+        retry_payload=payload,
+    )
+
+
+def _record_failed_execution(
+    *,
+    payload: PipelineActionRequest,
+    summary: PipelineExecutionSummary,
+    started_at: datetime,
+    retry_kind: str,
+    error: Exception,
+    processed_total: int | None = None,
+    stage_progress: PipelineStageProgress | None = None,
+) -> PipelineExecutionSummary:
+    pipeline_store.mark_error(payload.platform, str(error))
+    failed_at = datetime.now(UTC)
+    failed_summary = summary.model_copy(
+        update={
+            "status": "failed",
+            "finished_at": failed_at,
+            "duration": format_duration(started_at, failed_at),
+            "error_message": str(error),
+            "processed": processed_total if processed_total is not None else summary.processed,
+            "failed": max(1, summary.failed or 0),
+            "stage_progress": stage_progress or summary.stage_progress,
+        }
+    )
+    return persist_execution(
+        platform=payload.platform,
+        summary=failed_summary,
+        payload=payload,
+        retry_kind=retry_kind,
+    )
+
+
+def _run_stage1_discover(
+    payload: PipelineActionRequest,
+    target: SocialTargetAccountResponse,
+    *,
+    target_account_id: int | None,
+) -> tuple[object, dict[str, int], int | None, datetime, datetime]:
+    stage_started_at = datetime.now(UTC)
+    job = run_stage(
+        payload=payload,
+        target_url=target.target_url,
+        extraction_mode="post",
+        extraction_config_id=payload.stage_configs.discover_config_id,
+        target_account_id=payload.target_account_id,
+        execution_options=discover_execution_options(
+            payload,
+            target,
+            target_account_id=target_account_id,
+        ),
+    )
+    persist_metrics = upsert_discovered_posts(
+        platform=payload.platform,
+        target_account_id=target_account_id,
+        rows=(job.result or {}).get("raw_rows") or [],
+    )
+    if job.status == "succeeded" and payload.target_account_id == target.id:
+        update_target_account_last_crawled_at(target.id, platform=payload.platform)
+    stage_finished_at = datetime.now(UTC)
+    found = (job.result or {}).get("candidate_count")
+    return job, persist_metrics, found, stage_started_at, stage_finished_at
+
+
+def _run_stage2_details(
+    payload: PipelineActionRequest,
+    *,
+    target_account_id: int | None,
+    followup_limit: int,
+) -> tuple[int, int, int, list[str], datetime, datetime]:
+    stage_started = datetime.now(UTC)
+    processed = 0
+    succeeded = 0
+    failed = 0
+    errors: list[str] = []
+    due_detail_contents = (
+        list_due_detail_contents(
+            payload.platform,
+            limit=followup_limit,
+            target_account_id=target_account_id,
+        )
+        if target_account_id is not None and followup_limit > 0
+        else []
+    )
+    if payload.stage_configs.caption_config_id is not None:
+        for content in due_detail_contents:
+            job = run_stage(
+                payload=payload,
+                target_url=content["content_url"],
+                extraction_mode="caption",
+                extraction_config_id=payload.stage_configs.caption_config_id,
+                target_account_id=payload.target_account_id,
+            )
+            rows = (job.result or {}).get("raw_rows") or []
+            row = rows[0] if rows else {}
+            if row:
+                metrics = upsert_post_details(
+                    platform=payload.platform,
+                    target_account_id=target_account_id,
+                    row=row,
+                )
+            else:
+                mark_detail_crawl_failed(platform=payload.platform, content_id=content["id"])
+                metrics = {"processed": 1, "succeeded": 0, "failed": 1}
+            processed += metrics["processed"]
+            succeeded += metrics["succeeded"]
+            failed += metrics["failed"]
+            if (job.error or job.status == "failed") and not row:
+                mark_detail_crawl_failed(platform=payload.platform, content_id=content["id"])
+            if job.error or job.status == "failed":
+                errors.append(job.error or f"Job 2 failed for {content['content_url']}")
+    stage_finished = datetime.now(UTC)
+    return processed, succeeded, failed, errors, stage_started, stage_finished
+
+
+def _run_stage3_comments(
+    payload: PipelineActionRequest,
+    *,
+    target_account_id: int | None,
+    followup_limit: int,
+) -> tuple[int, int, int, list[str], datetime, datetime]:
+    comment_config = get_extraction_config(
+        payload.stage_configs.comments_config_id,
+        payload.platform,
+    )
+    label_map = {
+        column.source_path: column.label for column in (comment_config.columns if comment_config else [])
+    }
+    stage_started = datetime.now(UTC)
+    processed = 0
+    collected = 0
+    failed = 0
+    errors: list[str] = []
+    due_comment_contents = (
+        list_due_comment_contents(
+            payload.platform,
+            limit=followup_limit,
+            target_account_id=target_account_id,
+        )
+        if target_account_id is not None and followup_limit > 0
+        else []
+    )
+    for content in due_comment_contents:
+        job = run_stage(
+            payload=payload,
+            target_url=content["content_url"],
+            extraction_mode="comment",
+            extraction_config_id=payload.stage_configs.comments_config_id,
+            target_account_id=payload.target_account_id,
+            execution_options=comment_execution_options(payload, comment_count=content["comment_count"]),
+        )
+        metrics = upsert_comments(
+            platform=payload.platform,
+            content_id=content["id"],
+            rows=(job.result or {}).get("raw_rows") or [],
+            label_map=label_map,
+        )
+        finalize_comment_crawl(
+            platform=payload.platform,
+            content_id=content["id"],
+            collected_comments=metrics["collected_comments"],
+            target_comments=content["comment_count"],
+            status_reason=((job.result or {}).get("scroll_plan") or {}).get("stop_reason"),
+        )
+        processed += metrics["processed"]
+        collected += metrics["collected_comments"]
+        failed += metrics["failed"]
+        if job.error or job.status == "failed":
+            errors.append(job.error or f"Job 3 failed for {content['content_url']}")
+    stage_finished = datetime.now(UTC)
+    return processed, collected, failed, errors, stage_started, stage_finished
+
+
+def execute_discover_once(payload: PipelineActionRequest) -> PipelineExecutionSummary:
+    started_at = datetime.now(UTC)
+    target = resolve_targets(payload)[0]
+    target_account_id = target_account_id_for_persistence(target)
+    execution_id = uuid4()
+    summary = build_running_execution_summary(
+        job_id=execution_id,
+        target=target,
+        job_type="post",
+        started_at=started_at,
+        stage_progress=PipelineStageProgress(job_1=stage1_progress()),
+    )
+    persist_execution(
+        platform=payload.platform,
+        summary=summary,
+        payload=payload,
+        retry_kind="discover-once",
+    )
+
+    try:
+        job, persist_metrics, found, stage_started_at, stage_finished_at = _run_stage1_discover(
+            payload,
+            target,
+            target_account_id=target_account_id,
+        )
+    except (ValueError, WorkerClientError) as exc:
+        _record_failed_execution(
+            payload=payload,
+            summary=summary.model_copy(update={"failed": 1}),
+            started_at=started_at,
+            retry_kind="discover-once",
+            error=exc,
+        )
+        raise
+
+    finished_at = datetime.now(UTC)
+    failed = 1 if job.error or job.status == "failed" else 0
+    summary = summary.model_copy(
+        update={
+            "status": job.status,
+            "finished_at": finished_at,
+            "duration": format_duration(started_at, finished_at),
+            "error_message": job.error,
+            "found": found,
+            "new": persist_metrics["new"],
+            "processed": persist_metrics["processed"],
+            "failed": failed,
+            "stage_progress": PipelineStageProgress(
+                job_1=stage1_progress(
+                    found=found,
+                    new=persist_metrics["new"],
+                    existing=persist_metrics["existing"],
+                    duration=format_duration(stage_started_at, stage_finished_at),
+                )
+            ),
+        }
+    )
+    pipeline_store.mark_manual_activity(payload.platform, "Run Discover Once selesai.")
+    return persist_execution(
+        platform=payload.platform,
+        summary=summary,
+        payload=payload,
+        retry_kind="discover-once",
+    )
+
+
+def _run_full_pipeline_once(
+    payload: PipelineActionRequest,
+    *,
+    execution_id,
+    started_at: datetime,
+) -> PipelineExecutionSummary:
+    target = resolve_targets(payload)[0]
+    stage_progress = PipelineStageProgress()
+    errors: list[str] = []
+    found = None
+    processed_total = 0
+    target_account_id = target_account_id_for_persistence(target)
+    summary = build_running_execution_summary(
+        job_id=execution_id,
+        target=target,
+        job_type="full_pipeline",
+        started_at=started_at,
+        stage_progress=stage_progress,
+    )
+    persist_execution(
+        platform=payload.platform,
+        summary=summary,
+        payload=payload,
+        retry_kind="full-pipeline-once",
+    )
+
+    try:
+        job1, stage1_metrics, found, stage1_started, stage1_finished = _run_stage1_discover(
+            payload,
+            target,
+            target_account_id=target_account_id,
+        )
+        stage_progress.job_1 = stage1_progress(
+            found=found,
+            new=stage1_metrics["new"],
+            existing=stage1_metrics["existing"],
+            duration=format_duration(stage1_started, stage1_finished),
+        )
+        summary = summary.model_copy(
+            update={
+                "found": found,
+                "new": stage1_metrics["new"],
+                "processed": processed_total,
+                "failed": len(errors),
+                "stage_progress": stage_progress,
+            }
+        )
+        persist_execution(platform=payload.platform, summary=summary, payload=payload, retry_kind="full-pipeline-once")
+        if job1.error or job1.status == "failed":
+            errors.append(job1.error or "Job 1 failed")
+
+        followup_limit = pipeline_followup_limit(payload, stage1_metrics["processed"])
+        stage2_processed, stage2_succeeded, stage2_failed, stage2_errors, stage2_started, stage2_finished = _run_stage2_details(
+            payload,
+            target_account_id=target_account_id,
+            followup_limit=followup_limit,
+        )
+        errors.extend(stage2_errors)
+        processed_total += stage2_processed
+        stage_progress.job_2 = stage2_progress(
+            processed=stage2_processed,
+            succeeded=stage2_succeeded,
+            failed=stage2_failed,
+            duration=format_duration(stage2_started, stage2_finished),
+        )
+        summary = summary.model_copy(
+            update={
+                "found": found,
+                "new": stage1_metrics["new"],
+                "processed": processed_total,
+                "failed": len(errors) + stage2_failed,
+                "stage_progress": stage_progress,
+            }
+        )
+        persist_execution(platform=payload.platform, summary=summary, payload=payload, retry_kind="full-pipeline-once")
+
+        if payload.stage_configs.comments_enabled and payload.stage_configs.comments_config_id is not None:
+            (
+                stage3_processed,
+                stage3_collected,
+                stage3_failed,
+                stage3_errors,
+                stage3_started,
+                stage3_finished,
+            ) = _run_stage3_comments(
+                payload,
+                target_account_id=target_account_id,
+                followup_limit=followup_limit,
+            )
+            errors.extend(stage3_errors)
+            processed_total += stage3_processed
+            stage_progress.job_3 = stage3_progress(
+                processed=stage3_processed,
+                collected_comments=stage3_collected,
+                failed=stage3_failed,
+                duration=format_duration(stage3_started, stage3_finished),
+            )
+            summary = summary.model_copy(
+                update={
+                    "found": found,
+                    "new": stage1_metrics["new"],
+                    "processed": processed_total,
+                    "failed": len(errors) + stage2_failed + stage3_failed,
+                    "stage_progress": stage_progress,
+                }
+            )
+            persist_execution(platform=payload.platform, summary=summary, payload=payload, retry_kind="full-pipeline-once")
+
+    except (ValueError, WorkerClientError) as exc:
+        _record_failed_execution(
+            payload=payload,
+            summary=summary.model_copy(update={"failed": max(1, len(errors))}),
+            started_at=started_at,
+            retry_kind="full-pipeline-once",
+            error=exc,
+            processed_total=processed_total,
+            stage_progress=stage_progress,
+        )
+        raise
+
+    if not errors and payload.target_account_id == target.id:
+        update_target_account_last_crawled_at(target.id, platform=payload.platform)
+
+    finished_at = datetime.now(UTC)
+    error_message = " | ".join(errors) if errors else None
+    status = "failed" if errors else "succeeded"
+    summary = summary.model_copy(
+        update={
+            "status": status,
+            "finished_at": finished_at,
+            "duration": format_duration(started_at, finished_at),
+            "error_message": error_message,
+            "found": found,
+            "new": stage_progress.job_1.new if stage_progress.job_1 else None,
+            "processed": processed_total,
+            "failed": len(errors),
+            "stage_progress": stage_progress,
+        }
+    )
+    pipeline_store.mark_manual_activity(payload.platform, "Run Full Pipeline Once selesai.")
+    return persist_execution(platform=payload.platform, summary=summary, payload=payload, retry_kind="full-pipeline-once")
+
+
+def execute_full_pipeline_once(payload: PipelineActionRequest) -> PipelineExecutionSummary:
+    return _run_full_pipeline_once(payload, execution_id=uuid4(), started_at=datetime.now(UTC))
+
+
+def submit_full_pipeline_once(payload: PipelineActionRequest) -> PipelineExecutionSummary:
+    started_at = datetime.now(UTC)
+    target = resolve_targets(payload)[0]
+    summary = build_running_execution_summary(
+        job_id=uuid4(),
+        target=target,
+        job_type="full_pipeline",
+        started_at=started_at,
+        stage_progress=PipelineStageProgress(),
+    )
+    persist_execution(platform=payload.platform, summary=summary, payload=payload, retry_kind="full-pipeline-once")
+    pipeline_store.mark_manual_activity(payload.platform, "Run Full Pipeline Once sedang berjalan.")
+    return summary
+
+
+def continue_full_pipeline_once(payload: PipelineActionRequest, execution_id, started_at: datetime) -> None:
+    _run_full_pipeline_once(payload, execution_id=execution_id, started_at=started_at)
