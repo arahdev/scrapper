@@ -682,6 +682,17 @@ export default function RunningJobsPage({
                       {selectedExecution?.stage_progress?.job_3?.duration ?? "-"}
                     </strong>
                   </div>
+                  <div className="briefing-row">
+                    <span>Job 3 scroll audit</span>
+                    <strong>
+                      stop_reason {selectedExecution?.stage_progress?.job_3?.last_stop_reason ?? "-"} |
+                      performed_scrolls{" "}
+                      {selectedExecution?.stage_progress?.job_3?.last_performed_scrolls ?? "-"} |
+                      max_scroll {selectedExecution?.stage_progress?.job_3?.last_max_scroll ?? "-"} |
+                      target_comment_count{" "}
+                      {selectedExecution?.stage_progress?.job_3?.last_target_comment_count ?? "-"}
+                    </strong>
+                  </div>
                 </div>
               </CardContent>
             </Card>

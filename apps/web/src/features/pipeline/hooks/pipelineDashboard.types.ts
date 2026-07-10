@@ -75,7 +75,7 @@ export const INCREMENTAL_LIMIT_DEFAULTS = {
 } as const;
 
 export const CRAWL_SETTINGS_DEFAULTS = {
-  max_scroll: 80,
+  max_scroll: 100,
   stop_after_no_new_items: 5,
   min_delay: 5.0,
   max_delay: 10.0,
