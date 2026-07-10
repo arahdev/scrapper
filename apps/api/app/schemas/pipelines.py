@@ -1,3 +1,5 @@
+"""Compatibility facade for pipeline schemas."""
+
 from app.features.pipeline.schemas import (
     PipelineActionRequest,
     PipelineCrawlSettings,

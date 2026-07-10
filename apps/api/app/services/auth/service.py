@@ -1,3 +1,5 @@
+"""Compatibility facade for auth service helpers."""
+
 from app.features.auth.service import (
     authenticate_user,
     bootstrap_admin,

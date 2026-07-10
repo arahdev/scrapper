@@ -52,3 +52,51 @@ Project ini diarahkan menjadi dashboard analytics dengan beberapa collector/scra
 - Semua contract antarlayer harus eksplisit.
 - POC yang masih ada dipakai hanya sebagai sumber migrasi, bukan target arsitektur akhir.
 - Shared scraper core boleh dipakai lintas service, tapi tidak boleh memuat logic HTTP/UI.
+
+## Backend Modular API
+
+Untuk `apps/api`, arsitektur yang sedang dituju adalah feature-first dengan boundary layer yang tetap jelas.
+
+### Source of truth
+
+- Domain baru diletakkan di `apps/api/app/features/<domain>/`
+- Pola minimal per domain:
+  - `router.py`
+  - `service.py`
+  - `repository.py`
+  - `schemas.py`
+- Bila dibutuhkan, domain boleh punya file tambahan seperti:
+  - `dependencies.py`
+  - `security.py`
+  - `errors.py`
+  - `helpers.py`
+  - `auth_actions.py`
+  - `session_actions.py`
+
+### Shared primitives
+
+- Schema atau primitive lintas domain diletakkan di `apps/api/app/features/shared/`
+- Contoh saat ini:
+  - `response.py`
+  - `platforms.py`
+  - `extraction_fields.py`
+
+### Compatibility facade
+
+- `apps/api/app/schemas/*` dipertahankan flat sebagai facade kompatibilitas
+- `apps/api/app/routers/*` dipertahankan untuk wrapper transisi bila masih ada import lama
+- `apps/api/app/services/*` tertentu juga bisa menjadi facade transisi bila test atau modul lama masih mengimpor path tersebut
+
+Aturan praktis:
+
+- Kode internal baru sebaiknya import dari `app.features.<domain>.*` atau `app.features.shared.*`
+- Jangan menambah logic baru ke facade compatibility
+- Hapus facade lama hanya setelah semua referensi internal dan test sudah pindah
+
+### Layering
+
+- `router.py`: HTTP layer, request/response mapping, dependency injection, exception mapping
+- `service.py`: business/use-case orchestration
+- `repository.py` di feature: domain barrel menuju persistence yang relevan
+- `app/repositories/*`: raw SQL dan persistence implementation
+- `app/clients/*`: integrasi HTTP/service eksternal

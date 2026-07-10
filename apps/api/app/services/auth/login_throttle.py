@@ -1,3 +1,5 @@
+"""Compatibility facade for auth login throttling."""
+
 from app.features.auth import login_throttle as _impl
 from app.features.auth.login_throttle import (
     _lockout_exception,

@@ -1,3 +1,5 @@
+"""Compatibility facade for the lab feature router."""
+
 from fastapi import HTTPException
 
 from app.features.lab import service as _service

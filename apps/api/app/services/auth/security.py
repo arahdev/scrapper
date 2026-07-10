@@ -1,3 +1,5 @@
+"""Compatibility facade for auth security helpers."""
+
 from app.features.auth.security import (
     AuthTokenError,
     PASSWORD_HASH_ALGORITHM,

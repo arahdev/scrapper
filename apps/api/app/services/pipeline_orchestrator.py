@@ -1,3 +1,5 @@
+"""Compatibility facade for pipeline orchestration helpers."""
+
 from app.repositories.content_repository import list_content_urls
 from app.services.pipeline.execution import (
     DEFAULT_INCREMENTAL_EXISTING_LIMIT,
