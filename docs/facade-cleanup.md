@@ -19,15 +19,12 @@ Facade berikut masih punya referensi aktif saat audit terakhir, jadi belum aman 
 - `app/schemas/users.py`
   - dipakai test contract
 - `app/services/auth/admin_users.py`
-  - dipakai test contract dan patch path lama
 - `app/services/auth/login_throttle.py`
-  - dipakai test contract dan patch path lama
 - `app/services/auth/security.py`
-  - dipakai `from app.services.auth import security` pada test auth security
 - `app/services/job_executor.py`
   - masih dipakai `app/services/pipeline/execution.py`
 - `app/services/pipeline_orchestrator.py`
-  - dipakai test contract dan `features/pipeline/service.py`
+  - dipakai `features/pipeline/service.py`
 
 ## Batch 1: Aman Dihapus
 

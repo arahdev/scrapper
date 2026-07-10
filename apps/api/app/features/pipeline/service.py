@@ -12,8 +12,8 @@ from app.features.pipeline.schemas import (
     PipelineExecutionSummary,
     PipelineStatusResponse,
 )
+from app.services.pipeline.execution import continue_full_pipeline_once, execute_discover_once, submit_full_pipeline_once
 from app.services.pipeline.validation import validate_pipeline_payload
-from app.services.pipeline_orchestrator import continue_full_pipeline_once, execute_discover_once, submit_full_pipeline_once
 
 
 class PipelineServiceError(ValueError):
