@@ -13,23 +13,25 @@ os.environ.setdefault("API_CORS_ALLOWED_ORIGINS", "http://localhost:5173")
 
 from app.main import app
 from app.clients.worker_client import WorkerClientError, _request_json
+from app.features.accounts.schemas import SocialAccountSessionImportRequest
 from app.features.auth.login_throttle import ensure_login_allowed, record_login_failure, reset_login_failures
 from app.features.auth.schemas import AuthUserResponse
 from app.features.lab.errors import LabConflictError
 from app.features.lab.service import ACTIVE_JOB_CONFLICT_DETAIL, ensure_lab_unlocked
+from app.features.pipeline.schemas import (
+    PipelineActionRequest,
+    PipelineCrawlSettings,
+    PipelineLimits,
+    PipelineStageConfigSelection,
+)
+from app.features.targets.schemas import SocialTargetAccountResponse
+from app.features.users.schemas import UserStatusUpdateRequest
 from app.features.users.service import update_user_status
 from app.response import (
     http_exception_handler,
     request_validation_exception_handler,
     success_response,
     unhandled_exception_handler,
-)
-from app.schemas.accounts import SocialAccountSessionImportRequest
-from app.schemas.pipelines import (
-    PipelineActionRequest,
-    PipelineCrawlSettings,
-    PipelineLimits,
-    PipelineStageConfigSelection,
 )
 from app.services.content.schedule import (
     calculate_mature_at,
@@ -44,8 +46,6 @@ from app.services.pipeline.execution import (
     discover_execution_options as _discover_execution_options,
     followup_content_limit as _followup_content_limit,
 )
-from app.schemas.targets import SocialTargetAccountResponse
-from app.schemas.users import UserStatusUpdateRequest
 
 
 class ApiRouteContractTests(unittest.TestCase):
