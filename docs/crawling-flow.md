@@ -162,7 +162,8 @@ Aturan scheduling detail:
 
 Aturan `is_engagement_final` untuk detail:
 
-- umur `<= 7 hari` -> `false`
+- jika `detail_status = 'DONE'` dan `comment_status = 'DONE'` -> `true`
+- selain itu, umur `<= 7 hari` -> `false`
 - umur `> 7 hari` -> `true`
 
 Jika `comment_count = 0`, backend langsung set:
@@ -199,7 +200,8 @@ Aturan scheduling comments:
 
 Aturan `is_engagement_final` untuk comments:
 
-- umur `<= 7 hari` -> `false`
+- jika `detail_status = 'DONE'` dan `comment_status = 'DONE'` -> `true`
+- selain itu, umur `<= 7 hari` -> `false`
 - umur `> 7 hari` -> `true`
 
 Status comment:
@@ -285,7 +287,9 @@ Field penting:
   - jadwal kapan item boleh dipertimbangkan lagi oleh `Job 3`
   - dipakai untuk menahan retry comment agar tidak berjalan pada setiap run
 - `is_engagement_final`
-  - penanda bahwa umur content sudah lebih dari `7 hari`
+  - penanda bahwa content dianggap final untuk pipeline utama
+  - prioritas utamanya sekarang berbasis completion: `detail_status = 'DONE'` dan `comment_status = 'DONE'`
+  - fallback lama berbasis umur `> 7 hari` tetap ada sebagai safety net scheduler
   - jika sudah `true`, update dari flow comment tidak akan menurunkannya lagi ke `false`
   - pada flow efisiensi saat ini, field ini masih relevan untuk scheduling, tetapi `detail_status = 'DONE'` tetap menjadi penghalang utama agar item tidak masuk `Job 2` lagi
 

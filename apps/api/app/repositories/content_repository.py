@@ -107,6 +107,17 @@ def _detail_status_for_row(row: dict[str, Any]) -> str:
     return "DONE" if has_published_at and has_supporting_data else "PARTIAL"
 
 
+def _resolve_engagement_final(
+    *,
+    detail_status: str,
+    comment_status: str,
+    scheduled_is_final: bool,
+) -> bool:
+    if detail_status == "DONE" and comment_status == "DONE":
+        return True
+    return scheduled_is_final
+
+
 def _row_to_content_item(row: tuple[Any, ...]) -> dict[str, Any]:
     return {
         "id": int(row[0]),
@@ -286,7 +297,7 @@ def upsert_post_details(
             existing_comment_status_reason = existing[5] if existing else None
             maturity_status = _calculate_maturity_status(effective_published_at, now)
             mature_at = _calculate_mature_at(effective_published_at)
-            next_detail_crawl_at, is_engagement_final = _schedule_next_detail_crawl(
+            next_detail_crawl_at, scheduled_is_engagement_final = _schedule_next_detail_crawl(
                 published_at=effective_published_at,
                 first_discovered_at=first_discovered_at,
                 now=now,
@@ -310,6 +321,11 @@ def upsert_post_details(
             else:
                 comment_status = existing_comment_status or "WAITING"
                 comment_status_reason = None
+            is_engagement_final = _resolve_engagement_final(
+                detail_status=detail_status,
+                comment_status=comment_status,
+                scheduled_is_final=scheduled_is_engagement_final,
+            )
             cursor.execute(
                 """
                 insert into social_contents (
@@ -712,7 +728,8 @@ def finalize_comment_crawl(
         with connection.cursor() as cursor:
             cursor.execute(
                 """
-                select published_at, first_discovered_at, comments_collected_count, comment_no_progress_runs
+                select published_at, first_discovered_at, comments_collected_count, comment_no_progress_runs,
+                       detail_status
                 from social_contents
                 where id = %s and platform = %s
                 """,
@@ -722,7 +739,7 @@ def finalize_comment_crawl(
             if row is None:
                 connection.commit()
                 return
-            published_at, first_discovered_at, existing_collected, existing_no_progress_runs = row
+            published_at, first_discovered_at, existing_collected, existing_no_progress_runs, detail_status = row
             previous_collected = int(existing_collected or 0)
             total_collected = max(previous_collected, int(collected_comments or 0))
             progress_made = total_collected > previous_collected
@@ -730,7 +747,7 @@ def finalize_comment_crawl(
             effective_status_reason = status_reason
             if not progress_made and status_reason == "target_comment_count_reached":
                 effective_status_reason = "target_count_reached_without_saved_progress"
-            next_comment_crawl_at, is_engagement_final = _schedule_next_comment_crawl(
+            next_comment_crawl_at, scheduled_is_engagement_final = _schedule_next_comment_crawl(
                 published_at=published_at,
                 first_discovered_at=first_discovered_at,
                 now=now,
@@ -765,6 +782,11 @@ def finalize_comment_crawl(
             else:
                 comment_status = "PARTIAL"
                 effective_reason = effective_status_reason or "target_not_reached"
+            is_engagement_final = _resolve_engagement_final(
+                detail_status=detail_status,
+                comment_status=comment_status,
+                scheduled_is_final=scheduled_is_engagement_final,
+            )
             cursor.execute(
                 """
                 update social_contents

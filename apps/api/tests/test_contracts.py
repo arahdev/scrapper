@@ -517,6 +517,7 @@ class CommentCrawlFinalizationTests(unittest.TestCase):
             datetime(2026, 7, 2, 12, 30, tzinfo=UTC),
             300,
             0,
+            "DONE",
         )
 
         finalize_comment_crawl(
@@ -533,6 +534,7 @@ class CommentCrawlFinalizationTests(unittest.TestCase):
         self.assertEqual(update_args[2], "reached_end")
         self.assertEqual(update_args[3], 0)
         self.assertIsNone(update_args[5])
+        self.assertEqual(update_args[6], True)
         connection.commit.assert_called()
 
     @patch(
@@ -554,6 +556,7 @@ class CommentCrawlFinalizationTests(unittest.TestCase):
             datetime(2026, 7, 2, 12, 30, tzinfo=UTC),
             300,
             0,
+            "DONE",
         )
 
         finalize_comment_crawl(
@@ -568,6 +571,7 @@ class CommentCrawlFinalizationTests(unittest.TestCase):
         self.assertEqual(update_args[1], "DONE")
         self.assertEqual(update_args[2], "target_tolerance_reached_end")
         self.assertIsNone(update_args[5])
+        self.assertEqual(update_args[6], True)
 
 
 class LabLockTests(unittest.TestCase):
