@@ -9,8 +9,7 @@ from app.services.accounts.sessions import check_saved_session_for_account, sele
 from app.services.extraction_profiles import build_extraction_profile_payload
 
 from .errors import LabBadRequestError, LabConflictError, LabNotFoundError, LabUpstreamError
-
-LabPayload = dict[str, Any]
+from .schemas import LabPayload
 
 ACTIVE_JOB_CONFLICT_DETAIL = (
     "Instagram Lab dikunci sementara karena masih ada running job atau queued job aktif. "

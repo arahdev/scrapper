@@ -6,7 +6,8 @@ from .errors import (
     LabServiceError,
     LabUpstreamError,
 )
-from .helpers import ACTIVE_JOB_CONFLICT_DETAIL, LabPayload, ensure_lab_unlocked, job_store
+from .helpers import ACTIVE_JOB_CONFLICT_DETAIL, ensure_lab_unlocked, job_store
+from .schemas import LabPayload
 from .session_actions import (
     get_lab_status,
     open_lab,

@@ -6,7 +6,6 @@ from app.clients.worker_client import get_platform_session_status, post_platform
 from app.schemas.platforms import PlatformName
 
 from .helpers import (
-    LabPayload,
     build_profile_payload,
     ensure_lab_unlocked,
     get_platform,
@@ -14,6 +13,7 @@ from .helpers import (
     require_account_id,
     resolve_extraction_profile,
 )
+from .schemas import LabPayload
 
 
 def get_lab_status(platform: PlatformName = "instagram") -> LabPayload:
