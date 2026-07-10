@@ -477,10 +477,10 @@ def list_due_detail_contents(
                        comment_no_progress_runs
                 from social_contents
                 where platform = %s
+                  and detail_status = any(%s::text[])
                   and (
                     (
                       published_at is null
-                      and detail_status = any(%s::text[])
                     )
                     or (
                       maturity_status = 'IMMATURE'
