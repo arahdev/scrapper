@@ -364,7 +364,7 @@ export function usePipelineDashboard({
     hasActiveProcess || isSubmitting
       ? ACTIVE_AUTO_REFRESH_INTERVAL_MS
       : IDLE_AUTO_REFRESH_INTERVAL_MS;
-  const workerBrowserStatus = workerSession?.has_browser ? "online" : "stopped";
+  const workerBrowserStatus: "online" | "stopped" = workerSession?.has_browser ? "online" : "stopped";
   const workerRuntimeLabel = workerSession?.has_browser
     ? workerSession.worker_busy
       ? "Busy"
