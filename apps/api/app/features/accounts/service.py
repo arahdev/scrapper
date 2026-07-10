@@ -6,7 +6,7 @@ from fastapi import HTTPException
 
 from app.clients.worker_client import WorkerClientError, get_platform_auth_status, post_platform_auth_action
 from app.features.accounts.schemas import SocialAccountResponse
-from app.repositories.account_repository import (
+from app.features.accounts.repository import (
     create_social_account,
     delete_social_account,
     get_social_account,

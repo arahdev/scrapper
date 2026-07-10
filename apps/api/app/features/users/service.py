@@ -7,8 +7,8 @@ from fastapi import HTTPException, status
 from app.features.auth.schemas import AuthUserResponse
 from app.features.auth.security import hash_password
 from app.features.auth.service import normalize_email, validate_password_strength
+from app.features.users import repository as user_repository
 from app.features.users.schemas import UserCreateRequest, UserStatusUpdateRequest
-from app.repositories import user_repository
 
 
 def list_managed_users() -> list[AuthUserResponse]:

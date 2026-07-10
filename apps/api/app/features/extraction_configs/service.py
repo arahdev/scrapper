@@ -3,13 +3,14 @@ from __future__ import annotations
 from uuid import UUID
 
 from app.features.extraction_configs.schemas import ExtractionConfigCreateRequest, ExtractionConfigResponse
-from app.repositories.extraction_config_repository import (
+from app.features.extraction_configs.repository import (
     create_extraction_config,
     delete_extraction_config,
+    get_extraction_config,
     list_extraction_configs,
+    list_extraction_fields,
     update_extraction_config,
 )
-from app.repositories.extraction_field_repository import list_extraction_fields
 from app.repositories.platform_repository import require_social_platform
 from app.schemas.extraction_fields import ExtractionFieldOptionListResponse
 from app.schemas.platforms import PlatformName

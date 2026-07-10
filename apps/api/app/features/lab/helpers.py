@@ -3,9 +3,7 @@ from __future__ import annotations
 from typing import Any
 from uuid import UUID
 
-from app.repositories.account_repository import get_social_account
-from app.repositories.extraction_config_repository import get_extraction_config
-from app.repositories.job_repository import job_store
+from app.features.lab.repository import get_extraction_config, get_social_account, job_store
 from app.schemas.platforms import PlatformName
 from app.services.accounts.sessions import check_saved_session_for_account, select_account_for_worker
 from app.services.extraction_profiles import build_extraction_profile_payload

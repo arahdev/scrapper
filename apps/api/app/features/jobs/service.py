@@ -1,10 +1,8 @@
 from __future__ import annotations
 
 from app.clients.worker_client import WorkerClientError, execute_platform_job
+from app.features.jobs.repository import get_extraction_config, get_social_account, job_store
 from app.features.jobs.schemas import ExtractionMode, JobCreateRequest, JobResponse, ServiceName
-from app.repositories.account_repository import get_social_account
-from app.repositories.extraction_config_repository import get_extraction_config
-from app.repositories.job_repository import job_store
 from app.services.accounts.sessions import ensure_valid_account_session
 from app.services.extraction_profiles import build_extraction_profile_payload
 

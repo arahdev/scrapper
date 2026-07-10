@@ -5,13 +5,13 @@ from uuid import UUID
 from fastapi import BackgroundTasks
 
 from app.clients.worker_client import WorkerClientError
+from app.features.pipeline.repository import pipeline_store
 from app.features.pipeline.schemas import (
     PipelineActionRequest,
     PipelineExecutionListResponse,
     PipelineExecutionSummary,
     PipelineStatusResponse,
 )
-from app.repositories.pipeline_repository import pipeline_store
 from app.services.pipeline.validation import validate_pipeline_payload
 from app.services.pipeline_orchestrator import continue_full_pipeline_once, execute_discover_once, submit_full_pipeline_once
 

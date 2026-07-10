@@ -1,4 +1,4 @@
-from app.repositories.target_account_repository import (
+from app.features.targets.repository import (
     create_social_target_account,
     delete_social_target_account,
     list_social_target_accounts,
