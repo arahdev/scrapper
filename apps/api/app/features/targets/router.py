@@ -9,9 +9,9 @@ from app.features.targets.schemas import (
     SocialTargetAccountResponse,
 )
 from app.features.targets.service import create_target_account, delete_target_account, list_target_accounts
+from app.features.shared.platforms import PlatformName
+from app.features.shared.response import ApiSuccessResponse, STANDARD_ERROR_RESPONSES
 from app.response import created_response, success_response
-from app.schemas.platforms import PlatformName
-from app.schemas.response import ApiSuccessResponse, STANDARD_ERROR_RESPONSES
 
 router = APIRouter(
     prefix="/social-target-accounts",

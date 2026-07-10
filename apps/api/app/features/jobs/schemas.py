@@ -4,7 +4,7 @@ from uuid import UUID
 
 from pydantic import BaseModel, HttpUrl
 
-from app.schemas.platforms import PlatformName
+from app.features.shared.platforms import PlatformName
 
 JobStatus = Literal["queued", "running", "succeeded", "failed"]
 ServiceName = PlatformName

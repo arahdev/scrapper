@@ -4,12 +4,12 @@ from typing import Any
 from uuid import UUID, uuid4
 
 from app.db import db_connection
-from app.schemas.platforms import PlatformName
-from app.schemas.extraction_configs import (
+from app.features.extraction_configs.schemas import (
     ExtractionConfigColumn,
     ExtractionConfigResponse,
     ExtractionMode,
 )
+from app.features.shared.platforms import PlatformName
 from app.repositories.platform_repository import require_social_platform
 
 

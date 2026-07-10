@@ -6,13 +6,13 @@ from fastapi.middleware.cors import CORSMiddleware
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from app.config import settings
+from app.features.shared.response import ApiSuccessResponse, STANDARD_ERROR_RESPONSES
 from app.response import (
     http_exception_handler,
     request_validation_exception_handler,
     success_response,
     unhandled_exception_handler,
 )
-from app.schemas.response import ApiSuccessResponse, STANDARD_ERROR_RESPONSES
 from app.features.accounts.router import router as accounts_router
 from app.features.auth.router import router as auth_router
 from app.features.extraction_configs.router import router as extraction_configs_router

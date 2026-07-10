@@ -2,8 +2,8 @@ from datetime import UTC, datetime
 from typing import Any
 
 from app.db import db_connection
-from app.schemas.platforms import PlatformName
-from app.schemas.targets import SocialTargetAccountResponse
+from app.features.shared.platforms import PlatformName
+from app.features.targets.schemas import SocialTargetAccountResponse
 from app.repositories.platform_repository import require_social_platform
 
 

@@ -4,7 +4,7 @@ from uuid import UUID
 
 from pydantic import BaseModel
 
-from app.schemas.platforms import PlatformName
+from app.features.shared.platforms import PlatformName
 
 AccountStatus = Literal[
     "SESSION_NOT_FOUND",

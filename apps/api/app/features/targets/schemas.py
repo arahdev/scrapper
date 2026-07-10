@@ -2,7 +2,7 @@ from datetime import datetime
 
 from pydantic import BaseModel
 
-from app.schemas.platforms import PlatformName
+from app.features.shared.platforms import PlatformName
 
 
 class SocialTargetAccountCreateRequest(BaseModel):

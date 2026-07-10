@@ -13,7 +13,7 @@ from app.features.accounts.repository import (
     list_social_accounts,
     update_social_account,
 )
-from app.schemas.platforms import PlatformName
+from app.features.shared.platforms import PlatformName
 from app.services.accounts.sessions import select_account_for_worker, update_account_from_auth_status
 
 

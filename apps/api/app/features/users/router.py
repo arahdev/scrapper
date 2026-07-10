@@ -7,10 +7,10 @@ from psycopg.errors import UniqueViolation
 
 from app.features.auth.dependencies import require_admin_user
 from app.features.auth.schemas import AuthUserResponse
+from app.features.shared.response import ApiSuccessResponse, STANDARD_ERROR_RESPONSES
 from app.features.users.schemas import UserCreateRequest, UserListResponse, UserStatusUpdateRequest
 from app.features.users.service import create_managed_user, list_managed_users, update_user_status
 from app.response import created_response, success_response
-from app.schemas.response import ApiSuccessResponse, STANDARD_ERROR_RESPONSES
 
 router = APIRouter(prefix="/users", tags=["users"], responses=STANDARD_ERROR_RESPONSES)
 

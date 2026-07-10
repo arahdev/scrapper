@@ -21,9 +21,9 @@ from app.repositories.target_account_repository import (
     list_social_target_accounts,
     update_target_account_last_crawled_at,
 )
-from app.schemas.jobs import ExtractionMode
-from app.schemas.pipelines import PipelineActionRequest, PipelineExecutionSummary, PipelineStageProgress
-from app.schemas.targets import SocialTargetAccountResponse
+from app.features.jobs.schemas import ExtractionMode
+from app.features.pipeline.schemas import PipelineActionRequest, PipelineExecutionSummary, PipelineStageProgress
+from app.features.targets.schemas import SocialTargetAccountResponse
 from app.services.job_executor import run_platform_job
 from app.services.pipeline.helpers import (
     build_running_execution_summary,

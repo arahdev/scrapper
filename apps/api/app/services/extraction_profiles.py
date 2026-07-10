@@ -1,4 +1,4 @@
-from app.schemas.extraction_configs import ExtractionConfigResponse
+from app.features.extraction_configs.schemas import ExtractionConfigResponse
 
 
 def build_extraction_profile_payload(

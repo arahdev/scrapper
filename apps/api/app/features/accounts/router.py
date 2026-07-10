@@ -21,9 +21,9 @@ from app.features.accounts.service import (
     select_worker_account,
     update_account,
 )
+from app.features.shared.platforms import PlatformName
+from app.features.shared.response import ApiSuccessResponse, STANDARD_ERROR_RESPONSES
 from app.response import created_response, success_response
-from app.schemas.platforms import PlatformName
-from app.schemas.response import ApiSuccessResponse, STANDARD_ERROR_RESPONSES
 
 router = APIRouter(prefix="/social-accounts", tags=["social-accounts"], responses=STANDARD_ERROR_RESPONSES)
 

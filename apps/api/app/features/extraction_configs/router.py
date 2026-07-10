@@ -8,10 +8,10 @@ from app.features.extraction_configs.schemas import (
     ExtractionConfigResponse,
 )
 from app.features.extraction_configs.service import create_config, list_configs, list_field_options, remove_config, update_config
+from app.features.shared.extraction_fields import ExtractionFieldOptionListResponse
+from app.features.shared.platforms import PlatformName
+from app.features.shared.response import ApiSuccessResponse, STANDARD_ERROR_RESPONSES
 from app.response import created_response, success_response
-from app.schemas.extraction_fields import ExtractionFieldOptionListResponse
-from app.schemas.platforms import PlatformName
-from app.schemas.response import ApiSuccessResponse, STANDARD_ERROR_RESPONSES
 
 router = APIRouter(
     prefix="/social-extraction-configs",

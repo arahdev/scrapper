@@ -5,7 +5,7 @@ from typing import Any
 from uuid import UUID, uuid4
 
 from app.db import db_connection
-from app.schemas.auth import AuthUserResponse
+from app.features.auth.schemas import AuthUserResponse
 
 
 def _row_to_user(row: tuple[Any, ...]) -> AuthUserResponse:

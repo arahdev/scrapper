@@ -1,8 +1,8 @@
 from typing import Any
 from uuid import UUID
 
-from app.schemas.accounts import SocialAccountResponse
-from app.schemas.platforms import PlatformName
+from app.features.accounts.schemas import SocialAccountResponse
+from app.features.shared.platforms import PlatformName
 from app.repositories.account_repository import update_social_account_status
 from app.clients.worker_client import get_platform_auth_status, select_platform_account
 

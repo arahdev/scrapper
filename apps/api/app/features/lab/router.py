@@ -23,9 +23,9 @@ from app.features.lab.service import (
     start_browser,
     stop_browser,
 )
+from app.features.shared.platforms import PlatformName
+from app.features.shared.response import ApiSuccessResponse, STANDARD_ERROR_RESPONSES
 from app.response import success_response
-from app.schemas.platforms import PlatformName
-from app.schemas.response import ApiSuccessResponse, STANDARD_ERROR_RESPONSES
 
 router = APIRouter(prefix="/lab/instagram", tags=["lab"], responses=STANDARD_ERROR_RESPONSES)
 

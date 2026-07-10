@@ -2,9 +2,9 @@ from fastapi import APIRouter, HTTPException
 
 from app.clients.worker_client import WorkerClientError
 from app.features.jobs.schemas import JobCreateRequest, JobExecutionResponse, JobListResponse
+from app.features.shared.response import ApiSuccessResponse, STANDARD_ERROR_RESPONSES
 from app.features.jobs.service import create_job, list_jobs
 from app.response import created_response, success_response
-from app.schemas.response import ApiSuccessResponse, STANDARD_ERROR_RESPONSES
 
 router = APIRouter(prefix="/jobs", tags=["jobs"], responses=STANDARD_ERROR_RESPONSES)
 

@@ -3,7 +3,7 @@ from __future__ import annotations
 from typing import Any
 
 from app.db import db_connection
-from app.schemas.platforms import SocialPlatformResponse
+from app.features.shared.platforms import SocialPlatformResponse
 
 
 def _row_to_platform(row: tuple[Any, ...]) -> SocialPlatformResponse:

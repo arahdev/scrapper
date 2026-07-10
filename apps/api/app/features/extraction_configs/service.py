@@ -11,9 +11,9 @@ from app.features.extraction_configs.repository import (
     list_extraction_fields,
     update_extraction_config,
 )
+from app.features.shared.extraction_fields import ExtractionFieldOptionListResponse
+from app.features.shared.platforms import PlatformName
 from app.repositories.platform_repository import require_social_platform
-from app.schemas.extraction_fields import ExtractionFieldOptionListResponse
-from app.schemas.platforms import PlatformName
 
 
 def list_configs(platform: PlatformName = "instagram"):

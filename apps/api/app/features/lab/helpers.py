@@ -4,7 +4,7 @@ from typing import Any
 from uuid import UUID
 
 from app.features.lab.repository import get_extraction_config, get_social_account, job_store
-from app.schemas.platforms import PlatformName
+from app.features.shared.platforms import PlatformName
 from app.services.accounts.sessions import check_saved_session_for_account, select_account_for_worker
 from app.services.extraction_profiles import build_extraction_profile_payload
 

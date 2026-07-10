@@ -3,7 +3,7 @@ from typing import Any
 from urllib.parse import urljoin
 
 from app.db import db_connection
-from app.schemas.platforms import PlatformName
+from app.features.shared.platforms import PlatformName
 from app.services.content.schedule import (
     calculate_mature_at as _calculate_mature_at,
     calculate_maturity_status as _calculate_maturity_status,

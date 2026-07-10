@@ -3,7 +3,7 @@ from __future__ import annotations
 from typing import Any
 
 from app.clients.worker_client import get_platform_session_status, post_platform_session_action, select_platform_account
-from app.schemas.platforms import PlatformName
+from app.features.shared.platforms import PlatformName
 
 from .helpers import (
     build_profile_payload,

@@ -1,8 +1,8 @@
 from fastapi import APIRouter
 
+from app.features.shared.platforms import SocialPlatformListResponse
+from app.features.shared.response import ApiSuccessResponse, STANDARD_ERROR_RESPONSES
 from app.response import success_response
-from app.schemas.platforms import SocialPlatformListResponse
-from app.schemas.response import ApiSuccessResponse, STANDARD_ERROR_RESPONSES
 from app.repositories.platform_repository import list_social_platforms
 
 router = APIRouter(prefix="/social-platforms", tags=["social-platforms"], responses=STANDARD_ERROR_RESPONSES)

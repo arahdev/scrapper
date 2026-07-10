@@ -20,8 +20,8 @@ from app.features.auth.service import (
     refresh_auth_session,
     revoke_refresh_token,
 )
+from app.features.shared.response import ApiSuccessResponse, STANDARD_ERROR_RESPONSES
 from app.response import created_response, success_response
-from app.schemas.response import ApiSuccessResponse, STANDARD_ERROR_RESPONSES
 
 router = APIRouter(prefix="/auth", tags=["auth"], responses=STANDARD_ERROR_RESPONSES)
 

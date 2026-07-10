@@ -3,7 +3,7 @@ from __future__ import annotations
 from typing import Any
 
 from app.clients.worker_client import get_platform_auth_status, post_platform_auth_action
-from app.schemas.platforms import PlatformName
+from app.features.shared.platforms import PlatformName
 
 from .schemas import LabPayload
 

@@ -4,7 +4,7 @@ from uuid import UUID
 
 from pydantic import BaseModel
 
-from app.schemas.platforms import PlatformName
+from app.features.shared.platforms import PlatformName
 
 PipelineStatusMode = Literal["manual", "auto_running", "stopped", "error"]
 PipelineTargetScope = Literal["all_active_targets", "specific_target"]

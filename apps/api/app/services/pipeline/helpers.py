@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from datetime import datetime
 
-from app.schemas.pipelines import (
+from app.features.pipeline.schemas import (
     PipelineActionRequest,
     PipelineExecutionSummary,
     PipelineStage1Progress,
@@ -10,7 +10,7 @@ from app.schemas.pipelines import (
     PipelineStage3Progress,
     PipelineStageProgress,
 )
-from app.schemas.targets import SocialTargetAccountResponse
+from app.features.targets.schemas import SocialTargetAccountResponse
 
 
 def format_duration(started_at: datetime, finished_at: datetime) -> str:

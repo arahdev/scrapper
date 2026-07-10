@@ -22,9 +22,9 @@ from app.features.pipeline.service import (
     start_auto_pipeline as start_auto_pipeline_service,
     stop_auto_pipeline as stop_auto_pipeline_service,
 )
+from app.features.shared.platforms import PlatformName
+from app.features.shared.response import ApiSuccessResponse, STANDARD_ERROR_RESPONSES
 from app.response import success_response
-from app.schemas.platforms import PlatformName
-from app.schemas.response import ApiSuccessResponse, STANDARD_ERROR_RESPONSES
 
 router = APIRouter(prefix="/pipelines/instagram", tags=["pipelines"], responses=STANDARD_ERROR_RESPONSES)
 
