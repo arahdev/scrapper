@@ -18,6 +18,7 @@ COMMENT_DETAIL_READY_STATUSES = ("DONE", "PARTIAL")
 COMMENT_PENDING_STATUSES = ("WAITING", "PENDING", "PARTIAL")
 MATURE_READY_STATUS = "MATURE"
 COMMENT_TARGET_TOLERANCE_RATIO = 0.7
+COMMENT_TARGET_TOLERANCE_MIN_TARGET = 250
 COMMENT_NO_PROGRESS_LIMIT = 2
 DETAIL_FAILURE_RETRY_MINUTES = 30
 
@@ -736,13 +737,20 @@ def finalize_comment_crawl(
             )
             tolerance_reached = (
                 target_comments is not None
-                and target_comments > 0
+                and target_comments >= COMMENT_TARGET_TOLERANCE_MIN_TARGET
                 and effective_status_reason == "reached_end"
                 and (total_collected / target_comments) >= COMMENT_TARGET_TOLERANCE_RATIO
             )
             if target_comments is not None and total_collected >= target_comments:
                 comment_status = "DONE"
                 effective_reason = "target_reached"
+                no_progress_runs = 0
+                next_comment_crawl_at = None
+            elif effective_status_reason == "reached_end":
+                comment_status = "DONE"
+                effective_reason = (
+                    "target_tolerance_reached_end" if tolerance_reached else "reached_end"
+                )
                 no_progress_runs = 0
                 next_comment_crawl_at = None
             elif tolerance_reached:
