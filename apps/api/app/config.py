@@ -20,7 +20,7 @@ class Settings(BaseSettings):
     auth_login_window_minutes: int = 15
     auth_login_lockout_minutes: int = 15
     api_cors_allowed_origins: str = ""
-    worker_request_timeout_seconds: int = 900
+    worker_request_timeout_seconds: int = 1500
 
     model_config = SettingsConfigDict(
         env_file=".env",
