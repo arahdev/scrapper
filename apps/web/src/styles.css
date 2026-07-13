@@ -125,6 +125,21 @@ textarea {
   background: transparent;
 }
 
+.app-shell-main {
+  min-width: 0;
+}
+
+.app-shell-header {
+  position: sticky;
+  top: 0;
+  z-index: 30;
+  height: auto;
+  padding: 0 !important;
+  line-height: normal;
+  background: var(--panel-solid) !important;
+  border-bottom: 1px solid var(--line);
+}
+
 .app-shell-sider {
   position: sticky !important;
   top: 0;
@@ -340,9 +355,108 @@ textarea {
   padding: 24px 20px 48px;
 }
 
+.page-body-shell {
+  min-width: 0;
+}
+
 .page-header {
   margin-bottom: 28px;
   padding: 12px 8px 0;
+}
+
+.topbar-shell {
+  padding: 0 20px;
+  min-height: 68px;
+  background: transparent;
+}
+
+.topbar-inner {
+  min-height: 68px;
+}
+
+.topbar-leading {
+  display: flex;
+  align-items: center;
+  min-width: 160px;
+}
+
+.topbar-leading-spacer {
+  width: 40px;
+  height: 40px;
+}
+
+.topbar-platform-switcher {
+  min-width: 180px;
+}
+
+.topbar-platform-switcher .ant-select-selector {
+  padding-inline-end: 28px !important;
+}
+
+.topbar-actions {
+  align-items: center;
+  justify-content: flex-end;
+  flex-wrap: nowrap;
+  min-height: 68px;
+  min-width: 0;
+  margin-inline-start: auto;
+}
+
+.topbar-platform-tag {
+  border-color: transparent;
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.topbar-user-trigger {
+  height: auto;
+  padding: 6px 8px 6px 6px;
+  border-color: var(--sidebar-toggle-border);
+  background: color-mix(in srgb, var(--panel-solid) 94%, transparent);
+}
+
+.topbar-user-trigger-compact {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 40px;
+  min-width: 40px;
+  height: 40px;
+  padding: 0 !important;
+  border-radius: 999px;
+}
+
+.topbar-user-caret {
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.topbar-user-copy {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  line-height: 1.25;
+}
+
+.topbar-user-name {
+  max-width: 168px;
+  overflow: hidden;
+  color: var(--text);
+  font-weight: 700;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.topbar-user-role {
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.topbar-user-menu {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 4px 0;
 }
 
 .page-title {
@@ -438,11 +552,69 @@ textarea {
 
 @media (max-width: 991px) {
   .app-shell-content {
-    padding: 20px 14px 40px;
+    padding: 18px 14px 40px;
   }
 
   .page-header {
     padding-inline: 0;
+  }
+
+  .topbar-shell {
+    padding: 0 14px;
+    min-height: 60px;
+  }
+
+  .topbar-inner {
+    min-height: 60px;
+    align-items: center;
+  }
+
+  .topbar-leading {
+    min-width: 0;
+  }
+
+  .topbar-platform-switcher {
+    min-width: 132px;
+    max-width: 160px;
+  }
+
+  .topbar-actions {
+    flex-wrap: nowrap;
+    min-height: 60px;
+    justify-content: flex-end;
+    width: auto;
+    gap: 8px;
+  }
+
+  .topbar-user-trigger {
+    padding-right: 6px;
+  }
+
+  .topbar-user-copy {
+    display: none;
+  }
+
+  .topbar-user-trigger-compact .ant-space {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 0 !important;
+  }
+
+  .topbar-user-trigger-compact .ant-space-item {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+  }
+
+  .inline-field-item .ant-form-item-row,
+  .stage-config-item .ant-form-item-row {
+    grid-template-columns: 1fr;
+    row-gap: 6px;
+  }
+
+  .stage-config-item .ant-form-item-label {
+    padding-top: 0;
   }
 }
 
@@ -481,6 +653,50 @@ textarea {
   border: 1px solid var(--soft-panel-border);
   background: var(--soft-panel-bg);
   box-shadow: none;
+}
+
+.inline-field-form .ant-form-item {
+  margin-bottom: 14px;
+}
+
+.inline-field-item .ant-form-item-row {
+  display: grid;
+  grid-template-columns: minmax(120px, 0.9fr) minmax(0, 1.4fr);
+  align-items: center;
+  column-gap: 16px;
+}
+
+.inline-field-item .ant-form-item-label {
+  padding: 0;
+}
+
+.inline-field-item .ant-form-item-label > label {
+  height: auto;
+  color: var(--muted);
+}
+
+.stage-config-form .ant-form-item {
+  margin-bottom: 14px;
+}
+
+.stage-config-item .ant-form-item-row {
+  display: grid;
+  grid-template-columns: minmax(220px, 0.95fr) minmax(0, 1.6fr);
+  align-items: start;
+  column-gap: 16px;
+}
+
+.stage-config-item .ant-form-item-label {
+  padding: 6px 0 0;
+}
+
+.stage-config-item .ant-form-item-label > label {
+  height: auto;
+  align-items: flex-start;
+}
+
+.stage-config-label {
+  width: 100%;
 }
 
 .lab-config-row {

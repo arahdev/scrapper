@@ -5,20 +5,17 @@ import {
   LogoutOutlined,
   MenuFoldOutlined,
   MenuUnfoldOutlined,
-  MoonOutlined,
-  ReloadOutlined,
   SafetyCertificateOutlined,
-  SunOutlined,
   TeamOutlined,
 } from "@ant-design/icons";
-import { Button, Drawer, Flex, Grid, Layout, Menu, Select, Space, Tag, Tooltip, Typography } from "antd";
+import { Button, Drawer, Flex, Grid, Layout, Menu, Typography } from "antd";
 import type { MenuProps } from "antd";
 
 import type { AuthUser, PlatformName, SocialPlatform } from "../../lib/api";
-import { pageTitle, platformLabel, type PageId } from "../../lib/app-helpers";
-import { useThemeMode } from "../providers/ThemeModeProvider";
+import { platformLabel, type PageId } from "../../lib/app-helpers";
+import TopBar from "./TopBar";
 
-const { Content, Sider } = Layout;
+const { Content, Header, Sider } = Layout;
 const { Text, Title, Paragraph } = Typography;
 const { useBreakpoint } = Grid;
 
@@ -62,7 +59,6 @@ export default function OperationalShell({
   platforms,
 }: OperationalShellProps) {
   const screens = useBreakpoint();
-  const { mode, toggleMode } = useThemeMode();
   const platformNameLabel = platformLabel(activePlatform, platforms);
   const isDesktop = Boolean(screens.lg);
   const isCompactSidebar = isDesktop && isSidebarCollapsed;
@@ -125,37 +121,6 @@ export default function OperationalShell({
         }}
         className="sidebar-menu"
       />
-
-      <div className={`sidebar-status-card ${isCompactSidebar ? "is-collapsed" : ""}`}>
-        <div className="sidebar-status-card-content">
-          <Text className="eyebrow-text inverse-muted">API</Text>
-          <Title level={4} className="sidebar-status-title">
-            {healthStatus === "ok" ? "Healthy" : "Unknown"}
-          </Title>
-          <Paragraph className="sidebar-copy compact">
-            Environment: {healthEnvironment || "loading"}
-          </Paragraph>
-          <div className="sidebar-divider" />
-          <Text className="eyebrow-text inverse-muted">Signed In</Text>
-          <Paragraph className="sidebar-user-name">
-            {currentUser.display_name || currentUser.email}
-          </Paragraph>
-          <Paragraph className="sidebar-copy compact">{currentUser.role}</Paragraph>
-          <Button block icon={<LogoutOutlined />} onClick={onLogout}>
-            Logout
-          </Button>
-        </div>
-      </div>
-      {isCompactSidebar ? (
-        <Button
-          type="text"
-          shape="circle"
-          icon={<LogoutOutlined />}
-          className="sidebar-logout-compact"
-          onClick={onLogout}
-          aria-label="Logout"
-        />
-      ) : null}
     </Flex>
   );
 
@@ -183,53 +148,24 @@ export default function OperationalShell({
         </Drawer>
       )}
 
-      <Layout>
+      <Layout className="app-shell-main">
+        <Header className="app-shell-header">
+          <TopBar
+            activePage={activePage}
+            activePlatform={activePlatform}
+            currentUser={currentUser}
+            healthEnvironment={healthEnvironment}
+            healthStatus={healthStatus}
+            onLogout={onLogout}
+            onRefreshData={onRefreshData}
+            onSetActivePlatform={onSetActivePlatform}
+            onToggleSidebar={onToggleSidebar}
+            platforms={platforms}
+          />
+        </Header>
+
         <Content className="app-shell-content">
-          <Flex justify="space-between" align={isDesktop ? "start" : "stretch"} gap={16} wrap className="page-header">
-            <div>
-              <Text className="eyebrow-text">Analytics Dashboard</Text>
-              <Title level={2} className="page-title">
-                {pageTitle(activePage, activePlatform, platforms)}
-              </Title>
-            </div>
-
-            <Space wrap size="middle" className="header-actions">
-              {!isDesktop ? (
-                <Button icon={<MenuUnfoldOutlined />} onClick={onToggleSidebar}>
-                  Menu
-                </Button>
-              ) : null}
-              {activePage !== "user-management" ? (
-                <Select
-                  className="platform-switcher"
-                  value={activePlatform}
-                  onChange={(value) => onSetActivePlatform(value as PlatformName)}
-                  options={platforms.map((platform) => ({
-                    value: platform.name,
-                    label: platform.display_name,
-                  }))}
-                />
-              ) : null}
-              <Tag color={healthStatus === "ok" ? "success" : "default"}>
-                API: {healthStatus || "loading"}
-              </Tag>
-              <Tooltip title={mode === "light" ? "Aktifkan dark mode" : "Aktifkan light mode"}>
-                <Button
-                  shape="circle"
-                  icon={mode === "light" ? <MoonOutlined /> : <SunOutlined />}
-                  onClick={toggleMode}
-                  aria-label={mode === "light" ? "Aktifkan dark mode" : "Aktifkan light mode"}
-                />
-              </Tooltip>
-              {activePage !== "instagram-lab" ? (
-                <Tooltip title="Refresh Data">
-                  <Button shape="circle" icon={<ReloadOutlined />} onClick={() => void onRefreshData()} aria-label="Refresh Data" />
-                </Tooltip>
-              ) : null}
-            </Space>
-          </Flex>
-
-          {children}
+          <div className="page-body-shell">{children}</div>
         </Content>
       </Layout>
     </Layout>

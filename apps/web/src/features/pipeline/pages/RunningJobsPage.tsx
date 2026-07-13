@@ -502,11 +502,11 @@ export default function RunningJobsPage({
                 <Row gutter={[16, 16]}>
                   <Col xs={24} lg={12}>
                     <Card className="soft-panel" title="Crawl Controls">
-                      <Form layout="vertical">
-                        <Form.Item label="max_scroll">
+                      <Form layout="vertical" className="inline-field-form">
+                        <Form.Item label="max_scroll" className="inline-field-item">
                           <Input value={maxScroll} inputMode="numeric" onChange={(event) => onMaxScrollChange(event.target.value)} />
                         </Form.Item>
-                        <Form.Item label="stop_after_no_new_items" style={{ marginBottom: 0 }}>
+                        <Form.Item label="stop_after_no_new_items" className="inline-field-item" style={{ marginBottom: 0 }}>
                           <Input
                             value={stopAfterNoNew}
                             inputMode="numeric"
@@ -518,11 +518,11 @@ export default function RunningJobsPage({
                   </Col>
                   <Col xs={24} lg={12}>
                     <Card className="soft-panel" title="Delay">
-                      <Form layout="vertical">
-                        <Form.Item label="min_delay">
+                      <Form layout="vertical" className="inline-field-form">
+                        <Form.Item label="min_delay" className="inline-field-item">
                           <Input value={minDelay} inputMode="numeric" onChange={(event) => onMinDelayChange(event.target.value)} />
                         </Form.Item>
-                        <Form.Item label="max_delay" style={{ marginBottom: 0 }}>
+                        <Form.Item label="max_delay" className="inline-field-item" style={{ marginBottom: 0 }}>
                           <Input value={maxDelay} inputMode="numeric" onChange={(event) => onMaxDelayChange(event.target.value)} />
                         </Form.Item>
                       </Form>
@@ -530,8 +530,8 @@ export default function RunningJobsPage({
                   </Col>
                   <Col xs={24} lg={12}>
                     <Card className="soft-panel" title="Initial Crawl">
-                      <Form layout="vertical">
-                        <Form.Item label="max_posts" style={{ marginBottom: 0 }}>
+                      <Form layout="vertical" className="inline-field-form">
+                        <Form.Item label="max_posts" className="inline-field-item" style={{ marginBottom: 0 }}>
                           <Input
                             value={initialMaxPosts}
                             inputMode="numeric"
@@ -543,8 +543,8 @@ export default function RunningJobsPage({
                   </Col>
                   <Col xs={24} lg={12}>
                     <Card className="soft-panel" title="Incremental Crawl">
-                      <Form layout="vertical">
-                        <Form.Item label="max_posts" style={{ marginBottom: 0 }}>
+                      <Form layout="vertical" className="inline-field-form">
+                        <Form.Item label="max_posts" className="inline-field-item" style={{ marginBottom: 0 }}>
                           <Input
                             value={incrementalMaxPosts}
                             inputMode="numeric"
@@ -558,10 +558,11 @@ export default function RunningJobsPage({
 
                 <div className="soft-block">
                   <Text className="eyebrow-text">Stage Config</Text>
-                  <Form layout="vertical">
+                  <Form layout="vertical" className="stage-config-form">
                     <Form.Item
+                      className="stage-config-item"
                       label={
-                        <Flex vertical gap={2}>
+                        <Flex vertical gap={2} className="stage-config-label">
                           <span>Job 1: Discover Profile Posts</span>
                           <Text type="secondary">Expected mode: post</Text>
                         </Flex>
@@ -578,8 +579,9 @@ export default function RunningJobsPage({
                       />
                     </Form.Item>
                     <Form.Item
+                      className="stage-config-item"
                       label={
-                        <Flex vertical gap={2}>
+                        <Flex vertical gap={2} className="stage-config-label">
                           <span>Job 2: Extract Post Detail / Caption</span>
                           <Text type="secondary">Expected mode: caption</Text>
                         </Flex>
@@ -596,8 +598,9 @@ export default function RunningJobsPage({
                       />
                     </Form.Item>
                     <Form.Item
+                      className="stage-config-item"
                       label={
-                        <Flex vertical gap={2}>
+                        <Flex vertical gap={2} className="stage-config-label">
                           <span>Job 3: Extract Post Comments</span>
                           <Text type="secondary">Expected mode: comment</Text>
                         </Flex>
