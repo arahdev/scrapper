@@ -1,3 +1,4 @@
+import { Alert } from "antd";
 import type { AuthUser } from "../../lib/api";
 import OperationalPageContent from "./OperationalPageContent";
 import OperationalShell from "./OperationalShell";
@@ -205,7 +206,14 @@ export default function OperationalApp({ currentUser, onLogout }: OperationalApp
         }}
       />
 
-      {visibleError ? <p className="error-banner">{visibleError}</p> : null}
+      {visibleError ? (
+        <Alert
+          type="error"
+          showIcon
+          message={visibleError}
+          style={{ marginTop: 16 }}
+        />
+      ) : null}
     </OperationalShell>
   );
 }

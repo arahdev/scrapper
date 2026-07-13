@@ -1,5 +1,18 @@
 import { FormEvent, useState } from "react";
 import {
+  Alert,
+  Button,
+  Card,
+  Col,
+  Flex,
+  Form,
+  Input,
+  Row,
+  Space,
+  Tag,
+  Typography,
+} from "antd";
+import {
   cancelPlatformLogin,
   createPlatformAccount,
   deletePlatformAccount,
@@ -10,9 +23,8 @@ import {
   type PlatformName,
   type SocialAccount,
 } from "../../../lib/api";
-import { Button } from "../../../components/ui/button";
-import { Card, CardContent, CardHeader, CardTitle } from "../../../components/ui/card";
-import { Input } from "../../../components/ui/input";
+
+const { Paragraph, Text, Title } = Typography;
 
 type PlatformAccountsPageProps = {
   accounts: SocialAccount[];
@@ -21,6 +33,19 @@ type PlatformAccountsPageProps = {
   onSelectAccount: (accountId: string) => Promise<void>;
   onRefreshAccounts: () => Promise<void>;
 };
+
+function sessionStatusTag(status: SocialAccount["session_status"]) {
+  if (status === "VALID") {
+    return <Tag color="success">{status}</Tag>;
+  }
+  if (status === "LOGIN_PENDING" || status === "LOGIN_SESSION_SAVED") {
+    return <Tag color="processing">{status}</Tag>;
+  }
+  if (status === "IDLE") {
+    return <Tag>{status}</Tag>;
+  }
+  return <Tag color="error">{status}</Tag>;
+}
 
 export default function PlatformAccountsPage({
   accounts,
@@ -91,11 +116,7 @@ export default function PlatformAccountsPage({
     return sessionDrafts[accountId] ?? { sessionId: "", cookieHeader: "" };
   }
 
-  function updateSessionDraft(
-    accountId: string,
-    field: "sessionId" | "cookieHeader",
-    value: string,
-  ) {
+  function updateSessionDraft(accountId: string, field: "sessionId" | "cookieHeader", value: string) {
     setSessionDrafts((current) => ({
       ...current,
       [accountId]: {
@@ -133,223 +154,192 @@ export default function PlatformAccountsPage({
   }
 
   return (
-    <section className="accounts-shell">
-      <Card className="accounts-create-panel">
-        <CardHeader className="panel-header">
-          <div>
-            <p className="mini-label">Social Auth</p>
-            <CardTitle>Tambah account baru</CardTitle>
-          </div>
-        </CardHeader>
+    <section className="page-section">
+      <Row gutter={[18, 18]}>
+        <Col xs={24} lg={8}>
+          <Card
+            className="panel-card"
+            title={
+              <>
+                <Text className="eyebrow-text">Social Auth</Text>
+                <Title level={4} style={{ margin: "8px 0 0" }}>
+                  Tambah account baru
+                </Title>
+              </>
+            }
+          >
+            <Form layout="vertical" onSubmitCapture={(event) => void handleCreateAccount(event as FormEvent<HTMLFormElement>)}>
+              <Form.Item label="Label">
+                <Input value={label} placeholder="Mis. Narasi Main" onChange={(event) => setLabel(event.target.value)} />
+              </Form.Item>
+              <Form.Item label="Username">
+                <Input value={username} placeholder="narasinewsroom" onChange={(event) => setUsername(event.target.value)} />
+              </Form.Item>
+              <Space wrap>
+                <Button type="primary" htmlType="submit" loading={busy}>
+                  Tambah Account
+                </Button>
+                <Button onClick={() => void onRefreshAccounts()}>Refresh Accounts</Button>
+              </Space>
+            </Form>
 
-        <CardContent className="space-y-4 pt-0">
-          <form className="job-form" onSubmit={handleCreateAccount}>
-            <label className="grid gap-2" htmlFor="account-label">
-              <span>Label</span>
-              <Input
-                id="account-label"
-                value={label}
-                onChange={(event) => setLabel(event.target.value)}
-                placeholder="Mis. Narasi Main"
-              />
-            </label>
+            <Alert type="info" showIcon message={status} style={{ marginTop: 16 }} />
+          </Card>
+        </Col>
 
-            <label className="grid gap-2" htmlFor="account-username">
-              <span>Username</span>
-              <Input
-                id="account-username"
-                value={username}
-                onChange={(event) => setUsername(event.target.value)}
-                placeholder="narasinewsroom"
-              />
-            </label>
+        <Col xs={24} lg={16}>
+          <Row gutter={[16, 16]}>
+            {accounts.length ? (
+              accounts.map((account) => {
+                const isSelected = account.id === selectedAccountId;
+                const isLoggedIn = account.session_status === "VALID";
+                const showLoginOptions = loginOptionsAccountId === account.id;
+                const sessionDraft = getSessionDraft(account.id);
 
-            <div className="actions">
-              <Button type="submit" disabled={busy}>
-                Tambah Account
-              </Button>
-              <Button type="button" variant="secondary" onClick={() => void onRefreshAccounts()}>
-                Refresh Accounts
-              </Button>
-            </div>
-          </form>
-
-          <p className="status-text">{status}</p>
-        </CardContent>
-      </Card>
-
-      <section className="accounts-grid">
-        {accounts.length ? (
-          accounts.map((account) => {
-            const isSelected = account.id === selectedAccountId;
-            const isLoggedIn = account.session_status === "VALID";
-            const showLoginOptions = loginOptionsAccountId === account.id;
-            const sessionDraft = getSessionDraft(account.id);
-            return (
-              <Card
-                key={account.id}
-                className={`account-card ${isSelected ? "account-card-active" : ""}`}
-              >
-                <CardHeader className="panel-header">
-                  <div>
-                    <p className="mini-label">Account</p>
-                    <CardTitle>{account.label}</CardTitle>
-                  </div>
-                  <span className={`status-pill status-${account.session_status.toLowerCase()}`}>
-                    {account.session_status}
-                  </span>
-                </CardHeader>
-
-                <CardContent className="pt-0">
-                  <div className="account-meta">
-                    <p className="status-text small">
-                      Username: {account.username ? `@${account.username}` : "-"}
-                    </p>
-                    <p className="status-text small">Storage: {account.storage_state_path}</p>
-                  </div>
-
-                  <div className="button-grid-two">
-                    <Button
-                      variant={isSelected ? "default" : "secondary"}
-                      onClick={() => void onSelectAccount(account.id)}
-                      disabled={busy}
+                return (
+                  <Col xs={24} xl={12} key={account.id}>
+                    <Card
+                      className="panel-card"
+                      title={
+                        <Flex justify="space-between" align="center" gap={12}>
+                          <div>
+                            <Text className="eyebrow-text">Account</Text>
+                            <Title level={5} style={{ margin: "8px 0 0" }}>
+                              {account.label}
+                            </Title>
+                          </div>
+                          {sessionStatusTag(account.session_status)}
+                        </Flex>
+                      }
                     >
-                      {isSelected ? "Selected" : "Pilih Account"}
-                    </Button>
-                    {!isLoggedIn ? (
-                      <>
-                        <Button
-                          variant="secondary"
-                          onClick={() => toggleLoginOptions(account.id)}
-                          disabled={busy}
-                        >
-                          Login
-                        </Button>
-                        <Button
-                          variant="secondary"
-                          onClick={() =>
-                            void withAccountAction(account.id, "Mengecek status login/session account...", () =>
-                              getPlatformLoginStatus(platform, account.id),
-                            )
-                          }
-                          disabled={busy}
-                        >
-                          Cek Status
-                        </Button>
-                        <Button
-                          variant="secondary"
-                          onClick={() =>
-                            void withAccountAction(account.id, "Menutup browser login manual...", () =>
-                              cancelPlatformLogin(platform, account.id),
-                            )
-                          }
-                          disabled={busy}
-                        >
-                          Cancel Login
-                        </Button>
-                      </>
-                    ) : (
-                      <Button
-                        variant="secondary"
-                        onClick={() =>
-                          void withAccountAction(account.id, "Menghapus session account...", () =>
-                            logoutPlatformSession(platform, account.id),
-                          )
-                        }
-                        disabled={busy}
-                      >
-                        Logout
-                      </Button>
-                    )}
-                    <Button
-                      variant="secondary"
-                      onClick={() => void handleDeleteAccount(account.id)}
-                      disabled={busy}
-                    >
-                      Hapus Account
-                    </Button>
-                  </div>
-
-                  {showLoginOptions ? (
-                    <div className="account-login-options">
-                      <p className="status-text small">
-                        Pilih mode login untuk account ini.
-                      </p>
-
-                      <div className="button-grid-two">
-                        <Button
-                          variant="secondary"
-                          onClick={() => void handleStartHeadlessLogin(account.id)}
-                          disabled={busy}
-                        >
-                          Login Headless
-                        </Button>
-                        <Button
-                          variant="secondary"
-                          onClick={() => setLoginOptionsAccountId("")}
-                          disabled={busy}
-                        >
-                          Tutup Opsi
-                        </Button>
-                      </div>
-
-                      <div className="job-form compact-form">
-                        <label className="grid gap-2" htmlFor={`sessionid-${account.id}`}>
-                          <span>Login via sessionid</span>
-                          <Input
-                            id={`sessionid-${account.id}`}
-                            value={sessionDraft.sessionId}
-                            onChange={(event) =>
-                              updateSessionDraft(account.id, "sessionId", event.target.value)
-                            }
-                            placeholder="sessionid dari cookie Instagram"
-                          />
-                        </label>
-
-                        <label className="grid gap-2" htmlFor={`cookie-header-${account.id}`}>
-                          <span>Cookie header opsional</span>
-                          <textarea
-                            id={`cookie-header-${account.id}`}
-                            value={sessionDraft.cookieHeader}
-                            onChange={(event) =>
-                              updateSessionDraft(account.id, "cookieHeader", event.target.value)
-                            }
-                            placeholder="sessionid=...; csrftoken=...; ds_user_id=...;"
-                            rows={4}
-                          />
-                        </label>
-
-                        <div className="actions">
-                          <Button
-                            type="button"
-                            variant="secondary"
-                            onClick={() => void handleImportSession(account.id)}
-                            disabled={busy}
-                          >
-                            Import Session
-                          </Button>
+                      <Flex vertical gap={16}>
+                        <div>
+                          <Paragraph className="section-copy" style={{ marginBottom: 6 }}>
+                            Username: {account.username ? `@${account.username}` : "-"}
+                          </Paragraph>
+                          <Paragraph className="section-copy" style={{ marginBottom: 0 }}>
+                            Storage: {account.storage_state_path}
+                          </Paragraph>
                         </div>
 
-                        <p className="status-text small">
-                          Minimal isi <code>sessionid</code>. Agar hasil lebih mirip login browser,
-                          tambahkan <code>csrftoken</code>, <code>ds_user_id</code>, <code>mid</code>,
-                          dan cookie Instagram lain yang tersedia.
-                        </p>
-                      </div>
-                    </div>
-                  ) : null}
-                </CardContent>
-              </Card>
-            );
-          })
-        ) : (
-          <Card>
-            <CardContent className="p-6">
-              <p className="empty-copy">Belum ada account untuk platform ini.</p>
-            </CardContent>
-          </Card>
-        )}
-      </section>
+                        <Space wrap>
+                          <Button
+                            type={isSelected ? "primary" : "default"}
+                            onClick={() => void onSelectAccount(account.id)}
+                            disabled={busy}
+                          >
+                            {isSelected ? "Selected" : "Pilih Account"}
+                          </Button>
+
+                          {!isLoggedIn ? (
+                            <>
+                              <Button onClick={() => toggleLoginOptions(account.id)} disabled={busy}>
+                                Login
+                              </Button>
+                              <Button
+                                onClick={() =>
+                                  void withAccountAction(account.id, "Mengecek status login/session account...", () =>
+                                    getPlatformLoginStatus(platform, account.id),
+                                  )
+                                }
+                                disabled={busy}
+                              >
+                                Cek Status
+                              </Button>
+                              <Button
+                                onClick={() =>
+                                  void withAccountAction(account.id, "Menutup browser login manual...", () =>
+                                    cancelPlatformLogin(platform, account.id),
+                                  )
+                                }
+                                disabled={busy}
+                              >
+                                Cancel Login
+                              </Button>
+                            </>
+                          ) : (
+                            <Button
+                              onClick={() =>
+                                void withAccountAction(account.id, "Menghapus session account...", () =>
+                                  logoutPlatformSession(platform, account.id),
+                                )
+                              }
+                              disabled={busy}
+                            >
+                              Logout
+                            </Button>
+                          )}
+
+                          <Button danger onClick={() => void handleDeleteAccount(account.id)} disabled={busy}>
+                            Hapus Account
+                          </Button>
+                        </Space>
+
+                        {showLoginOptions ? (
+                          <Card className="soft-panel" size="small" title="Login Options">
+                            <Flex vertical gap={16}>
+                              <Paragraph className="section-copy" style={{ marginBottom: 0 }}>
+                                Pilih mode login untuk account ini.
+                              </Paragraph>
+                              <Space wrap>
+                                <Button onClick={() => void handleStartHeadlessLogin(account.id)} disabled={busy}>
+                                  Login Headless
+                                </Button>
+                                <Button onClick={() => setLoginOptionsAccountId("")} disabled={busy}>
+                                  Tutup Opsi
+                                </Button>
+                              </Space>
+                              <Form layout="vertical">
+                                <Form.Item label="Login via sessionid">
+                                  <Input
+                                    value={sessionDraft.sessionId}
+                                    placeholder="sessionid dari cookie Instagram"
+                                    onChange={(event) => updateSessionDraft(account.id, "sessionId", event.target.value)}
+                                  />
+                                </Form.Item>
+                                <Form.Item label="Cookie header opsional" style={{ marginBottom: 12 }}>
+                                  <Input.TextArea
+                                    rows={4}
+                                    value={sessionDraft.cookieHeader}
+                                    placeholder="sessionid=...; csrftoken=...; ds_user_id=...;"
+                                    onChange={(event) => updateSessionDraft(account.id, "cookieHeader", event.target.value)}
+                                  />
+                                </Form.Item>
+                                <Button onClick={() => void handleImportSession(account.id)} disabled={busy}>
+                                  Import Session
+                                </Button>
+                              </Form>
+                              <Alert
+                                type="info"
+                                showIcon
+                                message={
+                                  <span>
+                                    Minimal isi <span className="inline-code">sessionid</span>. Agar hasil lebih mirip login browser,
+                                    tambahkan <span className="inline-code">csrftoken</span>, <span className="inline-code">ds_user_id</span>, <span className="inline-code">mid</span>,
+                                    dan cookie Instagram lain yang tersedia.
+                                  </span>
+                                }
+                              />
+                            </Flex>
+                          </Card>
+                        ) : null}
+                      </Flex>
+                    </Card>
+                  </Col>
+                );
+              })
+            ) : (
+              <Col span={24}>
+                <Card className="panel-card">
+                  <Paragraph className="section-copy" style={{ marginBottom: 0 }}>
+                    Belum ada account untuk platform ini.
+                  </Paragraph>
+                </Card>
+              </Col>
+            )}
+          </Row>
+        </Col>
+      </Row>
     </section>
   );
 }

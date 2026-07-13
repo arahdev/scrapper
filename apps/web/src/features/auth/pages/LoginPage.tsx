@@ -1,8 +1,7 @@
 import { FormEvent, useState } from "react";
+import { Alert, Button, Card, Flex, Form, Input, Typography } from "antd";
 
-import { Button } from "../../../components/ui/button";
-import { Card, CardContent, CardHeader, CardTitle } from "../../../components/ui/card";
-import { Input } from "../../../components/ui/input";
+const { Paragraph, Text, Title } = Typography;
 
 type LoginPageProps = {
   error: string | null;
@@ -31,19 +30,21 @@ export default function LoginPage({ error, onLogin }: LoginPageProps) {
   const visibleError = localError || error;
 
   return (
-    <main className="grid min-h-screen place-items-center px-4 py-8">
-      <Card className="w-full max-w-[440px] border-[var(--line)] bg-[rgba(255,255,252,0.9)] shadow-[0_24px_70px_rgba(41,58,43,0.14)]">
-        <CardHeader className="space-y-2">
-          <p className="mini-label">Analytics Console</p>
-          <CardTitle>Operations Login</CardTitle>
-          <p className="status-text">
+    <main className="centered-auth-shell">
+      <Card className="glass-card" style={{ width: "100%", maxWidth: 440 }}>
+        <Flex vertical gap={24}>
+          <div>
+            <Text className="eyebrow-text">Analytics Console</Text>
+            <Title level={3} style={{ marginTop: 8, marginBottom: 8 }}>
+              Operations Login
+            </Title>
+            <Paragraph className="muted-paragraph" style={{ marginBottom: 0 }}>
             Masuk dengan admin account untuk mengakses dashboard operasional.
-          </p>
-        </CardHeader>
-        <CardContent>
-          <form className="grid gap-4" onSubmit={(event) => void handleSubmit(event)}>
-            <label className="grid gap-2" htmlFor="email">
-              <span>Email</span>
+            </Paragraph>
+          </div>
+
+          <Form layout="vertical" onSubmitCapture={(event) => void handleSubmit(event as FormEvent<HTMLFormElement>)}>
+            <Form.Item label="Email" htmlFor="email">
               <Input
                 id="email"
                 autoComplete="email"
@@ -52,9 +53,9 @@ export default function LoginPage({ error, onLogin }: LoginPageProps) {
                 onChange={(event) => setEmail(event.target.value)}
                 required
               />
-            </label>
-            <label className="grid gap-2" htmlFor="password">
-              <span>Password</span>
+            </Form.Item>
+
+            <Form.Item label="Password" htmlFor="password">
               <Input
                 id="password"
                 autoComplete="current-password"
@@ -63,15 +64,15 @@ export default function LoginPage({ error, onLogin }: LoginPageProps) {
                 onChange={(event) => setPassword(event.target.value)}
                 required
               />
-            </label>
+            </Form.Item>
 
-            {visibleError ? <p className="status-text text-[var(--danger)]">{visibleError}</p> : null}
+            {visibleError ? <Alert type="error" showIcon message={visibleError} style={{ marginBottom: 16 }} /> : null}
 
-            <Button type="submit" disabled={isSubmitting}>
+            <Button type="primary" htmlType="submit" loading={isSubmitting} block>
               {isSubmitting ? "Processing..." : "Login"}
             </Button>
-          </form>
-        </CardContent>
+          </Form>
+        </Flex>
       </Card>
     </main>
   );

@@ -347,6 +347,7 @@ export function usePipelineDashboard({
 
   function selectExecutionJob(jobId: string) {
     setSelectedExecutionJobId(jobId);
+    setSelectedExecutionJobs(null);
     void (async () => {
       try {
         const detail = await getExecutionDetail(activePlatform, jobId);

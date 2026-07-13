@@ -1,5 +1,8 @@
+import { Flex, Typography } from "antd";
 import type { PlatformName, SocialAccount } from "../../../lib/api";
 import PlatformAccountsPageComponent from "../components/PlatformAccountsPage";
+
+const { Paragraph, Text, Title } = Typography;
 
 export type PlatformAccountsPageProps = {
   accounts: SocialAccount[];
@@ -11,16 +14,18 @@ export type PlatformAccountsPageProps = {
 
 export default function PlatformAccountsPage(props: PlatformAccountsPageProps) {
   return (
-    <section className="mb-7">
-      <div className="mb-4 flex flex-col items-stretch justify-between gap-5 lg:flex-row lg:items-end">
+    <section className="page-section">
+      <Flex justify="space-between" align="end" gap={16} wrap className="section-header">
         <div>
-          <p className="mini-label">Accounts</p>
-          <h3 className="m-0">Multi-account session control</h3>
+          <Text className="eyebrow-text">Accounts</Text>
+          <Title level={3} className="section-title">
+            Multi-account session control
+          </Title>
         </div>
-        <p className="section-copy">
+        <Paragraph className="section-copy">
           Kelola login, session state, dan pemilihan account aktif untuk platform yang sedang dipakai.
-        </p>
-      </div>
+        </Paragraph>
+      </Flex>
 
       <PlatformAccountsPageComponent {...props} />
     </section>

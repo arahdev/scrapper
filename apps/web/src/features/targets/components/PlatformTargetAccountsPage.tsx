@@ -1,13 +1,14 @@
 import { FormEvent, useState } from "react";
+import { Alert, Button, Card, Col, Form, Input, Row, Space, Table, Typography } from "antd";
+import type { ColumnsType } from "antd/es/table";
 import {
   createPlatformTargetAccount,
   deletePlatformTargetAccount,
   type PlatformName,
   type SocialTargetAccount,
 } from "../../../lib/api";
-import { Button } from "../../../components/ui/button";
-import { Card, CardContent, CardHeader, CardTitle } from "../../../components/ui/card";
-import { Input } from "../../../components/ui/input";
+
+const { Text, Title } = Typography;
 
 type PlatformTargetAccountsPageProps = {
   platform: PlatformName;
@@ -60,105 +61,91 @@ export default function PlatformTargetAccountsPage({
     }
   }
 
+  const columns: ColumnsType<SocialTargetAccount> = [
+    {
+      title: "Label",
+      key: "label",
+      render: (_, target) => target.label || target.username,
+    },
+    {
+      title: "Username",
+      dataIndex: "username",
+      key: "username",
+      render: (value: string) => `@${value}`,
+    },
+    {
+      title: "URL",
+      dataIndex: "target_url",
+      key: "target_url",
+      render: (value: string) => <span className="table-cell-wrap">{value}</span>,
+    },
+    {
+      title: "Aksi",
+      key: "action",
+      render: (_, target) => (
+        <Button danger onClick={() => void handleDeleteTarget(target.id)} disabled={busy}>
+          Hapus
+        </Button>
+      ),
+    },
+  ];
+
   return (
-    <section className="accounts-shell">
-      <Card className="accounts-create-panel">
-        <CardHeader className="panel-header">
-          <div>
-            <p className="mini-label">Social Targets</p>
-            <CardTitle>Tambah target account</CardTitle>
-          </div>
-        </CardHeader>
+    <section className="page-section">
+      <Row gutter={[18, 18]}>
+        <Col xs={24} lg={8}>
+          <Card
+            className="panel-card"
+            title={
+              <>
+                <Text className="eyebrow-text">Social Targets</Text>
+                <Title level={4} style={{ margin: "8px 0 0" }}>
+                  Tambah target account
+                </Title>
+              </>
+            }
+          >
+            <Form layout="vertical" onSubmitCapture={(event) => void handleCreateTarget(event as FormEvent<HTMLFormElement>)}>
+              <Form.Item label="Label">
+                <Input value={label} placeholder="Mis. Narasi" onChange={(event) => setLabel(event.target.value)} />
+              </Form.Item>
+              <Form.Item label="Username">
+                <Input value={username} placeholder="narasinewsroom" onChange={(event) => setUsername(event.target.value)} />
+              </Form.Item>
+              <Space wrap>
+                <Button type="primary" htmlType="submit" loading={busy}>
+                  Tambah Target
+                </Button>
+                <Button onClick={() => void onRefreshTargets()}>Refresh Targets</Button>
+              </Space>
+            </Form>
+            <Alert type="info" showIcon message={status} style={{ marginTop: 16 }} />
+          </Card>
+        </Col>
 
-        <CardContent className="space-y-4 pt-0">
-          <form className="job-form" onSubmit={handleCreateTarget}>
-            <label className="grid gap-2" htmlFor="target-label">
-              <span>Label</span>
-              <Input
-                id="target-label"
-                value={label}
-                onChange={(event) => setLabel(event.target.value)}
-                placeholder="Mis. Narasi"
-              />
-            </label>
-
-            <label className="grid gap-2" htmlFor="target-username">
-              <span>Username</span>
-              <Input
-                id="target-username"
-                value={username}
-                onChange={(event) => setUsername(event.target.value)}
-                placeholder="narasinewsroom"
-              />
-            </label>
-
-            <div className="actions">
-              <Button type="submit" disabled={busy}>
-                Tambah Target
-              </Button>
-              <Button type="button" variant="secondary" onClick={() => void onRefreshTargets()}>
-                Refresh Targets
-              </Button>
-            </div>
-          </form>
-          <p className="status-text">{status}</p>
-        </CardContent>
-      </Card>
-
-      <section>
-        {targets.length ? (
-          <Card>
-            <CardHeader className="panel-header">
-              <div>
-                <p className="mini-label">Target List</p>
-                <CardTitle>
+        <Col xs={24} lg={16}>
+          <Card
+            className="panel-card"
+            title={
+              <>
+                <Text className="eyebrow-text">Target List</Text>
+                <Title level={4} style={{ margin: "8px 0 0" }}>
                   {platform === "instagram" ? "Daftar target Instagram" : "Daftar target"}
-                </CardTitle>
-              </div>
-            </CardHeader>
-
-            <CardContent className="pt-0">
-              <div className="table-wrap targets-table-wrap">
-                <table className="data-table">
-                  <thead>
-                    <tr>
-                      <th>Label</th>
-                      <th>Username</th>
-                      <th>URL</th>
-                      <th>Aksi</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {targets.map((target) => (
-                      <tr key={target.id}>
-                        <td>{target.label || target.username}</td>
-                        <td>@{target.username}</td>
-                        <td className="target-url-cell">{target.target_url}</td>
-                        <td className="target-action-cell">
-                          <Button
-                            type="button"
-                            variant="secondary"
-                            onClick={() => void handleDeleteTarget(target.id)}
-                            disabled={busy}
-                          >
-                            Hapus
-                          </Button>
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            </CardContent>
+                </Title>
+              </>
+            }
+          >
+            <Table<SocialTargetAccount>
+              rowKey="id"
+              columns={columns}
+              dataSource={targets}
+              locale={{ emptyText: "Belum ada target account untuk platform ini." }}
+              pagination={{ pageSize: 10, showSizeChanger: false }}
+              scroll={{ x: 760 }}
+            />
           </Card>
-        ) : (
-          <Card>
-            <CardContent className="p-6">
-              <p className="empty-copy">Belum ada target account untuk platform ini.</p>
-            </CardContent>
-          </Card>
-        )}
-      </section>
+        </Col>
+      </Row>
     </section>
   );
 }
