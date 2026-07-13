@@ -3,6 +3,7 @@ from uuid import UUID
 from fastapi import APIRouter, BackgroundTasks, HTTPException
 
 from app.clients.worker_client import WorkerClientError
+from app.features.jobs.schemas import ExtractionJobDetailListResponse
 from app.features.pipeline.schemas import (
     PipelineActionRequest,
     PipelineExecutionListResponse,
@@ -10,6 +11,7 @@ from app.features.pipeline.schemas import (
     PipelineStatusResponse,
 )
 from app.features.pipeline.service import (
+    get_execution_jobs as get_execution_jobs_service,
     get_execution_detail as get_execution_detail_service,
     PipelineBadRequestError,
     PipelineConflictError,
@@ -68,6 +70,19 @@ def get_execution_detail(job_id: UUID, platform: PlatformName = "instagram"):
     return success_response(
         get_execution_detail_service(job_id, platform),
         message="Detail eksekusi pipeline berhasil diambil.",
+    )
+
+
+@router.get("/executions/{job_id}/jobs", response_model=ApiSuccessResponse[ExtractionJobDetailListResponse])
+def get_execution_jobs(
+    job_id: UUID,
+    platform: PlatformName = "instagram",
+    page: int = 1,
+    page_size: int = 10,
+):
+    return success_response(
+        get_execution_jobs_service(job_id, platform, page=page, page_size=page_size),
+        message="Detail social extraction jobs berhasil diambil.",
     )
 
 

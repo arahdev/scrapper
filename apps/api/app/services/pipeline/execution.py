@@ -59,6 +59,7 @@ def run_stage(
     target_url: str,
     extraction_mode: ExtractionMode,
     extraction_config_id,
+    pipeline_job_id=None,
     target_account_id=None,
     execution_options: dict[str, object] | None = None,
 ):
@@ -68,6 +69,7 @@ def run_stage(
         target_url=target_url,
         extraction_mode=extraction_mode,
         extraction_config_id=extraction_config_id,
+        pipeline_job_id=pipeline_job_id,
         target_account_id=target_account_id,
         execution_options=execution_options,
     )
@@ -191,6 +193,7 @@ def _run_stage1_discover(
     payload: PipelineActionRequest,
     target: SocialTargetAccountResponse,
     *,
+    pipeline_job_id=None,
     target_account_id: int | None,
 ) -> tuple[object, dict[str, int], int | None, datetime, datetime]:
     stage_started_at = datetime.now(UTC)
@@ -199,6 +202,7 @@ def _run_stage1_discover(
         target_url=target.target_url,
         extraction_mode="post",
         extraction_config_id=payload.stage_configs.discover_config_id,
+        pipeline_job_id=pipeline_job_id,
         target_account_id=payload.target_account_id,
         execution_options=discover_execution_options(
             payload,
@@ -221,6 +225,7 @@ def _run_stage1_discover(
 def _run_stage2_details(
     payload: PipelineActionRequest,
     *,
+    pipeline_job_id=None,
     target_account_id: int | None,
     followup_limit: int,
 ) -> tuple[int, int, int, list[str], datetime, datetime]:
@@ -245,6 +250,7 @@ def _run_stage2_details(
                 target_url=content["content_url"],
                 extraction_mode="caption",
                 extraction_config_id=payload.stage_configs.caption_config_id,
+                pipeline_job_id=pipeline_job_id,
                 target_account_id=payload.target_account_id,
             )
             rows = (job.result or {}).get("raw_rows") or []
@@ -272,6 +278,7 @@ def _run_stage2_details(
 def _run_stage3_comments(
     payload: PipelineActionRequest,
     *,
+    pipeline_job_id=None,
     target_account_id: int | None,
     followup_limit: int,
 ) -> tuple[int, int, int, list[str], datetime, datetime, dict[str, int | str | None]]:
@@ -303,6 +310,7 @@ def _run_stage3_comments(
             target_url=content["content_url"],
             extraction_mode="comment",
             extraction_config_id=payload.stage_configs.comments_config_id,
+            pipeline_job_id=pipeline_job_id,
             target_account_id=payload.target_account_id,
             execution_options=comment_execution_options(payload, comment_count=content["comment_count"]),
         )
@@ -368,6 +376,7 @@ def execute_discover_once(payload: PipelineActionRequest) -> PipelineExecutionSu
         job, persist_metrics, found, stage_started_at, stage_finished_at = _run_stage1_discover(
             payload,
             target,
+            pipeline_job_id=execution_id,
             target_account_id=target_account_id,
         )
     except (ValueError, WorkerClientError) as exc:
@@ -441,6 +450,7 @@ def _run_full_pipeline_once(
         job1, stage1_metrics, found, stage1_started, stage1_finished = _run_stage1_discover(
             payload,
             target,
+            pipeline_job_id=execution_id,
             target_account_id=target_account_id,
         )
         stage_progress.job_1 = stage1_progress(
@@ -465,6 +475,7 @@ def _run_full_pipeline_once(
         followup_limit = pipeline_followup_limit(payload, stage1_metrics["processed"])
         stage2_processed, stage2_succeeded, stage2_failed, stage2_errors, stage2_started, stage2_finished = _run_stage2_details(
             payload,
+            pipeline_job_id=execution_id,
             target_account_id=target_account_id,
             followup_limit=followup_limit,
         )
@@ -498,6 +509,7 @@ def _run_full_pipeline_once(
                 stage3_scroll_audit,
             ) = _run_stage3_comments(
                 payload,
+                pipeline_job_id=execution_id,
                 target_account_id=target_account_id,
                 followup_limit=followup_limit,
             )

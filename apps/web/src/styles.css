@@ -450,6 +450,10 @@ td {
   word-break: break-word;
 }
 
+.data-row-selected td {
+  background: rgba(29, 107, 79, 0.08);
+}
+
 th {
   position: sticky;
   top: 0;
@@ -490,6 +494,20 @@ th {
 .table-action-link:hover {
   color: var(--accent-ink);
   text-decoration: underline;
+}
+
+.pagination-row {
+  margin-top: 14px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  color: var(--muted);
+}
+
+.pagination-actions {
+  display: flex;
+  gap: 10px;
 }
 
 .status-failed {

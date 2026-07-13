@@ -1,5 +1,6 @@
 import { request, withPlatform } from "./client";
 import type {
+  ExtractionJobDetailList,
   PipelineActionPayload,
   PipelineExecutionSummary,
   PipelineStatus,
@@ -25,6 +26,20 @@ export function getRecentJobs(platform: PlatformName) {
 export function getExecutionDetail(platform: PlatformName, jobId: string) {
   return request<PipelineExecutionSummary | null>(
     withPlatform(`/pipelines/instagram/executions/${jobId}`, platform),
+  );
+}
+
+export function getExecutionJobs(
+  platform: PlatformName,
+  jobId: string,
+  page = 1,
+  pageSize = 10,
+) {
+  return request<ExtractionJobDetailList>(
+    withPlatform(
+      `/pipelines/instagram/executions/${jobId}/jobs?page=${page}&page_size=${pageSize}`,
+      platform,
+    ),
   );
 }
 

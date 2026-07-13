@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 
 import {
+  getExecutionJobs,
   fetchHealth,
   fetchJobs,
   getExecutionDetail,
@@ -20,6 +21,7 @@ import {
   startAutoPipeline,
   stopAutoPipeline,
   type ExtractionConfig,
+  type ExtractionJobDetailList,
   type PipelineExecutionSummary,
   type PipelineStatus,
   type PipelineStatusMode,
@@ -88,6 +90,7 @@ export function usePipelineDashboard({
   const [workerSessionBusy, setWorkerSessionBusy] = useState(false);
   const [selectedExecutionJobId, setSelectedExecutionJobId] = useState("");
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
+  const [selectedExecutionJobs, setSelectedExecutionJobs] = useState<ExtractionJobDetailList | null>(null);
   const isAutoRefreshingRef = useRef(false);
 
   const validAccounts = accounts.filter((account) => account.session_status === "VALID");
@@ -362,6 +365,34 @@ export function usePipelineDashboard({
         // Keep the fallback row selected when pipeline detail is unavailable.
       }
     })();
+    void (async () => {
+      try {
+        const jobsDetail = await getExecutionJobs(activePlatform, jobId, 1, 10);
+        setSelectedExecutionJobs(jobsDetail);
+      } catch {
+        setSelectedExecutionJobs({
+          items: [],
+          page: 1,
+          page_size: 10,
+          total_items: 0,
+          total_pages: 0,
+        });
+      }
+    })();
+  }
+
+  function changeSelectedExecutionJobsPage(page: number) {
+    if (!selectedExecutionJobId) {
+      return;
+    }
+    void (async () => {
+      try {
+        const jobsDetail = await getExecutionJobs(activePlatform, selectedExecutionJobId, page, 10);
+        setSelectedExecutionJobs(jobsDetail);
+      } catch {
+        setStatusMessage("Gagal mengambil detail social extraction jobs.");
+      }
+    })();
   }
 
   const fallbackRecentRows = useMemo(
@@ -422,12 +453,14 @@ export function usePipelineDashboard({
 
   useEffect(() => {
     if (!selectedExecutionJobId) {
+      setSelectedExecutionJobs(null);
       return;
     }
     const executionExists = recentExecutions.some((item) => item.job_id === selectedExecutionJobId);
     const fallbackExists = jobs.some((item) => item.job_id === selectedExecutionJobId);
     if (!executionExists && !fallbackExists) {
       setSelectedExecutionJobId("");
+      setSelectedExecutionJobs(null);
     }
   }, [jobs, recentExecutions, selectedExecutionJobId]);
 
@@ -501,6 +534,7 @@ export function usePipelineDashboard({
     refreshWorkerSession,
     restartWorkerBrowserSession,
     runCommentStage,
+    selectedExecutionJobs,
     selectedAccountId,
     selectedCaptionConfigId,
     selectedCommentsConfigId,
@@ -517,6 +551,7 @@ export function usePipelineDashboard({
     setSelectedCommentsConfigId,
     setSelectedDiscoverConfigId,
     setSelectedExecutionJobId: selectExecutionJob,
+    setSelectedExecutionJobsPage: changeSelectedExecutionJobsPage,
     setSelectedTargetAccountId,
     setStopAfterNoNew,
     setTargetScope,

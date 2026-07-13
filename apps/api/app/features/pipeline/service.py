@@ -5,6 +5,8 @@ from uuid import UUID
 from fastapi import BackgroundTasks
 
 from app.clients.worker_client import WorkerClientError
+from app.features.jobs.repository import job_store
+from app.features.jobs.schemas import ExtractionJobDetailListResponse
 from app.features.pipeline.repository import pipeline_store
 from app.features.pipeline.schemas import (
     PipelineActionRequest,
@@ -73,6 +75,21 @@ def get_recent_executions(platform) -> PipelineExecutionListResponse:
 
 def get_execution_detail(job_id: UUID, platform) -> PipelineExecutionSummary | None:
     return pipeline_store.get_execution(platform, job_id)
+
+
+def get_execution_jobs(
+    job_id: UUID,
+    platform,
+    *,
+    page: int = 1,
+    page_size: int = 10,
+) -> ExtractionJobDetailListResponse:
+    return job_store.list_by_pipeline_job(
+        pipeline_job_id=job_id,
+        service=platform,
+        page=page,
+        page_size=page_size,
+    )
 
 
 def run_discover_once(payload: PipelineActionRequest) -> PipelineExecutionSummary:

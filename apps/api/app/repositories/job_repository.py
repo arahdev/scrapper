@@ -4,7 +4,13 @@ from typing import Any
 from uuid import UUID, uuid4
 
 from app.db import db_connection
-from app.features.jobs.schemas import ExtractionMode, JobResponse, ServiceName
+from app.features.jobs.schemas import (
+    ExtractionJobDetailListResponse,
+    ExtractionJobDetailResponse,
+    ExtractionMode,
+    JobResponse,
+    ServiceName,
+)
 
 
 def _row_to_job(row: tuple[object, ...]) -> JobResponse:
@@ -141,6 +147,7 @@ class DatabaseJobStore:
         extraction_mode: ExtractionMode,
         target_account_id: int | None = None,
         config_id: UUID | None = None,
+        pipeline_job_id: UUID | None = None,
     ) -> JobResponse:
         job_id = uuid4()
         now = datetime.now(UTC)
@@ -150,9 +157,9 @@ class DatabaseJobStore:
                     """
                     insert into social_extraction_jobs (
                         job_id, platform, job_type, target_account_id, status, target_url,
-                        extraction_mode, config_id, created_at, updated_at
+                        extraction_mode, config_id, pipeline_job_id, created_at, updated_at
                     ) values (
-                        %s, %s, %s, %s, %s, %s, %s, %s, %s, %s
+                        %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s
                     )
                     returning job_id, platform, status, target_url, coalesce(extraction_mode, job_type),
                               created_at, result_json, error_message, updated_at
@@ -166,6 +173,7 @@ class DatabaseJobStore:
                         target_url,
                         extraction_mode,
                         config_id,
+                        pipeline_job_id,
                         now,
                         now,
                     ),
@@ -173,6 +181,121 @@ class DatabaseJobStore:
                 row = cursor.fetchone()
             connection.commit()
         return _row_to_job(row)
+
+    def list_by_pipeline_job(
+        self,
+        *,
+        pipeline_job_id: UUID,
+        service: ServiceName,
+        page: int = 1,
+        page_size: int = 10,
+    ) -> ExtractionJobDetailListResponse:
+        safe_page = max(1, page)
+        safe_page_size = max(1, min(page_size, 100))
+        offset = (safe_page - 1) * safe_page_size
+
+        def _build_response(rows: list[tuple[object, ...]], total_items: int) -> ExtractionJobDetailListResponse:
+            items: list[ExtractionJobDetailResponse] = []
+            for row in rows:
+                started_at = row[3]
+                finished_at = row[4]
+                duration = None
+                if started_at is not None and finished_at is not None:
+                    total_seconds = max(0, int((finished_at - started_at).total_seconds()))
+                    minutes, seconds = divmod(total_seconds, 60)
+                    hours, minutes = divmod(minutes, 60)
+                    if hours > 0:
+                        duration = f"{hours}j {minutes}m"
+                    elif minutes > 0:
+                        duration = f"{minutes}m {seconds}d"
+                    else:
+                        duration = f"{seconds}d"
+                items.append(
+                    ExtractionJobDetailResponse(
+                        job_id=row[0],
+                        job_type=str(row[1]),
+                        status=str(row[2]),
+                        started_at=started_at,
+                        finished_at=finished_at,
+                        duration=duration,
+                    )
+                )
+            total_pages = (total_items + safe_page_size - 1) // safe_page_size if total_items else 0
+            return ExtractionJobDetailListResponse(
+                items=items,
+                page=safe_page,
+                page_size=safe_page_size,
+                total_items=total_items,
+                total_pages=total_pages,
+            )
+
+        with db_connection() as connection:
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    """
+                    select count(*)
+                    from social_extraction_jobs
+                    where platform = %s and pipeline_job_id = %s
+                    """,
+                    (service, pipeline_job_id),
+                )
+                total_items = int(cursor.fetchone()[0] or 0)
+                if total_items > 0:
+                    cursor.execute(
+                        """
+                        select job_id, job_type, status, started_at, finished_at
+                        from social_extraction_jobs
+                        where platform = %s and pipeline_job_id = %s
+                        order by coalesce(started_at, created_at) desc, created_at desc, id desc
+                        limit %s offset %s
+                        """,
+                        (service, pipeline_job_id, safe_page_size, offset),
+                    )
+                    return _build_response(cursor.fetchall(), total_items)
+
+                cursor.execute(
+                    """
+                    select started_at, finished_at
+                    from social_pipeline_executions
+                    where platform = %s and job_id = %s
+                    limit 1
+                    """,
+                    (service, pipeline_job_id),
+                )
+                pipeline_row = cursor.fetchone()
+                if pipeline_row is None or pipeline_row[0] is None:
+                    return ExtractionJobDetailListResponse(
+                        items=[],
+                        page=safe_page,
+                        page_size=safe_page_size,
+                        total_items=0,
+                        total_pages=0,
+                    )
+                started_at = pipeline_row[0]
+                finished_at = pipeline_row[1] or datetime.now(UTC)
+
+                cursor.execute(
+                    """
+                    select count(*)
+                    from social_extraction_jobs
+                    where platform = %s
+                      and created_at between %s and %s
+                    """,
+                    (service, started_at, finished_at),
+                )
+                legacy_total_items = int(cursor.fetchone()[0] or 0)
+                cursor.execute(
+                    """
+                    select job_id, job_type, status, started_at, finished_at
+                    from social_extraction_jobs
+                    where platform = %s
+                      and created_at between %s and %s
+                    order by coalesce(started_at, created_at) desc, created_at desc, id desc
+                    limit %s offset %s
+                    """,
+                    (service, started_at, finished_at, safe_page_size, offset),
+                )
+                return _build_response(cursor.fetchall(), legacy_total_items)
 
     def get(self, job_id: UUID) -> JobResponse | None:
         with db_connection() as connection:

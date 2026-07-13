@@ -191,6 +191,23 @@ export type PipelineExecutionSummary = {
   failed?: number | null;
 };
 
+export type ExtractionJobDetail = {
+  job_id: string;
+  job_type: string;
+  status: string;
+  started_at: string | null;
+  finished_at: string | null;
+  duration: string | null;
+};
+
+export type ExtractionJobDetailList = {
+  items: ExtractionJobDetail[];
+  page: number;
+  page_size: number;
+  total_items: number;
+  total_pages: number;
+};
+
 export type ExtractionConfigColumn = {
   source_path: string;
   label: string;

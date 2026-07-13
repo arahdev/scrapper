@@ -1,4 +1,5 @@
 import type {
+  ExtractionJobDetailList,
   ExtractionConfig,
   PipelineExecutionSummary,
   PipelineStatus,
@@ -86,9 +87,11 @@ export type RunningJobsPageProps = {
   statusMessage: string | null;
   pipelineApiUnavailable: boolean;
   selectedExecution: RecentJobRow | null;
+  selectedExecutionJobs: ExtractionJobDetailList | null;
   recentJobRows: RecentJobRow[];
   isExecutionHistoryAutoRefreshing: boolean;
   onSelectExecutionJob: (jobId: string) => void;
+  onSelectedExecutionJobsPageChange: (page: number) => void;
   onRetryJob: (jobId: string) => Promise<void>;
   onCopyError: (message: string | null) => Promise<void>;
 };
@@ -148,12 +151,26 @@ export default function RunningJobsPage({
   statusMessage,
   pipelineApiUnavailable,
   selectedExecution,
+  selectedExecutionJobs,
   recentJobRows,
   isExecutionHistoryAutoRefreshing,
   onSelectExecutionJob,
+  onSelectedExecutionJobsPageChange,
   onRetryJob,
   onCopyError,
 }: RunningJobsPageProps) {
+  const selectedJobId = selectedExecution?.job_id || "";
+
+  function handleViewDetail(jobId: string) {
+    onSelectExecutionJob(jobId);
+    window.requestAnimationFrame(() => {
+      document.getElementById("execution-detail-panel")?.scrollIntoView({
+        behavior: "smooth",
+        block: "start",
+      });
+    });
+  }
+
   return (
     <>
       <section className="mb-7">
@@ -640,60 +657,80 @@ export default function RunningJobsPage({
               </CardContent>
             </Card>
 
-            <Card className="briefing-panel">
+            <Card className="briefing-panel" id="execution-detail-panel">
               <CardHeader className="panel-header">
                 <div>
-                  <p className="mini-label">Stage Progress</p>
-                  <CardTitle>Latest stage metrics</CardTitle>
+                  <p className="mini-label">Extraction Jobs</p>
+                  <CardTitle>social_extraction_jobs detail</CardTitle>
                 </div>
               </CardHeader>
 
               <CardContent className="pt-0">
-                <div className="briefing-content">
-                  <div className="briefing-note">
-                    {selectedExecution?.source === "jobs-fallback"
-                      ? "Detailed stage progress belum tersedia dari backend pipeline. Tabel di bawah masih memakai fallback dari /jobs."
-                      : "Progress diambil dari latest execution bila endpoint pipeline tersedia."}
-                  </div>
-                  <div className="briefing-row">
-                    <span>Job 1</span>
-                    <strong>
-                      found {selectedExecution?.stage_progress?.job_1?.found ?? "-"} | new{" "}
-                      {selectedExecution?.stage_progress?.job_1?.new ?? "-"} | existing{" "}
-                      {selectedExecution?.stage_progress?.job_1?.existing ?? "-"} | duration{" "}
-                      {selectedExecution?.stage_progress?.job_1?.duration ?? "-"}
-                    </strong>
-                  </div>
-                  <div className="briefing-row">
-                    <span>Job 2</span>
-                    <strong>
-                      processed {selectedExecution?.stage_progress?.job_2?.processed ?? "-"} |
-                      succeeded {selectedExecution?.stage_progress?.job_2?.succeeded ?? "-"} |
-                      failed {selectedExecution?.stage_progress?.job_2?.failed ?? "-"} | duration{" "}
-                      {selectedExecution?.stage_progress?.job_2?.duration ?? "-"}
-                    </strong>
-                  </div>
-                  <div className="briefing-row">
-                    <span>Job 3</span>
-                    <strong>
-                      processed {selectedExecution?.stage_progress?.job_3?.processed ?? "-"} |
-                      comments {selectedExecution?.stage_progress?.job_3?.collected_comments ?? "-"} |
-                      failed {selectedExecution?.stage_progress?.job_3?.failed ?? "-"} | duration{" "}
-                      {selectedExecution?.stage_progress?.job_3?.duration ?? "-"}
-                    </strong>
-                  </div>
-                  <div className="briefing-row">
-                    <span>Job 3 scroll audit</span>
-                    <strong>
-                      stop_reason {selectedExecution?.stage_progress?.job_3?.last_stop_reason ?? "-"} |
-                      performed_scrolls{" "}
-                      {selectedExecution?.stage_progress?.job_3?.last_performed_scrolls ?? "-"} |
-                      max_scroll {selectedExecution?.stage_progress?.job_3?.last_max_scroll ?? "-"} |
-                      target_comment_count{" "}
-                      {selectedExecution?.stage_progress?.job_3?.last_target_comment_count ?? "-"}
-                    </strong>
-                  </div>
-                </div>
+                {selectedExecutionJobs?.items.length ? (
+                  <>
+                    <div className="briefing-note">
+                      Menampilkan detail langsung dari tabel `social_extraction_jobs`, 10 data per halaman.
+                    </div>
+                    <div className="table-wrap">
+                      <table className="data-table">
+                        <thead>
+                          <tr>
+                            <th>Job Type</th>
+                            <th>Status</th>
+                            <th>Started At</th>
+                            <th>Finished At</th>
+                            <th>Duration</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {selectedExecutionJobs.items.map((job) => (
+                            <tr key={job.job_id}>
+                              <td>{job.job_type}</td>
+                              <td>
+                                <span className={`status-pill status-${job.status}`}>{job.status}</span>
+                              </td>
+                              <td>{formatDate(job.started_at)}</td>
+                              <td>{formatDate(job.finished_at)}</td>
+                              <td>{job.duration || formatDurationFromDates(job.started_at, job.finished_at)}</td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                    <div className="pagination-row">
+                      <span>
+                        Page {selectedExecutionJobs.page} / {selectedExecutionJobs.total_pages || 1} • Total{" "}
+                        {selectedExecutionJobs.total_items} data
+                      </span>
+                      <div className="pagination-actions">
+                        <Button
+                          type="button"
+                          variant="outline"
+                          disabled={selectedExecutionJobs.page <= 1}
+                          onClick={() => onSelectedExecutionJobsPageChange(selectedExecutionJobs.page - 1)}
+                        >
+                          Prev
+                        </Button>
+                        <Button
+                          type="button"
+                          variant="outline"
+                          disabled={
+                            selectedExecutionJobs.total_pages <= 1 ||
+                            selectedExecutionJobs.page >= selectedExecutionJobs.total_pages
+                          }
+                          onClick={() => onSelectedExecutionJobsPageChange(selectedExecutionJobs.page + 1)}
+                        >
+                          Next
+                        </Button>
+                      </div>
+                    </div>
+                  </>
+                ) : (
+                  <p className="empty-copy">
+                    Belum ada detail `social_extraction_jobs` untuk pipeline job ini. Untuk data lama,
+                    relasi ini memang belum tersimpan.
+                  </p>
+                )}
               </CardContent>
             </Card>
 
@@ -701,7 +738,7 @@ export default function RunningJobsPage({
               <CardHeader className="panel-header">
                 <div>
                   <p className="mini-label">Latest Execution</p>
-                  <CardTitle>Most recent or selected job</CardTitle>
+                  <CardTitle>Selected job detail</CardTitle>
                 </div>
               </CardHeader>
 
@@ -747,6 +784,11 @@ export default function RunningJobsPage({
                             selectedExecution.finished_at,
                           )}
                       </strong>
+                    </div>
+                    <div className="briefing-note">
+                      {selectedExecution.source === "pipeline"
+                        ? "Detail ini berasal dari social_pipeline_executions berdasarkan job_id yang dipilih."
+                        : "Detail ini masih fallback dari /jobs, karena detail pipeline belum ditemukan untuk job ini."}
                     </div>
                     <div className="briefing-note">
                       {selectedExecution.error_message || "Tidak ada error message."}
@@ -807,7 +849,10 @@ export default function RunningJobsPage({
                     {recentJobRows.map((job) => {
                       const progress = flattenStageProgress(job.stage_progress);
                       return (
-                        <tr key={job.job_id}>
+                        <tr
+                          key={job.job_id}
+                          className={selectedJobId === job.job_id ? "data-row-selected" : undefined}
+                        >
                           <td>{formatDate(job.started_at || job.finished_at)}</td>
                           <td>{job.execution_type}</td>
                           <td>{job.job_type}</td>
@@ -825,9 +870,9 @@ export default function RunningJobsPage({
                               <button
                                 type="button"
                                 className="table-action-link"
-                                onClick={() => onSelectExecutionJob(job.job_id)}
+                                onClick={() => handleViewDetail(job.job_id)}
                               >
-                                View Detail
+                                {selectedJobId === job.job_id ? "Viewing Detail" : "View Detail"}
                               </button>
                               <button
                                 type="button"
