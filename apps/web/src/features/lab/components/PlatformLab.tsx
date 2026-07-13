@@ -2,8 +2,14 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowLeftOutlined,
   ArrowRightOutlined,
+  CheckCircleOutlined,
+  DeleteOutlined,
   EyeOutlined,
   PlayCircleOutlined,
+  RedoOutlined,
+  ReloadOutlined,
+  SearchOutlined,
+  StopOutlined,
   VerticalAlignMiddleOutlined,
 } from "@ant-design/icons";
 import {
@@ -103,6 +109,7 @@ type PreviewRow = {
 };
 
 const AUTO_SCROLL_PREVIEW_REFRESH_MS = 2500;
+const PREVIEW_TABLE_BATCH_SIZE = 25;
 
 export default function PlatformLab({
   accounts,
@@ -135,6 +142,7 @@ export default function PlatformLab({
   const [stopWhenStable, setStopWhenStable] = useState(true);
   const [autoScrollRunning, setAutoScrollRunning] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [visiblePreviewRowCount, setVisiblePreviewRowCount] = useState(PREVIEW_TABLE_BATCH_SIZE);
   const autoScrollRef = useRef(false);
   const previewRefreshTimerRef = useRef<number | null>(null);
   const previewRefreshInFlightRef = useRef(false);
@@ -302,6 +310,15 @@ export default function PlatformLab({
     return columns;
   }, [preview?.columns]);
 
+  const visiblePreviewRows = useMemo(
+    () => previewRows.slice(0, visiblePreviewRowCount),
+    [previewRows, visiblePreviewRowCount],
+  );
+
+  useEffect(() => {
+    setVisiblePreviewRowCount(PREVIEW_TABLE_BATCH_SIZE);
+  }, [previewRows]);
+
   function handlePreview(data: PreviewPayload) {
     setPreview(data);
     setSessionStatus((current) =>
@@ -345,6 +362,23 @@ export default function PlatformLab({
       window.clearTimeout(previewRefreshTimerRef.current);
       previewRefreshTimerRef.current = null;
     }
+  }
+
+  function handlePreviewTableScroll(event: React.UIEvent<HTMLDivElement>) {
+    const element = event.currentTarget;
+    const threshold = 72;
+    const reachedBottom =
+      element.scrollTop + element.clientHeight >= element.scrollHeight - threshold;
+
+    if (!reachedBottom) {
+      return;
+    }
+
+    setVisiblePreviewRowCount((current) =>
+      current >= previewRows.length
+        ? current
+        : Math.min(current + PREVIEW_TABLE_BATCH_SIZE, previewRows.length),
+    );
   }
 
   function schedulePreviewRefresh(delayMs = AUTO_SCROLL_PREVIEW_REFRESH_MS) {
@@ -798,12 +832,12 @@ export default function PlatformLab({
                 >
                   Start Chromium
                 </Button>
-                <Button onClick={() => void stopChromium()} disabled={interactionDisabled || !sessionStatus?.has_browser}>
-                  Stop Chromium
-                </Button>
-                <Button onClick={() => void restartChromium()} disabled={interactionDisabled || !sessionStatus?.has_browser}>
-                  Restart Chromium
-                </Button>
+                <Tooltip title="Stop Chromium">
+                  <Button shape="circle" icon={<StopOutlined />} onClick={() => void stopChromium()} disabled={interactionDisabled || !sessionStatus?.has_browser} aria-label="Stop Chromium" />
+                </Tooltip>
+                <Tooltip title="Restart Chromium">
+                  <Button shape="circle" icon={<RedoOutlined />} onClick={() => void restartChromium()} disabled={interactionDisabled || !sessionStatus?.has_browser} aria-label="Restart Chromium" />
+                </Tooltip>
               </Space>
             </Card>
 
@@ -962,9 +996,9 @@ export default function PlatformLab({
                   {isSavedConfigSelected ? "Update Config" : "Simpan Config"}
                 </Button>
                 {isSavedConfigSelected ? (
-                  <Button danger onClick={() => void deleteSelectedConfig()} disabled={interactionDisabled}>
-                    Hapus Config
-                  </Button>
+                  <Tooltip title="Hapus Config">
+                    <Button danger shape="circle" icon={<DeleteOutlined />} onClick={() => void deleteSelectedConfig()} disabled={interactionDisabled} aria-label="Hapus Config" />
+                  </Tooltip>
                 ) : null}
               </Space>
             </Card>
@@ -975,15 +1009,15 @@ export default function PlatformLab({
               </Paragraph>
               <Space direction="vertical" size="middle" style={{ width: "100%" }}>
                 <Space wrap>
-                  <Button onClick={() => void loadNextButtons()} disabled={interactionDisabled}>
-                    Temukan Tombol Next
-                  </Button>
-                  <Button onClick={() => void applyNextButton()} disabled={interactionDisabled}>
-                    Pakai Selector Next
-                  </Button>
-                  <Button onClick={() => void clickNext()} disabled={interactionDisabled}>
-                    Klik Next
-                  </Button>
+                  <Tooltip title="Temukan Tombol Next">
+                    <Button shape="circle" icon={<SearchOutlined />} onClick={() => void loadNextButtons()} disabled={interactionDisabled} aria-label="Temukan Tombol Next" />
+                  </Tooltip>
+                  <Tooltip title="Pakai Selector Next">
+                    <Button shape="circle" icon={<CheckCircleOutlined />} onClick={() => void applyNextButton()} disabled={interactionDisabled} aria-label="Pakai Selector Next" />
+                  </Tooltip>
+                  <Tooltip title="Klik Next">
+                    <Button shape="circle" icon={<ArrowRightOutlined />} onClick={() => void clickNext()} disabled={interactionDisabled} aria-label="Klik Next" />
+                  </Tooltip>
                 </Space>
                 <Select
                   value={selectedNext || undefined}
@@ -1030,9 +1064,9 @@ export default function PlatformLab({
                 <Button type="primary" onClick={() => void startAutoScroll()} disabled={interactionDisabled}>
                   Mulai Scroll Otomatis
                 </Button>
-                <Button onClick={stopAutoScroll} disabled={!autoScrollRunning}>
-                  Stop Scroll Otomatis
-                </Button>
+                <Tooltip title="Stop Scroll Otomatis">
+                  <Button shape="circle" icon={<StopOutlined />} onClick={stopAutoScroll} disabled={!autoScrollRunning} aria-label="Stop Scroll Otomatis" />
+                </Tooltip>
               </Space>
 
               <Flex align="center" gap={12} style={{ marginBottom: 16 }}>
@@ -1068,14 +1102,21 @@ export default function PlatformLab({
               <Paragraph className="section-copy">
                 {preview?.url || "-"} | kandidat {preview?.candidate_count ?? 0}
               </Paragraph>
-              <Table<PreviewRow>
-                rowKey="key"
-                columns={previewColumns}
-                dataSource={previewRows}
-                locale={{ emptyText: "Belum ada hasil preview." }}
-                pagination={{ pageSize: 10, showSizeChanger: false }}
-                scroll={{ x: true }}
-              />
+              <div className="preview-table-scroll" onScroll={handlePreviewTableScroll}>
+                <Table<PreviewRow>
+                  rowKey="key"
+                  columns={previewColumns}
+                  dataSource={visiblePreviewRows}
+                  locale={{ emptyText: "Belum ada hasil preview." }}
+                  pagination={false}
+                  scroll={{ x: true }}
+                />
+              </div>
+              {visiblePreviewRowCount < previewRows.length ? (
+                <Paragraph className="section-copy" style={{ marginTop: 12 }}>
+                  Menampilkan {visiblePreviewRows.length} dari {previewRows.length} baris. Scroll ke bawah untuk memuat lebih banyak.
+                </Paragraph>
+              ) : null}
             </Card>
 
             <Card className="panel-card" title="Raw Row Preview">

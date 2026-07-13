@@ -9,7 +9,7 @@ import {
   SafetyCertificateOutlined,
   TeamOutlined,
 } from "@ant-design/icons";
-import { Button, Drawer, Flex, Grid, Layout, Menu, Select, Space, Tag, Typography } from "antd";
+import { Button, Drawer, Flex, Grid, Layout, Menu, Select, Space, Tag, Tooltip, Typography } from "antd";
 import type { MenuProps } from "antd";
 
 import type { AuthUser, PlatformName, SocialPlatform } from "../../lib/api";
@@ -211,9 +211,9 @@ export default function OperationalShell({
                 API: {healthStatus || "loading"}
               </Tag>
               {activePage !== "instagram-lab" ? (
-                <Button icon={<ReloadOutlined />} onClick={() => void onRefreshData()}>
-                  Refresh Data
-                </Button>
+                <Tooltip title="Refresh Data">
+                  <Button shape="circle" icon={<ReloadOutlined />} onClick={() => void onRefreshData()} aria-label="Refresh Data" />
+                </Tooltip>
               ) : null}
             </Space>
           </Flex>

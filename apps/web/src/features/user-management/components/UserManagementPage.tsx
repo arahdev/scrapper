@@ -1,5 +1,6 @@
 import { FormEvent, useState } from "react";
-import { Alert, Button, Card, Col, Flex, Form, Row, Space, Table, Tag, Typography, Input } from "antd";
+import { CheckOutlined, PauseOutlined, ReloadOutlined } from "@ant-design/icons";
+import { Alert, Button, Card, Col, Flex, Form, Row, Space, Table, Tag, Tooltip, Typography, Input } from "antd";
 import type { ColumnsType } from "antd/es/table";
 
 import { createUser, updateUserStatus, type AuthUser } from "../../../lib/api";
@@ -107,9 +108,15 @@ export default function UserManagementPage({
         const isBusy = busyUserId === user.id;
         return (
           <Space direction="vertical" size="small">
-            <Button disabled={isBusy || isCurrentUser} onClick={() => void handleToggleUser(user)}>
-              {user.is_active ? "Deactivate" : "Activate"}
-            </Button>
+            <Tooltip title={user.is_active ? "Deactivate" : "Activate"}>
+              <Button
+                shape="circle"
+                icon={user.is_active ? <PauseOutlined /> : <CheckOutlined />}
+                disabled={isBusy || isCurrentUser}
+                onClick={() => void handleToggleUser(user)}
+                aria-label={user.is_active ? "Deactivate" : "Activate"}
+              />
+            </Tooltip>
             {isCurrentUser ? (
               <Text type="secondary">User yang sedang login tidak bisa diubah dari tabel ini.</Text>
             ) : null}
@@ -171,7 +178,9 @@ export default function UserManagementPage({
                 <Button type="primary" htmlType="submit" loading={isSubmitting}>
                   {isSubmitting ? "Processing..." : "Create Admin"}
                 </Button>
-                <Button onClick={() => void onRefreshUsers()}>Refresh Users</Button>
+                <Tooltip title="Refresh Users">
+                  <Button shape="circle" icon={<ReloadOutlined />} onClick={() => void onRefreshUsers()} aria-label="Refresh Users" />
+                </Tooltip>
               </Space>
             </Form>
 

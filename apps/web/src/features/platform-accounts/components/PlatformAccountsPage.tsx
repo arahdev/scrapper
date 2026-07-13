@@ -1,4 +1,5 @@
 import { FormEvent, useState } from "react";
+import { CheckCircleOutlined, CloseOutlined, DeleteOutlined, LoginOutlined, LogoutOutlined, ReloadOutlined } from "@ant-design/icons";
 import {
   Alert,
   Button,
@@ -10,6 +11,7 @@ import {
   Row,
   Space,
   Tag,
+  Tooltip,
   Typography,
 } from "antd";
 import {
@@ -179,7 +181,9 @@ export default function PlatformAccountsPage({
                 <Button type="primary" htmlType="submit" loading={busy}>
                   Tambah Account
                 </Button>
-                <Button onClick={() => void onRefreshAccounts()}>Refresh Accounts</Button>
+                <Tooltip title="Refresh Accounts">
+                  <Button shape="circle" icon={<ReloadOutlined />} onClick={() => void onRefreshAccounts()} aria-label="Refresh Accounts" />
+                </Tooltip>
               </Space>
             </Form>
 
@@ -236,43 +240,52 @@ export default function PlatformAccountsPage({
                               <Button onClick={() => toggleLoginOptions(account.id)} disabled={busy}>
                                 Login
                               </Button>
-                              <Button
-                                onClick={() =>
-                                  void withAccountAction(account.id, "Mengecek status login/session account...", () =>
-                                    getPlatformLoginStatus(platform, account.id),
-                                  )
-                                }
-                                disabled={busy}
-                              >
-                                Cek Status
-                              </Button>
-                              <Button
-                                onClick={() =>
-                                  void withAccountAction(account.id, "Menutup browser login manual...", () =>
-                                    cancelPlatformLogin(platform, account.id),
-                                  )
-                                }
-                                disabled={busy}
-                              >
-                                Cancel Login
-                              </Button>
+                              <Tooltip title="Cek Status">
+                                <Button
+                                  shape="circle"
+                                  icon={<CheckCircleOutlined />}
+                                  onClick={() =>
+                                    void withAccountAction(account.id, "Mengecek status login/session account...", () =>
+                                      getPlatformLoginStatus(platform, account.id),
+                                    )
+                                  }
+                                  disabled={busy}
+                                  aria-label="Cek Status"
+                                />
+                              </Tooltip>
+                              <Tooltip title="Cancel Login">
+                                <Button
+                                  shape="circle"
+                                  icon={<CloseOutlined />}
+                                  onClick={() =>
+                                    void withAccountAction(account.id, "Menutup browser login manual...", () =>
+                                      cancelPlatformLogin(platform, account.id),
+                                    )
+                                  }
+                                  disabled={busy}
+                                  aria-label="Cancel Login"
+                                />
+                              </Tooltip>
                             </>
                           ) : (
-                            <Button
-                              onClick={() =>
-                                void withAccountAction(account.id, "Menghapus session account...", () =>
-                                  logoutPlatformSession(platform, account.id),
-                                )
-                              }
-                              disabled={busy}
-                            >
-                              Logout
-                            </Button>
+                            <Tooltip title="Logout">
+                              <Button
+                                shape="circle"
+                                icon={<LogoutOutlined />}
+                                onClick={() =>
+                                  void withAccountAction(account.id, "Menghapus session account...", () =>
+                                    logoutPlatformSession(platform, account.id),
+                                  )
+                                }
+                                disabled={busy}
+                                aria-label="Logout"
+                              />
+                            </Tooltip>
                           )}
 
-                          <Button danger onClick={() => void handleDeleteAccount(account.id)} disabled={busy}>
-                            Hapus Account
-                          </Button>
+                          <Tooltip title="Hapus Account">
+                            <Button danger shape="circle" icon={<DeleteOutlined />} onClick={() => void handleDeleteAccount(account.id)} disabled={busy} aria-label="Hapus Account" />
+                          </Tooltip>
                         </Space>
 
                         {showLoginOptions ? (
@@ -285,9 +298,9 @@ export default function PlatformAccountsPage({
                                 <Button onClick={() => void handleStartHeadlessLogin(account.id)} disabled={busy}>
                                   Login Headless
                                 </Button>
-                                <Button onClick={() => setLoginOptionsAccountId("")} disabled={busy}>
-                                  Tutup Opsi
-                                </Button>
+                                <Tooltip title="Tutup Opsi">
+                                  <Button shape="circle" icon={<CloseOutlined />} onClick={() => setLoginOptionsAccountId("")} disabled={busy} aria-label="Tutup Opsi" />
+                                </Tooltip>
                               </Space>
                               <Form layout="vertical">
                                 <Form.Item label="Login via sessionid">
@@ -305,7 +318,7 @@ export default function PlatformAccountsPage({
                                     onChange={(event) => updateSessionDraft(account.id, "cookieHeader", event.target.value)}
                                   />
                                 </Form.Item>
-                                <Button onClick={() => void handleImportSession(account.id)} disabled={busy}>
+                                <Button icon={<LoginOutlined />} onClick={() => void handleImportSession(account.id)} disabled={busy}>
                                   Import Session
                                 </Button>
                               </Form>

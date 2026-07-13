@@ -367,6 +367,12 @@ textarea {
   width: 100%;
 }
 
+.preview-table-scroll {
+  max-height: 520px;
+  overflow-y: auto;
+  overflow-x: auto;
+}
+
 .soft-block {
   padding: 16px;
   border: 1px solid rgba(29, 107, 79, 0.1);

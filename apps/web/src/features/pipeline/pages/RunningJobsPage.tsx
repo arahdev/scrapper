@@ -1,29 +1,12 @@
 import { useMemo, useState } from "react";
-import {
-  Alert,
-  Button,
-  Card,
-  Col,
-  Descriptions,
-  Flex,
-  Form,
-  Input,
-  Modal,
-  Row,
-  Select,
-  Space,
-  Statistic,
-  Switch,
-  Table,
-  Tag,
-  Typography,
-} from "antd";
+import { Alert, Button, Card, Col, Descriptions, Flex, Form, Input, Modal, Row, Select, Space, Statistic, Switch, Table, Tag, Tooltip, Typography } from "antd";
 import type { ColumnsType } from "antd/es/table";
 import {
   CopyOutlined,
   EyeOutlined,
   PauseCircleOutlined,
   PlayCircleOutlined,
+  RedoOutlined,
   ReloadOutlined,
   RetweetOutlined,
   SyncOutlined,
@@ -226,12 +209,12 @@ function buildJobColumns(
           >
             {selectedJobId === job.job_id ? "Viewing" : "View"}
           </Button>
-          <Button icon={<RetweetOutlined />} onClick={() => void onRetryJob(job.job_id)}>
-            Retry
-          </Button>
-          <Button icon={<CopyOutlined />} onClick={() => void onCopyError(job.error_message)}>
-            Copy Error
-          </Button>
+          <Tooltip title="Retry Job">
+            <Button shape="circle" icon={<RetweetOutlined />} onClick={() => void onRetryJob(job.job_id)} aria-label="Retry Job" />
+          </Tooltip>
+          <Tooltip title="Copy Error">
+            <Button shape="circle" icon={<CopyOutlined />} onClick={() => void onCopyError(job.error_message)} aria-label="Copy Error" />
+          </Tooltip>
         </Space>
       ),
     },
@@ -661,9 +644,9 @@ export default function RunningJobsPage({
                     <Button loading={isSubmitting} icon={<PauseCircleOutlined />} onClick={() => void onExecuteAction("stop-auto")}>
                       Stop Auto Pipeline
                     </Button>
-                    <Button loading={isSubmitting} icon={<ReloadOutlined />} onClick={() => void onSync()}>
-                      Sync
-                    </Button>
+                    <Tooltip title="Sync">
+                      <Button shape="circle" loading={isSubmitting} icon={<ReloadOutlined />} onClick={() => void onSync()} aria-label="Sync" />
+                    </Tooltip>
                   </Space>
                 </div>
               </Flex>
@@ -679,16 +662,19 @@ export default function RunningJobsPage({
               <Card className="panel-card" title="Worker Session">
                 <Space wrap style={{ marginBottom: 16 }}>
                   <Tag color={workerBrowserStatus === "online" ? "success" : "default"}>{workerRuntimeLabel}</Tag>
-                  <Button loading={workerSessionBusy} onClick={() => void onRefreshWorkerSession()}>
-                    Refresh Session
-                  </Button>
-                  <Button
-                    loading={workerSessionBusy}
-                    disabled={!selectedAccountId}
-                    onClick={() => void onRestartWorkerBrowserSession()}
-                  >
-                    Restart Browser
-                  </Button>
+                  <Tooltip title="Refresh Session">
+                    <Button shape="circle" loading={workerSessionBusy} icon={<ReloadOutlined />} onClick={() => void onRefreshWorkerSession()} aria-label="Refresh Session" />
+                  </Tooltip>
+                  <Tooltip title="Restart Browser">
+                    <Button
+                      shape="circle"
+                      loading={workerSessionBusy}
+                      icon={<RedoOutlined />}
+                      disabled={!selectedAccountId}
+                      onClick={() => void onRestartWorkerBrowserSession()}
+                      aria-label="Restart Browser"
+                    />
+                  </Tooltip>
                 </Space>
                 <Descriptions size="small" column={1} bordered>
                   <Descriptions.Item label="Worker state">

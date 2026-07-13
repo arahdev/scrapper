@@ -1,5 +1,6 @@
 import { FormEvent, useState } from "react";
-import { Alert, Button, Card, Col, Form, Input, Row, Space, Table, Typography } from "antd";
+import { DeleteOutlined, ReloadOutlined } from "@ant-design/icons";
+import { Alert, Button, Card, Col, Form, Input, Row, Space, Table, Tooltip, Typography } from "antd";
 import type { ColumnsType } from "antd/es/table";
 import {
   createPlatformTargetAccount,
@@ -83,9 +84,9 @@ export default function PlatformTargetAccountsPage({
       title: "Aksi",
       key: "action",
       render: (_, target) => (
-        <Button danger onClick={() => void handleDeleteTarget(target.id)} disabled={busy}>
-          Hapus
-        </Button>
+        <Tooltip title="Hapus Target">
+          <Button danger shape="circle" icon={<DeleteOutlined />} onClick={() => void handleDeleteTarget(target.id)} disabled={busy} aria-label="Hapus Target" />
+        </Tooltip>
       ),
     },
   ];
@@ -116,7 +117,9 @@ export default function PlatformTargetAccountsPage({
                 <Button type="primary" htmlType="submit" loading={busy}>
                   Tambah Target
                 </Button>
-                <Button onClick={() => void onRefreshTargets()}>Refresh Targets</Button>
+                <Tooltip title="Refresh Targets">
+                  <Button shape="circle" icon={<ReloadOutlined />} onClick={() => void onRefreshTargets()} aria-label="Refresh Targets" />
+                </Tooltip>
               </Space>
             </Form>
             <Alert type="info" showIcon message={status} style={{ marginTop: 16 }} />
