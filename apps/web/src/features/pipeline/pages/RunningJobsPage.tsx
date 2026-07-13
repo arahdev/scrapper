@@ -705,7 +705,7 @@ export default function RunningJobsPage({
                       <div className="pagination-actions">
                         <Button
                           type="button"
-                          variant="outline"
+                          variant="secondary"
                           disabled={selectedExecutionJobs.page <= 1}
                           onClick={() => onSelectedExecutionJobsPageChange(selectedExecutionJobs.page - 1)}
                         >
@@ -713,7 +713,7 @@ export default function RunningJobsPage({
                         </Button>
                         <Button
                           type="button"
-                          variant="outline"
+                          variant="secondary"
                           disabled={
                             selectedExecutionJobs.total_pages <= 1 ||
                             selectedExecutionJobs.page >= selectedExecutionJobs.total_pages
