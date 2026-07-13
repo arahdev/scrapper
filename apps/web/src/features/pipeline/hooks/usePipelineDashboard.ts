@@ -369,7 +369,10 @@ export function usePipelineDashboard({
     [visibleJobs],
   );
   const recentJobRows: RecentJobRow[] = useMemo(() => {
-    const rows = recentExecutions.map((item) => ({ ...item, source: "pipeline" as const }));
+    const rows: RecentJobRow[] = recentExecutions.map((item) => ({
+      ...item,
+      source: "pipeline" as const,
+    }));
     const seen = new Set(rows.map((item) => item.job_id));
     for (const fallbackRow of fallbackRecentRows) {
       if (!seen.has(fallbackRow.job_id)) {
