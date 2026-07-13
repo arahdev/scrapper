@@ -98,12 +98,12 @@ export default function PlatformTargetAccountsPage({
           <Card
             className="panel-card"
             title={
-              <>
+              <div className="panel-card-title">
                 <Text className="eyebrow-text">Social Targets</Text>
-                <Title level={4} style={{ margin: "8px 0 0" }}>
+                <Title level={4} className="panel-card-heading">
                   Tambah target account
                 </Title>
-              </>
+              </div>
             }
           >
             <Form layout="vertical" onSubmitCapture={(event) => void handleCreateTarget(event as FormEvent<HTMLFormElement>)}>
@@ -130,12 +130,12 @@ export default function PlatformTargetAccountsPage({
           <Card
             className="panel-card"
             title={
-              <>
+              <div className="panel-card-title">
                 <Text className="eyebrow-text">Target List</Text>
-                <Title level={4} style={{ margin: "8px 0 0" }}>
+                <Title level={4} className="panel-card-heading">
                   {platform === "instagram" ? "Daftar target Instagram" : "Daftar target"}
                 </Title>
-              </>
+              </div>
             }
           >
             <Table<SocialTargetAccount>

@@ -110,7 +110,6 @@ export default function OperationalShell({
 
       <Menu
         mode="inline"
-        theme="dark"
         selectedKeys={[activePage]}
         items={menuItems}
         inlineCollapsed={isDesktop ? isSidebarCollapsed : false}
@@ -173,7 +172,7 @@ export default function OperationalShell({
           placement="left"
           closable={false}
           width={320}
-          bodyStyle={{ padding: 0 }}
+          styles={{ body: { padding: 0 } }}
           onClose={onToggleSidebar}
         >
           {shellSidebar}
