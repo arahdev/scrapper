@@ -890,30 +890,27 @@ export default function PlatformLab({
               <Flex vertical gap={12}>
                 {columnDrafts.length ? (
                   columnDrafts.map((column, index) => (
-                    <Card className="soft-panel" size="small" key={column.sourcePath}>
-                      <Flex vertical gap={12}>
-                        <Checkbox
-                          checked={column.enabled}
-                          onChange={(event) => updateColumnDraft(index, { enabled: event.target.checked })}
-                        >
-                          Aktifkan mapping field
-                        </Checkbox>
-                        <Input value={column.sourcePath} readOnly />
-                        <Select
-                          value={column.label || undefined}
-                          placeholder="Pilih field tujuan"
-                          onChange={(value) => updateColumnDraft(index, { label: value })}
-                          options={EXTRACTION_FIELD_GROUPS.flatMap((group) =>
-                            extractionFieldOptions
-                              .filter((item) => item.table === group.table)
-                              .map((item) => ({
-                                label: `${group.title} • ${item.label} (${item.column})`,
-                                value: item.column,
-                              })),
-                          )}
-                        />
-                      </Flex>
-                    </Card>
+                    <div className="lab-config-row" key={column.sourcePath}>
+                      <Checkbox
+                        checked={column.enabled}
+                        onChange={(event) => updateColumnDraft(index, { enabled: event.target.checked })}
+                        aria-label={`Aktifkan mapping untuk ${column.sourcePath}`}
+                      />
+                      <Input value={column.sourcePath} readOnly />
+                      <Select
+                        value={column.label || undefined}
+                        placeholder="Pilih field tujuan"
+                        onChange={(value) => updateColumnDraft(index, { label: value })}
+                        options={EXTRACTION_FIELD_GROUPS.flatMap((group) =>
+                          extractionFieldOptions
+                            .filter((item) => item.table === group.table)
+                            .map((item) => ({
+                              label: `${group.title} • ${item.label} (${item.column})`,
+                              value: item.column,
+                            })),
+                        )}
+                      />
+                    </div>
                   ))
                 ) : (
                   <Alert type="info" showIcon message="Kolom akan muncul setelah preview tabel tersedia." />

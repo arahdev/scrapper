@@ -330,6 +330,29 @@ textarea {
   box-shadow: none;
 }
 
+.lab-config-row {
+  display: grid;
+  grid-template-columns: 24px minmax(0, 0.95fr) minmax(0, 1.35fr);
+  align-items: center;
+  gap: 12px;
+  padding: 12px;
+  border: 1px solid rgba(29, 107, 79, 0.08);
+  border-radius: 18px;
+  background: rgba(255, 255, 255, 0.78);
+}
+
+.lab-config-row .ant-checkbox-wrapper {
+  justify-content: center;
+  margin-inline-start: 0;
+}
+
+.lab-config-row .ant-input {
+  background: rgba(216, 236, 227, 0.32);
+  color: var(--accent-ink);
+  font-family: "IBM Plex Mono", "SFMono-Regular", Consolas, monospace;
+  font-size: 13px;
+}
+
 .soft-block {
   padding: 16px;
   border: 1px solid rgba(29, 107, 79, 0.1);
@@ -404,6 +427,16 @@ textarea {
 @media (min-width: 768px) {
   .app-shell-content {
     padding: 24px 18px 56px;
+  }
+}
+
+@media (max-width: 767px) {
+  .lab-config-row {
+    grid-template-columns: 24px minmax(0, 1fr);
+  }
+
+  .lab-config-row .ant-select {
+    grid-column: 1 / -1;
   }
 }
 
