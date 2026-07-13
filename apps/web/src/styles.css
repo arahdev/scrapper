@@ -32,6 +32,10 @@
   --soft-block-dashed-bg: rgba(238, 243, 255, 0.52);
   --summary-bg: #f8faff;
   --summary-inline-bg: rgba(238, 243, 255, 0.8);
+  --app-background:
+    radial-gradient(circle at top left, rgba(61, 90, 254, 0.12), transparent 24%),
+    radial-gradient(circle at bottom right, rgba(120, 144, 255, 0.12), transparent 20%),
+    linear-gradient(180deg, #f8faff 0%, var(--bg) 100%);
   font-family: "Plus Jakarta Sans", "Inter", "Segoe UI", sans-serif;
 }
 
@@ -69,6 +73,10 @@
   --soft-block-dashed-bg: rgba(124, 147, 255, 0.1);
   --summary-bg: #16233f;
   --summary-inline-bg: rgba(124, 147, 255, 0.16);
+  --app-background:
+    radial-gradient(circle at top left, rgba(124, 147, 255, 0.12), transparent 24%),
+    radial-gradient(circle at bottom right, rgba(59, 130, 246, 0.12), transparent 20%),
+    linear-gradient(180deg, #0b1222 0%, var(--bg) 100%);
 }
 
 * {
@@ -76,24 +84,16 @@
 }
 
 html {
+  min-height: 100%;
   scroll-behavior: smooth;
 }
 
 body {
+  min-height: 100%;
   margin: 0;
   color: var(--text);
   font-family: inherit;
-  background:
-    radial-gradient(circle at top left, rgba(61, 90, 254, 0.12), transparent 24%),
-    radial-gradient(circle at bottom right, rgba(120, 144, 255, 0.12), transparent 20%),
-    linear-gradient(180deg, #f8faff 0%, var(--bg) 100%);
-}
-
-body[data-theme="dark"] {
-  background:
-    radial-gradient(circle at top left, rgba(124, 147, 255, 0.12), transparent 24%),
-    radial-gradient(circle at bottom right, rgba(59, 130, 246, 0.12), transparent 20%),
-    linear-gradient(180deg, #0b1222 0%, var(--bg) 100%);
+  background: var(--app-background);
 }
 
 button,
@@ -105,6 +105,16 @@ textarea {
 
 #root {
   min-height: 100vh;
+  background: var(--app-background);
+}
+
+#root > * {
+  min-height: 100vh;
+}
+
+.ant-app {
+  min-height: 100vh;
+  background: transparent !important;
 }
 
 .centered-auth-shell {
@@ -122,11 +132,12 @@ textarea {
 
 .app-shell-layout {
   min-height: 100vh;
-  background: transparent;
+  background: var(--app-background);
 }
 
 .app-shell-main {
   min-width: 0;
+  background: transparent !important;
 }
 
 .app-shell-header {
@@ -353,10 +364,13 @@ textarea {
 
 .app-shell-content {
   padding: 24px 20px 48px;
+  background: transparent !important;
 }
 
 .page-body-shell {
   min-width: 0;
+  min-height: calc(100vh - 68px);
+  background: transparent;
 }
 
 .page-header {
@@ -553,6 +567,10 @@ textarea {
 @media (max-width: 991px) {
   .app-shell-content {
     padding: 18px 14px 40px;
+  }
+
+  .page-body-shell {
+    min-height: calc(100vh - 60px);
   }
 
   .page-header {
