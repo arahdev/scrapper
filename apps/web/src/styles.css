@@ -353,6 +353,20 @@ textarea {
   font-size: 13px;
 }
 
+.lab-flow-actions {
+  margin-top: 4px;
+}
+
+.lab-flow-secondary-actions {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.lab-flow-secondary-actions .ant-btn {
+  width: 100%;
+}
+
 .soft-block {
   padding: 16px;
   border: 1px solid rgba(29, 107, 79, 0.1);
@@ -434,6 +448,10 @@ textarea {
 }
 
 @media (max-width: 767px) {
+  .lab-flow-secondary-actions {
+    grid-template-columns: 1fr;
+  }
+
   .lab-config-row {
     grid-template-columns: 24px minmax(0, 1fr);
   }

@@ -1,5 +1,12 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
+  ArrowLeftOutlined,
+  ArrowRightOutlined,
+  EyeOutlined,
+  PlayCircleOutlined,
+  VerticalAlignMiddleOutlined,
+} from "@ant-design/icons";
+import {
   Alert,
   Button,
   Card,
@@ -14,6 +21,7 @@ import {
   Space,
   Switch,
   Table,
+  Tooltip,
   Typography,
 } from "antd";
 import type { ColumnsType } from "antd/es/table";
@@ -856,23 +864,55 @@ export default function PlatformLab({
                 </Form.Item>
               </Form>
 
-              <Space wrap>
-                <Button type="primary" onClick={() => void openPage()} disabled={interactionDisabled || !sessionStatus?.has_browser}>
+              <Flex vertical gap={12} className="lab-flow-actions">
+                <Button
+                  type="primary"
+                  block
+                  icon={<PlayCircleOutlined />}
+                  onClick={() => void openPage()}
+                  disabled={interactionDisabled || !sessionStatus?.has_browser}
+                >
                   Start Flow
                 </Button>
-                <Button onClick={() => void refreshPreview()} disabled={interactionDisabled || !sessionStatus?.has_page}>
-                  Refresh Preview
-                </Button>
-                <Button onClick={() => void changeCandidate("prev")} disabled={interactionDisabled || !sessionStatus?.has_page}>
-                  Kandidat Sebelumnya
-                </Button>
-                <Button onClick={() => void changeCandidate("next")} disabled={interactionDisabled || !sessionStatus?.has_page}>
-                  Kandidat Berikutnya
-                </Button>
-                <Button onClick={() => void scrollOnce()} disabled={interactionDisabled || !sessionStatus?.has_page}>
-                  Scroll Sekali
-                </Button>
-              </Space>
+                <div className="lab-flow-secondary-actions">
+                  <Tooltip title="Refresh Preview">
+                    <Button
+                      icon={<EyeOutlined />}
+                      onClick={() => void refreshPreview()}
+                      disabled={interactionDisabled || !sessionStatus?.has_page}
+                    >
+                      Refresh
+                    </Button>
+                  </Tooltip>
+                  <Tooltip title="Scroll Sekali">
+                    <Button
+                      icon={<VerticalAlignMiddleOutlined />}
+                      onClick={() => void scrollOnce()}
+                      disabled={interactionDisabled || !sessionStatus?.has_page}
+                    >
+                      Scroll
+                    </Button>
+                  </Tooltip>
+                  <Tooltip title="Kandidat Sebelumnya">
+                    <Button
+                      icon={<ArrowLeftOutlined />}
+                      onClick={() => void changeCandidate("prev")}
+                      disabled={interactionDisabled || !sessionStatus?.has_page}
+                    >
+                      Prev
+                    </Button>
+                  </Tooltip>
+                  <Tooltip title="Kandidat Berikutnya">
+                    <Button
+                      icon={<ArrowRightOutlined />}
+                      onClick={() => void changeCandidate("next")}
+                      disabled={interactionDisabled || !sessionStatus?.has_page}
+                    >
+                      Next
+                    </Button>
+                  </Tooltip>
+                </div>
+              </Flex>
             </Card>
 
             <Card className="panel-card" title="Extraction Config">
