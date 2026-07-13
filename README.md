@@ -88,9 +88,12 @@ Jalankan service dalam urutan ini:
 ```bash
 cd services/instagram-worker
 python3 -m venv .venv
-source .venv/bin/activate
-pip install -e .
-playwright install chromium
+source .venv/bin/activate 
+
+python -m pip install --upgrade pip
+python -m pip install -e .
+python -m playwright install chromium
+
 uvicorn app.main:app --host 0.0.0.0 --port 8010
 ```
 
@@ -100,7 +103,10 @@ uvicorn app.main:app --host 0.0.0.0 --port 8010
 cd apps/api
 python3 -m venv .venv
 source .venv/bin/activate
-pip install -e .
+
+python -m pip install --upgrade pip
+python -m pip install -e .
+
 alembic upgrade head
 or ./.venv/bin/alembic upgrade head
 uvicorn app.main:app --host 0.0.0.0 --port 8000
