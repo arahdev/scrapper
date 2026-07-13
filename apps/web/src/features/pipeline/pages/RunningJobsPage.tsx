@@ -103,6 +103,7 @@ export type RunningJobsPageProps = {
   recentJobRows: RecentJobRow[];
   isExecutionHistoryAutoRefreshing: boolean;
   onSelectExecutionJob: (jobId: string) => void;
+  onRefreshExecutionDetail: (jobId: string, page?: number) => Promise<void>;
   onSelectedExecutionJobsPageChange: (page: number) => void;
   onRetryJob: (jobId: string) => Promise<void>;
   onCopyError: (message: string | null) => Promise<void>;
@@ -313,6 +314,7 @@ export default function RunningJobsPage({
   recentJobRows,
   isExecutionHistoryAutoRefreshing,
   onSelectExecutionJob,
+  onRefreshExecutionDetail,
   onSelectedExecutionJobsPageChange,
   onRetryJob,
   onCopyError,
@@ -847,7 +849,28 @@ export default function RunningJobsPage({
         open={isDetailModalOpen}
         title="social_extraction_jobs detail"
         width={1000}
-        footer={null}
+        footer={
+          <Space>
+            <Button
+              icon={<ReloadOutlined />}
+              disabled={!selectedExecution?.job_id}
+              onClick={() => {
+                if (!selectedExecution?.job_id) {
+                  return;
+                }
+                void onRefreshExecutionDetail(
+                  selectedExecution.job_id,
+                  selectedExecutionJobs?.page || 1,
+                );
+              }}
+            >
+              Refresh Data
+            </Button>
+            <Button onClick={() => setIsDetailModalOpen(false)}>
+              Close
+            </Button>
+          </Space>
+        }
         onCancel={() => setIsDetailModalOpen(false)}
       >
         {selectedExecution ? (

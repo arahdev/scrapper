@@ -345,15 +345,21 @@ export function usePipelineDashboard({
   const visibleJobs = jobs.filter((job) => job.service === activePlatform);
   const stats = useMemo(() => derivePipelineStats(visibleJobs), [visibleJobs]);
 
-  function selectExecutionJob(jobId: string) {
-    setSelectedExecutionJobId(jobId);
+  async function refreshExecutionDetail(jobId: string, page = 1) {
     setSelectedExecutionJobs(null);
-    void (async () => {
-      try {
-        const detail = await getExecutionDetail(activePlatform, jobId);
-        if (!detail) {
-          return;
-        }
+    try {
+      const [detail, jobsDetail] = await Promise.all([
+        getExecutionDetail(activePlatform, jobId).catch(() => null),
+        getExecutionJobs(activePlatform, jobId, page, 10).catch(() => ({
+          items: [],
+          page,
+          page_size: 10,
+          total_items: 0,
+          total_pages: 0,
+        })),
+      ]);
+
+      if (detail) {
         setLatestExecution((current) => (current?.job_id === detail.job_id ? detail : current));
         setRecentExecutions((current) => {
           const existing = current.find((item) => item.job_id === detail.job_id);
@@ -362,38 +368,24 @@ export function usePipelineDashboard({
           }
           return [detail, ...current].slice(0, 100);
         });
-      } catch {
-        // Keep the fallback row selected when pipeline detail is unavailable.
       }
-    })();
-    void (async () => {
-      try {
-        const jobsDetail = await getExecutionJobs(activePlatform, jobId, 1, 10);
-        setSelectedExecutionJobs(jobsDetail);
-      } catch {
-        setSelectedExecutionJobs({
-          items: [],
-          page: 1,
-          page_size: 10,
-          total_items: 0,
-          total_pages: 0,
-        });
-      }
-    })();
+
+      setSelectedExecutionJobs(jobsDetail);
+    } catch {
+      setStatusMessage("Gagal mengambil detail social extraction jobs.");
+    }
+  }
+
+  function selectExecutionJob(jobId: string) {
+    setSelectedExecutionJobId(jobId);
+    void refreshExecutionDetail(jobId, 1);
   }
 
   function changeSelectedExecutionJobsPage(page: number) {
     if (!selectedExecutionJobId) {
       return;
     }
-    void (async () => {
-      try {
-        const jobsDetail = await getExecutionJobs(activePlatform, selectedExecutionJobId, page, 10);
-        setSelectedExecutionJobs(jobsDetail);
-      } catch {
-        setStatusMessage("Gagal mengambil detail social extraction jobs.");
-      }
-    })();
+    void refreshExecutionDetail(selectedExecutionJobId, page);
   }
 
   const recentJobRows: RecentJobRow[] = useMemo(() => {
@@ -520,6 +512,7 @@ export function usePipelineDashboard({
     pipelineTargetUrl,
     platforms,
     recentJobRows,
+    refreshExecutionDetail,
     refreshWorkerSession,
     restartWorkerBrowserSession,
     runCommentStage,
