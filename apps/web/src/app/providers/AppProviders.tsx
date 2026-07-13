@@ -1,7 +1,8 @@
 import type { ReactNode } from "react";
 import { App as AntApp, ConfigProvider } from "antd";
 
-import { antdTheme } from "../theme/antdTheme";
+import ThemeModeProvider, { useThemeMode } from "./ThemeModeProvider";
+import { getAntdTheme } from "../theme/antdTheme";
 
 type AppProvidersProps = {
   children: ReactNode;
@@ -9,10 +10,17 @@ type AppProvidersProps = {
 
 export default function AppProviders({ children }: AppProvidersProps) {
   return (
-    <ConfigProvider
-      theme={antdTheme}
-      componentSize="middle"
-    >
+    <ThemeModeProvider>
+      <ConfiguredAppProviders>{children}</ConfiguredAppProviders>
+    </ThemeModeProvider>
+  );
+}
+
+function ConfiguredAppProviders({ children }: AppProvidersProps) {
+  const { mode } = useThemeMode();
+
+  return (
+    <ConfigProvider theme={getAntdTheme(mode)} componentSize="middle">
       <AntApp>{children}</AntApp>
     </ConfigProvider>
   );

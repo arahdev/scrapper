@@ -5,8 +5,10 @@ import {
   LogoutOutlined,
   MenuFoldOutlined,
   MenuUnfoldOutlined,
+  MoonOutlined,
   ReloadOutlined,
   SafetyCertificateOutlined,
+  SunOutlined,
   TeamOutlined,
 } from "@ant-design/icons";
 import { Button, Drawer, Flex, Grid, Layout, Menu, Select, Space, Tag, Tooltip, Typography } from "antd";
@@ -14,6 +16,7 @@ import type { MenuProps } from "antd";
 
 import type { AuthUser, PlatformName, SocialPlatform } from "../../lib/api";
 import { pageTitle, platformLabel, type PageId } from "../../lib/app-helpers";
+import { useThemeMode } from "../providers/ThemeModeProvider";
 
 const { Content, Sider } = Layout;
 const { Text, Title, Paragraph } = Typography;
@@ -59,6 +62,7 @@ export default function OperationalShell({
   platforms,
 }: OperationalShellProps) {
   const screens = useBreakpoint();
+  const { mode, toggleMode } = useThemeMode();
   const platformNameLabel = platformLabel(activePlatform, platforms);
   const isDesktop = Boolean(screens.lg);
   const isCompactSidebar = isDesktop && isSidebarCollapsed;
@@ -209,6 +213,14 @@ export default function OperationalShell({
               <Tag color={healthStatus === "ok" ? "success" : "default"}>
                 API: {healthStatus || "loading"}
               </Tag>
+              <Tooltip title={mode === "light" ? "Aktifkan dark mode" : "Aktifkan light mode"}>
+                <Button
+                  shape="circle"
+                  icon={mode === "light" ? <MoonOutlined /> : <SunOutlined />}
+                  onClick={toggleMode}
+                  aria-label={mode === "light" ? "Aktifkan dark mode" : "Aktifkan light mode"}
+                />
+              </Tooltip>
               {activePage !== "instagram-lab" ? (
                 <Tooltip title="Refresh Data">
                   <Button shape="circle" icon={<ReloadOutlined />} onClick={() => void onRefreshData()} aria-label="Refresh Data" />

@@ -1,6 +1,8 @@
-import type { ThemeConfig } from "antd";
+import { theme, type ThemeConfig } from "antd";
 
-export const antdTheme: ThemeConfig = {
+export type AppThemeMode = "light" | "dark";
+
+const lightTheme: ThemeConfig = {
   token: {
     colorPrimary: "#3d5afe",
     colorSuccess: "#12b76a",
@@ -58,9 +60,6 @@ export const antdTheme: ThemeConfig = {
       itemActiveBg: "#f5f8ff",
       iconSize: 16,
     },
-    Select: {
-      controlHeight: 44,
-    },
     Drawer: {
       colorBgElevated: "#ffffff",
     },
@@ -69,3 +68,77 @@ export const antdTheme: ThemeConfig = {
     },
   },
 };
+
+const darkTheme: ThemeConfig = {
+  algorithm: theme.darkAlgorithm,
+  token: {
+    colorPrimary: "#7c93ff",
+    colorSuccess: "#32d583",
+    colorWarning: "#fdb022",
+    colorError: "#f97066",
+    colorInfo: "#7c93ff",
+    colorBgLayout: "#0f172a",
+    colorBgContainer: "#111c36",
+    colorBorder: "#24314f",
+    colorBorderSecondary: "#1d2942",
+    colorText: "#e5ecff",
+    colorTextSecondary: "#aab7d8",
+    colorTextTertiary: "#7f8db1",
+    colorLink: "#91a7ff",
+    borderRadius: 20,
+    borderRadiusLG: 28,
+    boxShadow: "0 18px 48px rgba(2, 6, 23, 0.36)",
+    boxShadowSecondary: "0 16px 36px rgba(2, 6, 23, 0.28)",
+    fontFamily: '"Plus Jakarta Sans", "Inter", "Segoe UI", sans-serif',
+  },
+  components: {
+    Layout: {
+      siderBg: "#101a31",
+      headerBg: "transparent",
+      bodyBg: "transparent",
+      triggerBg: "transparent",
+    },
+    Card: {
+      borderRadiusLG: 28,
+      headerFontSize: 18,
+    },
+    Button: {
+      borderRadius: 999,
+      controlHeight: 44,
+      fontWeight: 600,
+    },
+    Input: {
+      controlHeight: 44,
+      activeBorderColor: "#7c93ff",
+      hoverBorderColor: "#5e77ff",
+    },
+    Select: {
+      controlHeight: 44,
+    },
+    Table: {
+      borderColor: "#22304d",
+      headerBg: "#16233f",
+      headerColor: "#9fb0d8",
+      rowHoverBg: "#16233f",
+    },
+    Menu: {
+      itemBg: "transparent",
+      itemColor: "#aab7d8",
+      itemHoverColor: "#ffffff",
+      itemSelectedColor: "#ffffff",
+      itemSelectedBg: "rgba(124, 147, 255, 0.18)",
+      itemActiveBg: "rgba(124, 147, 255, 0.12)",
+      iconSize: 16,
+    },
+    Drawer: {
+      colorBgElevated: "#101a31",
+    },
+    Tag: {
+      borderRadiusSM: 999,
+    },
+  },
+};
+
+export function getAntdTheme(mode: AppThemeMode): ThemeConfig {
+  return mode === "dark" ? darkTheme : lightTheme;
+}
