@@ -44,7 +44,7 @@ def run_comment_scroll_loop(
             stop_reason = "cancelled"
             break
         if target_comment_count is not None and current_count >= target_comment_count:
-            stop_reason = "target_comment_count_reached"
+            stop_reason = "target_extracted_row_count_reached"
             break
 
         preview = SESSION.scroll_once(min_delay=min_delay, max_delay=max_delay)
@@ -63,7 +63,7 @@ def run_comment_scroll_loop(
         in_warmup = attempt < warmup_scroll_rounds
 
         if target_comment_count is not None and current_count >= target_comment_count:
-            stop_reason = "target_comment_count_reached"
+            stop_reason = "target_extracted_row_count_reached"
             break
         if not in_warmup and no_new_streak >= stop_after_no_new_items:
             stop_reason = "stop_after_no_new_items"

@@ -503,6 +503,84 @@ class CommentCrawlFinalizationTests(unittest.TestCase):
         return_value=(datetime(2026, 7, 3, 9, 0, tzinfo=UTC), False),
     )
     @patch("app.repositories.content_repository.db_connection")
+    def test_target_extracted_row_count_reached_marks_comment_crawl_done(
+        self,
+        db_connection,
+        _schedule_next_comment_crawl,
+    ) -> None:
+        connection = MagicMock()
+        cursor = MagicMock()
+        db_connection.return_value.__enter__.return_value = connection
+        connection.cursor.return_value.__enter__.return_value = cursor
+        cursor.fetchone.return_value = (
+            datetime(2026, 7, 2, 12, 0, tzinfo=UTC),
+            datetime(2026, 7, 2, 12, 30, tzinfo=UTC),
+            990,
+            0,
+            "DONE",
+        )
+
+        finalize_comment_crawl(
+            platform="instagram",
+            content_id=12,
+            collected_comments=995,
+            target_comments=1300,
+            status_reason="target_extracted_row_count_reached",
+        )
+
+        _, update_args = cursor.execute.call_args_list[1][0]
+        self.assertEqual(update_args[0], 995)
+        self.assertEqual(update_args[1], "DONE")
+        self.assertEqual(update_args[2], "target_extracted_row_count_reached")
+        self.assertEqual(update_args[3], 0)
+        self.assertIsNone(update_args[5])
+        self.assertEqual(update_args[6], True)
+        connection.commit.assert_called()
+
+    @patch(
+        "app.repositories.content_repository._schedule_next_comment_crawl",
+        return_value=(datetime(2026, 7, 3, 9, 0, tzinfo=UTC), False),
+    )
+    @patch("app.repositories.content_repository.db_connection")
+    def test_target_count_reached_without_saved_progress_marks_comment_crawl_failed(
+        self,
+        db_connection,
+        _schedule_next_comment_crawl,
+    ) -> None:
+        connection = MagicMock()
+        cursor = MagicMock()
+        db_connection.return_value.__enter__.return_value = connection
+        connection.cursor.return_value.__enter__.return_value = cursor
+        cursor.fetchone.return_value = (
+            datetime(2026, 7, 2, 12, 0, tzinfo=UTC),
+            datetime(2026, 7, 2, 12, 30, tzinfo=UTC),
+            995,
+            0,
+            "DONE",
+        )
+
+        finalize_comment_crawl(
+            platform="instagram",
+            content_id=12,
+            collected_comments=995,
+            target_comments=1300,
+            status_reason="target_extracted_row_count_reached",
+        )
+
+        _, update_args = cursor.execute.call_args_list[1][0]
+        self.assertEqual(update_args[0], 995)
+        self.assertEqual(update_args[1], "FAILED")
+        self.assertEqual(update_args[2], "target_count_reached_without_saved_progress")
+        self.assertEqual(update_args[3], 1)
+        self.assertIsNone(update_args[5])
+        self.assertEqual(update_args[6], False)
+        connection.commit.assert_called()
+
+    @patch(
+        "app.repositories.content_repository._schedule_next_comment_crawl",
+        return_value=(datetime(2026, 7, 3, 9, 0, tzinfo=UTC), False),
+    )
+    @patch("app.repositories.content_repository.db_connection")
     def test_reached_end_marks_comment_crawl_done_even_below_target(
         self,
         db_connection,

@@ -745,7 +745,7 @@ def finalize_comment_crawl(
             progress_made = total_collected > previous_collected
             no_progress_runs = 0 if progress_made else int(existing_no_progress_runs or 0) + 1
             effective_status_reason = status_reason
-            if not progress_made and status_reason == "target_comment_count_reached":
+            if not progress_made and status_reason == "target_extracted_row_count_reached":
                 effective_status_reason = "target_count_reached_without_saved_progress"
             next_comment_crawl_at, scheduled_is_engagement_final = _schedule_next_comment_crawl(
                 published_at=published_at,
@@ -761,6 +761,15 @@ def finalize_comment_crawl(
             if target_comments is not None and total_collected >= target_comments:
                 comment_status = "DONE"
                 effective_reason = "target_reached"
+                no_progress_runs = 0
+                next_comment_crawl_at = None
+            elif effective_status_reason == "target_count_reached_without_saved_progress":
+                comment_status = "FAILED"
+                effective_reason = "target_count_reached_without_saved_progress"
+                next_comment_crawl_at = None
+            elif effective_status_reason == "target_extracted_row_count_reached":
+                comment_status = "DONE"
+                effective_reason = "target_extracted_row_count_reached"
                 no_progress_runs = 0
                 next_comment_crawl_at = None
             elif effective_status_reason == "reached_end":
