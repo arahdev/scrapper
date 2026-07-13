@@ -58,10 +58,24 @@ def stage2_progress(*, processed: int | None = None, succeeded: int | None = Non
     return PipelineStage2Progress(processed=processed, succeeded=succeeded, failed=failed, duration=duration)
 
 
-def stage3_progress(*, processed: int | None = None, collected_comments: int | None = None, failed: int | None = None, duration: str | None = None):
+def stage3_progress(
+    *,
+    processed: int | None = None,
+    collected_comments: int | None = None,
+    failed: int | None = None,
+    duration: str | None = None,
+    last_stop_reason: str | None = None,
+    last_performed_scrolls: int | None = None,
+    last_max_scroll: int | None = None,
+    last_target_comment_count: int | None = None,
+):
     return PipelineStage3Progress(
         processed=processed,
         collected_comments=collected_comments,
         failed=failed,
         duration=duration,
+        last_stop_reason=last_stop_reason,
+        last_performed_scrolls=last_performed_scrolls,
+        last_max_scroll=last_max_scroll,
+        last_target_comment_count=last_target_comment_count,
     )

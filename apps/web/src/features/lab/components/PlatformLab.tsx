@@ -98,10 +98,10 @@ export default function PlatformLab({
   const [nextButtons, setNextButtons] = useState<Array<{ selector?: string; text?: string }>>([]);
   const [selectedNext, setSelectedNext] = useState("");
   const [sessionStatus, setSessionStatus] = useState<SessionStatus | null>(null);
-  const [minDelay, setMinDelay] = useState("10");
-  const [maxDelay, setMaxDelay] = useState("20");
-  const [maxScroll, setMaxScroll] = useState("50");
-  const [maxItem, setMaxItem] = useState("300");
+  const [minDelay, setMinDelay] = useState("5");
+  const [maxDelay, setMaxDelay] = useState("10");
+  const [maxScroll, setMaxScroll] = useState("80");
+  const [maxItem, setMaxItem] = useState("1000");
   const [stableRoundsLimit, setStableRoundsLimit] = useState("5");
   const [stopWhenStable, setStopWhenStable] = useState(true);
   const [autoScrollRunning, setAutoScrollRunning] = useState(false);

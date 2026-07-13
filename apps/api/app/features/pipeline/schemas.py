@@ -68,6 +68,10 @@ class PipelineStage3Progress(BaseModel):
     collected_comments: int | None = None
     failed: int | None = None
     duration: str | None = None
+    last_stop_reason: str | None = None
+    last_performed_scrolls: int | None = None
+    last_max_scroll: int | None = None
+    last_target_comment_count: int | None = None
 
 
 class PipelineStageProgress(BaseModel):

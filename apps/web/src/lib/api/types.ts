@@ -167,6 +167,10 @@ export type PipelineStageProgress = {
     collected_comments?: number | null;
     failed?: number | null;
     duration?: string | null;
+    last_stop_reason?: string | null;
+    last_performed_scrolls?: number | null;
+    last_max_scroll?: number | null;
+    last_target_comment_count?: number | null;
   } | null;
 };
 

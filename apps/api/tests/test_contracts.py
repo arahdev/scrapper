@@ -2,7 +2,7 @@ import os
 from asyncio import run
 from datetime import UTC, datetime, timedelta
 import unittest
-from unittest.mock import Mock, patch
+from unittest.mock import MagicMock, Mock, patch
 from uuid import uuid4
 
 from fastapi import HTTPException
@@ -41,6 +41,7 @@ from app.services.content.schedule import (
     maturity_deadline,
     schedule_next_detail_crawl,
 )
+from app.repositories.content_repository import finalize_comment_crawl
 from app.services.pipeline.validation import validate_pipeline_payload
 from app.services.pipeline.execution import (
     discover_execution_options as _discover_execution_options,
@@ -494,6 +495,83 @@ class PipelineOrchestratorOptionTests(unittest.TestCase):
     def test_followup_limit_uses_discovered_count_when_available(self) -> None:
         self.assertEqual(_followup_content_limit(12), 12)
         self.assertEqual(_followup_content_limit(0), 0)
+
+
+class CommentCrawlFinalizationTests(unittest.TestCase):
+    @patch(
+        "app.repositories.content_repository._schedule_next_comment_crawl",
+        return_value=(datetime(2026, 7, 3, 9, 0, tzinfo=UTC), False),
+    )
+    @patch("app.repositories.content_repository.db_connection")
+    def test_reached_end_marks_comment_crawl_done_even_below_target(
+        self,
+        db_connection,
+        _schedule_next_comment_crawl,
+    ) -> None:
+        connection = MagicMock()
+        cursor = MagicMock()
+        db_connection.return_value.__enter__.return_value = connection
+        connection.cursor.return_value.__enter__.return_value = cursor
+        cursor.fetchone.return_value = (
+            datetime(2026, 7, 2, 12, 0, tzinfo=UTC),
+            datetime(2026, 7, 2, 12, 30, tzinfo=UTC),
+            300,
+            0,
+            "DONE",
+        )
+
+        finalize_comment_crawl(
+            platform="instagram",
+            content_id=12,
+            collected_comments=693,
+            target_comments=1200,
+            status_reason="reached_end",
+        )
+
+        _, update_args = cursor.execute.call_args_list[1][0]
+        self.assertEqual(update_args[0], 693)
+        self.assertEqual(update_args[1], "DONE")
+        self.assertEqual(update_args[2], "reached_end")
+        self.assertEqual(update_args[3], 0)
+        self.assertIsNone(update_args[5])
+        self.assertEqual(update_args[6], True)
+        connection.commit.assert_called()
+
+    @patch(
+        "app.repositories.content_repository._schedule_next_comment_crawl",
+        return_value=(datetime(2026, 7, 3, 9, 0, tzinfo=UTC), False),
+    )
+    @patch("app.repositories.content_repository.db_connection")
+    def test_reached_end_uses_tolerance_reason_for_large_targets(
+        self,
+        db_connection,
+        _schedule_next_comment_crawl,
+    ) -> None:
+        connection = MagicMock()
+        cursor = MagicMock()
+        db_connection.return_value.__enter__.return_value = connection
+        connection.cursor.return_value.__enter__.return_value = cursor
+        cursor.fetchone.return_value = (
+            datetime(2026, 7, 2, 12, 0, tzinfo=UTC),
+            datetime(2026, 7, 2, 12, 30, tzinfo=UTC),
+            300,
+            0,
+            "DONE",
+        )
+
+        finalize_comment_crawl(
+            platform="instagram",
+            content_id=12,
+            collected_comments=693,
+            target_comments=989,
+            status_reason="reached_end",
+        )
+
+        _, update_args = cursor.execute.call_args_list[1][0]
+        self.assertEqual(update_args[1], "DONE")
+        self.assertEqual(update_args[2], "target_tolerance_reached_end")
+        self.assertIsNone(update_args[5])
+        self.assertEqual(update_args[6], True)
 
 
 class LabLockTests(unittest.TestCase):

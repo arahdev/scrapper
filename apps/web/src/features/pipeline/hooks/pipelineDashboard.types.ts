@@ -67,7 +67,7 @@ export const ACTIVE_AUTO_REFRESH_INTERVAL_MS = 30000;
 export const IDLE_AUTO_REFRESH_INTERVAL_MS = 60000;
 
 export const INITIAL_LIMIT_DEFAULTS = {
-  max_posts: 300,
+  max_posts: 50,
 } as const;
 
 export const INCREMENTAL_LIMIT_DEFAULTS = {
@@ -75,10 +75,10 @@ export const INCREMENTAL_LIMIT_DEFAULTS = {
 } as const;
 
 export const CRAWL_SETTINGS_DEFAULTS = {
-  max_scroll: 50,
+  max_scroll: 100,
   stop_after_no_new_items: 5,
-  min_delay: 10.0,
-  max_delay: 20.0,
+  min_delay: 5.0,
+  max_delay: 10.0,
 } as const;
 
 export type SelectedTargetAccount = SocialTargetAccount | null;

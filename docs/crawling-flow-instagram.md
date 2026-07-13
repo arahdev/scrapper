@@ -78,11 +78,16 @@ Jadi walaupun dipanggil dari satu tombol manual, backend tetap mengikuti konsep 
 
 ## Filter Job 2
 
-`Job 2` hanya boleh memproses content yang:
+`Job 2` sekarang hanya fokus ke content yang detail-nya belum selesai.
+
+Item masuk `Job 2` jika:
 
 - `platform = 'instagram'`
-- `detail_status IN ('WAITING', 'PENDING', 'PARTIAL')`
-- `next_detail_crawl_at <= NOW()`
+- `detail_status IN ('WAITING', 'PENDING', 'PARTIAL', 'FAILED')`
+- dan memenuhi salah satu:
+  - `published_at IS NULL`
+  - `maturity_status = 'IMMATURE'` dan `mature_at <= NOW()`
+  - `maturity_status = 'MATURE'` dan `next_detail_crawl_at <= NOW()` dan `is_engagement_final = false`
 
 Query konsepnya:
 
@@ -90,11 +95,24 @@ Query konsepnya:
 SELECT *
 FROM social_contents
 WHERE platform = 'instagram'
-  AND detail_status IN ('WAITING', 'PENDING', 'PARTIAL')
-  AND next_detail_crawl_at <= NOW()
-ORDER BY next_detail_crawl_at ASC
+  AND detail_status IN ('WAITING', 'PENDING', 'PARTIAL', 'FAILED')
+  AND (
+    published_at IS NULL
+    OR (maturity_status = 'IMMATURE' AND mature_at IS NOT NULL AND mature_at <= NOW())
+    OR (
+      maturity_status = 'MATURE'
+      AND next_detail_crawl_at <= NOW()
+      AND coalesce(is_engagement_final, false) = false
+    )
+  )
+ORDER BY first_discovered_at ASC
 LIMIT ...;
 ```
+
+Catatan penting:
+
+- setelah optimasi efisiensi terbaru, `detail_status = 'DONE'` tidak ikut `Job 2` lagi
+- jadi caption/detail yang sudah selesai tidak akan di-recrawl oleh pipeline utama
 
 Jika request manual memakai `specific_target`, backend juga menambahkan filter `target_account_id`.
 
@@ -104,6 +122,7 @@ Jika request manual memakai `specific_target`, backend juga menambahkan filter `
 
 - `platform = 'instagram'`
 - `detail_status IN ('DONE', 'PARTIAL')`
+- `maturity_status = 'MATURE'`
 - `comment_status IN ('WAITING', 'PENDING', 'PARTIAL')`
 - `comment_count > 0`
 - `next_comment_crawl_at <= NOW()`
@@ -115,6 +134,7 @@ SELECT *
 FROM social_contents
 WHERE platform = 'instagram'
   AND detail_status IN ('DONE', 'PARTIAL')
+  AND maturity_status = 'MATURE'
   AND comment_status IN ('WAITING', 'PENDING', 'PARTIAL')
   AND comment_count > 0
   AND next_comment_crawl_at <= NOW()
@@ -131,6 +151,7 @@ Setelah `Job 2` sukses:
 - update `caption`, `published_at`, `like_count`, `comment_count`, `share_count`, `hashtags`
 - set `last_detail_crawled_at = now()`
 - hitung `next_detail_crawl_at` baru berdasarkan umur content
+- update `is_engagement_final`
 
 Aturan scheduling detail:
 
@@ -138,6 +159,12 @@ Aturan scheduling detail:
 - umur `1-3 hari` -> `now() + 12 jam`
 - umur `3-7 hari` -> `now() + 24 jam`
 - umur `>7 hari` -> `now() + 7 hari`
+
+Aturan `is_engagement_final` untuk detail:
+
+- jika `detail_status = 'DONE'` dan `comment_status = 'DONE'` -> `true`
+- selain itu, umur `<= 7 hari` -> `false`
+- umur `> 7 hari` -> `true`
 
 Jika `comment_count = 0`, backend langsung set:
 
@@ -149,6 +176,11 @@ Jika `published_at` belum tersedia, backend memakai:
 
 sebagai dasar umur content.
 
+Jika `published_at` masih kosong saat scheduling detail:
+
+- backend memberi retry cepat `30 menit`
+- `is_engagement_final` tetap `false`
+
 ## Scheduling Setelah Job 3
 
 Setelah `Job 3` sukses:
@@ -157,6 +189,7 @@ Setelah `Job 3` sukses:
 - hitung total komentar unik yang tersimpan sebagai `comments_collected_count`
 - set `last_comment_crawled_at = now()`
 - hitung `next_comment_crawl_at` baru berdasarkan umur content
+- update `is_engagement_final` bila umur content sudah melewati window final
 
 Aturan scheduling comments:
 
@@ -164,6 +197,12 @@ Aturan scheduling comments:
 - umur `1-3 hari` -> `now() + 12 jam`
 - umur `3-7 hari` -> `now() + 24 jam`
 - umur `>7 hari` -> `now() + 7 hari`
+
+Aturan `is_engagement_final` untuk comments:
+
+- jika `detail_status = 'DONE'` dan `comment_status = 'DONE'` -> `true`
+- selain itu, umur `<= 7 hari` -> `false`
+- umur `> 7 hari` -> `true`
 
 Status comment:
 
@@ -173,7 +212,8 @@ Status comment:
 Policy tambahan untuk comments retry:
 
 - toleransi target diprioritaskan lebih dulu
-- jika worker berhenti dengan `reached_end` dan hasil yang terkumpul sudah minimal `70%` dari `comment_count`, content dianggap cukup dan status diubah ke `DONE`
+- jika worker berhenti dengan `reached_end`, content dianggap selesai dan status diubah ke `DONE`
+- label `target_tolerance_reached_end` hanya dipakai jika `target_comments >= 250` dan hasil terkumpul sudah minimal `70%` dari target
 - jika hasil masih `PARTIAL`, backend akan cek apakah ada progress dibanding crawl sebelumnya
 - jika `comments_collected_count` tidak bertambah sama sekali selama `2` kali crawl berturut-turut, status diubah ke `DONE` agar tidak terus memboroskan resource
 
@@ -238,6 +278,20 @@ Yang masih belum dipakai penuh:
 ### `social_contents`
 
 Field penting:
+
+- `next_detail_crawl_at`
+  - jadwal kapan item boleh dipertimbangkan lagi oleh `Job 2`
+  - basis utamanya umur content dari `published_at`
+  - fallback ke `first_discovered_at` atau retry cepat jika `published_at` belum ada
+- `next_comment_crawl_at`
+  - jadwal kapan item boleh dipertimbangkan lagi oleh `Job 3`
+  - dipakai untuk menahan retry comment agar tidak berjalan pada setiap run
+- `is_engagement_final`
+  - penanda bahwa content dianggap final untuk pipeline utama
+  - prioritas utamanya sekarang berbasis completion: `detail_status = 'DONE'` dan `comment_status = 'DONE'`
+  - fallback lama berbasis umur `> 7 hari` tetap ada sebagai safety net scheduler
+  - jika sudah `true`, update dari flow comment tidak akan menurunkannya lagi ke `false`
+  - pada flow efisiensi saat ini, field ini masih relevan untuk scheduling, tetapi `detail_status = 'DONE'` tetap menjadi penghalang utama agar item tidak masuk `Job 2` lagi
 
 - `platform`
 - `target_account_id`

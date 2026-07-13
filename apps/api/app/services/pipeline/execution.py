@@ -274,7 +274,7 @@ def _run_stage3_comments(
     *,
     target_account_id: int | None,
     followup_limit: int,
-) -> tuple[int, int, int, list[str], datetime, datetime]:
+) -> tuple[int, int, int, list[str], datetime, datetime, dict[str, int | str | None]]:
     comment_config = get_extraction_config(
         payload.stage_configs.comments_config_id,
         payload.platform,
@@ -287,6 +287,7 @@ def _run_stage3_comments(
     collected = 0
     failed = 0
     errors: list[str] = []
+    last_scroll_plan: dict[str, int | str | None] = {}
     due_comment_contents = (
         list_due_comment_contents(
             payload.platform,
@@ -305,6 +306,23 @@ def _run_stage3_comments(
             target_account_id=payload.target_account_id,
             execution_options=comment_execution_options(payload, comment_count=content["comment_count"]),
         )
+        scroll_plan = (job.result or {}).get("scroll_plan") or {}
+        last_scroll_plan = {
+            "stop_reason": str(scroll_plan.get("stop_reason")) if scroll_plan.get("stop_reason") is not None else None,
+            "performed_scrolls": (
+                int(scroll_plan.get("performed_scrolls"))
+                if scroll_plan.get("performed_scrolls") is not None
+                else None
+            ),
+            "max_scroll": (
+                int(scroll_plan.get("max_scroll")) if scroll_plan.get("max_scroll") is not None else None
+            ),
+            "target_comment_count": (
+                int(scroll_plan.get("target_comment_count"))
+                if scroll_plan.get("target_comment_count") is not None
+                else None
+            ),
+        }
         metrics = upsert_comments(
             platform=payload.platform,
             content_id=content["id"],
@@ -324,7 +342,7 @@ def _run_stage3_comments(
         if job.error or job.status == "failed":
             errors.append(job.error or f"Job 3 failed for {content['content_url']}")
     stage_finished = datetime.now(UTC)
-    return processed, collected, failed, errors, stage_started, stage_finished
+    return processed, collected, failed, errors, stage_started, stage_finished, last_scroll_plan
 
 
 def execute_discover_once(payload: PipelineActionRequest) -> PipelineExecutionSummary:
@@ -477,6 +495,7 @@ def _run_full_pipeline_once(
                 stage3_errors,
                 stage3_started,
                 stage3_finished,
+                stage3_scroll_audit,
             ) = _run_stage3_comments(
                 payload,
                 target_account_id=target_account_id,
@@ -489,6 +508,26 @@ def _run_full_pipeline_once(
                 collected_comments=stage3_collected,
                 failed=stage3_failed,
                 duration=format_duration(stage3_started, stage3_finished),
+                last_stop_reason=(
+                    str(stage3_scroll_audit.get("stop_reason"))
+                    if stage3_scroll_audit.get("stop_reason") is not None
+                    else None
+                ),
+                last_performed_scrolls=(
+                    int(stage3_scroll_audit.get("performed_scrolls"))
+                    if stage3_scroll_audit.get("performed_scrolls") is not None
+                    else None
+                ),
+                last_max_scroll=(
+                    int(stage3_scroll_audit.get("max_scroll"))
+                    if stage3_scroll_audit.get("max_scroll") is not None
+                    else None
+                ),
+                last_target_comment_count=(
+                    int(stage3_scroll_audit.get("target_comment_count"))
+                    if stage3_scroll_audit.get("target_comment_count") is not None
+                    else None
+                ),
             )
             summary = summary.model_copy(
                 update={
