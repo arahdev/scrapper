@@ -67,7 +67,7 @@ export const ACTIVE_AUTO_REFRESH_INTERVAL_MS = 30000;
 export const IDLE_AUTO_REFRESH_INTERVAL_MS = 60000;
 
 export const INITIAL_LIMIT_DEFAULTS = {
-  max_posts: 300,
+  max_posts: 50,
 } as const;
 
 export const INCREMENTAL_LIMIT_DEFAULTS = {
