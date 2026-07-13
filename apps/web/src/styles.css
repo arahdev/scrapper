@@ -68,16 +68,66 @@ textarea {
   height: 100vh;
   overflow: hidden;
   border-right: 1px solid rgba(255, 255, 255, 0.1);
+  transition: width 220ms ease;
+}
+
+.app-shell-sider-collapsed .sidebar-pane {
+  padding: 20px 14px;
+  align-items: center;
 }
 
 .sidebar-pane {
   min-height: 100%;
   padding: 28px 22px;
   color: #eef5ef;
+  transition: padding 220ms ease, align-items 220ms ease;
 }
 
 .sidebar-section {
   margin-bottom: 24px;
+  width: 100%;
+  transition: margin-bottom 220ms ease;
+}
+
+.sidebar-brand-compact {
+  width: 0;
+  flex: 0 0 0;
+  overflow: hidden;
+}
+
+.app-shell-sider-collapsed .sidebar-section {
+  justify-content: center !important;
+  margin-bottom: 20px;
+}
+
+.sidebar-brand-content {
+  width: 100%;
+  max-height: 220px;
+  overflow: hidden;
+  opacity: 1;
+  transform: translateX(0);
+  transition:
+    width 220ms ease,
+    max-height 220ms ease,
+    opacity 140ms ease 180ms,
+    transform 140ms ease 180ms,
+    visibility 0s linear 180ms;
+}
+
+.sidebar-brand-content.is-collapsed {
+  width: 0;
+  max-height: 0;
+  opacity: 0;
+  transform: translateX(-8px);
+  visibility: hidden;
+  white-space: nowrap;
+  pointer-events: none;
+  transition:
+    width 220ms ease,
+    max-height 220ms ease,
+    opacity 100ms ease,
+    transform 100ms ease,
+    visibility 0s linear;
 }
 
 .sidebar-title,
@@ -102,8 +152,13 @@ textarea {
   background: rgba(255, 255, 255, 0.08);
 }
 
+.app-shell-sider-collapsed .sidebar-toggle-button {
+  margin: 0 auto;
+}
+
 .sidebar-menu {
   flex: 1 1 auto;
+  width: 100%;
   background: transparent !important;
   border-inline-end: 0 !important;
 }
@@ -116,6 +171,11 @@ textarea {
   background: rgba(255, 255, 255, 0.04);
 }
 
+.app-shell-sider-collapsed .sidebar-menu .ant-menu-item {
+  width: 100%;
+  margin-inline: 0 !important;
+}
+
 .sidebar-menu.ant-menu-dark .ant-menu-item-selected,
 .sidebar-menu.ant-menu-dark .ant-menu-item-active,
 .sidebar-menu.ant-menu-dark .ant-menu-item:hover {
@@ -125,10 +185,61 @@ textarea {
 
 .sidebar-status-card {
   margin-top: auto;
+  max-height: 260px;
   padding: 16px;
   border: 1px solid rgba(255, 255, 255, 0.1);
   border-radius: 20px;
   background: rgba(255, 255, 255, 0.05);
+  overflow: hidden;
+  transition:
+    max-height 220ms ease,
+    opacity 160ms ease,
+    transform 220ms ease,
+    padding 220ms ease,
+    margin 220ms ease,
+    border-color 220ms ease,
+    background 220ms ease;
+}
+
+.sidebar-status-card-content {
+  opacity: 1;
+  transform: translateX(0);
+  transition:
+    opacity 140ms ease 180ms,
+    transform 140ms ease 180ms,
+    visibility 0s linear 180ms;
+}
+
+.sidebar-status-card.is-collapsed {
+  max-height: 0;
+  opacity: 0;
+  padding-top: 0;
+  padding-bottom: 0;
+  margin-top: 0;
+  border-color: transparent;
+  background: transparent;
+  transform: translateY(8px);
+  pointer-events: none;
+}
+
+.sidebar-status-card.is-collapsed .sidebar-status-card-content {
+  opacity: 0;
+  transform: translateX(-8px);
+  visibility: hidden;
+  transition:
+    opacity 100ms ease,
+    transform 100ms ease,
+    visibility 0s linear;
+}
+
+.sidebar-logout-compact {
+  margin-top: auto;
+  color: #eef5ef !important;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  background: rgba(255, 255, 255, 0.08);
+  opacity: 1;
+  transform: scale(1);
+  transition: opacity 180ms ease, transform 220ms ease, background 180ms ease;
 }
 
 .sidebar-divider {

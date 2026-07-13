@@ -61,6 +61,7 @@ export default function OperationalShell({
   const screens = useBreakpoint();
   const platformNameLabel = platformLabel(activePlatform, platforms);
   const isDesktop = Boolean(screens.lg);
+  const isCompactSidebar = isDesktop && isSidebarCollapsed;
 
   const menuItems: MenuProps["items"] = NAV_ITEMS.map((item) => {
     const navLabel =
@@ -84,18 +85,16 @@ export default function OperationalShell({
   const shellSidebar = (
     <Flex vertical className="sidebar-pane">
       <Flex align="start" justify="space-between" gap={16} className="sidebar-section">
-        <div>
-          <Text className="eyebrow-text inverse">Analytics Console</Text>
-          {!isSidebarCollapsed || !isDesktop ? (
-            <>
-              <Title level={3} className="sidebar-title">
-                Operations
-              </Title>
-              <Paragraph className="sidebar-copy">
-                Dashboard operasional untuk orchestrasi scraping, monitoring worker, dan lab eksplorasi extractor.
-              </Paragraph>
-            </>
-          ) : null}
+        <div className={isCompactSidebar ? "sidebar-brand-compact" : undefined}>
+          <div className={`sidebar-brand-content ${isCompactSidebar ? "is-collapsed" : ""}`}>
+            <Text className="eyebrow-text inverse">Analytics Console</Text>
+            <Title level={3} className="sidebar-title">
+              Operations
+            </Title>
+            <Paragraph className="sidebar-copy">
+              Dashboard operasional untuk orchestrasi scraping, monitoring worker, dan lab eksplorasi extractor.
+            </Paragraph>
+          </div>
         </div>
         {isDesktop ? (
           <Button
@@ -124,24 +123,36 @@ export default function OperationalShell({
         className="sidebar-menu"
       />
 
-      <div className="sidebar-status-card">
-        <Text className="eyebrow-text inverse-muted">API</Text>
-        <Title level={4} className="sidebar-status-title">
-          {healthStatus === "ok" ? "Healthy" : "Unknown"}
-        </Title>
-        <Paragraph className="sidebar-copy compact">
-          Environment: {healthEnvironment || "loading"}
-        </Paragraph>
-        <div className="sidebar-divider" />
-        <Text className="eyebrow-text inverse-muted">Signed In</Text>
-        <Paragraph className="sidebar-user-name">
-          {currentUser.display_name || currentUser.email}
-        </Paragraph>
-        <Paragraph className="sidebar-copy compact">{currentUser.role}</Paragraph>
-        <Button block icon={<LogoutOutlined />} onClick={onLogout}>
-          Logout
-        </Button>
+      <div className={`sidebar-status-card ${isCompactSidebar ? "is-collapsed" : ""}`}>
+        <div className="sidebar-status-card-content">
+          <Text className="eyebrow-text inverse-muted">API</Text>
+          <Title level={4} className="sidebar-status-title">
+            {healthStatus === "ok" ? "Healthy" : "Unknown"}
+          </Title>
+          <Paragraph className="sidebar-copy compact">
+            Environment: {healthEnvironment || "loading"}
+          </Paragraph>
+          <div className="sidebar-divider" />
+          <Text className="eyebrow-text inverse-muted">Signed In</Text>
+          <Paragraph className="sidebar-user-name">
+            {currentUser.display_name || currentUser.email}
+          </Paragraph>
+          <Paragraph className="sidebar-copy compact">{currentUser.role}</Paragraph>
+          <Button block icon={<LogoutOutlined />} onClick={onLogout}>
+            Logout
+          </Button>
+        </div>
       </div>
+      {isCompactSidebar ? (
+        <Button
+          type="text"
+          shape="circle"
+          icon={<LogoutOutlined />}
+          className="sidebar-logout-compact"
+          onClick={onLogout}
+          aria-label="Logout"
+        />
+      ) : null}
     </Flex>
   );
 
@@ -152,7 +163,7 @@ export default function OperationalShell({
           width={288}
           collapsedWidth={96}
           collapsed={isSidebarCollapsed}
-          className="app-shell-sider"
+          className={`app-shell-sider ${isCompactSidebar ? "app-shell-sider-collapsed" : ""}`}
         >
           {shellSidebar}
         </Sider>
