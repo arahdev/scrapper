@@ -10,6 +10,7 @@ from app.features.pipeline.schemas import (
     PipelineStatusResponse,
 )
 from app.features.pipeline.service import (
+    get_execution_detail as get_execution_detail_service,
     PipelineBadRequestError,
     PipelineConflictError,
     PipelineNotFoundError,
@@ -59,6 +60,14 @@ def get_recent_executions(platform: PlatformName = "instagram"):
     return success_response(
         get_recent_executions_service(platform),
         message="Riwayat eksekusi pipeline berhasil diambil.",
+    )
+
+
+@router.get("/executions/{job_id}", response_model=ApiSuccessResponse[PipelineExecutionSummary | None])
+def get_execution_detail(job_id: UUID, platform: PlatformName = "instagram"):
+    return success_response(
+        get_execution_detail_service(job_id, platform),
+        message="Detail eksekusi pipeline berhasil diambil.",
     )
 
 

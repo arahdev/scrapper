@@ -22,6 +22,12 @@ export function getRecentJobs(platform: PlatformName) {
   );
 }
 
+export function getExecutionDetail(platform: PlatformName, jobId: string) {
+  return request<PipelineExecutionSummary | null>(
+    withPlatform(`/pipelines/instagram/executions/${jobId}`, platform),
+  );
+}
+
 export function runDiscoverOnce(payload: PipelineActionPayload) {
   return request<PipelineExecutionSummary>("/pipelines/instagram/run-discover-once", {
     method: "POST",

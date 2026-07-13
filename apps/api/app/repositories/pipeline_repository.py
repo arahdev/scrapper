@@ -224,6 +224,40 @@ class DatabasePipelineStore:
             )
         return items
 
+    def get_execution(self, platform: PlatformName, job_id: UUID) -> PipelineExecutionSummary | None:
+        with db_connection() as connection:
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    """
+                    select job_id, platform, execution_type, job_type, target_account, status,
+                           started_at, finished_at, stage_progress_json, duration, error_message,
+                           found, new_count, processed, failed
+                    from social_pipeline_executions
+                    where platform = %s and job_id = %s
+                    limit 1
+                    """,
+                    (platform, job_id),
+                )
+                row = cursor.fetchone()
+        if row is None:
+            return None
+        return PipelineExecutionSummary(
+            job_id=row[0],
+            execution_type=str(row[2]),
+            job_type=str(row[3]),
+            target_account=row[4],
+            status=str(row[5]),
+            started_at=row[6],
+            finished_at=row[7],
+            stage_progress=row[8] if isinstance(row[8], dict) else None,
+            duration=row[9],
+            error_message=row[10],
+            found=row[11],
+            new=row[12],
+            processed=row[13],
+            failed=row[14],
+        )
+
     def latest_execution(self, platform: PlatformName) -> PipelineExecutionSummary | None:
         items = self.list_executions(platform)
         return items[0] if items else None

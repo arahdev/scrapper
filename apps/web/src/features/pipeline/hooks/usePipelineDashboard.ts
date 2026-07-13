@@ -3,6 +3,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import {
   fetchHealth,
   fetchJobs,
+  getExecutionDetail,
   getLatestExecution,
   getPlatformLabStatus,
   getPipelineStatus,
@@ -341,13 +342,42 @@ export function usePipelineDashboard({
   const visibleJobs = jobs.filter((job) => job.service === activePlatform);
   const stats = useMemo(() => derivePipelineStats(visibleJobs), [visibleJobs]);
 
+  function selectExecutionJob(jobId: string) {
+    setSelectedExecutionJobId(jobId);
+    void (async () => {
+      try {
+        const detail = await getExecutionDetail(activePlatform, jobId);
+        if (!detail) {
+          return;
+        }
+        setLatestExecution((current) => (current?.job_id === detail.job_id ? detail : current));
+        setRecentExecutions((current) => {
+          const existing = current.find((item) => item.job_id === detail.job_id);
+          if (existing) {
+            return current.map((item) => (item.job_id === detail.job_id ? detail : item));
+          }
+          return [detail, ...current].slice(0, 100);
+        });
+      } catch {
+        // Keep the fallback row selected when pipeline detail is unavailable.
+      }
+    })();
+  }
+
   const fallbackRecentRows = useMemo(
     () => visibleJobs.map((job) => fallbackExecutionFromJob(job)),
     [visibleJobs],
   );
-  const recentJobRows: RecentJobRow[] = recentExecutions.length
-    ? recentExecutions.map((item) => ({ ...item, source: "pipeline" as const }))
-    : fallbackRecentRows;
+  const recentJobRows: RecentJobRow[] = useMemo(() => {
+    const rows = recentExecutions.map((item) => ({ ...item, source: "pipeline" as const }));
+    const seen = new Set(rows.map((item) => item.job_id));
+    for (const fallbackRow of fallbackRecentRows) {
+      if (!seen.has(fallbackRow.job_id)) {
+        rows.push(fallbackRow);
+      }
+    }
+    return rows;
+  }, [fallbackRecentRows, recentExecutions]);
   const selectedExecution: RecentJobRow | null =
     recentJobRows.find((item) => item.job_id === selectedExecutionJobId) ||
     (latestExecution ? { ...latestExecution, source: "pipeline" as const } : null) ||
@@ -483,7 +513,7 @@ export function usePipelineDashboard({
     setSelectedCaptionConfigId,
     setSelectedCommentsConfigId,
     setSelectedDiscoverConfigId,
-    setSelectedExecutionJobId,
+    setSelectedExecutionJobId: selectExecutionJob,
     setSelectedTargetAccountId,
     setStopAfterNoNew,
     setTargetScope,

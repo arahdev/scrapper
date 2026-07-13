@@ -71,6 +71,10 @@ def get_recent_executions(platform) -> PipelineExecutionListResponse:
     return PipelineExecutionListResponse(items=pipeline_store.list_executions(platform))
 
 
+def get_execution_detail(job_id: UUID, platform) -> PipelineExecutionSummary | None:
+    return pipeline_store.get_execution(platform, job_id)
+
+
 def run_discover_once(payload: PipelineActionRequest) -> PipelineExecutionSummary:
     try:
         validate_pipeline_payload(
