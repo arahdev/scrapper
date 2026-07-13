@@ -320,7 +320,7 @@ export default function RunningJobsPage({
   onCopyError,
 }: RunningJobsPageProps) {
   const [isDetailModalOpen, setIsDetailModalOpen] = useState(false);
-  const selectedJobId = selectedExecution?.job_id || "";
+  const selectedJobId = isDetailModalOpen ? selectedExecution?.job_id || "" : "";
 
   const chartData = useMemo(
     () => [
