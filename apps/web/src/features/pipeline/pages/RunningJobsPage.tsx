@@ -809,11 +809,7 @@ export default function RunningJobsPage({
                       style={{ marginTop: 16 }}
                       type="info"
                       showIcon
-                      message={
-                        selectedExecution.source === "pipeline"
-                          ? "Detail ini berasal dari social_pipeline_executions berdasarkan job_id yang dipilih."
-                          : "Detail ini masih fallback dari /jobs, karena detail pipeline belum ditemukan untuk job ini."
-                      }
+                      message="Detail ini berasal dari social_pipeline_executions berdasarkan job_id yang dipilih."
                     />
                     <Alert
                       style={{ marginTop: 12 }}
@@ -840,7 +836,7 @@ export default function RunningJobsPage({
             </Title>
           </div>
           <Paragraph className="section-copy">
-            Jika endpoint pipeline belum tersedia, tabel ini fallback ke endpoint <span className="inline-code">/jobs</span> yang sudah ada.
+            Tabel ini menampilkan riwayat eksekusi dari <span className="inline-code">social_pipeline_executions</span>.
           </Paragraph>
         </Flex>
 

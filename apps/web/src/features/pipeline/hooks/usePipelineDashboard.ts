@@ -32,7 +32,7 @@ import {
   type TargetScope,
   type WorkerSessionStatus,
 } from "../../../lib/api";
-import { fallbackExecutionFromJob, type JobSummary, type RecentJobRow } from "../../../lib/app-helpers";
+import { type JobSummary, type RecentJobRow } from "../../../lib/app-helpers";
 import {
   buildActionPayload,
   deriveCrawlMode,
@@ -396,23 +396,12 @@ export function usePipelineDashboard({
     })();
   }
 
-  const fallbackRecentRows = useMemo(
-    () => visibleJobs.map((job) => fallbackExecutionFromJob(job)),
-    [visibleJobs],
-  );
   const recentJobRows: RecentJobRow[] = useMemo(() => {
-    const rows: RecentJobRow[] = recentExecutions.map((item) => ({
+    return recentExecutions.map((item) => ({
       ...item,
       source: "pipeline" as const,
     }));
-    const seen = new Set(rows.map((item) => item.job_id));
-    for (const fallbackRow of fallbackRecentRows) {
-      if (!seen.has(fallbackRow.job_id)) {
-        rows.push(fallbackRow);
-      }
-    }
-    return rows;
-  }, [fallbackRecentRows, recentExecutions]);
+  }, [recentExecutions]);
   const selectedExecution: RecentJobRow | null =
     recentJobRows.find((item) => item.job_id === selectedExecutionJobId) ||
     (latestExecution ? { ...latestExecution, source: "pipeline" as const } : null) ||
@@ -458,12 +447,11 @@ export function usePipelineDashboard({
       return;
     }
     const executionExists = recentExecutions.some((item) => item.job_id === selectedExecutionJobId);
-    const fallbackExists = jobs.some((item) => item.job_id === selectedExecutionJobId);
-    if (!executionExists && !fallbackExists) {
+    if (!executionExists) {
       setSelectedExecutionJobId("");
       setSelectedExecutionJobs(null);
     }
-  }, [jobs, recentExecutions, selectedExecutionJobId]);
+  }, [recentExecutions, selectedExecutionJobId]);
 
   useEffect(() => {
     if (selectedDiscoverConfigId && discoverConfigs.some((config) => config.id === selectedDiscoverConfigId)) {
