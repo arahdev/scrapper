@@ -1,8 +1,4 @@
 services:
-  db:
-    environment:
-      POSTGRES_INITDB_ARGS: --data-checksums
-
   api:
     environment:
       APP_ENV: development

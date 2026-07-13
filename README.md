@@ -22,6 +22,7 @@ docs/
   architecture.md       Boundary sistem target
   migration-instagram-poc.md
 instagram_poc/          POC lama, belum dimigrasikan penuh
+../infra/               Shared PostgreSQL, Redis, dan network lintas aplikasi
 ```
 
 ## Boundary
@@ -73,11 +74,14 @@ Aturan ini juga menjadi dasar untuk ekspansi multi-platform. Jika nanti ditambah
 
 ## Run Lokal
 
+Untuk resource bersama seperti PostgreSQL dan Redis, jalankan dulu stack `infra/`.
+
 Jalankan service dalam urutan ini:
 
-1. `services/instagram-worker`
-2. `apps/api`
-3. `apps/web`
+1. `../infra`
+2. `services/instagram-worker`
+3. `apps/api`
+4. `apps/web`
 
 ### Instagram Worker
 
