@@ -68,7 +68,7 @@ textarea {
   height: 100vh;
   overflow: hidden;
   border-right: 1px solid rgba(255, 255, 255, 0.1);
-  transition: width 220ms ease;
+  transition: width 280ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 .app-shell-sider-collapsed .sidebar-pane {
@@ -80,13 +80,15 @@ textarea {
   min-height: 100%;
   padding: 28px 22px;
   color: #eef5ef;
-  transition: padding 220ms ease, align-items 220ms ease;
+  transition:
+    padding 280ms cubic-bezier(0.22, 1, 0.36, 1),
+    align-items 280ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 .sidebar-section {
   margin-bottom: 24px;
   width: 100%;
-  transition: margin-bottom 220ms ease;
+  transition: margin-bottom 280ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 .sidebar-brand-compact {
@@ -107,11 +109,11 @@ textarea {
   opacity: 1;
   transform: translateX(0);
   transition:
-    width 220ms ease,
-    max-height 220ms ease,
-    opacity 140ms ease 180ms,
-    transform 140ms ease 180ms,
-    visibility 0s linear 180ms;
+    width 280ms cubic-bezier(0.22, 1, 0.36, 1),
+    max-height 280ms cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 180ms ease 210ms,
+    transform 180ms cubic-bezier(0.22, 1, 0.36, 1) 210ms,
+    visibility 0s linear 210ms;
 }
 
 .sidebar-brand-content.is-collapsed {
@@ -123,10 +125,10 @@ textarea {
   white-space: nowrap;
   pointer-events: none;
   transition:
-    width 220ms ease,
-    max-height 220ms ease,
-    opacity 100ms ease,
-    transform 100ms ease,
+    width 220ms cubic-bezier(0.55, 0, 0.55, 0.2),
+    max-height 220ms cubic-bezier(0.55, 0, 0.55, 0.2),
+    opacity 90ms ease,
+    transform 90ms ease,
     visibility 0s linear;
 }
 
@@ -185,18 +187,18 @@ textarea {
 
 .sidebar-status-card {
   margin-top: auto;
-  max-height: 260px;
-  padding: 16px;
+  max-height: 360px;
+  padding: 16px 16px 18px;
   border: 1px solid rgba(255, 255, 255, 0.1);
   border-radius: 20px;
   background: rgba(255, 255, 255, 0.05);
   overflow: hidden;
   transition:
-    max-height 220ms ease,
-    opacity 160ms ease,
-    transform 220ms ease,
-    padding 220ms ease,
-    margin 220ms ease,
+    max-height 280ms cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 180ms ease,
+    transform 280ms cubic-bezier(0.22, 1, 0.36, 1),
+    padding 280ms cubic-bezier(0.22, 1, 0.36, 1),
+    margin 280ms cubic-bezier(0.22, 1, 0.36, 1),
     border-color 220ms ease,
     background 220ms ease;
 }
@@ -205,9 +207,9 @@ textarea {
   opacity: 1;
   transform: translateX(0);
   transition:
-    opacity 140ms ease 180ms,
-    transform 140ms ease 180ms,
-    visibility 0s linear 180ms;
+    opacity 180ms ease 210ms,
+    transform 180ms cubic-bezier(0.22, 1, 0.36, 1) 210ms,
+    visibility 0s linear 210ms;
 }
 
 .sidebar-status-card.is-collapsed {
@@ -227,8 +229,8 @@ textarea {
   transform: translateX(-8px);
   visibility: hidden;
   transition:
-    opacity 100ms ease,
-    transform 100ms ease,
+    opacity 90ms ease,
+    transform 90ms ease,
     visibility 0s linear;
 }
 
@@ -239,7 +241,10 @@ textarea {
   background: rgba(255, 255, 255, 0.08);
   opacity: 1;
   transform: scale(1);
-  transition: opacity 180ms ease, transform 220ms ease, background 180ms ease;
+  transition:
+    opacity 180ms ease,
+    transform 280ms cubic-bezier(0.22, 1, 0.36, 1),
+    background 180ms ease;
 }
 
 .sidebar-divider {
