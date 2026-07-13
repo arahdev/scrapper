@@ -397,6 +397,9 @@ textarea {
 
 .raw-output {
   min-height: 320px;
+  max-height: 520px;
+  overflow-y: auto;
+  overflow-x: auto;
 }
 
 .table-cell-wrap {
