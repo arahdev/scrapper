@@ -1,6 +1,10 @@
 from __future__ import annotations
 
+from urllib import error, request
+from urllib.parse import urlparse
+
 from fastapi import APIRouter, HTTPException
+from fastapi.responses import Response
 from psycopg.errors import UniqueViolation
 
 from app.features.targets.schemas import (
@@ -27,6 +31,38 @@ router = APIRouter(
     tags=["social-target-accounts"],
     responses=STANDARD_ERROR_RESPONSES,
 )
+public_router = APIRouter(
+    prefix="/public/social-target-accounts",
+    tags=["public-social-target-accounts"],
+    responses=STANDARD_ERROR_RESPONSES,
+)
+
+
+def _fetch_remote_profile_image(source_url: str) -> Response:
+    parsed = urlparse(source_url)
+    if parsed.scheme not in {"http", "https"} or not parsed.netloc:
+        raise HTTPException(status_code=400, detail="URL gambar tidak valid.")
+
+    req = request.Request(
+        source_url,
+        headers={
+            "User-Agent": "Mozilla/5.0",
+            "Referer": "https://www.instagram.com/",
+        },
+    )
+    try:
+        with request.urlopen(req, timeout=20) as remote_response:
+            content = remote_response.read()
+            content_type = remote_response.headers.get("Content-Type", "image/jpeg")
+            return Response(
+                content=content,
+                media_type=content_type,
+                headers={"Cache-Control": "public, max-age=3600"},
+            )
+    except error.HTTPError as exc:
+        raise HTTPException(status_code=502, detail=f"Gagal mengambil gambar profile: HTTP {exc.code}") from exc
+    except error.URLError as exc:
+        raise HTTPException(status_code=502, detail=f"Gagal mengambil gambar profile: {exc.reason}") from exc
 
 
 @router.get("", response_model=ApiSuccessResponse[SocialTargetAccountListResponse])
@@ -43,6 +79,11 @@ def list_target_accounts_route(
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@public_router.get("/profile-image")
+def proxy_target_profile_image(url: str):
+    return _fetch_remote_profile_image(url)
 
 
 @router.post("", response_model=ApiSuccessResponse[SocialTargetAccountResponse], status_code=201)

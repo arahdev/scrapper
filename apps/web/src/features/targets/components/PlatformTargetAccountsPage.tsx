@@ -1,6 +1,6 @@
-import { FormEvent, useMemo, useState } from "react";
+import { FormEvent, useEffect, useState } from "react";
 import { DeleteOutlined, EditOutlined, InfoCircleOutlined, ReloadOutlined } from "@ant-design/icons";
-import { Alert, Button, Card, Col, Form, Input, Modal, Row, Select, Space, Switch, Table, Tag, Tooltip, Typography } from "antd";
+import { Alert, Avatar, Button, Card, Col, Form, Input, Modal, Row, Select, Space, Switch, Table, Tag, Tooltip, Typography } from "antd";
 import type { ColumnsType } from "antd/es/table";
 import {
   createPlatformTargetAccount,
@@ -15,6 +15,7 @@ import {
   type SocialTargetAccountType,
 } from "../../../lib/api";
 import { extractionConfigOptionLabel } from "../../../lib/app-helpers";
+import { buildApiUrl } from "../../../lib/api/client";
 
 const { Text, Title } = Typography;
 
@@ -34,6 +35,43 @@ const ACCOUNT_TYPE_OPTIONS: Array<{
   { label: "INFLUENCER", value: "INFLUENCER" },
   { label: "NGO", value: "NGO" },
 ];
+
+function TargetProfileAvatar({ target }: { target: SocialTargetAccount }) {
+  const [imageIndex, setImageIndex] = useState(0);
+  const source = (target.label || target.username || "?").trim();
+  const fallback = source.slice(0, 2).toUpperCase();
+  const proxyUrl = target.profile_picture_url
+    ? buildApiUrl(
+        `/public/social-target-accounts/profile-image?url=${encodeURIComponent(target.profile_picture_url)}`,
+      )
+    : null;
+  const imageCandidates = [target.profile_picture_url || null, proxyUrl].filter(
+    (value): value is string => Boolean(value),
+  );
+  const imageUrl = imageCandidates[imageIndex];
+
+  useEffect(() => {
+    setImageIndex(0);
+  }, [target.profile_picture_url]);
+
+  return (
+    <Avatar
+      size={56}
+      shape="square"
+      src={imageUrl}
+      onError={() => {
+        if (imageIndex + 1 < imageCandidates.length) {
+          setImageIndex((current) => current + 1);
+          return false;
+        }
+        return true;
+      }}
+      className="target-profile-avatar"
+    >
+      {fallback}
+    </Avatar>
+  );
+}
 
 type PlatformTargetAccountsPageProps = {
   platform: PlatformName;
@@ -70,14 +108,8 @@ export default function PlatformTargetAccountsPage({
     is_active: boolean;
     comments_enabled: boolean;
   }>();
-  const profileConfigs = useMemo(
-    () => extractionConfigs.filter((config) => config.extraction_mode === "profile"),
-    [extractionConfigs],
-  );
-  const selectableTargets = useMemo(
-    () => targets.filter((target) => target.is_active !== false),
-    [targets],
-  );
+  const profileConfigs = extractionConfigs.filter((config) => config.extraction_mode === "profile");
+  const selectableTargets = targets.filter((target) => target.is_active !== false);
 
   async function handleCreateTarget(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -191,43 +223,74 @@ export default function PlatformTargetAccountsPage({
     return value ? <Tag color="success">{activeLabel}</Tag> : <Tag color="default">{inactiveLabel}</Tag>;
   }
 
+  function formatMetric(value?: number | null) {
+    if (typeof value !== "number" || Number.isNaN(value)) {
+      return "-";
+    }
+    return new Intl.NumberFormat("id-ID").format(value);
+  }
+
   const columns: ColumnsType<SocialTargetAccount> = [
     {
-      title: "Label",
-      key: "label",
-      render: (_, target) => target.label || target.username,
+      title: "Profile",
+      key: "profile",
+      width: 290,
+      render: (_, target) => (
+        <div className="target-profile-cell">
+          <TargetProfileAvatar target={target} />
+          <div className="target-profile-meta">
+            <Text strong className="target-profile-label">
+              {target.label || target.username}
+            </Text>
+            <Text type="secondary">@{target.username}</Text>
+            <div className="target-profile-tags">
+              <Tag>{target.account_type || "-"}</Tag>
+              {renderBooleanTag(target.is_active !== false, "Aktif", "Nonaktif")}
+              {renderBooleanTag(target.comments_enabled !== false, "Comments On", "Comments Off")}
+            </div>
+          </div>
+        </div>
+      ),
     },
     {
-      title: "Username",
-      dataIndex: "username",
-      key: "username",
-      render: (value: string) => `@${value}`,
+      title: "Stats",
+      key: "stats",
+      width: 300,
+      render: (_, target) => (
+        <div className="target-stats-grid">
+          <div className="target-stat-card">
+            <Text type="secondary">Posts</Text>
+            <Text strong>{formatMetric(target.post_count)}</Text>
+          </div>
+          <div className="target-stat-card">
+            <Text type="secondary">Followers</Text>
+            <Text strong>{formatMetric(target.follower_count)}</Text>
+          </div>
+          <div className="target-stat-card">
+            <Text type="secondary">Following</Text>
+            <Text strong>{formatMetric(target.following_count)}</Text>
+          </div>
+        </div>
+      ),
     },
     {
-      title: "Type",
-      dataIndex: "account_type",
-      key: "account_type",
-      render: (value?: SocialTargetAccountType | null) => value || "-",
-    },
-    {
-      title: "URL",
-      dataIndex: "target_url",
-      key: "target_url",
-      render: (value: string) => <span className="table-cell-wrap">{value}</span>,
-    },
-    {
-      title: "Status",
-      key: "is_active",
-      render: (_, target) => renderBooleanTag(target.is_active !== false, "Aktif", "Nonaktif"),
-    },
-    {
-      title: "Comments Stage",
-      key: "comments_enabled",
-      render: (_, target) => renderBooleanTag(target.comments_enabled !== false, "On", "Off"),
+      title: "Description",
+      key: "description",
+      render: (_, target) => (
+        <div className="target-description-cell">
+          <Text className="table-cell-wrap">
+            {target.profile_description || "-"}
+          </Text>
+          <Text type="secondary" className="table-cell-wrap">
+            {target.target_url}
+          </Text>
+        </div>
+      ),
     },
     {
       title: "Aksi",
       key: "action",
+      width: 92,
       render: (_, target) => (
         <Space>
           <Tooltip title="Edit Target">
@@ -389,7 +452,7 @@ export default function PlatformTargetAccountsPage({
               dataSource={targets}
               locale={{ emptyText: "Belum ada target account untuk platform ini." }}
               pagination={{ pageSize: 10, showSizeChanger: false }}
-              scroll={{ x: 760 }}
+              scroll={{ x: 980 }}
             />
           </Card>
         </Col>

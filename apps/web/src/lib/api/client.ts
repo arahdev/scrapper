@@ -18,11 +18,15 @@ const API_BASE_URL =
 export const AUTH_TOKEN_STORAGE_KEY = "analytics_access_token";
 export const REFRESH_TOKEN_STORAGE_KEY = "analytics_refresh_token";
 
-function getStoredAccessToken() {
+export function getStoredAccessToken() {
   if (typeof window === "undefined") {
     return null;
   }
   return window.localStorage.getItem(AUTH_TOKEN_STORAGE_KEY);
+}
+
+export function buildApiUrl(path: string) {
+  return `${API_BASE_URL}${path}`;
 }
 
 function storeAuthTokens(accessToken: string) {
