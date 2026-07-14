@@ -163,11 +163,12 @@ def list_platform_session_statuses(platform: PlatformName) -> list[WorkerPoolSes
     items: list[WorkerPoolSessionStatus] = []
     for worker_url in list_worker_urls(platform):
         try:
-            status = _get_worker_session_status_by_url(worker_url)
+            status = dict(_get_worker_session_status_by_url(worker_url))
+            worker_name = str(status.pop("worker_name", "") or "").strip() or None
             items.append(
                 WorkerPoolSessionStatus(
                     worker_url=worker_url,
-                    worker_name=str(status.get("worker_name") or "") or None,
+                    worker_name=worker_name,
                     available=True,
                     error=None,
                     **status,
