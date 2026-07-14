@@ -59,7 +59,7 @@ import {
   updateExtractionConfig,
 } from "../../../lib/api";
 import {
-  EXTRACTION_FIELD_GROUPS,
+  buildExtractionFieldGroupOptions,
   extractionConfigOptionLabel,
   platformDisplayLabel,
   renderSummary,
@@ -976,14 +976,10 @@ export default function PlatformLab({
                         value={column.label || undefined}
                         placeholder="Pilih field tujuan"
                         onChange={(value) => updateColumnDraft(index, { label: value })}
-                        options={EXTRACTION_FIELD_GROUPS.flatMap((group) =>
-                          extractionFieldOptions
-                            .filter((item) => item.table === group.table)
-                            .map((item) => ({
-                              label: `${group.title} • ${item.label} (${item.column})`,
-                              value: item.column,
-                            })),
-                        )}
+                        options={buildExtractionFieldGroupOptions(extractionFieldOptions)}
+                        style={{ width: "100%" }}
+                        popupMatchSelectWidth={false}
+                        styles={{ popup: { root: { width: "max-content", minWidth: 260, maxWidth: 560 } } }}
                       />
                     </div>
                   ))
