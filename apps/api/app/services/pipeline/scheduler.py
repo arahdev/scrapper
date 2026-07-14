@@ -22,9 +22,6 @@ def run_due_auto_pipelines_once() -> None:
 def run_due_auto_pipeline_for_platform(platform: PlatformName) -> bool:
     from app.tasks.pipeline import enqueue_scheduled_full_pipeline
 
-    if pipeline_store.has_running_execution(platform, job_type="full_pipeline"):
-        return False
-
     claimed_run = pipeline_store.claim_due_auto_run(platform)
     if claimed_run is None:
         return False
@@ -35,6 +32,21 @@ def run_due_auto_pipeline_for_platform(platform: PlatformName) -> bool:
         pipeline_store.finish_auto_run(
             platform,
             message="Scheduled run dilewati karena tidak ada target account yang dipilih.",
+        )
+        return False
+
+    active_target_ids = set(
+        pipeline_store.list_active_target_execution_ids(
+            platform,
+            job_type="full_pipeline",
+            target_account_ids=[target.id for target in targets],
+        )
+    )
+    targets = [target for target in targets if target.id not in active_target_ids]
+    if not targets:
+        pipeline_store.finish_auto_run(
+            platform,
+            message="Scheduled run dilewati karena semua target yang dipilih masih queued atau running.",
         )
         return False
 

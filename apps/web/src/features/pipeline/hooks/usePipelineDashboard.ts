@@ -306,8 +306,11 @@ export function usePipelineDashboard({
           const incomingIds = new Set(dispatch.items.map((item) => item.job_id));
           return [...dispatch.items, ...current.filter((item) => !incomingIds.has(item.job_id))].slice(0, 100);
         });
+        const skippedSuffix = dispatch.skipped_targets.length
+          ? ` Target dilewati karena masih aktif: ${dispatch.skipped_targets.join(", ")}.`
+          : "";
         setStatusMessage(
-          `Run Full Pipeline Once sudah masuk queue untuk ${dispatch.total_targets} target.`,
+          `Run Full Pipeline Once sudah masuk queue untuk ${dispatch.total_targets} target.${skippedSuffix}`,
         );
       } else if (action === "start-auto") {
         await startAutoPipeline(payload);

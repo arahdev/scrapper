@@ -214,17 +214,18 @@ class DatabasePipelineStore:
                 cursor.execute(
                     """
                     insert into social_pipeline_executions (
-                        job_id, platform, execution_type, job_type, target_account, status,
+                        job_id, platform, execution_type, job_type, target_account_id, target_account, status,
                         assigned_worker, started_at, finished_at, stage_progress_json, duration, error_message,
                         found, new_count, processed, failed, retry_kind, retry_payload_json,
                         created_at, updated_at
                     ) values (
-                        %s, %s, %s, %s, %s, %s, %s, %s, %s, %s::jsonb, %s, %s,
+                        %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s::jsonb, %s, %s,
                         %s, %s, %s, %s, %s, %s::jsonb, %s, %s
                     )
                     on conflict (job_id) do update
                     set execution_type = excluded.execution_type,
                         job_type = excluded.job_type,
+                        target_account_id = excluded.target_account_id,
                         target_account = excluded.target_account,
                         status = excluded.status,
                         assigned_worker = excluded.assigned_worker,
@@ -246,6 +247,7 @@ class DatabasePipelineStore:
                         platform,
                         execution.execution_type,
                         execution.job_type,
+                        execution.target_account_id,
                         execution.target_account,
                         execution.status,
                         execution.assigned_worker,
@@ -276,7 +278,7 @@ class DatabasePipelineStore:
             with connection.cursor() as cursor:
                 cursor.execute(
                     """
-                    select job_id, platform, execution_type, job_type, target_account, status,
+                    select job_id, platform, execution_type, job_type, target_account_id, target_account, status,
                            assigned_worker, started_at, finished_at, stage_progress_json, duration, error_message,
                            found, new_count, processed, failed
                     from social_pipeline_executions
@@ -294,18 +296,19 @@ class DatabasePipelineStore:
                     job_id=row[0],
                     execution_type=str(row[2]),
                     job_type=str(row[3]),
-                    target_account=row[4],
-                    status=str(row[5]),
-                    assigned_worker=row[6],
-                    started_at=row[7],
-                    finished_at=row[8],
-                    stage_progress=row[9] if isinstance(row[9], dict) else None,
-                    duration=row[10],
-                    error_message=row[11],
-                    found=row[12],
-                    new=row[13],
-                    processed=row[14],
-                    failed=row[15],
+                    target_account_id=row[4],
+                    target_account=row[5],
+                    status=str(row[6]),
+                    assigned_worker=row[7],
+                    started_at=row[8],
+                    finished_at=row[9],
+                    stage_progress=row[10] if isinstance(row[10], dict) else None,
+                    duration=row[11],
+                    error_message=row[12],
+                    found=row[13],
+                    new=row[14],
+                    processed=row[15],
+                    failed=row[16],
                 )
             )
         return items
@@ -315,7 +318,7 @@ class DatabasePipelineStore:
             with connection.cursor() as cursor:
                 cursor.execute(
                     """
-                    select job_id, platform, execution_type, job_type, target_account, status,
+                    select job_id, platform, execution_type, job_type, target_account_id, target_account, status,
                            assigned_worker, started_at, finished_at, stage_progress_json, duration, error_message,
                            found, new_count, processed, failed
                     from social_pipeline_executions
@@ -328,21 +331,22 @@ class DatabasePipelineStore:
         if row is None:
             return None
         return PipelineExecutionSummary(
-            job_id=row[0],
+                job_id=row[0],
                 execution_type=str(row[2]),
                 job_type=str(row[3]),
-                target_account=row[4],
-                status=str(row[5]),
-                assigned_worker=row[6],
-                started_at=row[7],
-                finished_at=row[8],
-                stage_progress=row[9] if isinstance(row[9], dict) else None,
-                duration=row[10],
-                error_message=row[11],
-                found=row[12],
-                new=row[13],
-                processed=row[14],
-                failed=row[15],
+                target_account_id=row[4],
+                target_account=row[5],
+                status=str(row[6]),
+                assigned_worker=row[7],
+                started_at=row[8],
+                finished_at=row[9],
+                stage_progress=row[10] if isinstance(row[10], dict) else None,
+                duration=row[11],
+                error_message=row[12],
+                found=row[13],
+                new=row[14],
+                processed=row[15],
+                failed=row[16],
             )
 
     def latest_execution(self, platform: PlatformName) -> PipelineExecutionSummary | None:
@@ -365,6 +369,31 @@ class DatabasePipelineStore:
                 )
                 row = cursor.fetchone()
         return row is not None
+
+    def list_active_target_execution_ids(
+        self,
+        platform: PlatformName,
+        *,
+        job_type: str | None = None,
+        target_account_ids: list[int],
+    ) -> list[int]:
+        if not target_account_ids:
+            return []
+        with db_connection() as connection:
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    """
+                    select distinct target_account_id
+                    from social_pipeline_executions
+                    where platform = %s
+                      and status in ('running', 'queued', 'pending')
+                      and (%s::text is null or job_type = %s)
+                      and target_account_id = any(%s::bigint[])
+                    """,
+                    (platform, job_type, job_type, target_account_ids),
+                )
+                rows = cursor.fetchall()
+        return [int(row[0]) for row in rows if row[0] is not None]
 
     def get_retry_request(self, job_id: UUID) -> tuple[str, PipelineActionRequest] | None:
         with db_connection() as connection:

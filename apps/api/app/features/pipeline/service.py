@@ -78,17 +78,33 @@ def _dispatch_discover_once(
             worker_url=worker_url,
         )
         items.append(summary)
-    return PipelineDispatchResponse(items=items, total_targets=len(items))
+    return PipelineDispatchResponse(
+        items=items,
+        total_targets=len(items),
+        skipped_target_ids=[],
+        skipped_targets=[],
+    )
 
 
 def _submit_full_pipeline(
     payload: PipelineActionRequest,
 ) -> PipelineDispatchResponse:
-    if pipeline_store.has_running_execution(payload.platform, job_type="full_pipeline"):
-        raise PipelineConflictError(
-            "Full Pipeline masih berjalan untuk platform ini. Tunggu sampai selesai sebelum menjalankan target berikutnya."
-        )
     targets = resolve_targets(payload)
+    active_target_ids = set(
+        pipeline_store.list_active_target_execution_ids(
+            payload.platform,
+            job_type="full_pipeline",
+            target_account_ids=[target.id for target in targets],
+        )
+    )
+    skipped_targets = [target for target in targets if target.id in active_target_ids]
+    available_targets = [target for target in targets if target.id not in active_target_ids]
+    if not available_targets:
+        raise PipelineConflictError(
+            "Full Pipeline untuk target yang dipilih masih queued atau running. Tunggu target tersebut selesai sebelum submit ulang."
+        )
+
+    targets = available_targets
     assigned_worker_urls = _assign_worker_urls(payload.platform, len(targets))
     items: list[PipelineExecutionSummary] = []
     for target, worker_url in zip(targets, assigned_worker_urls, strict=False):
@@ -104,7 +120,12 @@ def _submit_full_pipeline(
             worker_url=worker_url,
         )
         items.append(summary)
-    return PipelineDispatchResponse(items=items, total_targets=len(items))
+    return PipelineDispatchResponse(
+        items=items,
+        total_targets=len(items),
+        skipped_target_ids=[target.id for target in skipped_targets],
+        skipped_targets=[f"{target.label} (@{target.username})" for target in skipped_targets],
+    )
 
 
 def get_pipeline_status(platform) -> PipelineStatusResponse:

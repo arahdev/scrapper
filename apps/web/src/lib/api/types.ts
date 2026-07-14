@@ -167,6 +167,8 @@ export type PipelineActionPayload = {
 export type PipelineDispatchResponse = {
   items: PipelineExecutionSummary[];
   total_targets: number;
+  skipped_target_ids: number[];
+  skipped_targets: string[];
 };
 
 export type PipelineStatusMode = "manual" | "auto_running" | "stopped" | "error";

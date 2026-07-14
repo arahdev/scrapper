@@ -106,6 +106,7 @@ class PipelineExecutionSummary(BaseModel):
     job_id: UUID
     execution_type: PipelineExecutionType
     job_type: str
+    target_account_id: int | None = None
     target_account: str | None = None
     assigned_worker: str | None = None
     status: str
@@ -127,6 +128,8 @@ class PipelineExecutionListResponse(BaseModel):
 class PipelineDispatchResponse(BaseModel):
     items: list[PipelineExecutionSummary]
     total_targets: int
+    skipped_target_ids: list[int] = []
+    skipped_targets: list[str] = []
 
 
 class WorkerPoolSessionStatus(BaseModel):
