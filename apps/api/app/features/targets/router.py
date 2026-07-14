@@ -7,8 +7,14 @@ from app.features.targets.schemas import (
     SocialTargetAccountCreateRequest,
     SocialTargetAccountListResponse,
     SocialTargetAccountResponse,
+    SocialTargetAccountUpdateRequest,
 )
-from app.features.targets.service import create_target_account, delete_target_account, list_target_accounts
+from app.features.targets.service import (
+    create_target_account,
+    delete_target_account,
+    list_target_accounts,
+    update_target_account_comments_enabled,
+)
 from app.features.shared.platforms import PlatformName
 from app.features.shared.response import ApiSuccessResponse, STANDARD_ERROR_RESPONSES
 from app.response import created_response, success_response
@@ -58,3 +64,22 @@ def remove_target_account(
     if not deleted:
         raise HTTPException(status_code=404, detail="Social target account not found")
     return success_response({"deleted": True}, message="Target account berhasil dihapus.")
+
+
+@router.patch("/{target_account_id}", response_model=ApiSuccessResponse[SocialTargetAccountResponse])
+def update_target_account(
+    target_account_id: int,
+    payload: SocialTargetAccountUpdateRequest,
+    platform: PlatformName = "instagram",
+):
+    try:
+        updated = update_target_account_comments_enabled(
+            target_account_id,
+            comments_enabled=payload.comments_enabled,
+            platform=platform,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    if updated is None:
+        raise HTTPException(status_code=404, detail="Social target account not found")
+    return success_response(updated, message="Target account berhasil diperbarui.")

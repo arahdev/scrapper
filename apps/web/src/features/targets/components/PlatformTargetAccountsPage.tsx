@@ -1,10 +1,11 @@
 import { FormEvent, useState } from "react";
 import { DeleteOutlined, ReloadOutlined } from "@ant-design/icons";
-import { Alert, Button, Card, Col, Form, Input, Row, Space, Table, Tooltip, Typography } from "antd";
+import { Alert, Button, Card, Col, Form, Input, Row, Space, Switch, Table, Tooltip, Typography } from "antd";
 import type { ColumnsType } from "antd/es/table";
 import {
   createPlatformTargetAccount,
   deletePlatformTargetAccount,
+  updatePlatformTargetAccountCommentsEnabled,
   type PlatformName,
   type SocialTargetAccount,
 } from "../../../lib/api";
@@ -62,6 +63,22 @@ export default function PlatformTargetAccountsPage({
     }
   }
 
+  async function handleToggleComments(target: SocialTargetAccount, nextValue: boolean) {
+    setBusy(true);
+    setStatus(`Memperbarui setting comments untuk @${target.username}...`);
+    try {
+      await updatePlatformTargetAccountCommentsEnabled(platform, target.id, nextValue);
+      await onRefreshTargets();
+      setStatus(
+        `Stage comments untuk @${target.username} ${nextValue ? "diaktifkan" : "dinonaktifkan"}.`,
+      );
+    } catch (error) {
+      setStatus(error instanceof Error ? error.message : String(error));
+    } finally {
+      setBusy(false);
+    }
+  }
+
   const columns: ColumnsType<SocialTargetAccount> = [
     {
       title: "Label",
@@ -79,6 +96,19 @@ export default function PlatformTargetAccountsPage({
       dataIndex: "target_url",
       key: "target_url",
       render: (value: string) => <span className="table-cell-wrap">{value}</span>,
+    },
+    {
+      title: "Comments Stage",
+      key: "comments_enabled",
+      render: (_, target) => (
+        <Switch
+          checked={target.comments_enabled !== false}
+          checkedChildren="On"
+          unCheckedChildren="Off"
+          disabled={busy}
+          onChange={(checked) => void handleToggleComments(target, checked)}
+        />
+      ),
     },
     {
       title: "Aksi",
@@ -123,6 +153,12 @@ export default function PlatformTargetAccountsPage({
               </Space>
             </Form>
             <Alert type="info" showIcon message={status} style={{ marginTop: 16 }} />
+            <Alert
+              type="info"
+              showIcon
+              message="Toggle comments per target ini bekerja sebagai override level account. Pipeline stage comments hanya jalan jika setting general aktif dan target account ini juga aktif."
+              style={{ marginTop: 16 }}
+            />
           </Card>
         </Col>
 

@@ -605,7 +605,11 @@ def _run_full_pipeline_once(
         )
         persist_execution(platform=payload.platform, summary=summary, payload=payload, retry_kind="full-pipeline-once")
 
-        if payload.stage_configs.comments_enabled and payload.stage_configs.comments_config_id is not None:
+        if (
+            payload.stage_configs.comments_enabled
+            and target.comments_enabled
+            and payload.stage_configs.comments_config_id is not None
+        ):
             (
                 stage3_processed,
                 stage3_collected,

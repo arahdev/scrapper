@@ -11,6 +11,10 @@ class SocialTargetAccountCreateRequest(BaseModel):
     username: str
 
 
+class SocialTargetAccountUpdateRequest(BaseModel):
+    comments_enabled: bool
+
+
 class SocialTargetAccountResponse(BaseModel):
     id: int
     platform: PlatformName = "instagram"
@@ -18,6 +22,7 @@ class SocialTargetAccountResponse(BaseModel):
     username: str
     target_url: str
     is_active: bool = True
+    comments_enabled: bool = True
     last_crawled_at: datetime | None = None
     created_at: datetime
     updated_at: datetime

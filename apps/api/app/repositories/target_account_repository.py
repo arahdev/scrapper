@@ -22,8 +22,17 @@ def _has_target_account_column(connection, column_name: str) -> bool:
         return cursor.fetchone() is not None
 
 
-def _target_account_select_sql(*, include_only_active: bool, has_is_active: bool, has_last_crawled_at: bool) -> str:
+def _target_account_select_sql(
+    *,
+    include_only_active: bool,
+    has_is_active: bool,
+    has_comments_enabled: bool,
+    has_last_crawled_at: bool,
+) -> str:
     is_active_select = "is_active" if has_is_active else "true as is_active"
+    comments_enabled_select = (
+        "comments_enabled" if has_comments_enabled else "true as comments_enabled"
+    )
     last_crawled_select = (
         "last_crawled_at"
         if has_last_crawled_at
@@ -31,8 +40,8 @@ def _target_account_select_sql(*, include_only_active: bool, has_is_active: bool
     )
     active_filter = "and is_active = true" if include_only_active and has_is_active else ""
     return f"""
-        select id, platform, label, username, target_url, {is_active_select}, {last_crawled_select},
-               created_at, updated_at
+        select id, platform, label, username, target_url, {is_active_select}, {comments_enabled_select},
+               {last_crawled_select}, created_at, updated_at
         from social_target_accounts
         where platform = %s
           {active_filter}
@@ -48,9 +57,10 @@ def _row_to_target_account(row: tuple[Any, ...]) -> SocialTargetAccountResponse:
         username=row[3],
         target_url=row[4],
         is_active=row[5],
-        last_crawled_at=row[6],
-        created_at=row[7],
-        updated_at=row[8],
+        comments_enabled=row[6],
+        last_crawled_at=row[7],
+        created_at=row[8],
+        updated_at=row[9],
     )
 
 
@@ -72,12 +82,14 @@ def list_social_target_accounts(
     require_social_platform(platform)
     with db_connection() as connection:
         has_is_active = _has_target_account_column(connection, "is_active")
+        has_comments_enabled = _has_target_account_column(connection, "comments_enabled")
         has_last_crawled_at = _has_target_account_column(connection, "last_crawled_at")
         with connection.cursor() as cursor:
             cursor.execute(
                 _target_account_select_sql(
                     include_only_active=True,
                     has_is_active=has_is_active,
+                    has_comments_enabled=has_comments_enabled,
                     has_last_crawled_at=has_last_crawled_at,
                 ),
                 (platform,),
@@ -98,8 +110,12 @@ def create_social_target_account(
 
     with db_connection() as connection:
         has_is_active = _has_target_account_column(connection, "is_active")
+        has_comments_enabled = _has_target_account_column(connection, "comments_enabled")
         has_last_crawled_at = _has_target_account_column(connection, "last_crawled_at")
         is_active_select = "is_active" if has_is_active else "true as is_active"
+        comments_enabled_select = (
+            "comments_enabled" if has_comments_enabled else "true as comments_enabled"
+        )
         last_crawled_select = (
             "last_crawled_at"
             if has_last_crawled_at
@@ -109,10 +125,10 @@ def create_social_target_account(
             cursor.execute(
                 f"""
                 insert into social_target_accounts (
-                    platform, label, username, target_url, created_at, updated_at
-                ) values (%s, %s, %s, %s, %s, %s)
+                    platform, label, username, target_url, comments_enabled, created_at, updated_at
+                ) values (%s, %s, %s, %s, %s, %s, %s)
                 returning id, platform, label, username, target_url,
-                          {is_active_select}, {last_crawled_select},
+                          {is_active_select}, {comments_enabled_select}, {last_crawled_select},
                           created_at, updated_at
                 """,
                 (
@@ -120,6 +136,7 @@ def create_social_target_account(
                     cleaned_label,
                     normalized_username,
                     target_url,
+                    True,
                     timestamp,
                     timestamp,
                 ),
@@ -137,12 +154,14 @@ def get_social_target_account(
     require_social_platform(platform)
     with db_connection() as connection:
         has_is_active = _has_target_account_column(connection, "is_active")
+        has_comments_enabled = _has_target_account_column(connection, "comments_enabled")
         has_last_crawled_at = _has_target_account_column(connection, "last_crawled_at")
         with connection.cursor() as cursor:
             cursor.execute(
                 f"""
                 select id, platform, label, username, target_url,
                        {"is_active" if has_is_active else "true as is_active"},
+                       {"comments_enabled" if has_comments_enabled else "true as comments_enabled"},
                        {"last_crawled_at" if has_last_crawled_at else "null::timestamptz as last_crawled_at"},
                        created_at, updated_at
                 from social_target_accounts
@@ -180,6 +199,7 @@ def update_target_account_last_crawled_at(
     timestamp = datetime.now(UTC)
     effective_last_crawled_at = last_crawled_at or timestamp
     has_is_active = True
+    has_comments_enabled = True
     has_last_crawled_at = True
     with db_connection() as connection:
         if not _has_target_account_column(connection, "last_crawled_at"):
@@ -193,10 +213,44 @@ def update_target_account_last_crawled_at(
                 where id = %s and platform = %s
                 returning id, platform, label, username, target_url,
                           {"is_active" if has_is_active else "true as is_active"},
+                          {"comments_enabled" if has_comments_enabled else "true as comments_enabled"},
                           {"last_crawled_at" if has_last_crawled_at else "null::timestamptz as last_crawled_at"},
                           created_at, updated_at
                 """,
                 (effective_last_crawled_at, timestamp, target_account_id, platform),
+            )
+            row = cursor.fetchone()
+        connection.commit()
+    return _row_to_target_account(row) if row else None
+
+
+def update_target_account_comments_enabled(
+    target_account_id: int,
+    *,
+    comments_enabled: bool,
+    platform: PlatformName = "instagram",
+) -> SocialTargetAccountResponse | None:
+    require_social_platform(platform)
+    timestamp = datetime.now(UTC)
+    with db_connection() as connection:
+        if not _has_target_account_column(connection, "comments_enabled"):
+            return get_social_target_account(target_account_id, platform)
+        has_is_active = _has_target_account_column(connection, "is_active")
+        has_last_crawled_at = _has_target_account_column(connection, "last_crawled_at")
+        with connection.cursor() as cursor:
+            cursor.execute(
+                f"""
+                update social_target_accounts
+                set comments_enabled = %s,
+                    updated_at = %s
+                where id = %s and platform = %s
+                returning id, platform, label, username, target_url,
+                          {"is_active" if has_is_active else "true as is_active"},
+                          comments_enabled,
+                          {"last_crawled_at" if has_last_crawled_at else "null::timestamptz as last_crawled_at"},
+                          created_at, updated_at
+                """,
+                (comments_enabled, timestamp, target_account_id, platform),
             )
             row = cursor.fetchone()
         connection.commit()

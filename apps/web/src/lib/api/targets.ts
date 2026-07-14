@@ -30,3 +30,18 @@ export function deletePlatformTargetAccount(
     },
   );
 }
+
+export function updatePlatformTargetAccountCommentsEnabled(
+  platform: PlatformName,
+  targetAccountId: number,
+  commentsEnabled: boolean,
+) {
+  return request<SocialTargetAccount>(
+    withPlatform(`/social-target-accounts/${targetAccountId}`, platform),
+    {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ comments_enabled: commentsEnabled }),
+    },
+  );
+}

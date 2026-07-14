@@ -21,7 +21,7 @@ export default function PlatformTargetAccountsPage(props: PlatformTargetAccounts
           </Title>
         </div>
         <Paragraph className="section-copy">
-          Kelola daftar account target untuk platform aktif yang akan dipakai sebagai sumber dropdown di mode profile posts.
+          Kelola daftar account target untuk platform aktif yang akan dipakai sebagai sumber dropdown di mode profile posts, termasuk override apakah stage comments boleh dijalankan per account.
         </Paragraph>
       </Flex>
 

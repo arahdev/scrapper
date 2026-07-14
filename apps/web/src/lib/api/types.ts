@@ -79,6 +79,7 @@ export type SocialTargetAccount = {
   username: string;
   target_url: string;
   is_active?: boolean;
+  comments_enabled?: boolean;
   last_crawled_at?: string | null;
   created_at: string;
   updated_at: string;
