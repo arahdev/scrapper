@@ -10,7 +10,6 @@ from app.features.shared.platforms import PlatformName
 from app.repositories.platform_repository import list_social_platforms
 from app.services.platform_registry import list_worker_urls
 from app.services.pipeline.execution import payload_for_target, resolve_targets
-from app.tasks.pipeline import enqueue_scheduled_full_pipeline
 
 logger = logging.getLogger(__name__)
 
@@ -21,6 +20,8 @@ def run_due_auto_pipelines_once() -> None:
 
 
 def run_due_auto_pipeline_for_platform(platform: PlatformName) -> bool:
+    from app.tasks.pipeline import enqueue_scheduled_full_pipeline
+
     if pipeline_store.has_running_execution(platform, job_type="full_pipeline"):
         return False
 
