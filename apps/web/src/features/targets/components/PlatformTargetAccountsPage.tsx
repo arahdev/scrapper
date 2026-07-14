@@ -1,6 +1,6 @@
 import { FormEvent, useState } from "react";
-import { DeleteOutlined, EditOutlined, ReloadOutlined } from "@ant-design/icons";
-import { Alert, Button, Card, Col, Form, Input, Modal, Row, Select, Space, Switch, Table, Tooltip, Typography } from "antd";
+import { DeleteOutlined, EditOutlined, InfoCircleOutlined, ReloadOutlined } from "@ant-design/icons";
+import { Button, Card, Col, Form, Input, Modal, Row, Select, Space, Switch, Table, Tag, Tooltip, Typography } from "antd";
 import type { ColumnsType } from "antd/es/table";
 import {
   createPlatformTargetAccount,
@@ -127,6 +127,10 @@ export default function PlatformTargetAccountsPage({
     }
   }
 
+  function renderBooleanTag(value: boolean, activeLabel = "Aktif", inactiveLabel = "Nonaktif") {
+    return value ? <Tag color="success">{activeLabel}</Tag> : <Tag color="default">{inactiveLabel}</Tag>;
+  }
+
   const columns: ColumnsType<SocialTargetAccount> = [
     {
       title: "Label",
@@ -154,16 +158,12 @@ export default function PlatformTargetAccountsPage({
     {
       title: "Status",
       key: "is_active",
-      render: (_, target) => (
-        <Switch checked={target.is_active !== false} checkedChildren="On" unCheckedChildren="Off" disabled />
-      ),
+      render: (_, target) => renderBooleanTag(target.is_active !== false, "Aktif", "Nonaktif"),
     },
     {
       title: "Comments Stage",
       key: "comments_enabled",
-      render: (_, target) => (
-        <Switch checked={target.comments_enabled !== false} checkedChildren="On" unCheckedChildren="Off" disabled />
-      ),
+      render: (_, target) => renderBooleanTag(target.comments_enabled !== false, "On", "Off"),
     },
     {
       title: "Aksi",
@@ -190,9 +190,14 @@ export default function PlatformTargetAccountsPage({
             title={
               <div className="panel-card-title">
                 <Text className="eyebrow-text">Social Targets</Text>
-                <Title level={4} className="panel-card-heading">
-                  Tambah target account
-                </Title>
+                <Space size={8} align="center">
+                  <Title level={4} className="panel-card-heading" style={{ marginBottom: 0 }}>
+                    Tambah target account
+                  </Title>
+                  <Tooltip title="Pengaturan detail target seperti status aktif dan comments stage dikelola lewat menu edit.">
+                    <InfoCircleOutlined style={{ color: "rgba(20, 32, 74, 0.45)" }} />
+                  </Tooltip>
+                </Space>
               </div>
             }
           >
@@ -220,13 +225,9 @@ export default function PlatformTargetAccountsPage({
                 </Tooltip>
               </Space>
             </Form>
-            <Alert type="info" showIcon message={status} style={{ marginTop: 16 }} />
-            <Alert
-              type="info"
-              showIcon
-              message="Toggle comments per target ini bekerja sebagai override level account. Pipeline stage comments hanya jalan jika setting general aktif dan target account ini juga aktif."
-              style={{ marginTop: 16 }}
-            />
+            <Text type="secondary" style={{ display: "block", marginTop: 16, fontSize: 12 }}>
+              {status}
+            </Text>
           </Card>
         </Col>
 
