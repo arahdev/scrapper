@@ -61,12 +61,6 @@ export default function TopBar({
       ),
     },
     {
-      key: "theme",
-      icon: mode === "light" ? <MoonOutlined /> : <SunOutlined />,
-      label: mode === "light" ? "Aktifkan dark mode" : "Aktifkan light mode",
-      onClick: toggleMode,
-    },
-    {
       key: "logout",
       danger: true,
       icon: <LogoutOutlined />,
