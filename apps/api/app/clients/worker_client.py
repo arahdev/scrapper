@@ -109,6 +109,51 @@ def _pick_job_worker_url(platform: PlatformName) -> str:
     return best_url
 
 
+def assign_platform_job_workers(platform: PlatformName, job_count: int) -> list[str | None]:
+    if job_count <= 0:
+        return []
+
+    worker_urls = list_worker_urls(platform)
+    if not worker_urls:
+        return [None] * job_count
+
+    candidates: list[dict[str, Any]] = []
+    for index, worker_url in enumerate(worker_urls):
+        try:
+            status = _get_worker_session_status_by_url(worker_url)
+            queue_depth = int(status.get("worker_queue_depth") or 0)
+            worker_busy = bool(status.get("worker_busy"))
+            rank = (1 if worker_busy else 0, queue_depth, index)
+            candidates.append(
+                {
+                    "worker_url": worker_url,
+                    "queue_depth": queue_depth,
+                    "busy": worker_busy,
+                    "rank": rank,
+                }
+            )
+        except WorkerClientError:
+            candidates.append(
+                {
+                    "worker_url": worker_url,
+                    "queue_depth": 999999,
+                    "busy": True,
+                    "rank": (2, 999999, index),
+                }
+            )
+
+    assignments: list[str | None] = []
+    for _ in range(job_count):
+        candidates.sort(key=lambda item: item["rank"])
+        selected = candidates[0]
+        assignments.append(str(selected["worker_url"]))
+        selected["queue_depth"] = int(selected["queue_depth"]) + 1
+        selected["busy"] = True
+        selected["rank"] = (1, int(selected["queue_depth"]), worker_urls.index(str(selected["worker_url"])))
+
+    return assignments
+
+
 def _worker_label(worker_url: str, status: dict[str, Any] | None = None) -> str:
     worker_name = str((status or {}).get("worker_name") or "").strip()
     if worker_name:

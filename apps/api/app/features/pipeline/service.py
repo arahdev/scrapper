@@ -14,8 +14,11 @@ from app.features.pipeline.schemas import (
     PipelineStatusResponse,
     WorkerPoolSessionListResponse,
 )
-from app.clients.worker_client import describe_worker_endpoint, list_platform_session_statuses
-from app.services.platform_registry import list_worker_urls
+from app.clients.worker_client import (
+    assign_platform_job_workers,
+    describe_worker_endpoint,
+    list_platform_session_statuses,
+)
 from app.services.pipeline.execution import payload_for_target, resolve_targets, submit_discover_once, submit_full_pipeline_once
 from app.tasks.pipeline import enqueue_continue_full_pipeline, enqueue_discover_once
 from app.services.pipeline.validation import validate_pipeline_payload
@@ -47,10 +50,7 @@ def _translate_validation_error(exc: ValueError) -> PipelineServiceError:
 
 
 def _assign_worker_urls(platform, target_count: int) -> list[str | None]:
-    worker_urls = list_worker_urls(platform)
-    if not worker_urls:
-        return [None] * target_count
-    return [worker_urls[index % len(worker_urls)] for index in range(target_count)]
+    return assign_platform_job_workers(platform, target_count)
 
 
 def _assigned_worker_label(worker_url: str | None) -> str | None:
