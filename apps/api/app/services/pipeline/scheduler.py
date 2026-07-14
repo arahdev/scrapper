@@ -8,7 +8,9 @@ from app.features.pipeline.repository import pipeline_store
 from app.features.pipeline.schemas import PipelineActionRequest
 from app.features.shared.platforms import PlatformName
 from app.repositories.platform_repository import list_social_platforms
-from app.services.pipeline.execution import execute_scheduled_full_pipeline, payload_for_target, resolve_targets
+from app.services.platform_registry import list_worker_urls
+from app.services.pipeline.execution import payload_for_target, resolve_targets
+from app.tasks.pipeline import enqueue_scheduled_full_pipeline
 
 logger = logging.getLogger(__name__)
 
@@ -35,41 +37,39 @@ def run_due_auto_pipeline_for_platform(platform: PlatformName) -> bool:
         )
         return False
 
-    succeeded = 0
-    failed = 0
-    for target in targets:
+    worker_urls = list_worker_urls(platform)
+    dispatched = 0
+    for index, target in enumerate(targets):
         if pipeline_store.get_status(platform).mode != "auto_running":
             break
         target_payload = payload_for_target(payload, target.id)
         try:
-            summary = execute_scheduled_full_pipeline(target_payload)
+            assigned_worker_url = worker_urls[index % len(worker_urls)] if worker_urls else None
+            enqueue_scheduled_full_pipeline(
+                target_payload,
+                worker_url=assigned_worker_url,
+            )
+            dispatched += 1
         except Exception as exc:  # pragma: no cover - defensive logging around scheduler loop
-            failed += 1
             logger.exception(
-                "Scheduled auto pipeline failed for platform=%s target_id=%s",
+                "Scheduled auto pipeline dispatch failed for platform=%s target_id=%s",
                 platform,
                 target.id,
             )
             pipeline_store.finish_auto_run(
                 platform,
                 message=(
-                    "Scheduled run selesai dengan error infrastruktur "
+                    "Scheduled run gagal dispatch "
                     f"pada target {target.username}: {exc}"
                 ),
             )
             continue
 
-        if summary.status == "succeeded":
-            succeeded += 1
-        else:
-            failed += 1
-
     completed_at = datetime.now(UTC).isoformat()
     pipeline_store.finish_auto_run(
         platform,
         message=(
-            f"Scheduled run selesai {completed_at}. "
-            f"Targets berhasil: {succeeded}, gagal: {failed}."
+            f"Scheduled run dispatched {dispatched} target(s) pada {completed_at}."
         ),
     )
     return True

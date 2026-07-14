@@ -23,6 +23,8 @@ class Settings(BaseSettings):
     auth_login_lockout_minutes: int = 15
     api_cors_allowed_origins: str = ""
     worker_request_timeout_seconds: int = 1500
+    instagram_worker_url: str = "http://localhost:8010"
+    instagram_worker_urls: str = ""
     pipeline_auto_interval_hours: int = 6
     pipeline_scheduler_poll_seconds: int = 60
 
@@ -52,6 +54,15 @@ class Settings(BaseSettings):
     def celery_queue_name(self) -> str:
         queue_prefix = self.redis_key_prefix.rstrip(":").replace(":", ".")
         return f"{queue_prefix}.pipeline"
+
+    @property
+    def instagram_worker_url_list(self) -> list[str]:
+        urls = [
+            item.strip()
+            for item in self.instagram_worker_urls.split(",")
+            if item.strip()
+        ]
+        return urls or [self.instagram_worker_url]
 
     @model_validator(mode="after")
     def validate_security_settings(self) -> "Settings":

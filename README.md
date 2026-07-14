@@ -97,6 +97,8 @@ python -m playwright install chromium
 uvicorn app.main:app --host 0.0.0.0 --port 8010
 ```
 
+Catatan: instruksi manual di README root ini sengaja memakai mode `single worker` untuk setup development yang sederhana. API tetap kompatibel dengan mode ini. Konfigurasi `multi-worker` hanya diperlukan untuk deployment atau simulasi beban yang lebih production-like, dan didokumentasikan di `deploy/README.md`.
+
 ### API
 
 ```bash

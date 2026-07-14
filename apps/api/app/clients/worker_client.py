@@ -1,27 +1,28 @@
 import json
 import socket
+from contextvars import ContextVar
 from typing import Any
 from urllib import error, request
 
 from app.config import settings
 from app.features.shared.platforms import PlatformName
-from app.services.platform_registry import get_worker_url
+from app.services.platform_registry import get_worker_url, list_worker_urls
 
 
 class WorkerClientError(Exception):
     pass
 
 
-def _request_json(
-    platform: PlatformName,
+_worker_url_override: ContextVar[str | None] = ContextVar("worker_url_override", default=None)
+
+
+def _request_json_to_endpoint(
+    endpoint: str,
     method: str,
     path: str,
     payload: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    try:
-        endpoint = f"{get_worker_url(platform).rstrip('/')}{path}"
-    except ValueError as exc:
-        raise WorkerClientError(str(exc)) from exc
+    endpoint = f"{endpoint.rstrip('/')}{path}"
     body = None
     headers: dict[str, str] = {}
     if payload is not None:
@@ -55,8 +56,75 @@ def _request_json(
         raise WorkerClientError(f"Worker unreachable: {exc.reason}") from exc
 
 
-def execute_platform_job(platform: PlatformName, payload: dict[str, Any]) -> dict[str, Any]:
-    return _request_json(platform, "POST", "/jobs/execute", payload)
+def _request_json(
+    platform: PlatformName,
+    method: str,
+    path: str,
+    payload: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    try:
+        endpoint = get_worker_url(platform)
+    except ValueError as exc:
+        raise WorkerClientError(str(exc)) from exc
+    return _request_json_to_endpoint(endpoint, method, path, payload)
+
+
+def _get_worker_session_status_by_url(endpoint: str) -> dict[str, Any]:
+    return _request_json_to_endpoint(endpoint, "GET", "/session/status")
+
+
+def _select_worker_account_by_url(endpoint: str, storage_state_path: str) -> dict[str, Any]:
+    return _request_json_to_endpoint(
+        endpoint,
+        "POST",
+        "/account/select",
+        {"storage_state_path": storage_state_path},
+    )
+
+
+def _pick_job_worker_url(platform: PlatformName) -> str:
+    override_url = _worker_url_override.get()
+    if override_url:
+        return override_url
+    worker_urls = list_worker_urls(platform)
+    best_url = worker_urls[0]
+    best_rank: tuple[int, int] | None = None
+
+    for worker_url in worker_urls:
+        try:
+            status = _get_worker_session_status_by_url(worker_url)
+        except WorkerClientError:
+            continue
+        worker_busy = bool(status.get("worker_busy"))
+        queue_depth = int(status.get("worker_queue_depth") or 0)
+        rank = (1 if worker_busy else 0, queue_depth)
+        if best_rank is None or rank < best_rank:
+            best_rank = rank
+            best_url = worker_url
+            if rank == (0, 0):
+                break
+
+    return best_url
+
+
+def set_worker_url_override(worker_url: str):
+    return _worker_url_override.set(worker_url)
+
+
+def reset_worker_url_override(token) -> None:
+    _worker_url_override.reset(token)
+
+
+def execute_platform_job(
+    platform: PlatformName,
+    payload: dict[str, Any],
+    *,
+    storage_state_path: str | None = None,
+) -> dict[str, Any]:
+    worker_url = _pick_job_worker_url(platform)
+    if storage_state_path:
+        _select_worker_account_by_url(worker_url, storage_state_path)
+    return _request_json_to_endpoint(worker_url, "POST", "/jobs/execute", payload)
 
 
 def get_platform_session_status(platform: PlatformName) -> dict[str, Any]:

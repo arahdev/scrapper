@@ -13,6 +13,7 @@ from app.features.pipeline.schemas import (
     PipelineExecutionSummary,
     PipelineStatusResponse,
 )
+from app.services.platform_registry import list_worker_urls
 from app.services.pipeline.execution import payload_for_target, resolve_targets, submit_discover_once, submit_full_pipeline_once
 from app.tasks.pipeline import enqueue_continue_full_pipeline, enqueue_discover_once
 from app.services.pipeline.validation import validate_pipeline_payload
@@ -43,18 +44,27 @@ def _translate_validation_error(exc: ValueError) -> PipelineServiceError:
     return PipelineBadRequestError(detail)
 
 
+def _assign_worker_urls(platform, target_count: int) -> list[str | None]:
+    worker_urls = list_worker_urls(platform)
+    if not worker_urls:
+        return [None] * target_count
+    return [worker_urls[index % len(worker_urls)] for index in range(target_count)]
+
+
 def _dispatch_discover_once(
     payload: PipelineActionRequest,
 ) -> PipelineDispatchResponse:
     targets = resolve_targets(payload)
+    assigned_worker_urls = _assign_worker_urls(payload.platform, len(targets))
     items: list[PipelineExecutionSummary] = []
-    for target in targets:
+    for target, worker_url in zip(targets, assigned_worker_urls, strict=False):
         target_payload = payload_for_target(payload, target.id)
         summary = submit_discover_once(target_payload)
         enqueue_discover_once(
             target_payload,
             execution_id=str(summary.job_id),
             started_at=summary.started_at,
+            worker_url=worker_url,
         )
         items.append(summary)
     return PipelineDispatchResponse(items=items, total_targets=len(items))
@@ -68,14 +78,16 @@ def _submit_full_pipeline(
             "Full Pipeline masih berjalan untuk platform ini. Tunggu sampai selesai sebelum menjalankan target berikutnya."
         )
     targets = resolve_targets(payload)
+    assigned_worker_urls = _assign_worker_urls(payload.platform, len(targets))
     items: list[PipelineExecutionSummary] = []
-    for target in targets:
+    for target, worker_url in zip(targets, assigned_worker_urls, strict=False):
         target_payload = payload_for_target(payload, target.id)
         summary = submit_full_pipeline_once(target_payload)
         enqueue_continue_full_pipeline(
             target_payload,
             execution_id=str(summary.job_id),
             started_at=summary.started_at,
+            worker_url=worker_url,
         )
         items.append(summary)
     return PipelineDispatchResponse(items=items, total_targets=len(items))

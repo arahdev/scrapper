@@ -72,6 +72,7 @@ def run_platform_job(
                 ),
                 "execution_options": execution_options,
             },
+            storage_state_path=account.storage_state_path,
         )
     except WorkerClientError as exc:
         job_store.update(

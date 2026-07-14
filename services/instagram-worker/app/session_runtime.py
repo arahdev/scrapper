@@ -66,6 +66,7 @@ class SessionRuntime:
     def _with_runtime_state(self, payload: dict | None = None) -> dict:
         with self._state_lock:
             runtime_state = {
+                "worker_name": settings.worker_name,
                 "worker_busy": self._active_action is not None,
                 "worker_queued_tasks": self._queued_tasks,
                 "worker_current_action": self._active_action,
