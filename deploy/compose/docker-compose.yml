@@ -96,7 +96,10 @@ services:
     restart: unless-stopped
     env_file:
       - ../env/api.env
-    command: ["celery", "-A", "app.celery_app.celery_app", "worker", "--loglevel=INFO", "--concurrency=2"]
+    command:
+      - sh
+      - -c
+      - celery -A app.celery_app.celery_app worker --loglevel=INFO --concurrency=${CELERY_WORKER_CONCURRENCY:-2}
     depends_on:
       instagram-worker-1:
         condition: service_healthy

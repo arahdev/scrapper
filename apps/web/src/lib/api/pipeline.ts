@@ -6,10 +6,17 @@ import type {
   PipelineExecutionSummary,
   PipelineStatus,
   PlatformName,
+  WorkerPoolSessionStatus,
 } from "./types";
 
 export function getPipelineStatus(platform: PlatformName) {
   return request<PipelineStatus>(withPlatform("/pipelines/instagram/status", platform));
+}
+
+export function getPipelineWorkerSessions(platform: PlatformName) {
+  return request<{ items: WorkerPoolSessionStatus[] }>(
+    withPlatform("/pipelines/instagram/workers", platform),
+  );
 }
 
 export function getLatestExecution(platform: PlatformName) {

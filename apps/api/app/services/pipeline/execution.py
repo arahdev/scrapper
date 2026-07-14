@@ -440,7 +440,11 @@ def execute_discover_once(payload: PipelineActionRequest) -> PipelineExecutionSu
     )
 
 
-def submit_discover_once(payload: PipelineActionRequest) -> PipelineExecutionSummary:
+def submit_discover_once(
+    payload: PipelineActionRequest,
+    *,
+    assigned_worker: str | None = None,
+) -> PipelineExecutionSummary:
     started_at = datetime.now(UTC)
     target = resolve_targets(payload)[0]
     summary = build_running_execution_summary(
@@ -448,6 +452,7 @@ def submit_discover_once(payload: PipelineActionRequest) -> PipelineExecutionSum
         target=target,
         job_type="post",
         started_at=started_at,
+        assigned_worker=assigned_worker,
         execution_type="manual_once",
         stage_progress=PipelineStageProgress(job_1=stage1_progress()),
         status="queued",
@@ -457,7 +462,13 @@ def submit_discover_once(payload: PipelineActionRequest) -> PipelineExecutionSum
     return summary
 
 
-def continue_discover_once(payload: PipelineActionRequest, execution_id, started_at: datetime) -> PipelineExecutionSummary:
+def continue_discover_once(
+    payload: PipelineActionRequest,
+    execution_id,
+    started_at: datetime,
+    *,
+    assigned_worker: str | None = None,
+) -> PipelineExecutionSummary:
     target = resolve_targets(payload)[0]
     target_account_id = target_account_id_for_persistence(target)
     summary = build_running_execution_summary(
@@ -465,6 +476,7 @@ def continue_discover_once(payload: PipelineActionRequest, execution_id, started
         target=target,
         job_type="post",
         started_at=started_at,
+        assigned_worker=assigned_worker,
         execution_type="manual_once",
         stage_progress=PipelineStageProgress(job_1=stage1_progress()),
     )
@@ -528,6 +540,7 @@ def _run_full_pipeline_once(
     *,
     execution_id,
     started_at: datetime,
+    assigned_worker: str | None = None,
     execution_type: str = "manual_once",
     mark_manual_activity: bool = True,
     mark_platform_error: bool = True,
@@ -543,6 +556,7 @@ def _run_full_pipeline_once(
         target=target,
         job_type="full_pipeline",
         started_at=started_at,
+        assigned_worker=assigned_worker,
         execution_type=execution_type,
         stage_progress=stage_progress,
     )
@@ -704,18 +718,27 @@ def execute_full_pipeline_once(payload: PipelineActionRequest) -> PipelineExecut
     return _run_full_pipeline_once(payload, execution_id=uuid4(), started_at=datetime.now(UTC))
 
 
-def execute_scheduled_full_pipeline(payload: PipelineActionRequest) -> PipelineExecutionSummary:
+def execute_scheduled_full_pipeline(
+    payload: PipelineActionRequest,
+    *,
+    assigned_worker: str | None = None,
+) -> PipelineExecutionSummary:
     return _run_full_pipeline_once(
         payload,
         execution_id=uuid4(),
         started_at=datetime.now(UTC),
+        assigned_worker=assigned_worker,
         execution_type="scheduled",
         mark_manual_activity=False,
         mark_platform_error=False,
     )
 
 
-def submit_full_pipeline_once(payload: PipelineActionRequest) -> PipelineExecutionSummary:
+def submit_full_pipeline_once(
+    payload: PipelineActionRequest,
+    *,
+    assigned_worker: str | None = None,
+) -> PipelineExecutionSummary:
     started_at = datetime.now(UTC)
     target = resolve_targets(payload)[0]
     summary = build_running_execution_summary(
@@ -723,6 +746,7 @@ def submit_full_pipeline_once(payload: PipelineActionRequest) -> PipelineExecuti
         target=target,
         job_type="full_pipeline",
         started_at=started_at,
+        assigned_worker=assigned_worker,
         execution_type="manual_once",
         stage_progress=PipelineStageProgress(),
         status="queued",
@@ -732,5 +756,16 @@ def submit_full_pipeline_once(payload: PipelineActionRequest) -> PipelineExecuti
     return summary
 
 
-def continue_full_pipeline_once(payload: PipelineActionRequest, execution_id, started_at: datetime) -> None:
-    _run_full_pipeline_once(payload, execution_id=execution_id, started_at=started_at)
+def continue_full_pipeline_once(
+    payload: PipelineActionRequest,
+    execution_id,
+    started_at: datetime,
+    *,
+    assigned_worker: str | None = None,
+) -> None:
+    _run_full_pipeline_once(
+        payload,
+        execution_id=execution_id,
+        started_at=started_at,
+        assigned_worker=assigned_worker,
+    )

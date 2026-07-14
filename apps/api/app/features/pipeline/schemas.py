@@ -107,6 +107,7 @@ class PipelineExecutionSummary(BaseModel):
     execution_type: PipelineExecutionType
     job_type: str
     target_account: str | None = None
+    assigned_worker: str | None = None
     status: str
     started_at: datetime | None = None
     finished_at: datetime | None = None
@@ -126,3 +127,34 @@ class PipelineExecutionListResponse(BaseModel):
 class PipelineDispatchResponse(BaseModel):
     items: list[PipelineExecutionSummary]
     total_targets: int
+
+
+class WorkerPoolSessionStatus(BaseModel):
+    worker_url: str
+    worker_name: str | None = None
+    available: bool
+    error: str | None = None
+    has_browser: bool | None = None
+    has_context: bool | None = None
+    has_page: bool | None = None
+    url: str | None = None
+    title: str | None = None
+    candidate_count: int | None = None
+    active_index: int | None = None
+    next_button_selector: str | None = None
+    session_state_available: bool | None = None
+    extraction_mode: str | None = None
+    has_extraction_profile: bool | None = None
+    storage_state_path: str | None = None
+    headless: bool | None = None
+    worker_busy: bool | None = None
+    worker_queued_tasks: int | None = None
+    worker_current_action: str | None = None
+    worker_action_started_at: datetime | None = None
+    worker_last_completed_at: datetime | None = None
+    worker_last_error: str | None = None
+    worker_queue_depth: int | None = None
+
+
+class WorkerPoolSessionListResponse(BaseModel):
+    items: list[WorkerPoolSessionStatus]

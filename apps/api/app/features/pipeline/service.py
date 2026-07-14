@@ -12,7 +12,9 @@ from app.features.pipeline.schemas import (
     PipelineExecutionListResponse,
     PipelineExecutionSummary,
     PipelineStatusResponse,
+    WorkerPoolSessionListResponse,
 )
+from app.clients.worker_client import describe_worker_endpoint, list_platform_session_statuses
 from app.services.platform_registry import list_worker_urls
 from app.services.pipeline.execution import payload_for_target, resolve_targets, submit_discover_once, submit_full_pipeline_once
 from app.tasks.pipeline import enqueue_continue_full_pipeline, enqueue_discover_once
@@ -51,6 +53,12 @@ def _assign_worker_urls(platform, target_count: int) -> list[str | None]:
     return [worker_urls[index % len(worker_urls)] for index in range(target_count)]
 
 
+def _assigned_worker_label(worker_url: str | None) -> str | None:
+    if not worker_url:
+        return None
+    return describe_worker_endpoint(worker_url)
+
+
 def _dispatch_discover_once(
     payload: PipelineActionRequest,
 ) -> PipelineDispatchResponse:
@@ -59,7 +67,10 @@ def _dispatch_discover_once(
     items: list[PipelineExecutionSummary] = []
     for target, worker_url in zip(targets, assigned_worker_urls, strict=False):
         target_payload = payload_for_target(payload, target.id)
-        summary = submit_discover_once(target_payload)
+        summary = submit_discover_once(
+            target_payload,
+            assigned_worker=_assigned_worker_label(worker_url),
+        )
         enqueue_discover_once(
             target_payload,
             execution_id=str(summary.job_id),
@@ -82,7 +93,10 @@ def _submit_full_pipeline(
     items: list[PipelineExecutionSummary] = []
     for target, worker_url in zip(targets, assigned_worker_urls, strict=False):
         target_payload = payload_for_target(payload, target.id)
-        summary = submit_full_pipeline_once(target_payload)
+        summary = submit_full_pipeline_once(
+            target_payload,
+            assigned_worker=_assigned_worker_label(worker_url),
+        )
         enqueue_continue_full_pipeline(
             target_payload,
             execution_id=str(summary.job_id),
@@ -95,6 +109,10 @@ def _submit_full_pipeline(
 
 def get_pipeline_status(platform) -> PipelineStatusResponse:
     return pipeline_store.get_status(platform)
+
+
+def get_worker_pool_sessions(platform) -> WorkerPoolSessionListResponse:
+    return WorkerPoolSessionListResponse(items=list_platform_session_statuses(platform))
 
 
 def get_latest_execution(platform) -> PipelineExecutionSummary | None:

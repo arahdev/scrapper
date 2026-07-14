@@ -215,7 +215,7 @@ class DatabasePipelineStore:
                     """
                     insert into social_pipeline_executions (
                         job_id, platform, execution_type, job_type, target_account, status,
-                        started_at, finished_at, stage_progress_json, duration, error_message,
+                        assigned_worker, started_at, finished_at, stage_progress_json, duration, error_message,
                         found, new_count, processed, failed, retry_kind, retry_payload_json,
                         created_at, updated_at
                     ) values (
@@ -227,6 +227,7 @@ class DatabasePipelineStore:
                         job_type = excluded.job_type,
                         target_account = excluded.target_account,
                         status = excluded.status,
+                        assigned_worker = excluded.assigned_worker,
                         started_at = excluded.started_at,
                         finished_at = excluded.finished_at,
                         stage_progress_json = excluded.stage_progress_json,
@@ -247,6 +248,7 @@ class DatabasePipelineStore:
                         execution.job_type,
                         execution.target_account,
                         execution.status,
+                        execution.assigned_worker,
                         execution.started_at,
                         execution.finished_at,
                         json.dumps(
@@ -275,7 +277,7 @@ class DatabasePipelineStore:
                 cursor.execute(
                     """
                     select job_id, platform, execution_type, job_type, target_account, status,
-                           started_at, finished_at, stage_progress_json, duration, error_message,
+                           assigned_worker, started_at, finished_at, stage_progress_json, duration, error_message,
                            found, new_count, processed, failed
                     from social_pipeline_executions
                     where platform = %s
@@ -294,15 +296,16 @@ class DatabasePipelineStore:
                     job_type=str(row[3]),
                     target_account=row[4],
                     status=str(row[5]),
-                    started_at=row[6],
-                    finished_at=row[7],
-                    stage_progress=row[8] if isinstance(row[8], dict) else None,
-                    duration=row[9],
-                    error_message=row[10],
-                    found=row[11],
-                    new=row[12],
-                    processed=row[13],
-                    failed=row[14],
+                    assigned_worker=row[6],
+                    started_at=row[7],
+                    finished_at=row[8],
+                    stage_progress=row[9] if isinstance(row[9], dict) else None,
+                    duration=row[10],
+                    error_message=row[11],
+                    found=row[12],
+                    new=row[13],
+                    processed=row[14],
+                    failed=row[15],
                 )
             )
         return items
@@ -313,7 +316,7 @@ class DatabasePipelineStore:
                 cursor.execute(
                     """
                     select job_id, platform, execution_type, job_type, target_account, status,
-                           started_at, finished_at, stage_progress_json, duration, error_message,
+                           assigned_worker, started_at, finished_at, stage_progress_json, duration, error_message,
                            found, new_count, processed, failed
                     from social_pipeline_executions
                     where platform = %s and job_id = %s
@@ -326,20 +329,21 @@ class DatabasePipelineStore:
             return None
         return PipelineExecutionSummary(
             job_id=row[0],
-            execution_type=str(row[2]),
-            job_type=str(row[3]),
-            target_account=row[4],
-            status=str(row[5]),
-            started_at=row[6],
-            finished_at=row[7],
-            stage_progress=row[8] if isinstance(row[8], dict) else None,
-            duration=row[9],
-            error_message=row[10],
-            found=row[11],
-            new=row[12],
-            processed=row[13],
-            failed=row[14],
-        )
+                execution_type=str(row[2]),
+                job_type=str(row[3]),
+                target_account=row[4],
+                status=str(row[5]),
+                assigned_worker=row[6],
+                started_at=row[7],
+                finished_at=row[8],
+                stage_progress=row[9] if isinstance(row[9], dict) else None,
+                duration=row[10],
+                error_message=row[11],
+                found=row[12],
+                new=row[13],
+                processed=row[14],
+                failed=row[15],
+            )
 
     def latest_execution(self, platform: PlatformName) -> PipelineExecutionSummary | None:
         items = self.list_executions(platform)

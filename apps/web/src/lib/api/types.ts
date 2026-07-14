@@ -86,6 +86,7 @@ export type SocialTargetAccount = {
 };
 
 export type WorkerSessionStatus = {
+  worker_name?: string | null;
   has_browser: boolean;
   has_context: boolean;
   has_page: boolean;
@@ -106,6 +107,33 @@ export type WorkerSessionStatus = {
   worker_last_completed_at: string | null;
   worker_last_error: string | null;
   worker_queue_depth: number;
+};
+
+export type WorkerPoolSessionStatus = {
+  worker_url: string;
+  worker_name?: string | null;
+  available: boolean;
+  error?: string | null;
+  has_browser?: boolean | null;
+  has_context?: boolean | null;
+  has_page?: boolean | null;
+  url?: string | null;
+  title?: string | null;
+  candidate_count?: number | null;
+  active_index?: number | null;
+  next_button_selector?: string | null;
+  session_state_available?: boolean | null;
+  extraction_mode?: ExtractionMode | string | null;
+  has_extraction_profile?: boolean | null;
+  storage_state_path?: string | null;
+  headless?: boolean | null;
+  worker_busy?: boolean | null;
+  worker_queued_tasks?: number | null;
+  worker_current_action?: string | null;
+  worker_action_started_at?: string | null;
+  worker_last_completed_at?: string | null;
+  worker_last_error?: string | null;
+  worker_queue_depth?: number | null;
 };
 
 export type PipelineCrawlSettings = {
@@ -182,6 +210,7 @@ export type PipelineExecutionSummary = {
   execution_type: "manual_once" | "scheduled";
   job_type: string;
   target_account: string | null;
+  assigned_worker?: string | null;
   status: string;
   started_at: string | null;
   finished_at: string | null;
@@ -198,6 +227,7 @@ export type ExtractionJobDetail = {
   job_id: string;
   job_type: string;
   status: string;
+  assigned_worker?: string | null;
   started_at: string | null;
   finished_at: string | null;
   duration: string | null;

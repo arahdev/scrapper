@@ -22,6 +22,7 @@ import type {
   SocialAccount,
   SocialPlatform,
   SocialTargetAccount,
+  WorkerPoolSessionStatus,
   WorkerSessionStatus,
 } from "../../../lib/api";
 import {
@@ -90,6 +91,7 @@ export type RunningJobsPageProps = {
   onRefreshWorkerSession: () => Promise<void>;
   onRestartWorkerBrowserSession: () => Promise<void>;
   workerSession: WorkerSessionStatus | null;
+  workerPoolSessions: WorkerPoolSessionStatus[];
   workerSessionApiUnavailable: boolean;
   effectivePipelineMode: PipelineStatusMode;
   pipelineStatus: PipelineStatus | null;
@@ -151,6 +153,12 @@ function buildJobColumns(
       dataIndex: "target_account",
       key: "target_account",
       render: (value: string | null) => <span className="table-cell-wrap">{value || "-"}</span>,
+    },
+    {
+      title: "Assigned Worker",
+      dataIndex: "assigned_worker",
+      key: "assigned_worker",
+      render: (value: string | null | undefined) => <span className="table-cell-wrap">{value || "-"}</span>,
     },
     {
       title: "Status",
@@ -233,6 +241,12 @@ function buildExtractionJobColumns(): ColumnsType<ExtractionJobDetail> {
       render: (value: string) => renderStatusTag(value),
     },
     {
+      title: "Assigned Worker",
+      dataIndex: "assigned_worker",
+      key: "assigned_worker",
+      render: (value: string | null | undefined) => <span className="table-cell-wrap">{value || "-"}</span>,
+    },
+    {
       title: "Started At",
       dataIndex: "started_at",
       key: "started_at",
@@ -299,6 +313,7 @@ export default function RunningJobsPage({
   onRefreshWorkerSession,
   onRestartWorkerBrowserSession,
   workerSession,
+  workerPoolSessions,
   workerSessionApiUnavailable,
   effectivePipelineMode,
   pipelineStatus,
@@ -663,6 +678,9 @@ export default function RunningJobsPage({
                   </Tooltip>
                 </Space>
                 <Descriptions size="small" column={1} bordered>
+                  <Descriptions.Item label="Worker name">
+                    {workerSession?.worker_name || "-"}
+                  </Descriptions.Item>
                   <Descriptions.Item label="Worker state">
                     {workerSession?.worker_busy ? "busy" : "idle"}
                     {workerSession && workerSession.worker_queue_depth > 1
@@ -709,6 +727,46 @@ export default function RunningJobsPage({
                     <span className="table-cell-wrap">{workerSession?.title || "-"}</span>
                   </Descriptions.Item>
                 </Descriptions>
+                <Table<WorkerPoolSessionStatus>
+                  size="small"
+                  rowKey={(record) => record.worker_url}
+                  pagination={false}
+                  style={{ marginTop: 16 }}
+                  dataSource={workerPoolSessions}
+                  columns={[
+                    {
+                      title: "Worker",
+                      key: "worker",
+                      render: (_, row) => (
+                        <span className="table-cell-wrap">{row.worker_name || row.worker_url}</span>
+                      ),
+                    },
+                    {
+                      title: "State",
+                      key: "state",
+                      render: (_, row) =>
+                        row.available
+                          ? row.worker_busy
+                            ? "busy"
+                            : "idle"
+                          : "unavailable",
+                    },
+                    {
+                      title: "Queue",
+                      key: "queue",
+                      render: (_, row) => row.worker_queue_depth ?? "-",
+                    },
+                    {
+                      title: "Action",
+                      key: "action",
+                      render: (_, row) => (
+                        <span className="table-cell-wrap">
+                          {row.error || row.worker_current_action || "-"}
+                        </span>
+                      ),
+                    },
+                  ]}
+                />
                 <Alert
                   style={{ marginTop: 16 }}
                   type={workerSessionApiUnavailable ? "warning" : "info"}
@@ -757,7 +815,10 @@ export default function RunningJobsPage({
                 {selectedExecution ? (
                   <>
                     <Descriptions size="small" column={1} bordered>
-                      <Descriptions.Item label="job_id">{selectedExecution.job_id}</Descriptions.Item>
+                    <Descriptions.Item label="job_id">{selectedExecution.job_id}</Descriptions.Item>
+                      <Descriptions.Item label="assigned_worker">
+                        {selectedExecution.assigned_worker || "-"}
+                      </Descriptions.Item>
                       <Descriptions.Item label="execution_type">{selectedExecution.execution_type}</Descriptions.Item>
                       <Descriptions.Item label="job_type">{selectedExecution.job_type}</Descriptions.Item>
                       <Descriptions.Item label="target_account">

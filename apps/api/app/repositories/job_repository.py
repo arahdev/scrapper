@@ -14,19 +14,20 @@ from app.features.jobs.schemas import (
 
 
 def _row_to_job(row: tuple[object, ...]) -> JobResponse:
-    result = row[6]
+    result = row[7]
     if isinstance(result, str):
         result = json.loads(result)
     return JobResponse(
         job_id=row[0],
         service=str(row[1]),
         status=str(row[2]),
-        target_url=str(row[3]),
-        extraction_mode=str(row[4]),
-        created_at=row[5],
+        assigned_worker=row[3],
+        target_url=str(row[4]),
+        extraction_mode=str(row[5]),
+        created_at=row[6],
         result=result,
-        error=row[7],
-        updated_at=row[8],
+        error=row[8],
+        updated_at=row[9],
     )
 
 
@@ -128,7 +129,7 @@ class DatabaseJobStore:
             with connection.cursor() as cursor:
                 cursor.execute(
                     """
-                    select job_id, platform, status, target_url, coalesce(extraction_mode, job_type),
+                    select job_id, platform, status, assigned_worker, target_url, coalesce(extraction_mode, job_type),
                            created_at, result_json, error_message, updated_at
                     from social_extraction_jobs
                     where job_id is not null
@@ -148,6 +149,7 @@ class DatabaseJobStore:
         target_account_id: int | None = None,
         config_id: UUID | None = None,
         pipeline_job_id: UUID | None = None,
+        assigned_worker: str | None = None,
     ) -> JobResponse:
         job_id = uuid4()
         now = datetime.now(UTC)
@@ -157,11 +159,11 @@ class DatabaseJobStore:
                     """
                     insert into social_extraction_jobs (
                         job_id, platform, job_type, target_account_id, status, target_url,
-                        extraction_mode, config_id, pipeline_job_id, created_at, updated_at
+                        extraction_mode, config_id, pipeline_job_id, assigned_worker, created_at, updated_at
                     ) values (
-                        %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s
+                        %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s
                     )
-                    returning job_id, platform, status, target_url, coalesce(extraction_mode, job_type),
+                    returning job_id, platform, status, assigned_worker, target_url, coalesce(extraction_mode, job_type),
                               created_at, result_json, error_message, updated_at
                     """,
                     (
@@ -174,6 +176,7 @@ class DatabaseJobStore:
                         extraction_mode,
                         config_id,
                         pipeline_job_id,
+                        assigned_worker,
                         now,
                         now,
                     ),
@@ -197,8 +200,8 @@ class DatabaseJobStore:
         def _build_response(rows: list[tuple[object, ...]], total_items: int) -> ExtractionJobDetailListResponse:
             items: list[ExtractionJobDetailResponse] = []
             for row in rows:
-                started_at = row[3]
-                finished_at = row[4]
+                started_at = row[4]
+                finished_at = row[5]
                 duration = None
                 if started_at is not None and finished_at is not None:
                     total_seconds = max(0, int((finished_at - started_at).total_seconds()))
@@ -215,6 +218,7 @@ class DatabaseJobStore:
                         job_id=row[0],
                         job_type=str(row[1]),
                         status=str(row[2]),
+                        assigned_worker=row[3],
                         started_at=started_at,
                         finished_at=finished_at,
                         duration=duration,
@@ -243,7 +247,7 @@ class DatabaseJobStore:
                 if total_items > 0:
                     cursor.execute(
                         """
-                        select job_id, job_type, status, started_at, finished_at
+                        select job_id, job_type, status, assigned_worker, started_at, finished_at
                         from social_extraction_jobs
                         where platform = %s and pipeline_job_id = %s
                         order by coalesce(started_at, created_at) desc, created_at desc, id desc
@@ -286,7 +290,7 @@ class DatabaseJobStore:
                 legacy_total_items = int(cursor.fetchone()[0] or 0)
                 cursor.execute(
                     """
-                    select job_id, job_type, status, started_at, finished_at
+                    select job_id, job_type, status, assigned_worker, started_at, finished_at
                     from social_extraction_jobs
                     where platform = %s
                       and created_at between %s and %s
@@ -302,7 +306,7 @@ class DatabaseJobStore:
             with connection.cursor() as cursor:
                 cursor.execute(
                     """
-                    select job_id, platform, status, target_url, coalesce(extraction_mode, job_type),
+                    select job_id, platform, status, assigned_worker, target_url, coalesce(extraction_mode, job_type),
                            created_at, result_json, error_message, updated_at
                     from social_extraction_jobs
                     where job_id = %s
@@ -318,6 +322,7 @@ class DatabaseJobStore:
             raise KeyError(f"Job {job_id} not found")
 
         status = str(changes.get("status", job.status))
+        assigned_worker = str(changes.get("assigned_worker", job.assigned_worker) or "") or None
         result = changes.get("result", job.result)
         error = changes.get("error", job.error)
         summarized_result = _summarize_job_result(result)
@@ -333,17 +338,19 @@ class DatabaseJobStore:
                     set status = %s,
                         result_json = %s::jsonb,
                         error_message = %s,
+                        assigned_worker = %s,
                         started_at = coalesce(%s, started_at),
                         finished_at = coalesce(%s::timestamptz, finished_at),
                         updated_at = %s
                     where job_id = %s
-                    returning job_id, platform, status, target_url, coalesce(extraction_mode, job_type),
+                    returning job_id, platform, status, assigned_worker, target_url, coalesce(extraction_mode, job_type),
                               created_at, result_json, error_message, updated_at
                     """,
                     (
                         status,
                         json.dumps(summarized_result) if summarized_result is not None else None,
                         error,
+                        assigned_worker,
                         started_at,
                         finished_at,
                         updated_at,

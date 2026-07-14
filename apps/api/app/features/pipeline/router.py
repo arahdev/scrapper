@@ -10,6 +10,7 @@ from app.features.pipeline.schemas import (
     PipelineExecutionListResponse,
     PipelineExecutionSummary,
     PipelineStatusResponse,
+    WorkerPoolSessionListResponse,
 )
 from app.features.pipeline.service import (
     get_execution_jobs as get_execution_jobs_service,
@@ -20,6 +21,7 @@ from app.features.pipeline.service import (
     get_latest_execution as get_latest_execution_service,
     get_pipeline_status as get_pipeline_status_service,
     get_recent_executions as get_recent_executions_service,
+    get_worker_pool_sessions as get_worker_pool_sessions_service,
     retry_pipeline_job as retry_pipeline_job_service,
     run_discover_once as run_discover_once_service,
     run_full_pipeline_once as run_full_pipeline_once_service,
@@ -47,6 +49,14 @@ def get_pipeline_status(platform: PlatformName = "instagram"):
     return success_response(
         get_pipeline_status_service(platform),
         message="Status pipeline berhasil diambil.",
+    )
+
+
+@router.get("/workers", response_model=ApiSuccessResponse[WorkerPoolSessionListResponse])
+def get_worker_pool_sessions(platform: PlatformName = "instagram"):
+    return success_response(
+        get_worker_pool_sessions_service(platform),
+        message="Status worker pool berhasil diambil.",
     )
 
 

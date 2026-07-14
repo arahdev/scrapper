@@ -2,10 +2,12 @@ import json
 import socket
 from contextvars import ContextVar
 from typing import Any
+from urllib.parse import urlparse
 from urllib import error, request
 
 from app.config import settings
 from app.features.shared.platforms import PlatformName
+from app.features.pipeline.schemas import WorkerPoolSessionStatus
 from app.services.platform_registry import get_worker_url, list_worker_urls
 
 
@@ -107,6 +109,31 @@ def _pick_job_worker_url(platform: PlatformName) -> str:
     return best_url
 
 
+def _worker_label(worker_url: str, status: dict[str, Any] | None = None) -> str:
+    worker_name = str((status or {}).get("worker_name") or "").strip()
+    if worker_name:
+        return worker_name
+    parsed = urlparse(worker_url)
+    return parsed.netloc or worker_url
+
+
+def describe_worker_endpoint(worker_url: str) -> str:
+    try:
+        status = _get_worker_session_status_by_url(worker_url)
+    except WorkerClientError:
+        return _worker_label(worker_url)
+    return _worker_label(worker_url, status)
+
+
+def pick_platform_job_worker(platform: PlatformName) -> tuple[str, str]:
+    worker_url = _pick_job_worker_url(platform)
+    try:
+        status = _get_worker_session_status_by_url(worker_url)
+    except WorkerClientError:
+        return worker_url, _worker_label(worker_url)
+    return worker_url, _worker_label(worker_url, status)
+
+
 def set_worker_url_override(worker_url: str):
     return _worker_url_override.set(worker_url)
 
@@ -120,8 +147,9 @@ def execute_platform_job(
     payload: dict[str, Any],
     *,
     storage_state_path: str | None = None,
+    worker_url: str | None = None,
 ) -> dict[str, Any]:
-    worker_url = _pick_job_worker_url(platform)
+    worker_url = worker_url or _pick_job_worker_url(platform)
     if storage_state_path:
         _select_worker_account_by_url(worker_url, storage_state_path)
     return _request_json_to_endpoint(worker_url, "POST", "/jobs/execute", payload)
@@ -129,6 +157,32 @@ def execute_platform_job(
 
 def get_platform_session_status(platform: PlatformName) -> dict[str, Any]:
     return _request_json(platform, "GET", "/session/status")
+
+
+def list_platform_session_statuses(platform: PlatformName) -> list[WorkerPoolSessionStatus]:
+    items: list[WorkerPoolSessionStatus] = []
+    for worker_url in list_worker_urls(platform):
+        try:
+            status = _get_worker_session_status_by_url(worker_url)
+            items.append(
+                WorkerPoolSessionStatus(
+                    worker_url=worker_url,
+                    worker_name=str(status.get("worker_name") or "") or None,
+                    available=True,
+                    error=None,
+                    **status,
+                )
+            )
+        except WorkerClientError as exc:
+            items.append(
+                WorkerPoolSessionStatus(
+                    worker_url=worker_url,
+                    worker_name=None,
+                    available=False,
+                    error=str(exc),
+                )
+            )
+    return items
 
 
 def post_platform_session_action(

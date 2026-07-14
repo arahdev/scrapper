@@ -8,6 +8,7 @@ export function fetchJobs() {
       job_id: string;
       service: string;
       status: string;
+      assigned_worker?: string | null;
       target_url: string;
       extraction_mode: ExtractionMode;
       created_at: string;
@@ -39,6 +40,7 @@ export function createPlatformJob(
       job_id: string;
       service: string;
       status: string;
+      assigned_worker?: string | null;
       target_url: string;
       extraction_mode: ExtractionMode;
       created_at: string;
