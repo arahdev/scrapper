@@ -167,8 +167,10 @@ def _record_failed_execution(
     error: Exception,
     processed_total: int | None = None,
     stage_progress: PipelineStageProgress | None = None,
+    mark_platform_error: bool = True,
 ) -> PipelineExecutionSummary:
-    pipeline_store.mark_error(payload.platform, str(error))
+    if mark_platform_error:
+        pipeline_store.mark_error(payload.platform, str(error))
     failed_at = datetime.now(UTC)
     failed_summary = summary.model_copy(
         update={
@@ -363,6 +365,7 @@ def execute_discover_once(payload: PipelineActionRequest) -> PipelineExecutionSu
         target=target,
         job_type="post",
         started_at=started_at,
+        execution_type="manual_once",
         stage_progress=PipelineStageProgress(job_1=stage1_progress()),
     )
     persist_execution(
@@ -425,6 +428,9 @@ def _run_full_pipeline_once(
     *,
     execution_id,
     started_at: datetime,
+    execution_type: str = "manual_once",
+    mark_manual_activity: bool = True,
+    mark_platform_error: bool = True,
 ) -> PipelineExecutionSummary:
     target = resolve_targets(payload)[0]
     stage_progress = PipelineStageProgress()
@@ -437,6 +443,7 @@ def _run_full_pipeline_once(
         target=target,
         job_type="full_pipeline",
         started_at=started_at,
+        execution_type=execution_type,
         stage_progress=stage_progress,
     )
     persist_execution(
@@ -561,6 +568,7 @@ def _run_full_pipeline_once(
             error=exc,
             processed_total=processed_total,
             stage_progress=stage_progress,
+            mark_platform_error=mark_platform_error,
         )
         raise
 
@@ -583,12 +591,24 @@ def _run_full_pipeline_once(
             "stage_progress": stage_progress,
         }
     )
-    pipeline_store.mark_manual_activity(payload.platform, "Run Full Pipeline Once selesai.")
+    if mark_manual_activity:
+        pipeline_store.mark_manual_activity(payload.platform, "Run Full Pipeline Once selesai.")
     return persist_execution(platform=payload.platform, summary=summary, payload=payload, retry_kind="full-pipeline-once")
 
 
 def execute_full_pipeline_once(payload: PipelineActionRequest) -> PipelineExecutionSummary:
     return _run_full_pipeline_once(payload, execution_id=uuid4(), started_at=datetime.now(UTC))
+
+
+def execute_scheduled_full_pipeline(payload: PipelineActionRequest) -> PipelineExecutionSummary:
+    return _run_full_pipeline_once(
+        payload,
+        execution_id=uuid4(),
+        started_at=datetime.now(UTC),
+        execution_type="scheduled",
+        mark_manual_activity=False,
+        mark_platform_error=False,
+    )
 
 
 def submit_full_pipeline_once(payload: PipelineActionRequest) -> PipelineExecutionSummary:
@@ -599,6 +619,7 @@ def submit_full_pipeline_once(payload: PipelineActionRequest) -> PipelineExecuti
         target=target,
         job_type="full_pipeline",
         started_at=started_at,
+        execution_type="manual_once",
         stage_progress=PipelineStageProgress(),
     )
     persist_execution(platform=payload.platform, summary=summary, payload=payload, retry_kind="full-pipeline-once")

@@ -10,6 +10,7 @@ Deployment assets live under `deploy/` as the primary home for Compose-based run
 - `env/api.env`: backend API runtime variables
 - `env/web.env`: frontend runtime variables
 - `env/instagram-worker.env`: Instagram worker runtime variables
+- `celery-worker` dan `celery-beat` memakai `env/api.env` yang sama dengan API
 
 PostgreSQL lokal sudah dipindahkan ke stack `infra/`, jadi `scraping_data` sekarang hanya
 memakai database shared melalui external Docker network `infra_shared_network`.
@@ -52,9 +53,17 @@ Database host for app services should point to `infra-postgres`, for example:
 
 ```env
 DATABASE_URL=postgresql://scraping_data_user:replace-with-a-strong-password@infra-postgres:5432/scraping_data
+REDIS_URL=redis://infra-redis:6379/0
+REDIS_KEY_PREFIX=scraping_data:
 ```
 
 The `web` service now builds static assets with `npm run build` and serves them with Nginx. Runtime API URL is injected from `deploy/env/web.env`, so you can change `VITE_API_BASE_URL` without rebuilding application code.
+
+Auto pipeline scheduler tidak lagi berjalan di dalam proses FastAPI. Sekarang:
+
+- `celery-worker` memproses full pipeline background dan task pipeline lain
+- `celery-beat` memicu pengecekan scheduled auto pipeline secara periodik
+- Redis infra dipakai bersama, tetapi semua broker/result key scraping dibedakan dengan `REDIS_KEY_PREFIX`
 
 Security notes:
 

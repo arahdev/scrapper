@@ -1,0 +1,40 @@
+from __future__ import annotations
+
+from celery import Celery
+from kombu import Queue
+
+from app.config import settings
+
+
+celery_app = Celery(
+    "analytics_api",
+    broker=settings.celery_broker_url,
+    backend=settings.celery_result_backend,
+    include=["app.tasks.pipeline"],
+)
+
+celery_app.conf.update(
+    task_default_queue=settings.celery_queue_name,
+    task_queues=(Queue(settings.celery_queue_name),),
+    task_routes={
+        "app.tasks.pipeline.*": {"queue": settings.celery_queue_name},
+    },
+    broker_transport_options={
+        "global_keyprefix": f"{settings.redis_key_prefix}broker:",
+    },
+    result_backend_transport_options={
+        "global_keyprefix": f"{settings.redis_key_prefix}result:",
+    },
+    beat_schedule={
+        "dispatch-due-auto-pipelines": {
+            "task": "app.tasks.pipeline.dispatch_due_auto_pipelines",
+            "schedule": float(settings.pipeline_scheduler_poll_seconds),
+        }
+    },
+    beat_schedule_filename="/tmp/celerybeat-schedule-scraping-data",
+    accept_content=["json"],
+    task_serializer="json",
+    result_serializer="json",
+    timezone="UTC",
+    enable_utc=True,
+)

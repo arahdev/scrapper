@@ -55,6 +55,42 @@ services:
       - app_network
       - infra_shared_network
 
+  celery-worker:
+    image: scrapper-api:latest
+    build:
+      context: ../..
+      dockerfile: apps/api/Dockerfile
+    container_name: scrapper_celery_worker
+    restart: unless-stopped
+    env_file:
+      - ../env/api.env
+    command: ["celery", "-A", "app.celery_app.celery_app", "worker", "--loglevel=INFO", "--concurrency=1"]
+    depends_on:
+      instagram-worker:
+        condition: service_healthy
+    networks:
+      - app_network
+      - infra_shared_network
+
+  celery-beat:
+    image: scrapper-api:latest
+    build:
+      context: ../..
+      dockerfile: apps/api/Dockerfile
+    container_name: scrapper_celery_beat
+    restart: unless-stopped
+    env_file:
+      - ../env/api.env
+    command: ["celery", "-A", "app.celery_app.celery_app", "beat", "--loglevel=INFO"]
+    depends_on:
+      instagram-worker:
+        condition: service_healthy
+      celery-worker:
+        condition: service_started
+    networks:
+      - app_network
+      - infra_shared_network
+
   web:
     image: scrapper-web:latest
     build:

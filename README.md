@@ -110,9 +110,12 @@ python -m pip install -e .
 alembic upgrade head
 or ./.venv/bin/alembic upgrade head
 uvicorn app.main:app --host 0.0.0.0 --port 8000
+celery -A app.celery_app.celery_app worker --loglevel=INFO --concurrency=1
+celery -A app.celery_app.celery_app beat --loglevel=INFO
 ```
 
 `alembic` akan membaca `DATABASE_URL` dari environment atau `apps/api/.env`, jadi migration bisa dijalankan tanpa perlu import konfigurasi aplikasi.
+Scheduler auto pipeline sekarang dijalankan lewat `celery beat`, sedangkan eksekusi pipeline background dijalankan lewat `celery worker`. Keduanya memakai Redis broker/backend dengan prefix key per project.
 
 ### Frontend
 

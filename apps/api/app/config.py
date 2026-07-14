@@ -10,6 +10,8 @@ class Settings(BaseSettings):
     app_name: str = "analytics-api"
     app_env: str = "development"
     database_url: str = "postgresql://postgres:postgres@localhost:5432/analytics"
+    redis_url: str = "redis://localhost:6379/0"
+    redis_key_prefix: str = "scraping_data:"
     auth_jwt_secret: str = ""
     auth_access_token_ttl_minutes: int = 60
     auth_refresh_token_ttl_days: int = 30
@@ -21,6 +23,8 @@ class Settings(BaseSettings):
     auth_login_lockout_minutes: int = 15
     api_cors_allowed_origins: str = ""
     worker_request_timeout_seconds: int = 1500
+    pipeline_auto_interval_hours: int = 6
+    pipeline_scheduler_poll_seconds: int = 60
 
     model_config = SettingsConfigDict(
         env_file=".env",
@@ -35,6 +39,19 @@ class Settings(BaseSettings):
             for origin in self.api_cors_allowed_origins.split(",")
             if origin.strip()
         ]
+
+    @property
+    def celery_broker_url(self) -> str:
+        return self.redis_url
+
+    @property
+    def celery_result_backend(self) -> str:
+        return self.redis_url
+
+    @property
+    def celery_queue_name(self) -> str:
+        queue_prefix = self.redis_key_prefix.rstrip(":").replace(":", ".")
+        return f"{queue_prefix}.pipeline"
 
     @model_validator(mode="after")
     def validate_security_settings(self) -> "Settings":
@@ -66,6 +83,12 @@ class Settings(BaseSettings):
             raise ValueError("AUTH_LOGIN_WINDOW_MINUTES minimal 1.")
         if self.auth_login_lockout_minutes < 1:
             raise ValueError("AUTH_LOGIN_LOCKOUT_MINUTES minimal 1.")
+        if self.pipeline_auto_interval_hours < 1:
+            raise ValueError("PIPELINE_AUTO_INTERVAL_HOURS minimal 1.")
+        if self.pipeline_scheduler_poll_seconds < 1:
+            raise ValueError("PIPELINE_SCHEDULER_POLL_SECONDS minimal 1.")
+        if not self.redis_key_prefix.strip():
+            raise ValueError("REDIS_KEY_PREFIX wajib diisi.")
         return self
 
 

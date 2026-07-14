@@ -2,8 +2,6 @@ from __future__ import annotations
 
 from uuid import UUID
 
-from fastapi import BackgroundTasks
-
 from app.clients.worker_client import WorkerClientError
 from app.features.jobs.repository import job_store
 from app.features.jobs.schemas import ExtractionJobDetailListResponse
@@ -14,7 +12,8 @@ from app.features.pipeline.schemas import (
     PipelineExecutionSummary,
     PipelineStatusResponse,
 )
-from app.services.pipeline.execution import continue_full_pipeline_once, execute_discover_once, submit_full_pipeline_once
+from app.services.pipeline.execution import execute_discover_once, submit_full_pipeline_once
+from app.tasks.pipeline import enqueue_continue_full_pipeline
 from app.services.pipeline.validation import validate_pipeline_payload
 
 
@@ -45,18 +44,16 @@ def _translate_validation_error(exc: ValueError) -> PipelineServiceError:
 
 def _submit_full_pipeline(
     payload: PipelineActionRequest,
-    background_tasks: BackgroundTasks,
 ) -> PipelineExecutionSummary:
     if pipeline_store.has_running_execution(payload.platform, job_type="full_pipeline"):
         raise PipelineConflictError(
             "Full Pipeline masih berjalan untuk platform ini. Tunggu sampai selesai sebelum menjalankan target berikutnya."
         )
     summary = submit_full_pipeline_once(payload)
-    background_tasks.add_task(
-        continue_full_pipeline_once,
+    enqueue_continue_full_pipeline(
         payload,
-        summary.job_id,
-        summary.started_at,
+        execution_id=str(summary.job_id),
+        started_at=summary.started_at,
     )
     return summary
 
@@ -106,7 +103,6 @@ def run_discover_once(payload: PipelineActionRequest) -> PipelineExecutionSummar
 
 def run_full_pipeline_once(
     payload: PipelineActionRequest,
-    background_tasks: BackgroundTasks,
 ) -> PipelineExecutionSummary:
     try:
         validate_pipeline_payload(
@@ -114,7 +110,7 @@ def run_full_pipeline_once(
             require_specific_target=True,
             require_full_pipeline=True,
         )
-        return _submit_full_pipeline(payload, background_tasks)
+        return _submit_full_pipeline(payload)
     except ValueError as exc:
         raise _translate_validation_error(exc) from exc
 
@@ -130,6 +126,7 @@ def start_auto_pipeline(payload: PipelineActionRequest) -> PipelineStatusRespons
             raise PipelineBadRequestError("Start Auto Pipeline harus memakai all_active_targets.")
         return pipeline_store.start_auto(
             payload.platform,
+            auto_payload=payload,
             message="Auto Pipeline aktif dan siap memproses semua active targets.",
         )
     except ValueError as exc:
@@ -142,7 +139,6 @@ def stop_auto_pipeline(platform) -> PipelineStatusResponse:
 
 def retry_pipeline_job(
     job_id: UUID,
-    background_tasks: BackgroundTasks,
     platform,
 ) -> PipelineExecutionSummary:
     retry_request = pipeline_store.get_retry_request(job_id)
@@ -156,5 +152,5 @@ def retry_pipeline_job(
     if retry_kind == "discover-once":
         return run_discover_once(payload)
     if retry_kind == "full-pipeline-once":
-        return _submit_full_pipeline(payload, background_tasks)
+        return _submit_full_pipeline(payload)
     raise PipelineBadRequestError("Retry kind tidak didukung")

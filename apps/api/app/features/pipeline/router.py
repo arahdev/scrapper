@@ -1,6 +1,6 @@
 from uuid import UUID
 
-from fastapi import APIRouter, BackgroundTasks, HTTPException
+from fastapi import APIRouter, HTTPException
 
 from app.clients.worker_client import WorkerClientError
 from app.features.jobs.schemas import ExtractionJobDetailListResponse
@@ -102,11 +102,10 @@ def run_discover_once(payload: PipelineActionRequest):
 @router.post("/run-full-pipeline-once", response_model=ApiSuccessResponse[PipelineExecutionSummary])
 def run_full_pipeline_once(
     payload: PipelineActionRequest,
-    background_tasks: BackgroundTasks,
 ):
     try:
         return success_response(
-            run_full_pipeline_once_service(payload, background_tasks),
+            run_full_pipeline_once_service(payload),
             message="Full pipeline berhasil dijalankan.",
         )
     except (PipelineBadRequestError, PipelineNotFoundError, PipelineConflictError) as exc:
@@ -137,12 +136,11 @@ def stop_auto_pipeline(platform: PlatformName = "instagram"):
 @router.post("/jobs/{job_id}/retry", response_model=ApiSuccessResponse[PipelineExecutionSummary])
 def retry_pipeline_job(
     job_id: UUID,
-    background_tasks: BackgroundTasks,
     platform: PlatformName = "instagram",
 ):
     try:
         return success_response(
-            retry_pipeline_job_service(job_id, background_tasks, platform),
+            retry_pipeline_job_service(job_id, platform),
             message="Retry full pipeline berhasil dijalankan.",
         )
     except (PipelineBadRequestError, PipelineNotFoundError, PipelineConflictError) as exc:

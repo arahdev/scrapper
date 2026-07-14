@@ -30,11 +30,12 @@ def build_running_execution_summary(
     target: SocialTargetAccountResponse,
     job_type: str,
     started_at: datetime,
+    execution_type: str = "manual_once",
     stage_progress: PipelineStageProgress | None = None,
 ) -> PipelineExecutionSummary:
     return PipelineExecutionSummary(
         job_id=job_id,
-        execution_type="manual_once",
+        execution_type=execution_type,
         job_type=job_type,
         target_account=f"{target.label} (@{target.username})",
         status="running",

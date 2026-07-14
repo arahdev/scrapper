@@ -3,6 +3,7 @@ from datetime import UTC, datetime, timedelta
 from uuid import UUID
 
 from app.db import db_connection
+from app.config import settings
 from app.features.pipeline.schemas import PipelineActionRequest, PipelineExecutionSummary, PipelineStatusResponse
 from app.features.shared.platforms import PlatformName
 
@@ -10,7 +11,7 @@ from app.features.shared.platforms import PlatformName
 def _default_status() -> PipelineStatusResponse:
     return PipelineStatusResponse(
         mode="stopped",
-        interval_label="every 3 hours",
+        interval_label=f"every {settings.pipeline_auto_interval_hours} hours",
         message="Auto Pipeline belum dijalankan.",
     )
 
@@ -27,6 +28,15 @@ def _row_to_status(row: tuple[object, ...] | None) -> PipelineStatusResponse:
         message=row[5],
     )
 class DatabasePipelineStore:
+    @property
+    def _auto_interval(self) -> timedelta:
+        return timedelta(hours=settings.pipeline_auto_interval_hours)
+
+    @property
+    def _auto_interval_label(self) -> str:
+        hours = settings.pipeline_auto_interval_hours
+        return f"every {hours} hour" if hours == 1 else f"every {hours} hours"
+
     def get_status(self, platform: PlatformName) -> PipelineStatusResponse:
         with db_connection() as connection:
             with connection.cursor() as cursor:
@@ -42,7 +52,13 @@ class DatabasePipelineStore:
                 row = cursor.fetchone()
         return _row_to_status(row)
 
-    def _upsert_status(self, platform: PlatformName, status: PipelineStatusResponse) -> PipelineStatusResponse:
+    def _upsert_status(
+        self,
+        platform: PlatformName,
+        status: PipelineStatusResponse,
+        *,
+        auto_payload: PipelineActionRequest | None = None,
+    ) -> PipelineStatusResponse:
         timestamp = datetime.now(UTC)
         with db_connection() as connection:
             with connection.cursor() as cursor:
@@ -50,8 +66,8 @@ class DatabasePipelineStore:
                     """
                     insert into social_pipeline_statuses (
                         platform, mode, started_at, last_scheduled_run_at, next_scheduled_run_at,
-                        interval_label, message, created_at, updated_at
-                    ) values (%s, %s, %s, %s, %s, %s, %s, %s, %s)
+                        interval_label, message, auto_payload_json, created_at, updated_at
+                    ) values (%s, %s, %s, %s, %s, %s, %s, %s::jsonb, %s, %s)
                     on conflict (platform) do update
                     set mode = excluded.mode,
                         started_at = excluded.started_at,
@@ -59,6 +75,7 @@ class DatabasePipelineStore:
                         next_scheduled_run_at = excluded.next_scheduled_run_at,
                         interval_label = excluded.interval_label,
                         message = excluded.message,
+                        auto_payload_json = coalesce(excluded.auto_payload_json, social_pipeline_statuses.auto_payload_json),
                         updated_at = excluded.updated_at
                     returning mode, started_at, last_scheduled_run_at, next_scheduled_run_at,
                               interval_label, message
@@ -71,6 +88,7 @@ class DatabasePipelineStore:
                         status.next_scheduled_run_at,
                         status.interval_label,
                         status.message,
+                        json.dumps(auto_payload.model_dump(mode="json")) if auto_payload is not None else None,
                         timestamp,
                         timestamp,
                     ),
@@ -83,23 +101,29 @@ class DatabasePipelineStore:
         current = self.get_status(platform)
         next_status = current.model_copy(
             update={
-                "mode": "manual",
+                "mode": "auto_running" if current.mode == "auto_running" else "manual",
+                "interval_label": self._auto_interval_label if current.mode == "auto_running" else current.interval_label,
                 "message": message or current.message,
             }
         )
         return self._upsert_status(platform, next_status)
 
-    def start_auto(self, platform: PlatformName, message: str | None = None) -> PipelineStatusResponse:
+    def start_auto(
+        self,
+        platform: PlatformName,
+        auto_payload: PipelineActionRequest,
+        message: str | None = None,
+    ) -> PipelineStatusResponse:
         now = datetime.now(UTC)
         status = PipelineStatusResponse(
             mode="auto_running",
             started_at=now,
             last_scheduled_run_at=None,
-            next_scheduled_run_at=now + timedelta(hours=3),
-            interval_label="every 3 hours",
+            next_scheduled_run_at=now + self._auto_interval,
+            interval_label=self._auto_interval_label,
             message=message or "Auto Pipeline aktif.",
         )
-        return self._upsert_status(platform, status)
+        return self._upsert_status(platform, status, auto_payload=auto_payload)
 
     def stop_auto(self, platform: PlatformName, message: str | None = None) -> PipelineStatusResponse:
         current = self.get_status(platform)
@@ -115,6 +139,65 @@ class DatabasePipelineStore:
     def mark_error(self, platform: PlatformName, message: str) -> PipelineStatusResponse:
         current = self.get_status(platform)
         status = current.model_copy(update={"mode": "error", "message": message})
+        return self._upsert_status(platform, status)
+
+    def claim_due_auto_run(
+        self,
+        platform: PlatformName,
+    ) -> tuple[PipelineStatusResponse, PipelineActionRequest] | None:
+        now = datetime.now(UTC)
+        next_run_at = now + self._auto_interval
+        with db_connection() as connection:
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    """
+                    update social_pipeline_statuses
+                    set last_scheduled_run_at = %s,
+                        next_scheduled_run_at = %s,
+                        interval_label = %s,
+                        message = %s,
+                        updated_at = %s
+                    where platform = %s
+                      and mode = 'auto_running'
+                      and next_scheduled_run_at is not null
+                      and next_scheduled_run_at <= %s
+                      and auto_payload_json is not null
+                    returning mode, started_at, last_scheduled_run_at, next_scheduled_run_at,
+                              interval_label, message, auto_payload_json
+                    """,
+                    (
+                        now,
+                        next_run_at,
+                        self._auto_interval_label,
+                        f"Scheduled run dimulai pada {now.isoformat()}",
+                        now,
+                        platform,
+                        now,
+                    ),
+                )
+                row = cursor.fetchone()
+            connection.commit()
+        if row is None:
+            return None
+        payload = row[6] if isinstance(row[6], dict) else json.loads(row[6])
+        return _row_to_status(row[:6]), PipelineActionRequest.model_validate(payload)
+
+    def finish_auto_run(
+        self,
+        platform: PlatformName,
+        *,
+        message: str,
+    ) -> PipelineStatusResponse:
+        current = self.get_status(platform)
+        if current.mode != "auto_running":
+            return current
+        status = current.model_copy(
+            update={
+                "mode": "auto_running",
+                "interval_label": self._auto_interval_label,
+                "message": message,
+            }
+        )
         return self._upsert_status(platform, status)
 
     def record_execution(
