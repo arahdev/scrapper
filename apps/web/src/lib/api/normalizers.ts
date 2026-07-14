@@ -5,12 +5,16 @@ export function normalizeExtractionMode(mode: string | null | undefined): Extrac
   if (
     normalized === "post" ||
     normalized === "caption" ||
-    normalized === "comment"
+    normalized === "comment" ||
+    normalized === "profile"
   ) {
     return normalized;
   }
   if (normalized === "instagram_profile_posts") {
     return "post";
+  }
+  if (normalized === "instagram_profile_description") {
+    return "profile";
   }
   if (normalized === "instagram_post_captions") {
     return "caption";

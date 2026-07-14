@@ -1,7 +1,8 @@
 export type ExtractionMode =
   | "post"
   | "caption"
-  | "comment";
+  | "comment"
+  | "profile";
 
 export type PlatformName = string;
 export type SocialTargetAccountType =
@@ -94,6 +95,11 @@ export type SocialTargetAccount = {
   is_active?: boolean;
   comments_enabled?: boolean;
   last_crawled_at?: string | null;
+  profile_picture_url?: string | null;
+  post_count?: number | null;
+  follower_count?: number | null;
+  following_count?: number | null;
+  profile_description?: string | null;
   created_at: string;
   updated_at: string;
 };
@@ -274,7 +280,7 @@ export type ExtractionConfig = {
 };
 
 export type ExtractionFieldOption = {
-  table: "social_contents" | "social_comments";
+  table: "social_contents" | "social_comments" | "social_target_accounts";
   column: string;
   label: string;
 };

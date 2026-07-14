@@ -149,7 +149,7 @@ Jangan breaking change untuk:
 - Alembic migration history.
 - Database schema tanpa migration aman.
 - Worker endpoint seperti `/session/status`, `/jobs/execute`, `/auth/session/check`.
-- Extraction mode: `post`, `caption`, `comment`.
+- Extraction mode: `post`, `caption`, `comment`, `profile`.
 
 Jika kontrak harus berubah, tambahkan compatibility layer atau migration aman dan dokumentasikan alasannya.
 

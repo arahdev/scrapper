@@ -45,6 +45,11 @@ class SocialTargetAccountResponse(BaseModel):
     is_active: bool = True
     comments_enabled: bool = True
     last_crawled_at: datetime | None = None
+    profile_picture_url: str | None = None
+    post_count: int | None = None
+    follower_count: int | None = None
+    following_count: int | None = None
+    profile_description: str | None = None
     created_at: datetime
     updated_at: datetime
 

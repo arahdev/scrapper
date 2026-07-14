@@ -13,3 +13,4 @@ Konvensi `extraction_mode` yang dipakai saat ini:
 - `post`
 - `caption`
 - `comment`
+- `profile`

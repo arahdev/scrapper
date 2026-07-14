@@ -880,6 +880,7 @@ export default function PlatformLab({
                       { value: "comment", label: "Comment" },
                       { value: "post", label: "Post" },
                       { value: "caption", label: "Caption" },
+                      { value: "profile", label: "Profile" },
                     ]}
                     onChange={(value) => void changeExtractionMode(value as ExtractionMode)}
                   />

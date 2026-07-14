@@ -12,6 +12,7 @@ export const EXTRACTION_FIELD_GROUPS: Array<{
 }> = [
   { table: "social_contents", title: "social_contents" },
   { table: "social_comments", title: "social_comments" },
+  { table: "social_target_accounts", title: "social_target_accounts" },
 ];
 
 export function platformDisplayLabel(platform: PlatformName) {
@@ -46,7 +47,7 @@ export function resolveFieldOptionValue(
 }
 
 export function usesTargetAccount(mode: ExtractionMode) {
-  return mode === "post";
+  return mode === "post" || mode === "profile";
 }
 
 export function formatConfigTimestamp(value: string) {

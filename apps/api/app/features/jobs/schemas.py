@@ -12,6 +12,7 @@ ExtractionMode = Literal[
     "post",
     "caption",
     "comment",
+    "profile",
 ]
 
 

@@ -4,7 +4,7 @@ from collections.abc import Iterable
 
 from app.db import db_connection
 
-EXTRACTION_FIELD_TABLES = ("social_contents", "social_comments")
+EXTRACTION_FIELD_TABLES = ("social_contents", "social_comments", "social_target_accounts")
 EXTRACTION_FIELD_EXCLUDED_COLUMNS = {
     "id",
     "target_account_id",
