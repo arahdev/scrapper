@@ -1,16 +1,34 @@
 import { FormEvent, useState } from "react";
-import { DeleteOutlined, ReloadOutlined } from "@ant-design/icons";
-import { Alert, Button, Card, Col, Form, Input, Row, Space, Switch, Table, Tooltip, Typography } from "antd";
+import { DeleteOutlined, EditOutlined, ReloadOutlined } from "@ant-design/icons";
+import { Alert, Button, Card, Col, Form, Input, Modal, Row, Select, Space, Switch, Table, Tooltip, Typography } from "antd";
 import type { ColumnsType } from "antd/es/table";
 import {
   createPlatformTargetAccount,
   deletePlatformTargetAccount,
-  updatePlatformTargetAccountCommentsEnabled,
+  updatePlatformTargetAccount,
   type PlatformName,
   type SocialTargetAccount,
+  type SocialTargetAccountType,
 } from "../../../lib/api";
 
 const { Text, Title } = Typography;
+
+const ACCOUNT_TYPE_OPTIONS: Array<{
+  label: string;
+  value: SocialTargetAccountType;
+}> = [
+  { label: "MEDIA", value: "MEDIA" },
+  { label: "GOVERNMENT", value: "GOVERNMENT" },
+  { label: "POLITICIAN", value: "POLITICIAN" },
+  { label: "PUBLIC_FIGURE", value: "PUBLIC_FIGURE" },
+  { label: "BRAND", value: "BRAND" },
+  { label: "COMPANY", value: "COMPANY" },
+  { label: "ORGANIZATION", value: "ORGANIZATION" },
+  { label: "COMMUNITY", value: "COMMUNITY" },
+  { label: "ACADEMIC", value: "ACADEMIC" },
+  { label: "INFLUENCER", value: "INFLUENCER" },
+  { label: "NGO", value: "NGO" },
+];
 
 type PlatformTargetAccountsPageProps = {
   platform: PlatformName;
@@ -25,8 +43,17 @@ export default function PlatformTargetAccountsPage({
 }: PlatformTargetAccountsPageProps) {
   const [label, setLabel] = useState("");
   const [username, setUsername] = useState("");
+  const [accountType, setAccountType] = useState<SocialTargetAccountType | undefined>();
   const [status, setStatus] = useState("Daftarkan target account untuk platform aktif.");
   const [busy, setBusy] = useState(false);
+  const [editingTarget, setEditingTarget] = useState<SocialTargetAccount | null>(null);
+  const [editForm] = Form.useForm<{
+    label: string;
+    username: string;
+    account_type: SocialTargetAccountType;
+    is_active: boolean;
+    comments_enabled: boolean;
+  }>();
 
   async function handleCreateTarget(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -34,13 +61,18 @@ export default function PlatformTargetAccountsPage({
       setStatus("Username target wajib diisi.");
       return;
     }
+    if (!accountType) {
+      setStatus("Pilih account type target.");
+      return;
+    }
     setBusy(true);
     setStatus("Menyimpan target account...");
     try {
-      await createPlatformTargetAccount(platform, label, username);
+      await createPlatformTargetAccount(platform, label, username, accountType);
       await onRefreshTargets();
       setLabel("");
       setUsername("");
+      setAccountType(undefined);
       setStatus("Target account berhasil ditambahkan.");
     } catch (error) {
       setStatus(error instanceof Error ? error.message : String(error));
@@ -63,14 +95,30 @@ export default function PlatformTargetAccountsPage({
     }
   }
 
-  async function handleToggleComments(target: SocialTargetAccount, nextValue: boolean) {
+  function openEditModal(target: SocialTargetAccount) {
+    setEditingTarget(target);
+    editForm.setFieldsValue({
+      label: target.label,
+      username: target.username,
+      account_type: target.account_type || "PUBLIC_FIGURE",
+      is_active: target.is_active !== false,
+      comments_enabled: target.comments_enabled !== false,
+    });
+  }
+
+  async function handleSaveEdit() {
+    if (!editingTarget) {
+      return;
+    }
+    const values = await editForm.validateFields();
     setBusy(true);
-    setStatus(`Memperbarui setting comments untuk @${target.username}...`);
+    setStatus(`Memperbarui target account @${editingTarget.username}...`);
     try {
-      await updatePlatformTargetAccountCommentsEnabled(platform, target.id, nextValue);
+      await updatePlatformTargetAccount(platform, editingTarget.id, values);
       await onRefreshTargets();
+      setEditingTarget(null);
       setStatus(
-        `Stage comments untuk @${target.username} ${nextValue ? "diaktifkan" : "dinonaktifkan"}.`,
+        `Target account @${values.username} berhasil diperbarui.`,
       );
     } catch (error) {
       setStatus(error instanceof Error ? error.message : String(error));
@@ -92,31 +140,43 @@ export default function PlatformTargetAccountsPage({
       render: (value: string) => `@${value}`,
     },
     {
+      title: "Type",
+      dataIndex: "account_type",
+      key: "account_type",
+      render: (value?: SocialTargetAccountType | null) => value || "-",
+    },
+    {
       title: "URL",
       dataIndex: "target_url",
       key: "target_url",
       render: (value: string) => <span className="table-cell-wrap">{value}</span>,
     },
     {
+      title: "Status",
+      key: "is_active",
+      render: (_, target) => (
+        <Switch checked={target.is_active !== false} checkedChildren="On" unCheckedChildren="Off" disabled />
+      ),
+    },
+    {
       title: "Comments Stage",
       key: "comments_enabled",
       render: (_, target) => (
-        <Switch
-          checked={target.comments_enabled !== false}
-          checkedChildren="On"
-          unCheckedChildren="Off"
-          disabled={busy}
-          onChange={(checked) => void handleToggleComments(target, checked)}
-        />
+        <Switch checked={target.comments_enabled !== false} checkedChildren="On" unCheckedChildren="Off" disabled />
       ),
     },
     {
       title: "Aksi",
       key: "action",
       render: (_, target) => (
-        <Tooltip title="Hapus Target">
-          <Button danger shape="circle" icon={<DeleteOutlined />} onClick={() => void handleDeleteTarget(target.id)} disabled={busy} aria-label="Hapus Target" />
-        </Tooltip>
+        <Space>
+          <Tooltip title="Edit Target">
+            <Button shape="circle" icon={<EditOutlined />} onClick={() => openEditModal(target)} disabled={busy} aria-label="Edit Target" />
+          </Tooltip>
+          <Tooltip title="Hapus Target">
+            <Button danger shape="circle" icon={<DeleteOutlined />} onClick={() => void handleDeleteTarget(target.id)} disabled={busy} aria-label="Hapus Target" />
+          </Tooltip>
+        </Space>
       ),
     },
   ];
@@ -142,6 +202,14 @@ export default function PlatformTargetAccountsPage({
               </Form.Item>
               <Form.Item label="Username">
                 <Input value={username} placeholder="narasinewsroom" onChange={(event) => setUsername(event.target.value)} />
+              </Form.Item>
+              <Form.Item label="Account Type" required>
+                <Select
+                  value={accountType}
+                  placeholder="Pilih jenis account"
+                  options={ACCOUNT_TYPE_OPTIONS}
+                  onChange={(value) => setAccountType(value)}
+                />
               </Form.Item>
               <Space wrap>
                 <Button type="primary" htmlType="submit" loading={busy}>
@@ -185,6 +253,42 @@ export default function PlatformTargetAccountsPage({
           </Card>
         </Col>
       </Row>
+
+      <Modal
+        title={editingTarget ? `Edit @${editingTarget.username}` : "Edit target"}
+        open={editingTarget !== null}
+        onCancel={() => setEditingTarget(null)}
+        onOk={() => void handleSaveEdit()}
+        okText="Simpan"
+        confirmLoading={busy}
+        destroyOnHidden
+      >
+        <Form form={editForm} layout="vertical">
+          <Form.Item label="Label" name="label">
+            <Input placeholder="Mis. Narasi" />
+          </Form.Item>
+          <Form.Item
+            label="Username"
+            name="username"
+            rules={[{ required: true, message: "Username target wajib diisi." }]}
+          >
+            <Input placeholder="narasinewsroom" />
+          </Form.Item>
+          <Form.Item
+            label="Account Type"
+            name="account_type"
+            rules={[{ required: true, message: "Pilih account type target." }]}
+          >
+            <Select options={ACCOUNT_TYPE_OPTIONS} />
+          </Form.Item>
+          <Form.Item label="Is Active" name="is_active" valuePropName="checked">
+            <Switch checkedChildren="On" unCheckedChildren="Off" />
+          </Form.Item>
+          <Form.Item label="Comments Stage" name="comments_enabled" valuePropName="checked">
+            <Switch checkedChildren="On" unCheckedChildren="Off" />
+          </Form.Item>
+        </Form>
+      </Modal>
     </section>
   );
 }

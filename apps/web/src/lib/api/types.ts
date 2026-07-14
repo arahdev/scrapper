@@ -4,6 +4,18 @@ export type ExtractionMode =
   | "comment";
 
 export type PlatformName = string;
+export type SocialTargetAccountType =
+  | "MEDIA"
+  | "GOVERNMENT"
+  | "POLITICIAN"
+  | "PUBLIC_FIGURE"
+  | "BRAND"
+  | "COMPANY"
+  | "ORGANIZATION"
+  | "COMMUNITY"
+  | "ACADEMIC"
+  | "INFLUENCER"
+  | "NGO";
 export type SocialContentMaturityStatus = "UNKNOWN" | "IMMATURE" | "MATURE";
 
 export type AuthUser = {
@@ -77,6 +89,7 @@ export type SocialTargetAccount = {
   platform: PlatformName;
   label: string;
   username: string;
+  account_type?: SocialTargetAccountType | null;
   target_url: string;
   is_active?: boolean;
   comments_enabled?: boolean;

@@ -139,7 +139,9 @@ export function usePipelineDashboard({
         fetchJobs(),
         listSocialPlatforms(),
         listPlatformAccounts(activePlatform),
-        listPlatformTargetAccounts(activePlatform),
+        listPlatformTargetAccounts(activePlatform, {
+          includeInactive: activePage === "instagram-targets",
+        }),
         listExtractionConfigs(activePlatform),
       ]);
       const workerSessionResult = await Promise.allSettled([
@@ -435,7 +437,7 @@ export function usePipelineDashboard({
 
   useEffect(() => {
     void loadDashboard();
-  }, [activePlatform]);
+  }, [activePlatform, activePage]);
 
   useEffect(() => {
     if (!platforms.length) {

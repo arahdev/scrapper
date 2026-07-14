@@ -1,9 +1,17 @@
 import { request, withPlatform } from "./client";
-import type { PlatformName, SocialTargetAccount } from "./types";
+import type {
+  PlatformName,
+  SocialTargetAccount,
+  SocialTargetAccountType,
+} from "./types";
 
-export function listPlatformTargetAccounts(platform: PlatformName) {
+export function listPlatformTargetAccounts(
+  platform: PlatformName,
+  options?: { includeInactive?: boolean },
+) {
+  const includeInactive = options?.includeInactive ? "&include_inactive=true" : "";
   return request<{ items: SocialTargetAccount[] }>(
-    withPlatform("/social-target-accounts", platform),
+    `${withPlatform("/social-target-accounts", platform)}${includeInactive}`,
   );
 }
 
@@ -11,11 +19,12 @@ export function createPlatformTargetAccount(
   platform: PlatformName,
   label: string,
   username: string,
+  accountType: SocialTargetAccountType,
 ) {
   return request<SocialTargetAccount>("/social-target-accounts", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ platform, label, username }),
+    body: JSON.stringify({ platform, label, username, account_type: accountType }),
   });
 }
 
@@ -31,17 +40,23 @@ export function deletePlatformTargetAccount(
   );
 }
 
-export function updatePlatformTargetAccountCommentsEnabled(
+export function updatePlatformTargetAccount(
   platform: PlatformName,
   targetAccountId: number,
-  commentsEnabled: boolean,
+  payload: {
+    label?: string;
+    username?: string;
+    is_active?: boolean;
+    comments_enabled?: boolean;
+    account_type?: SocialTargetAccountType;
+  },
 ) {
   return request<SocialTargetAccount>(
     withPlatform(`/social-target-accounts/${targetAccountId}`, platform),
     {
       method: "PATCH",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ comments_enabled: commentsEnabled }),
+      body: JSON.stringify(payload),
     },
   );
 }

@@ -1,18 +1,38 @@
 from datetime import datetime
+from typing import Literal
 
 from pydantic import BaseModel
 
 from app.features.shared.platforms import PlatformName
+
+SocialTargetAccountType = Literal[
+    "MEDIA",
+    "GOVERNMENT",
+    "POLITICIAN",
+    "PUBLIC_FIGURE",
+    "BRAND",
+    "COMPANY",
+    "ORGANIZATION",
+    "COMMUNITY",
+    "ACADEMIC",
+    "INFLUENCER",
+    "NGO",
+]
 
 
 class SocialTargetAccountCreateRequest(BaseModel):
     platform: PlatformName = "instagram"
     label: str
     username: str
+    account_type: SocialTargetAccountType
 
 
 class SocialTargetAccountUpdateRequest(BaseModel):
-    comments_enabled: bool
+    label: str | None = None
+    username: str | None = None
+    is_active: bool | None = None
+    comments_enabled: bool | None = None
+    account_type: SocialTargetAccountType | None = None
 
 
 class SocialTargetAccountResponse(BaseModel):
@@ -20,6 +40,7 @@ class SocialTargetAccountResponse(BaseModel):
     platform: PlatformName = "instagram"
     label: str
     username: str
+    account_type: SocialTargetAccountType | None = None
     target_url: str
     is_active: bool = True
     comments_enabled: bool = True

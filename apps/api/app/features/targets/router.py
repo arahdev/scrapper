@@ -13,7 +13,7 @@ from app.features.targets.service import (
     create_target_account,
     delete_target_account,
     list_target_accounts,
-    update_target_account_comments_enabled,
+    update_target_account as update_target_account_service,
 )
 from app.features.shared.platforms import PlatformName
 from app.features.shared.response import ApiSuccessResponse, STANDARD_ERROR_RESPONSES
@@ -27,10 +27,15 @@ router = APIRouter(
 
 
 @router.get("", response_model=ApiSuccessResponse[SocialTargetAccountListResponse])
-def list_target_accounts_route(platform: PlatformName = "instagram"):
+def list_target_accounts_route(
+    platform: PlatformName = "instagram",
+    include_inactive: bool = False,
+):
     try:
         return success_response(
-            SocialTargetAccountListResponse(items=list_target_accounts(platform)),
+            SocialTargetAccountListResponse(
+                items=list_target_accounts(platform, include_inactive=include_inactive)
+            ),
             message="Daftar target account berhasil diambil.",
         )
     except ValueError as exc:
@@ -73,13 +78,11 @@ def update_target_account(
     platform: PlatformName = "instagram",
 ):
     try:
-        updated = update_target_account_comments_enabled(
-            target_account_id,
-            comments_enabled=payload.comments_enabled,
-            platform=platform,
-        )
+        updated = update_target_account_service(target_account_id, payload, platform=platform)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except UniqueViolation as exc:
+        raise HTTPException(status_code=409, detail="Target account sudah terdaftar") from exc
     if updated is None:
         raise HTTPException(status_code=404, detail="Social target account not found")
     return success_response(updated, message="Target account berhasil diperbarui.")
