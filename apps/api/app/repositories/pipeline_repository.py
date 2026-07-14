@@ -219,7 +219,7 @@ class DatabasePipelineStore:
                         found, new_count, processed, failed, retry_kind, retry_payload_json,
                         created_at, updated_at
                     ) values (
-                        %s, %s, %s, %s, %s, %s, %s, %s, %s::jsonb, %s, %s,
+                        %s, %s, %s, %s, %s, %s, %s, %s, %s, %s::jsonb, %s, %s,
                         %s, %s, %s, %s, %s, %s::jsonb, %s, %s
                     )
                     on conflict (job_id) do update
