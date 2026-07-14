@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react";
-import { Alert, Button, Card, Col, Descriptions, Flex, Form, Input, Modal, Row, Select, Space, Statistic, Switch, Table, Tag, Tooltip, Typography } from "antd";
+import { Alert, Button, Card, Col, Descriptions, Flex, Form, Input, Modal, Row, Select, Space, Statistic, Switch, Table, Tabs, Tag, Tooltip, Typography } from "antd";
 import type { ColumnsType } from "antd/es/table";
 import {
   CopyOutlined,
@@ -330,6 +330,7 @@ export default function RunningJobsPage({
   onCopyError,
 }: RunningJobsPageProps) {
   const [isDetailModalOpen, setIsDetailModalOpen] = useState(false);
+  const [selectedWorkerTab, setSelectedWorkerTab] = useState<string>("");
   const selectedJobId = isDetailModalOpen ? selectedExecution?.job_id || "" : "";
 
   const chartData = useMemo(
@@ -348,6 +349,20 @@ export default function RunningJobsPage({
   );
 
   const extractionJobColumns = useMemo(() => buildExtractionJobColumns(), []);
+  const effectiveWorkerTabKey = useMemo(() => {
+    if (selectedWorkerTab && workerPoolSessions.some((item) => item.worker_url === selectedWorkerTab)) {
+      return selectedWorkerTab;
+    }
+    return workerPoolSessions[0]?.worker_url || "";
+  }, [selectedWorkerTab, workerPoolSessions]);
+  const selectedWorkerRuntime = useMemo(
+    () => workerPoolSessions.find((item) => item.worker_url === effectiveWorkerTabKey) || null,
+    [effectiveWorkerTabKey, workerPoolSessions],
+  );
+  const selectedWorkerName =
+    selectedWorkerRuntime?.worker_name ||
+    workerSession?.worker_name ||
+    "Primary worker";
 
   function handleViewDetail(jobId: string) {
     onSelectExecutionJob(jobId);
@@ -677,56 +692,76 @@ export default function RunningJobsPage({
                     />
                   </Tooltip>
                 </Space>
+                <Alert
+                  style={{ marginBottom: 16 }}
+                  type="info"
+                  showIcon
+                  message={`Backend queue: ${stats.queued} queued, ${stats.running} running.`}
+                  description="Queued/running di sini merepresentasikan orchestration queue pada backend/Celery. Tabel worker di bawah menunjukkan runtime state dan queue depth internal masing-masing worker."
+                />
                 <Descriptions size="small" column={1} bordered>
                   <Descriptions.Item label="Worker name">
-                    {workerSession?.worker_name || "-"}
+                    {selectedWorkerName}
                   </Descriptions.Item>
-                  <Descriptions.Item label="Worker state">
-                    {workerSession?.worker_busy ? "busy" : "idle"}
-                    {workerSession && workerSession.worker_queue_depth > 1
-                      ? ` | queued ${workerSession.worker_queued_tasks}`
+                  <Descriptions.Item label="Selected worker state">
+                    {selectedWorkerRuntime?.available === false
+                      ? "unavailable"
+                      : selectedWorkerRuntime?.worker_busy
+                        ? "busy"
+                        : "idle"}
+                    {selectedWorkerRuntime && (selectedWorkerRuntime.worker_queue_depth || 0) > 1
+                      ? ` | queued ${selectedWorkerRuntime.worker_queued_tasks ?? 0}`
                       : ""}
                   </Descriptions.Item>
                   <Descriptions.Item label="Current action">
-                    {workerSession?.worker_current_action || "-"}
+                    {selectedWorkerRuntime?.worker_current_action || selectedWorkerRuntime?.error || "-"}
                   </Descriptions.Item>
                   <Descriptions.Item label="Action started">
-                    {formatDate(workerSession?.worker_action_started_at || null)}
+                    {formatDate(selectedWorkerRuntime?.worker_action_started_at || null)}
                   </Descriptions.Item>
                   <Descriptions.Item label="Last completed">
-                    {formatDate(workerSession?.worker_last_completed_at || null)}
+                    {formatDate(selectedWorkerRuntime?.worker_last_completed_at || null)}
                   </Descriptions.Item>
                   <Descriptions.Item label="Last worker error">
-                    {workerSession?.worker_last_error || "-"}
+                    {selectedWorkerRuntime?.worker_last_error || selectedWorkerRuntime?.error || "-"}
                   </Descriptions.Item>
                   <Descriptions.Item label="Browser">
-                    {workerSession?.has_browser ? "Open" : "Closed"}
+                    {selectedWorkerRuntime?.has_browser ? "Open" : "Closed"}
                   </Descriptions.Item>
                   <Descriptions.Item label="Context">
-                    {workerSession?.has_context ? "Ready" : "None"}
+                    {selectedWorkerRuntime?.has_context ? "Ready" : "None"}
                   </Descriptions.Item>
                   <Descriptions.Item label="Page">
-                    {workerSession?.has_page ? "Attached" : "None"}
+                    {selectedWorkerRuntime?.has_page ? "Attached" : "None"}
                   </Descriptions.Item>
                   <Descriptions.Item label="Headless">
-                    {workerSession ? String(workerSession.headless) : "-"}
+                    {selectedWorkerRuntime?.headless != null ? String(selectedWorkerRuntime.headless) : "-"}
                   </Descriptions.Item>
                   <Descriptions.Item label="Extraction mode">
-                    {workerSession?.extraction_mode || "-"}
+                    {selectedWorkerRuntime?.extraction_mode || "-"}
                   </Descriptions.Item>
                   <Descriptions.Item label="Candidate count">
-                    {workerSession?.candidate_count ?? "-"}
+                    {selectedWorkerRuntime?.candidate_count ?? "-"}
                   </Descriptions.Item>
                   <Descriptions.Item label="Storage state">
-                    <span className="table-cell-wrap">{workerSession?.storage_state_path || "-"}</span>
+                    <span className="table-cell-wrap">{selectedWorkerRuntime?.storage_state_path || "-"}</span>
                   </Descriptions.Item>
                   <Descriptions.Item label="URL">
-                    <span className="table-cell-wrap">{workerSession?.url || "-"}</span>
+                    <span className="table-cell-wrap">{selectedWorkerRuntime?.url || "-"}</span>
                   </Descriptions.Item>
                   <Descriptions.Item label="Title">
-                    <span className="table-cell-wrap">{workerSession?.title || "-"}</span>
+                    <span className="table-cell-wrap">{selectedWorkerRuntime?.title || "-"}</span>
                   </Descriptions.Item>
                 </Descriptions>
+                <Tabs
+                  activeKey={effectiveWorkerTabKey}
+                  onChange={setSelectedWorkerTab}
+                  style={{ marginTop: 16 }}
+                  items={workerPoolSessions.map((row) => ({
+                    key: row.worker_url,
+                    label: row.worker_name || row.worker_url,
+                  }))}
+                />
                 <Table<WorkerPoolSessionStatus>
                   size="small"
                   rowKey={(record) => record.worker_url}
@@ -752,7 +787,7 @@ export default function RunningJobsPage({
                           : "unavailable",
                     },
                     {
-                      title: "Queue",
+                      title: "Worker Queue Depth",
                       key: "queue",
                       render: (_, row) => row.worker_queue_depth ?? "-",
                     },
@@ -774,7 +809,7 @@ export default function RunningJobsPage({
                   message={
                     workerSessionApiUnavailable
                       ? "Worker session monitor belum tersedia atau worker sedang tidak bisa dijangkau."
-                      : "Panel ini hanya untuk observability operasional. Debug interaktif tetap dilakukan di Lab."
+                      : "Panel ini menunjukkan runtime state worker. Backlog utama pipeline tetap berada di backend queue sebelum target dipilih ke worker yang idle."
                   }
                 />
               </Card>

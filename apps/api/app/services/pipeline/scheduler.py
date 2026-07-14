@@ -8,7 +8,6 @@ from app.features.pipeline.repository import pipeline_store
 from app.features.pipeline.schemas import PipelineActionRequest
 from app.features.shared.platforms import PlatformName
 from app.repositories.platform_repository import list_social_platforms
-from app.clients.worker_client import assign_platform_job_workers
 from app.services.pipeline.execution import payload_for_target, resolve_targets
 
 logger = logging.getLogger(__name__)
@@ -50,17 +49,14 @@ def run_due_auto_pipeline_for_platform(platform: PlatformName) -> bool:
         )
         return False
 
-    worker_urls = assign_platform_job_workers(platform, len(targets))
     dispatched = 0
-    for index, target in enumerate(targets):
+    for target in targets:
         if pipeline_store.get_status(platform).mode != "auto_running":
             break
         target_payload = payload_for_target(payload, target.id)
         try:
-            assigned_worker_url = worker_urls[index] if index < len(worker_urls) else None
             enqueue_scheduled_full_pipeline(
                 target_payload,
-                worker_url=assigned_worker_url,
             )
             dispatched += 1
         except Exception as exc:  # pragma: no cover - defensive logging around scheduler loop
