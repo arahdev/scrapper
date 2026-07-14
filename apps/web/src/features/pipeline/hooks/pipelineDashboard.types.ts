@@ -1,4 +1,4 @@
-import type { PlatformName, SocialPlatform, SocialTargetAccount, TargetScope } from "../../../lib/api";
+import type { PlatformName, SocialPlatform, SocialTargetAccount } from "../../../lib/api";
 import type { JobSummary } from "../../../lib/app-helpers";
 
 export type HealthState = {
@@ -17,8 +17,7 @@ export type UsePipelineDashboardOptions = {
 export type BuildActionPayloadOptions = {
   activePlatform: PlatformName;
   selectedAccountId: string;
-  targetScope: TargetScope;
-  selectedTargetAccountId: string;
+  selectedTargetAccountIds: string[];
   maxScroll: string;
   stopAfterNoNew: string;
   minDelay: string;
@@ -46,8 +45,7 @@ export type ValidateBeforeActionOptions = {
   incrementalMaxPosts: string;
   minDelay: string;
   maxDelay: string;
-  targetScope: TargetScope;
-  selectedTargetAccountId: string;
+  selectedTargetAccountIds: string[];
 };
 
 export type PipelineStats = {
@@ -81,5 +79,5 @@ export const CRAWL_SETTINGS_DEFAULTS = {
   max_delay: 10.0,
 } as const;
 
-export type SelectedTargetAccount = SocialTargetAccount | null;
+export type SelectedTargetAccount = SocialTargetAccount[];
 export type VisibleJobs = JobSummary[];

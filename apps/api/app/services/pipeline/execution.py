@@ -38,19 +38,36 @@ DEFAULT_INCREMENTAL_EXISTING_LIMIT = 15
 
 
 def resolve_targets(payload: PipelineActionRequest) -> list[SocialTargetAccountResponse]:
+    if payload.target_account_ids:
+        targets: list[SocialTargetAccountResponse] = []
+        seen_target_ids: set[int] = set()
+        for target_account_id in payload.target_account_ids:
+            if target_account_id in seen_target_ids:
+                continue
+            seen_target_ids.add(target_account_id)
+            target = get_social_target_account(target_account_id, payload.platform)
+            if target is None:
+                raise ValueError("Social target account not found")
+            targets.append(target)
+        return targets
+
     if payload.target_scope == "all_active_targets":
         targets = list_social_target_accounts(payload.platform)
         if not targets:
             raise ValueError("Belum ada active target account untuk Auto Pipeline.")
         return targets
 
-    if payload.target_account_id is not None:
-        target = get_social_target_account(payload.target_account_id, payload.platform)
-        if target is None:
-            raise ValueError("Social target account not found")
-        return [target]
+    raise ValueError("Pilih minimal satu registered target account.")
 
-    raise ValueError("Pilih registered target account untuk Run Once.")
+
+def payload_for_target(payload: PipelineActionRequest, target_account_id: int) -> PipelineActionRequest:
+    return payload.model_copy(
+        update={
+            "target_scope": "specific_target",
+            "target_account_id": target_account_id,
+            "target_account_ids": [target_account_id],
+        }
+    )
 
 
 def run_stage(
@@ -205,7 +222,7 @@ def _run_stage1_discover(
         extraction_mode="post",
         extraction_config_id=payload.stage_configs.discover_config_id,
         pipeline_job_id=pipeline_job_id,
-        target_account_id=payload.target_account_id,
+        target_account_id=target_account_id,
         execution_options=discover_execution_options(
             payload,
             target,
@@ -217,7 +234,7 @@ def _run_stage1_discover(
         target_account_id=target_account_id,
         rows=(job.result or {}).get("raw_rows") or [],
     )
-    if job.status == "succeeded" and payload.target_account_id == target.id:
+    if job.status == "succeeded" and target_account_id == target.id:
         update_target_account_last_crawled_at(target.id, platform=payload.platform)
     stage_finished_at = datetime.now(UTC)
     found = (job.result or {}).get("candidate_count")
@@ -253,7 +270,7 @@ def _run_stage2_details(
                 extraction_mode="caption",
                 extraction_config_id=payload.stage_configs.caption_config_id,
                 pipeline_job_id=pipeline_job_id,
-                target_account_id=payload.target_account_id,
+                target_account_id=target_account_id,
             )
             rows = (job.result or {}).get("raw_rows") or []
             row = rows[0] if rows else {}
@@ -313,7 +330,7 @@ def _run_stage3_comments(
             extraction_mode="comment",
             extraction_config_id=payload.stage_configs.comments_config_id,
             pipeline_job_id=pipeline_job_id,
-            target_account_id=payload.target_account_id,
+            target_account_id=target_account_id,
             execution_options=comment_execution_options(payload, comment_count=content["comment_count"]),
         )
         scroll_plan = (job.result or {}).get("scroll_plan") or {}
@@ -360,6 +377,89 @@ def execute_discover_once(payload: PipelineActionRequest) -> PipelineExecutionSu
     target = resolve_targets(payload)[0]
     target_account_id = target_account_id_for_persistence(target)
     execution_id = uuid4()
+    summary = build_running_execution_summary(
+        job_id=execution_id,
+        target=target,
+        job_type="post",
+        started_at=started_at,
+        execution_type="manual_once",
+        stage_progress=PipelineStageProgress(job_1=stage1_progress()),
+    )
+    persist_execution(
+        platform=payload.platform,
+        summary=summary,
+        payload=payload,
+        retry_kind="discover-once",
+    )
+
+    try:
+        job, persist_metrics, found, stage_started_at, stage_finished_at = _run_stage1_discover(
+            payload,
+            target,
+            pipeline_job_id=execution_id,
+            target_account_id=target_account_id,
+        )
+    except (ValueError, WorkerClientError) as exc:
+        _record_failed_execution(
+            payload=payload,
+            summary=summary.model_copy(update={"failed": 1}),
+            started_at=started_at,
+            retry_kind="discover-once",
+            error=exc,
+        )
+        raise
+
+    finished_at = datetime.now(UTC)
+    failed = 1 if job.error or job.status == "failed" else 0
+    summary = summary.model_copy(
+        update={
+            "status": job.status,
+            "finished_at": finished_at,
+            "duration": format_duration(started_at, finished_at),
+            "error_message": job.error,
+            "found": found,
+            "new": persist_metrics["new"],
+            "processed": persist_metrics["processed"],
+            "failed": failed,
+            "stage_progress": PipelineStageProgress(
+                job_1=stage1_progress(
+                    found=found,
+                    new=persist_metrics["new"],
+                    existing=persist_metrics["existing"],
+                    duration=format_duration(stage_started_at, stage_finished_at),
+                )
+            ),
+        }
+    )
+    pipeline_store.mark_manual_activity(payload.platform, "Run Discover Once selesai.")
+    return persist_execution(
+        platform=payload.platform,
+        summary=summary,
+        payload=payload,
+        retry_kind="discover-once",
+    )
+
+
+def submit_discover_once(payload: PipelineActionRequest) -> PipelineExecutionSummary:
+    started_at = datetime.now(UTC)
+    target = resolve_targets(payload)[0]
+    summary = build_running_execution_summary(
+        job_id=uuid4(),
+        target=target,
+        job_type="post",
+        started_at=started_at,
+        execution_type="manual_once",
+        stage_progress=PipelineStageProgress(job_1=stage1_progress()),
+        status="queued",
+    )
+    persist_execution(platform=payload.platform, summary=summary, payload=payload, retry_kind="discover-once")
+    pipeline_store.mark_manual_activity(payload.platform, "Run Discover Once masuk queue.")
+    return summary
+
+
+def continue_discover_once(payload: PipelineActionRequest, execution_id, started_at: datetime) -> PipelineExecutionSummary:
+    target = resolve_targets(payload)[0]
+    target_account_id = target_account_id_for_persistence(target)
     summary = build_running_execution_summary(
         job_id=execution_id,
         target=target,
@@ -572,7 +672,7 @@ def _run_full_pipeline_once(
         )
         raise
 
-    if not errors and payload.target_account_id == target.id:
+    if not errors and target_account_id == target.id:
         update_target_account_last_crawled_at(target.id, platform=payload.platform)
 
     finished_at = datetime.now(UTC)
@@ -621,9 +721,10 @@ def submit_full_pipeline_once(payload: PipelineActionRequest) -> PipelineExecuti
         started_at=started_at,
         execution_type="manual_once",
         stage_progress=PipelineStageProgress(),
+        status="queued",
     )
     persist_execution(platform=payload.platform, summary=summary, payload=payload, retry_kind="full-pipeline-once")
-    pipeline_store.mark_manual_activity(payload.platform, "Run Full Pipeline Once sedang berjalan.")
+    pipeline_store.mark_manual_activity(payload.platform, "Run Full Pipeline Once masuk queue.")
     return summary
 
 

@@ -2,6 +2,7 @@ import { request, withPlatform } from "./client";
 import type {
   ExtractionJobDetailList,
   PipelineActionPayload,
+  PipelineDispatchResponse,
   PipelineExecutionSummary,
   PipelineStatus,
   PlatformName,
@@ -44,7 +45,7 @@ export function getExecutionJobs(
 }
 
 export function runDiscoverOnce(payload: PipelineActionPayload) {
-  return request<PipelineExecutionSummary>("/pipelines/instagram/run-discover-once", {
+  return request<PipelineDispatchResponse>("/pipelines/instagram/run-discover-once", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(payload),
@@ -52,7 +53,7 @@ export function runDiscoverOnce(payload: PipelineActionPayload) {
 }
 
 export function runFullPipelineOnce(payload: PipelineActionPayload) {
-  return request<PipelineExecutionSummary>("/pipelines/instagram/run-full-pipeline-once", {
+  return request<PipelineDispatchResponse>("/pipelines/instagram/run-full-pipeline-once", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(payload),

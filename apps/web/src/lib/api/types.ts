@@ -107,8 +107,6 @@ export type WorkerSessionStatus = {
   worker_queue_depth: number;
 };
 
-export type TargetScope = "all_active_targets" | "specific_target";
-
 export type PipelineCrawlSettings = {
   max_scroll: number;
   stop_after_no_new_items: number;
@@ -130,12 +128,16 @@ export type PipelineStageConfigs = {
 export type PipelineActionPayload = {
   platform: PlatformName;
   account_id: string;
-  target_scope: TargetScope;
-  target_account_id?: number | null;
+  target_account_ids: number[];
   crawl_settings: PipelineCrawlSettings;
   initial_limits: PipelineLimits;
   incremental_limits: PipelineLimits;
   stage_configs: PipelineStageConfigs;
+};
+
+export type PipelineDispatchResponse = {
+  items: PipelineExecutionSummary[];
+  total_targets: number;
 };
 
 export type PipelineStatusMode = "manual" | "auto_running" | "stopped" | "error";

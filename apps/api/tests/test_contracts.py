@@ -310,15 +310,15 @@ class PipelineValidationTests(unittest.TestCase):
     def test_valid_run_once_payload_passes(self) -> None:
         validate_pipeline_payload(
             self._payload(),
-            require_specific_target=True,
             require_full_pipeline=True,
         )
 
-    def test_run_once_requires_specific_target_scope(self) -> None:
-        with self.assertRaisesRegex(ValueError, "Run Once hanya boleh memakai specific_target."):
+    def test_payload_requires_at_least_one_target(self) -> None:
+        with self.assertRaisesRegex(ValueError, "Pilih minimal satu registered target account."):
             validate_pipeline_payload(
-                self._payload(target_scope="all_active_targets"),
-                require_specific_target=True,
+                self._payload(target_scope="all_active_targets").model_copy(
+                    update={"target_account_id": None, "target_account_ids": []}
+                ),
                 require_full_pipeline=True,
             )
 
@@ -329,22 +329,7 @@ class PipelineValidationTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "Config Job 2 wajib dipilih."):
             validate_pipeline_payload(
                 payload,
-                require_specific_target=True,
                 require_full_pipeline=True,
-            )
-
-    def test_run_once_requires_target_selection(self) -> None:
-        payload = self._payload()
-        payload.target_account_id = None
-
-        with self.assertRaisesRegex(
-            ValueError,
-            "Pilih registered target account untuk Run Once.",
-        ):
-            validate_pipeline_payload(
-                payload,
-                require_specific_target=True,
-                require_full_pipeline=False,
             )
 
 
@@ -379,7 +364,7 @@ class AutoPipelineServiceTests(unittest.TestCase):
 
         _, kwargs = start_auto.call_args
         self.assertEqual(kwargs["auto_payload"], payload)
-        self.assertEqual(kwargs["message"], "Auto Pipeline aktif dan siap memproses semua active targets.")
+        self.assertEqual(kwargs["message"], "Auto Pipeline aktif dan siap memproses target yang dipilih.")
 
 
 class ManualPipelineQueueDispatchTests(unittest.TestCase):

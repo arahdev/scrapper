@@ -6,6 +6,7 @@ from app.clients.worker_client import WorkerClientError
 from app.features.jobs.schemas import ExtractionJobDetailListResponse
 from app.features.pipeline.schemas import (
     PipelineActionRequest,
+    PipelineDispatchResponse,
     PipelineExecutionListResponse,
     PipelineExecutionSummary,
     PipelineStatusResponse,
@@ -86,7 +87,7 @@ def get_execution_jobs(
     )
 
 
-@router.post("/run-discover-once", response_model=ApiSuccessResponse[PipelineExecutionSummary])
+@router.post("/run-discover-once", response_model=ApiSuccessResponse[PipelineDispatchResponse])
 def run_discover_once(payload: PipelineActionRequest):
     try:
         return success_response(
@@ -99,7 +100,7 @@ def run_discover_once(payload: PipelineActionRequest):
         raise HTTPException(status_code=502, detail=str(exc)) from exc
 
 
-@router.post("/run-full-pipeline-once", response_model=ApiSuccessResponse[PipelineExecutionSummary])
+@router.post("/run-full-pipeline-once", response_model=ApiSuccessResponse[PipelineDispatchResponse])
 def run_full_pipeline_once(
     payload: PipelineActionRequest,
 ):

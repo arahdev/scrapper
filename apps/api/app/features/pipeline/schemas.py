@@ -2,12 +2,11 @@ from datetime import datetime
 from typing import Literal
 from uuid import UUID
 
-from pydantic import BaseModel
+from pydantic import BaseModel, model_validator
 
 from app.features.shared.platforms import PlatformName
 
 PipelineStatusMode = Literal["manual", "auto_running", "stopped", "error"]
-PipelineTargetScope = Literal["all_active_targets", "specific_target"]
 PipelineExecutionType = Literal["manual_once", "scheduled"]
 
 
@@ -32,12 +31,30 @@ class PipelineStageConfigSelection(BaseModel):
 class PipelineActionRequest(BaseModel):
     platform: PlatformName = "instagram"
     account_id: UUID
-    target_scope: PipelineTargetScope
+    target_scope: Literal["all_active_targets", "specific_target"] | None = None
     target_account_id: int | None = None
+    target_account_ids: list[int] = []
     crawl_settings: PipelineCrawlSettings
     initial_limits: PipelineLimits
     incremental_limits: PipelineLimits
     stage_configs: PipelineStageConfigSelection
+
+    @model_validator(mode="before")
+    @classmethod
+    def normalize_target_fields(cls, data):
+        if not isinstance(data, dict):
+            return data
+        normalized = dict(data)
+        target_ids = normalized.get("target_account_ids")
+        if target_ids is None:
+            target_ids = []
+        if not isinstance(target_ids, list):
+            target_ids = [target_ids]
+        normalized["target_account_ids"] = [int(item) for item in target_ids if item is not None]
+
+        if not normalized["target_account_ids"] and normalized.get("target_account_id") is not None:
+            normalized["target_account_ids"] = [int(normalized["target_account_id"])]
+        return normalized
 
 
 class PipelineStatusResponse(BaseModel):
@@ -99,3 +116,8 @@ class PipelineExecutionSummary(BaseModel):
 
 class PipelineExecutionListResponse(BaseModel):
     items: list[PipelineExecutionSummary]
+
+
+class PipelineDispatchResponse(BaseModel):
+    items: list[PipelineExecutionSummary]
+    total_targets: int

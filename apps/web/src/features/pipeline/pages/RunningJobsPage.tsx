@@ -22,7 +22,6 @@ import type {
   SocialAccount,
   SocialPlatform,
   SocialTargetAccount,
-  TargetScope,
   WorkerSessionStatus,
 } from "../../../lib/api";
 import {
@@ -52,11 +51,9 @@ export type RunningJobsPageProps = {
   selectedAccountId: string;
   validAccounts: SocialAccount[];
   onSelectAccount: (accountId: string) => Promise<void>;
-  targetScope: TargetScope;
-  onTargetScopeChange: (value: TargetScope) => void;
   activeTargetCount: number;
-  selectedTargetAccountId: string;
-  onSelectedTargetAccountChange: (value: string) => void;
+  selectedTargetAccountIds: string[];
+  onSelectedTargetAccountsChange: (value: string[]) => void;
   targetAccounts: SocialTargetAccount[];
   pipelineTargetUrl: string;
   specificTargetCrawlMode: string;
@@ -263,11 +260,9 @@ export default function RunningJobsPage({
   selectedAccountId,
   validAccounts,
   onSelectAccount,
-  targetScope,
-  onTargetScopeChange,
   activeTargetCount,
-  selectedTargetAccountId,
-  onSelectedTargetAccountChange,
+  selectedTargetAccountIds,
+  onSelectedTargetAccountsChange,
   targetAccounts,
   pipelineTargetUrl,
   specificTargetCrawlMode,
@@ -432,50 +427,36 @@ export default function RunningJobsPage({
                 </div>
 
                 <div className="soft-block">
-                  <Text className="eyebrow-text">Target Scope</Text>
+                  <Text className="eyebrow-text">Target Selection</Text>
                   <Form layout="vertical">
-                    <Form.Item label="Execution Scope" style={{ marginBottom: targetScope === "specific_target" ? 16 : 0 }}>
+                    <Form.Item label="Registered Target Accounts" style={{ marginBottom: 8 }}>
                       <Select
-                        value={targetScope}
-                        options={[
-                          { value: "all_active_targets", label: "All Active Targets" },
-                          { value: "specific_target", label: "Specific Target" },
-                        ]}
-                        onChange={(value) => onTargetScopeChange(value as TargetScope)}
+                        mode="multiple"
+                        value={selectedTargetAccountIds}
+                        placeholder="Pilih satu atau lebih target account"
+                        options={targetAccounts.map((target) => ({
+                          value: String(target.id),
+                          label: `${target.label} (@${target.username})`,
+                        }))}
+                        onChange={onSelectedTargetAccountsChange}
                       />
                     </Form.Item>
-                    {targetScope === "specific_target" ? (
-                      <>
-                        <Form.Item label="Registered Target Account" style={{ marginBottom: 8 }}>
-                          <Select
-                            value={selectedTargetAccountId || undefined}
-                            placeholder="Pilih target account"
-                            options={targetAccounts.map((target) => ({
-                              value: String(target.id),
-                              label: `${target.label} (@${target.username})`,
-                            }))}
-                            onChange={onSelectedTargetAccountChange}
-                          />
-                        </Form.Item>
-                        <Text type="secondary">Effective Target: {pipelineTargetUrl || "-"}</Text>
-                      </>
-                    ) : (
-                      <Alert
-                        type="info"
-                        showIcon
-                        message={`Auto Pipeline will process all active target accounts. Total active targets: ${activeTargetCount}`}
-                      />
-                    )}
+                    <Text type="secondary">
+                      {selectedTargetAccountIds.length
+                        ? `Selected targets: ${selectedTargetAccountIds.length} dari ${activeTargetCount} active target(s).`
+                        : "Belum ada target yang dipilih."}
+                    </Text>
+                    {pipelineTargetUrl ? <Text type="secondary">Effective Target: {pipelineTargetUrl}</Text> : null}
                   </Form>
                 </div>
 
                 <div className="soft-block">
                   <Text className="eyebrow-text">Crawl Strategy</Text>
-                  {targetScope === "all_active_targets" ? (
+                  {selectedTargetAccountIds.length !== 1 ? (
                     <Alert
                       type="info"
                       showIcon
-                      message="Crawl mode akan dideteksi per target account selama scheduled execution."
+                      message="Crawl mode akan dideteksi per target account. Jika target yang dipilih campuran, batch ini bisa berisi initial dan incremental crawl sekaligus."
                     />
                   ) : (
                     <Flex vertical gap={8}>
@@ -628,8 +609,8 @@ export default function RunningJobsPage({
                 <div className="soft-block dashed">
                   <Text className="eyebrow-text">Action</Text>
                   <Paragraph className="section-copy">
-                    Run Once dipakai untuk manual testing satu target. Auto Pipeline dipakai untuk
-                    scheduler semua target aktif.
+                    Manual dan Auto sekarang memakai daftar target yang sama. Pilih satu atau lebih
+                    target, lalu action akan dijalankan ke semua target terpilih.
                   </Paragraph>
                   <Space wrap>
                     <Button

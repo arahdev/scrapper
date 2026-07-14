@@ -31,6 +31,7 @@ def build_running_execution_summary(
     job_type: str,
     started_at: datetime,
     execution_type: str = "manual_once",
+    status: str = "running",
     stage_progress: PipelineStageProgress | None = None,
 ) -> PipelineExecutionSummary:
     return PipelineExecutionSummary(
@@ -38,7 +39,7 @@ def build_running_execution_summary(
         execution_type=execution_type,
         job_type=job_type,
         target_account=f"{target.label} (@{target.username})",
-        status="running",
+        status=status,
         started_at=started_at,
         finished_at=None,
         duration=None,

@@ -29,7 +29,6 @@ import {
   type SocialAccount,
   type SocialPlatform,
   type SocialTargetAccount,
-  type TargetScope,
   type WorkerSessionStatus,
 } from "../../../lib/api";
 import { type JobSummary, type RecentJobRow } from "../../../lib/app-helpers";
@@ -63,8 +62,7 @@ export function usePipelineDashboard({
   const [targetAccounts, setTargetAccounts] = useState<SocialTargetAccount[]>([]);
   const [extractionConfigs, setExtractionConfigs] = useState<ExtractionConfig[]>([]);
   const [selectedAccountId, setSelectedAccountId] = useState("");
-  const [targetScope, setTargetScope] = useState<TargetScope>("all_active_targets");
-  const [selectedTargetAccountId, setSelectedTargetAccountId] = useState("");
+  const [selectedTargetAccountIds, setSelectedTargetAccountIds] = useState<string[]>([]);
   const [selectedDiscoverConfigId, setSelectedDiscoverConfigId] = useState("");
   const [selectedCaptionConfigId, setSelectedCaptionConfigId] = useState("");
   const [selectedCommentsConfigId, setSelectedCommentsConfigId] = useState("");
@@ -97,9 +95,11 @@ export function usePipelineDashboard({
   const discoverConfigs = extractionConfigs.filter((config) => config.extraction_mode === "post");
   const captionConfigs = extractionConfigs.filter((config) => config.extraction_mode === "caption");
   const commentConfigs = extractionConfigs.filter((config) => config.extraction_mode === "comment");
-  const selectedTargetAccount =
-    targetAccounts.find((target) => String(target.id) === selectedTargetAccountId) || null;
-  const pipelineTargetUrl = selectedTargetAccount?.target_url || "";
+  const selectedTargetAccounts = targetAccounts.filter((target) =>
+    selectedTargetAccountIds.includes(String(target.id)),
+  );
+  const pipelineTargetUrl =
+    selectedTargetAccounts.length === 1 ? selectedTargetAccounts[0].target_url : "";
   const activeTargetCount = targetAccounts.filter((target) => target.is_active !== false).length;
 
   async function loadPipelineWorkspace() {
@@ -169,16 +169,13 @@ export function usePipelineDashboard({
         }
         return nextValidAccounts[0]?.id || "";
       });
-      setSelectedTargetAccountId((current) => {
-        if (
-          current &&
-          targetAccountsResponse.items.some((item) => String(item.id) === current)
-        ) {
-          return current;
+      setSelectedTargetAccountIds((current) => {
+        const availableIds = new Set(targetAccountsResponse.items.map((item) => String(item.id)));
+        const nextSelected = current.filter((item) => availableIds.has(item));
+        if (nextSelected.length) {
+          return nextSelected;
         }
-        return targetAccountsResponse.items[0]
-          ? String(targetAccountsResponse.items[0].id)
-          : "";
+        return targetAccountsResponse.items[0] ? [String(targetAccountsResponse.items[0].id)] : [];
       });
 
       const workerSessionResponse = workerSessionResult[1];
@@ -258,15 +255,13 @@ export function usePipelineDashboard({
         incrementalMaxPosts,
         minDelay,
         maxDelay,
-        targetScope,
-        selectedTargetAccountId,
+        selectedTargetAccountIds,
       });
       await handleSelectAccount(selectedAccountId);
       const payload = buildActionPayload({
         activePlatform,
         selectedAccountId,
-        targetScope,
-        selectedTargetAccountId,
+        selectedTargetAccountIds,
         maxScroll,
         stopAfterNoNew,
         minDelay,
@@ -280,28 +275,36 @@ export function usePipelineDashboard({
       });
 
       if (action === "discover-once") {
-        const requestPromise = runDiscoverOnce(payload);
-        window.setTimeout(() => {
-          void loadPipelineWorkspace();
-        }, 750);
-        await requestPromise;
-        setStatusMessage("Run Discover Once telah dikirim ke backend API.");
-      } else if (action === "full-pipeline-once") {
-        const summary = await runFullPipelineOnce(payload);
-        setSelectedExecutionJobId(summary.job_id);
-        setLatestExecution(summary);
+        const dispatch = await runDiscoverOnce(payload);
+        const firstItem = dispatch.items[0] || null;
+        if (firstItem) {
+          setSelectedExecutionJobId(firstItem.job_id);
+          setLatestExecution(firstItem);
+        }
         setRecentExecutions((current) => {
-          const next = [summary, ...current.filter((item) => item.job_id !== summary.job_id)];
-          return next.slice(0, 100);
+          const incomingIds = new Set(dispatch.items.map((item) => item.job_id));
+          return [...dispatch.items, ...current.filter((item) => !incomingIds.has(item.job_id))].slice(0, 100);
         });
-        setStatusMessage("Run Full Pipeline Once sudah masuk queue backend dan sedang berjalan.");
+        setStatusMessage(
+          `Run Discover Once telah dikirim untuk ${dispatch.total_targets} target.`,
+        );
+      } else if (action === "full-pipeline-once") {
+        const dispatch = await runFullPipelineOnce(payload);
+        const firstItem = dispatch.items[0] || null;
+        if (firstItem) {
+          setSelectedExecutionJobId(firstItem.job_id);
+          setLatestExecution(firstItem);
+        }
+        setRecentExecutions((current) => {
+          const incomingIds = new Set(dispatch.items.map((item) => item.job_id));
+          return [...dispatch.items, ...current.filter((item) => !incomingIds.has(item.job_id))].slice(0, 100);
+        });
+        setStatusMessage(
+          `Run Full Pipeline Once sudah masuk queue untuk ${dispatch.total_targets} target.`,
+        );
       } else if (action === "start-auto") {
-        await startAutoPipeline({
-          ...payload,
-          target_scope: "all_active_targets",
-          target_account_id: null,
-        });
-        setStatusMessage("Start Auto Pipeline telah dikirim ke backend API.");
+        await startAutoPipeline(payload);
+        setStatusMessage("Start Auto Pipeline telah dikirim ke backend API untuk target terpilih.");
       } else {
         await stopAutoPipeline(activePlatform);
         setStatusMessage("Stop Auto Pipeline telah dikirim ke backend API.");
@@ -418,7 +421,7 @@ export function usePipelineDashboard({
       ? "Busy"
       : "Idle"
     : "Stopped";
-  const { hasLastCrawledAtField, specificTargetCrawlMode } = deriveCrawlMode(selectedTargetAccount);
+  const { hasLastCrawledAtField, specificTargetCrawlMode } = deriveCrawlMode(selectedTargetAccounts);
 
   useEffect(() => {
     void loadDashboard();
@@ -522,7 +525,7 @@ export function usePipelineDashboard({
     selectedCommentsConfigId,
     selectedDiscoverConfigId,
     selectedExecution,
-    selectedTargetAccountId,
+    selectedTargetAccountIds,
     setIncrementalMaxPosts,
     setInitialMaxPosts,
     setMaxDelay,
@@ -534,15 +537,13 @@ export function usePipelineDashboard({
     setSelectedDiscoverConfigId,
     setSelectedExecutionJobId: selectExecutionJob,
     setSelectedExecutionJobsPage: changeSelectedExecutionJobsPage,
-    setSelectedTargetAccountId,
+    setSelectedTargetAccountIds,
     setStopAfterNoNew,
-    setTargetScope,
     specificTargetCrawlMode,
     stats,
     statusMessage,
     stopAfterNoNew,
     targetAccounts,
-    targetScope,
     validAccounts,
     workerBrowserStatus,
     workerRuntimeLabel,
