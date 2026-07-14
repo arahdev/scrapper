@@ -1,15 +1,20 @@
-import { FormEvent, useState } from "react";
+import { FormEvent, useMemo, useState } from "react";
 import { DeleteOutlined, EditOutlined, InfoCircleOutlined, ReloadOutlined } from "@ant-design/icons";
-import { Button, Card, Col, Form, Input, Modal, Row, Select, Space, Switch, Table, Tag, Tooltip, Typography } from "antd";
+import { Alert, Button, Card, Col, Form, Input, Modal, Row, Select, Space, Switch, Table, Tag, Tooltip, Typography } from "antd";
 import type { ColumnsType } from "antd/es/table";
 import {
   createPlatformTargetAccount,
   deletePlatformTargetAccount,
+  syncPlatformTargetAccountProfiles,
   updatePlatformTargetAccount,
+  type ExtractionConfig,
   type PlatformName,
+  type SocialAccount,
   type SocialTargetAccount,
+  type SocialTargetAccountProfileSyncResponse,
   type SocialTargetAccountType,
 } from "../../../lib/api";
+import { extractionConfigOptionLabel } from "../../../lib/app-helpers";
 
 const { Text, Title } = Typography;
 
@@ -32,13 +37,21 @@ const ACCOUNT_TYPE_OPTIONS: Array<{
 
 type PlatformTargetAccountsPageProps = {
   platform: PlatformName;
+  accounts: SocialAccount[];
+  extractionConfigs: ExtractionConfig[];
+  selectedAccountId: string;
   targets: SocialTargetAccount[];
+  onSelectAccount: (accountId: string) => Promise<void>;
   onRefreshTargets: () => Promise<void>;
 };
 
 export default function PlatformTargetAccountsPage({
   platform,
+  accounts,
+  extractionConfigs,
+  selectedAccountId,
   targets,
+  onSelectAccount,
   onRefreshTargets,
 }: PlatformTargetAccountsPageProps) {
   const [label, setLabel] = useState("");
@@ -47,6 +60,9 @@ export default function PlatformTargetAccountsPage({
   const [status, setStatus] = useState("Daftarkan target account untuk platform aktif.");
   const [busy, setBusy] = useState(false);
   const [editingTarget, setEditingTarget] = useState<SocialTargetAccount | null>(null);
+  const [selectedSyncTargetIds, setSelectedSyncTargetIds] = useState<number[]>([]);
+  const [selectedProfileConfigId, setSelectedProfileConfigId] = useState<string>("");
+  const [syncSummary, setSyncSummary] = useState<SocialTargetAccountProfileSyncResponse | null>(null);
   const [editForm] = Form.useForm<{
     label: string;
     username: string;
@@ -54,6 +70,14 @@ export default function PlatformTargetAccountsPage({
     is_active: boolean;
     comments_enabled: boolean;
   }>();
+  const profileConfigs = useMemo(
+    () => extractionConfigs.filter((config) => config.extraction_mode === "profile"),
+    [extractionConfigs],
+  );
+  const selectableTargets = useMemo(
+    () => targets.filter((target) => target.is_active !== false),
+    [targets],
+  );
 
   async function handleCreateTarget(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -88,6 +112,42 @@ export default function PlatformTargetAccountsPage({
       await deletePlatformTargetAccount(platform, targetAccountId);
       await onRefreshTargets();
       setStatus("Target account dihapus.");
+    } catch (error) {
+      setStatus(error instanceof Error ? error.message : String(error));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleSyncProfiles() {
+    if (!selectedAccountId) {
+      setStatus("Pilih social account terlebih dahulu.");
+      return;
+    }
+    if (!selectedProfileConfigId) {
+      setStatus("Pilih stage config profile.");
+      return;
+    }
+    if (selectedSyncTargetIds.length === 0) {
+      setStatus("Pilih minimal satu target account.");
+      return;
+    }
+
+    setBusy(true);
+    setSyncSummary(null);
+    setStatus("Menjalankan sync profile target...");
+    try {
+      await onSelectAccount(selectedAccountId);
+      const result = await syncPlatformTargetAccountProfiles(platform, {
+        account_id: selectedAccountId,
+        extraction_config_id: selectedProfileConfigId,
+        target_account_ids: selectedSyncTargetIds,
+      });
+      setSyncSummary(result);
+      await onRefreshTargets();
+      setStatus(
+        `Sync profile selesai. ${result.synced_count} berhasil, ${result.failed_count} gagal.`,
+      );
     } catch (error) {
       setStatus(error instanceof Error ? error.message : String(error));
     } finally {
@@ -185,50 +245,130 @@ export default function PlatformTargetAccountsPage({
     <section className="page-section">
       <Row gutter={[18, 18]}>
         <Col xs={24} lg={8}>
-          <Card
-            className="panel-card"
-            title={
-              <div className="panel-card-title">
-                <Text className="eyebrow-text">Social Targets</Text>
-                <Space size={8} align="center">
-                  <Title level={4} className="panel-card-heading" style={{ marginBottom: 0 }}>
-                    Tambah target account
-                  </Title>
-                  <Tooltip title="Pengaturan detail target seperti status aktif dan comments stage dikelola lewat menu edit.">
-                    <InfoCircleOutlined style={{ color: "rgba(20, 32, 74, 0.45)" }} />
+          <Space direction="vertical" size={18} style={{ width: "100%" }}>
+            <Card
+              className="panel-card"
+              title={
+                <div className="panel-card-title">
+                  <Text className="eyebrow-text">Social Targets</Text>
+                  <Space size={8} align="center">
+                    <Title level={4} className="panel-card-heading" style={{ marginBottom: 0 }}>
+                      Tambah target account
+                    </Title>
+                    <Tooltip title="Pengaturan detail target seperti status aktif dan comments stage dikelola lewat menu edit.">
+                      <InfoCircleOutlined style={{ color: "rgba(20, 32, 74, 0.45)" }} />
+                    </Tooltip>
+                  </Space>
+                </div>
+              }
+            >
+              <Form layout="vertical" onSubmitCapture={(event) => void handleCreateTarget(event as FormEvent<HTMLFormElement>)}>
+                <Form.Item label="Label">
+                  <Input value={label} placeholder="Mis. Narasi" onChange={(event) => setLabel(event.target.value)} />
+                </Form.Item>
+                <Form.Item label="Username">
+                  <Input value={username} placeholder="narasinewsroom" onChange={(event) => setUsername(event.target.value)} />
+                </Form.Item>
+                <Form.Item label="Account Type" required>
+                  <Select
+                    value={accountType}
+                    placeholder="Pilih jenis account"
+                    options={ACCOUNT_TYPE_OPTIONS}
+                    onChange={(value) => setAccountType(value)}
+                  />
+                </Form.Item>
+                <Space wrap>
+                  <Button type="primary" htmlType="submit" loading={busy}>
+                    Tambah Target
+                  </Button>
+                  <Tooltip title="Refresh Targets">
+                    <Button shape="circle" icon={<ReloadOutlined />} onClick={() => void onRefreshTargets()} aria-label="Refresh Targets" />
                   </Tooltip>
                 </Space>
-              </div>
-            }
-          >
-            <Form layout="vertical" onSubmitCapture={(event) => void handleCreateTarget(event as FormEvent<HTMLFormElement>)}>
-              <Form.Item label="Label">
-                <Input value={label} placeholder="Mis. Narasi" onChange={(event) => setLabel(event.target.value)} />
-              </Form.Item>
-              <Form.Item label="Username">
-                <Input value={username} placeholder="narasinewsroom" onChange={(event) => setUsername(event.target.value)} />
-              </Form.Item>
-              <Form.Item label="Account Type" required>
-                <Select
-                  value={accountType}
-                  placeholder="Pilih jenis account"
-                  options={ACCOUNT_TYPE_OPTIONS}
-                  onChange={(value) => setAccountType(value)}
-                />
-              </Form.Item>
-              <Space wrap>
-                <Button type="primary" htmlType="submit" loading={busy}>
-                  Tambah Target
-                </Button>
-                <Tooltip title="Refresh Targets">
-                  <Button shape="circle" icon={<ReloadOutlined />} onClick={() => void onRefreshTargets()} aria-label="Refresh Targets" />
-                </Tooltip>
+              </Form>
+            </Card>
+
+            <Card
+              className="panel-card"
+              title={
+                <div className="panel-card-title">
+                  <Text className="eyebrow-text">Profile Sync</Text>
+                  <Title level={4} className="panel-card-heading" style={{ marginBottom: 0 }}>
+                    Sync target profile
+                  </Title>
+                </div>
+              }
+            >
+              <Space direction="vertical" size={14} style={{ width: "100%" }}>
+                <div className="soft-block">
+                  <Text className="eyebrow-text">Target Selection</Text>
+                  <Form layout="vertical">
+                    <Form.Item label="Social Account" style={{ marginBottom: 12 }}>
+                      <Select
+                        value={selectedAccountId || undefined}
+                        placeholder="Pilih social account"
+                        options={accounts.map((account) => ({
+                          value: account.id,
+                          label: account.label || account.username || account.account_key,
+                        }))}
+                        onChange={(value) => void onSelectAccount(value)}
+                      />
+                    </Form.Item>
+                    <Form.Item label="Target Accounts" style={{ marginBottom: 0 }}>
+                      <Select
+                        mode="multiple"
+                        value={selectedSyncTargetIds}
+                        placeholder="Pilih satu atau lebih target"
+                        options={selectableTargets.map((target) => ({
+                          value: target.id,
+                          label: `@${target.username}`,
+                        }))}
+                        onChange={(value) => setSelectedSyncTargetIds(value)}
+                        optionFilterProp="label"
+                      />
+                    </Form.Item>
+                  </Form>
+                </div>
+
+                <div className="soft-block">
+                  <Text className="eyebrow-text">Stage Config</Text>
+                  <Form layout="vertical">
+                    <Form.Item label="Profile Extraction Config" style={{ marginBottom: 0 }}>
+                      <Select
+                        value={selectedProfileConfigId || undefined}
+                        placeholder="Pilih config profile"
+                        options={profileConfigs.map((config) => ({
+                          value: config.id,
+                          label: extractionConfigOptionLabel(config, profileConfigs),
+                        }))}
+                        onChange={setSelectedProfileConfigId}
+                      />
+                    </Form.Item>
+                  </Form>
+                </div>
+
+                <div className="soft-block dashed">
+                  <Text className="eyebrow-text">Action</Text>
+                  <Button type="primary" loading={busy} onClick={() => void handleSyncProfiles()}>
+                    Sync
+                  </Button>
+                </div>
+
+                {syncSummary ? (
+                  <Alert
+                    type={syncSummary.failed_count > 0 ? "warning" : "success"}
+                    showIcon
+                    message={`Berhasil ${syncSummary.synced_count}, gagal ${syncSummary.failed_count}`}
+                    description={syncSummary.items.map((item) => `@${item.username}: ${item.message}`).join(" | ")}
+                  />
+                ) : null}
               </Space>
-            </Form>
-            <Text type="secondary" style={{ display: "block", marginTop: 16, fontSize: 12 }}>
+            </Card>
+
+            <Text type="secondary" style={{ display: "block", fontSize: 12 }}>
               {status}
             </Text>
-          </Card>
+          </Space>
         </Col>
 
         <Col xs={24} lg={16}>

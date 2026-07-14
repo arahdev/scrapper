@@ -6,6 +6,8 @@ from psycopg.errors import UniqueViolation
 from app.features.targets.schemas import (
     SocialTargetAccountCreateRequest,
     SocialTargetAccountListResponse,
+    SocialTargetAccountProfileSyncRequest,
+    SocialTargetAccountProfileSyncResponse,
     SocialTargetAccountResponse,
     SocialTargetAccountUpdateRequest,
 )
@@ -13,6 +15,7 @@ from app.features.targets.service import (
     create_target_account,
     delete_target_account,
     list_target_accounts,
+    sync_target_profiles,
     update_target_account as update_target_account_service,
 )
 from app.features.shared.platforms import PlatformName
@@ -86,3 +89,17 @@ def update_target_account(
     if updated is None:
         raise HTTPException(status_code=404, detail="Social target account not found")
     return success_response(updated, message="Target account berhasil diperbarui.")
+
+
+@router.post("/sync-profile", response_model=ApiSuccessResponse[SocialTargetAccountProfileSyncResponse])
+def sync_target_profiles_route(payload: SocialTargetAccountProfileSyncRequest):
+    try:
+        result = sync_target_profiles(payload)
+    except ValueError as exc:
+        detail = str(exc)
+        if detail in {"Social extraction config not found"}:
+            raise HTTPException(status_code=404, detail=detail) from exc
+        if detail.startswith("Session untuk social account ini tidak valid:"):
+            raise HTTPException(status_code=409, detail=detail) from exc
+        raise HTTPException(status_code=400, detail=detail) from exc
+    return success_response(result, message="Sinkronisasi profile target selesai.")

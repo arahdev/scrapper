@@ -1,3 +1,5 @@
+from uuid import UUID
+
 from datetime import datetime
 from typing import Literal
 
@@ -56,3 +58,24 @@ class SocialTargetAccountResponse(BaseModel):
 
 class SocialTargetAccountListResponse(BaseModel):
     items: list[SocialTargetAccountResponse]
+
+
+class SocialTargetAccountProfileSyncRequest(BaseModel):
+    account_id: UUID
+    extraction_config_id: UUID
+    target_account_ids: list[int]
+    platform: PlatformName = "instagram"
+
+
+class SocialTargetAccountProfileSyncItemResponse(BaseModel):
+    target_account_id: int
+    username: str
+    status: Literal["succeeded", "failed"]
+    message: str | None = None
+    target: SocialTargetAccountResponse | None = None
+
+
+class SocialTargetAccountProfileSyncResponse(BaseModel):
+    items: list[SocialTargetAccountProfileSyncItemResponse]
+    synced_count: int
+    failed_count: int

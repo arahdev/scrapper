@@ -1,12 +1,16 @@
 import { Flex, Typography } from "antd";
-import type { PlatformName, SocialTargetAccount } from "../../../lib/api";
+import type { ExtractionConfig, PlatformName, SocialAccount, SocialTargetAccount } from "../../../lib/api";
 import PlatformTargetAccountsPageComponent from "../components/PlatformTargetAccountsPage";
 
 const { Paragraph, Text, Title } = Typography;
 
 export type PlatformTargetAccountsPageProps = {
   platform: PlatformName;
+  accounts: SocialAccount[];
+  extractionConfigs: ExtractionConfig[];
+  selectedAccountId: string;
   targets: SocialTargetAccount[];
+  onSelectAccount: (accountId: string) => Promise<void>;
   onRefreshTargets: () => Promise<void>;
 };
 

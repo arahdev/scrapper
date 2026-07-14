@@ -1,7 +1,10 @@
 import { request, withPlatform } from "./client";
 import type {
+  ExtractionConfig,
+  SocialAccount,
   PlatformName,
   SocialTargetAccount,
+  SocialTargetAccountProfileSyncResponse,
   SocialTargetAccountType,
 } from "./types";
 
@@ -59,4 +62,24 @@ export function updatePlatformTargetAccount(
       body: JSON.stringify(payload),
     },
   );
+}
+
+export function syncPlatformTargetAccountProfiles(
+  platform: PlatformName,
+  payload: {
+    account_id: SocialAccount["id"];
+    extraction_config_id: ExtractionConfig["id"];
+    target_account_ids: number[];
+  },
+) {
+  return request<SocialTargetAccountProfileSyncResponse>("/social-target-accounts/sync-profile", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      platform,
+      account_id: payload.account_id,
+      extraction_config_id: payload.extraction_config_id,
+      target_account_ids: payload.target_account_ids,
+    }),
+  });
 }

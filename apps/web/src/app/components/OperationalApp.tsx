@@ -196,7 +196,11 @@ export default function OperationalApp({ currentUser, onLogout }: OperationalApp
         }}
         targetsPageProps={{
           platform: activePlatform,
+          accounts,
+          extractionConfigs,
+          selectedAccountId,
           targets: targetAccounts,
+          onSelectAccount: handleSelectAccount,
           onRefreshTargets: refreshOperationalData,
         }}
         userManagementPageProps={{

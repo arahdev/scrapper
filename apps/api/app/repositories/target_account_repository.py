@@ -29,6 +29,11 @@ def _target_account_select_sql(
     has_comments_enabled: bool,
     has_last_crawled_at: bool,
     has_account_type: bool,
+    has_profile_picture_url: bool,
+    has_post_count: bool,
+    has_follower_count: bool,
+    has_following_count: bool,
+    has_profile_description: bool,
 ) -> str:
     is_active_select = "is_active" if has_is_active else "true as is_active"
     comments_enabled_select = (
@@ -42,10 +47,29 @@ def _target_account_select_sql(
     account_type_select = (
         "account_type" if has_account_type else "null::text as account_type"
     )
+    profile_picture_url_select = (
+        "profile_picture_url"
+        if has_profile_picture_url
+        else "null::text as profile_picture_url"
+    )
+    post_count_select = "post_count" if has_post_count else "null::integer as post_count"
+    follower_count_select = (
+        "follower_count" if has_follower_count else "null::integer as follower_count"
+    )
+    following_count_select = (
+        "following_count" if has_following_count else "null::integer as following_count"
+    )
+    profile_description_select = (
+        "profile_description"
+        if has_profile_description
+        else "null::text as profile_description"
+    )
     active_filter = "and is_active = true" if include_only_active and has_is_active else ""
     return f"""
         select id, platform, label, username, {account_type_select}, target_url,
-               {is_active_select}, {comments_enabled_select}, {last_crawled_select}, created_at, updated_at
+               {is_active_select}, {comments_enabled_select}, {last_crawled_select},
+               {profile_picture_url_select}, {post_count_select}, {follower_count_select},
+               {following_count_select}, {profile_description_select}, created_at, updated_at
         from social_target_accounts
         where platform = %s
           {active_filter}
@@ -64,8 +88,13 @@ def _row_to_target_account(row: tuple[Any, ...]) -> SocialTargetAccountResponse:
         is_active=row[6],
         comments_enabled=row[7],
         last_crawled_at=row[8],
-        created_at=row[9],
-        updated_at=row[10],
+        profile_picture_url=row[9],
+        post_count=row[10],
+        follower_count=row[11],
+        following_count=row[12],
+        profile_description=row[13],
+        created_at=row[14],
+        updated_at=row[15],
     )
 
 
@@ -92,6 +121,11 @@ def list_social_target_accounts(
         has_comments_enabled = _has_target_account_column(connection, "comments_enabled")
         has_last_crawled_at = _has_target_account_column(connection, "last_crawled_at")
         has_account_type = _has_target_account_column(connection, "account_type")
+        has_profile_picture_url = _has_target_account_column(connection, "profile_picture_url")
+        has_post_count = _has_target_account_column(connection, "post_count")
+        has_follower_count = _has_target_account_column(connection, "follower_count")
+        has_following_count = _has_target_account_column(connection, "following_count")
+        has_profile_description = _has_target_account_column(connection, "profile_description")
         with connection.cursor() as cursor:
             cursor.execute(
                 _target_account_select_sql(
@@ -100,6 +134,11 @@ def list_social_target_accounts(
                     has_comments_enabled=has_comments_enabled,
                     has_last_crawled_at=has_last_crawled_at,
                     has_account_type=has_account_type,
+                    has_profile_picture_url=has_profile_picture_url,
+                    has_post_count=has_post_count,
+                    has_follower_count=has_follower_count,
+                    has_following_count=has_following_count,
+                    has_profile_description=has_profile_description,
                 ),
                 (platform,),
             )
@@ -123,6 +162,11 @@ def create_social_target_account(
         has_comments_enabled = _has_target_account_column(connection, "comments_enabled")
         has_last_crawled_at = _has_target_account_column(connection, "last_crawled_at")
         has_account_type = _has_target_account_column(connection, "account_type")
+        has_profile_picture_url = _has_target_account_column(connection, "profile_picture_url")
+        has_post_count = _has_target_account_column(connection, "post_count")
+        has_follower_count = _has_target_account_column(connection, "follower_count")
+        has_following_count = _has_target_account_column(connection, "following_count")
+        has_profile_description = _has_target_account_column(connection, "profile_description")
         is_active_select = "is_active" if has_is_active else "true as is_active"
         comments_enabled_select = (
             "comments_enabled" if has_comments_enabled else "true as comments_enabled"
@@ -150,6 +194,11 @@ def create_social_target_account(
                 ) values ({", ".join(["%s"] * len(insert_values))})
                 returning id, platform, label, username, {account_type_select}, target_url,
                           {is_active_select}, {comments_enabled_select}, {last_crawled_select},
+                          {"profile_picture_url" if has_profile_picture_url else "null::text as profile_picture_url"},
+                          {"post_count" if has_post_count else "null::integer as post_count"},
+                          {"follower_count" if has_follower_count else "null::integer as follower_count"},
+                          {"following_count" if has_following_count else "null::integer as following_count"},
+                          {"profile_description" if has_profile_description else "null::text as profile_description"},
                           created_at, updated_at
                 """,
                 tuple(insert_values),
@@ -170,6 +219,11 @@ def get_social_target_account(
         has_comments_enabled = _has_target_account_column(connection, "comments_enabled")
         has_last_crawled_at = _has_target_account_column(connection, "last_crawled_at")
         has_account_type = _has_target_account_column(connection, "account_type")
+        has_profile_picture_url = _has_target_account_column(connection, "profile_picture_url")
+        has_post_count = _has_target_account_column(connection, "post_count")
+        has_follower_count = _has_target_account_column(connection, "follower_count")
+        has_following_count = _has_target_account_column(connection, "following_count")
+        has_profile_description = _has_target_account_column(connection, "profile_description")
         with connection.cursor() as cursor:
             cursor.execute(
                 f"""
@@ -179,6 +233,11 @@ def get_social_target_account(
                        {"is_active" if has_is_active else "true as is_active"},
                        {"comments_enabled" if has_comments_enabled else "true as comments_enabled"},
                        {"last_crawled_at" if has_last_crawled_at else "null::timestamptz as last_crawled_at"},
+                       {"profile_picture_url" if has_profile_picture_url else "null::text as profile_picture_url"},
+                       {"post_count" if has_post_count else "null::integer as post_count"},
+                       {"follower_count" if has_follower_count else "null::integer as follower_count"},
+                       {"following_count" if has_following_count else "null::integer as following_count"},
+                       {"profile_description" if has_profile_description else "null::text as profile_description"},
                        created_at, updated_at
                 from social_target_accounts
                 where id = %s and platform = %s
@@ -221,6 +280,11 @@ def update_target_account_last_crawled_at(
         has_is_active = _has_target_account_column(connection, "is_active")
         has_comments_enabled = _has_target_account_column(connection, "comments_enabled")
         has_account_type = _has_target_account_column(connection, "account_type")
+        has_profile_picture_url = _has_target_account_column(connection, "profile_picture_url")
+        has_post_count = _has_target_account_column(connection, "post_count")
+        has_follower_count = _has_target_account_column(connection, "follower_count")
+        has_following_count = _has_target_account_column(connection, "following_count")
+        has_profile_description = _has_target_account_column(connection, "profile_description")
         with connection.cursor() as cursor:
             cursor.execute(
                 f"""
@@ -233,6 +297,11 @@ def update_target_account_last_crawled_at(
                           {"is_active" if has_is_active else "true as is_active"},
                           {"comments_enabled" if has_comments_enabled else "true as comments_enabled"},
                           {"last_crawled_at" if has_last_crawled_at else "null::timestamptz as last_crawled_at"},
+                          {"profile_picture_url" if has_profile_picture_url else "null::text as profile_picture_url"},
+                          {"post_count" if has_post_count else "null::integer as post_count"},
+                          {"follower_count" if has_follower_count else "null::integer as follower_count"},
+                          {"following_count" if has_following_count else "null::integer as following_count"},
+                          {"profile_description" if has_profile_description else "null::text as profile_description"},
                           created_at, updated_at
                 """,
                 (effective_last_crawled_at, timestamp, target_account_id, platform),
@@ -260,6 +329,11 @@ def update_social_target_account(
         has_comments_enabled = _has_target_account_column(connection, "comments_enabled")
         has_last_crawled_at = _has_target_account_column(connection, "last_crawled_at")
         has_account_type = _has_target_account_column(connection, "account_type")
+        has_profile_picture_url = _has_target_account_column(connection, "profile_picture_url")
+        has_post_count = _has_target_account_column(connection, "post_count")
+        has_follower_count = _has_target_account_column(connection, "follower_count")
+        has_following_count = _has_target_account_column(connection, "following_count")
+        has_profile_description = _has_target_account_column(connection, "profile_description")
         if (is_active is not None and not has_is_active) or (
             comments_enabled is not None and not has_comments_enabled
         ):
@@ -302,6 +376,78 @@ def update_social_target_account(
                           {"is_active" if has_is_active else "true as is_active"},
                           {"comments_enabled" if has_comments_enabled else "true as comments_enabled"},
                           {"last_crawled_at" if has_last_crawled_at else "null::timestamptz as last_crawled_at"},
+                          {"profile_picture_url" if has_profile_picture_url else "null::text as profile_picture_url"},
+                          {"post_count" if has_post_count else "null::integer as post_count"},
+                          {"follower_count" if has_follower_count else "null::integer as follower_count"},
+                          {"following_count" if has_following_count else "null::integer as following_count"},
+                          {"profile_description" if has_profile_description else "null::text as profile_description"},
+                          created_at, updated_at
+                """,
+                tuple([*params, target_account_id, platform]),
+            )
+            row = cursor.fetchone()
+        connection.commit()
+    return _row_to_target_account(row) if row else None
+
+
+def update_social_target_account_profile(
+    target_account_id: int,
+    *,
+    profile_picture_url: str | None = None,
+    post_count: int | None = None,
+    follower_count: int | None = None,
+    following_count: int | None = None,
+    profile_description: str | None = None,
+    platform: PlatformName = "instagram",
+) -> SocialTargetAccountResponse | None:
+    require_social_platform(platform)
+    timestamp = datetime.now(UTC)
+    with db_connection() as connection:
+        has_is_active = _has_target_account_column(connection, "is_active")
+        has_comments_enabled = _has_target_account_column(connection, "comments_enabled")
+        has_last_crawled_at = _has_target_account_column(connection, "last_crawled_at")
+        has_account_type = _has_target_account_column(connection, "account_type")
+        has_profile_picture_url = _has_target_account_column(connection, "profile_picture_url")
+        has_post_count = _has_target_account_column(connection, "post_count")
+        has_follower_count = _has_target_account_column(connection, "follower_count")
+        has_following_count = _has_target_account_column(connection, "following_count")
+        has_profile_description = _has_target_account_column(connection, "profile_description")
+
+        update_clauses = ["updated_at = %s"]
+        params: list[Any] = [timestamp]
+        if has_profile_picture_url:
+            update_clauses.insert(0, "profile_picture_url = coalesce(%s, profile_picture_url)")
+            params.insert(0, profile_picture_url.strip() if profile_picture_url else None)
+        if has_post_count:
+            update_clauses.insert(0, "post_count = coalesce(%s, post_count)")
+            params.insert(0, post_count)
+        if has_follower_count:
+            update_clauses.insert(0, "follower_count = coalesce(%s, follower_count)")
+            params.insert(0, follower_count)
+        if has_following_count:
+            update_clauses.insert(0, "following_count = coalesce(%s, following_count)")
+            params.insert(0, following_count)
+        if has_profile_description:
+            update_clauses.insert(0, "profile_description = coalesce(%s, profile_description)")
+            params.insert(0, profile_description.strip() if profile_description else None)
+
+        with connection.cursor() as cursor:
+            cursor.execute(
+                f"""
+                update social_target_accounts
+                set {", ".join(update_clauses)}
+                where id = %s and platform = %s
+                returning id, platform, label, username,
+                          {"account_type" if has_account_type else "null::text as account_type"},
+                          target_url,
+                          {"is_active" if has_is_active else "true as is_active"},
+                          {"comments_enabled" if has_comments_enabled else "true as comments_enabled"},
+                          {"last_crawled_at" if has_last_crawled_at else "null::timestamptz as last_crawled_at"},
+                          {"profile_picture_url" if has_profile_picture_url else "null::text as profile_picture_url"},
+                          {"post_count" if has_post_count else "null::integer as post_count"},
+                          {"follower_count" if has_follower_count else "null::integer as follower_count"},
+                          {"following_count" if has_following_count else "null::integer as following_count"},
+                          {"profile_description" if has_profile_description else "null::text as profile_description"},
                           created_at, updated_at
                 """,
                 tuple([*params, target_account_id, platform]),

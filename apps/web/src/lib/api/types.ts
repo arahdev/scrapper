@@ -284,3 +284,17 @@ export type ExtractionFieldOption = {
   column: string;
   label: string;
 };
+
+export type SocialTargetAccountProfileSyncItem = {
+  target_account_id: number;
+  username: string;
+  status: "succeeded" | "failed";
+  message: string;
+  target: SocialTargetAccount | null;
+};
+
+export type SocialTargetAccountProfileSyncResponse = {
+  items: SocialTargetAccountProfileSyncItem[];
+  synced_count: number;
+  failed_count: number;
+};
