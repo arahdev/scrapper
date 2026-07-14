@@ -54,6 +54,11 @@ class PipelineActionRequest(BaseModel):
 
         if not normalized["target_account_ids"] and normalized.get("target_account_id") is not None:
             normalized["target_account_ids"] = [int(normalized["target_account_id"])]
+
+        if normalized.get("target_scope") is None:
+            normalized["target_scope"] = (
+                "specific_target" if normalized["target_account_ids"] else "all_active_targets"
+            )
         return normalized
 
 
