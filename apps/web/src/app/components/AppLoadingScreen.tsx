@@ -1,13 +1,18 @@
-import { Card, CardContent } from "../../components/ui/card";
+import { Card, Flex, Spin, Typography } from "antd";
+
+const { Paragraph, Text } = Typography;
 
 export default function AppLoadingScreen() {
   return (
-    <main className="grid min-h-screen place-items-center px-4 py-8">
-      <Card className="w-full max-w-[360px] border-[var(--line)] bg-[rgba(255,255,252,0.9)] text-center">
-        <CardContent className="p-6">
-          <p className="mini-label">Analytics Console</p>
-          <p className="m-0 font-semibold">Checking session...</p>
-        </CardContent>
+    <main className="centered-auth-shell">
+      <Card className="glass-card" style={{ width: "100%", maxWidth: 360 }}>
+        <Flex vertical align="center" gap={12}>
+          <Text className="eyebrow-text">Analytics Console</Text>
+          <Spin size="large" />
+          <Paragraph className="muted-paragraph" style={{ marginBottom: 0 }}>
+            Checking session...
+          </Paragraph>
+        </Flex>
       </Card>
     </main>
   );

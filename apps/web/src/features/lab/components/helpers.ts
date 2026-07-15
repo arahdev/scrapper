@@ -10,9 +10,38 @@ export const EXTRACTION_FIELD_GROUPS: Array<{
   table: ExtractionFieldOption["table"];
   title: string;
 }> = [
-  { table: "social_contents", title: "social_contents" },
-  { table: "social_comments", title: "social_comments" },
+  { table: "social_contents", title: "Social Contents" },
+  { table: "social_comments", title: "Social Comments" },
+  { table: "social_target_accounts", title: "Target Accounts" },
 ];
+
+const TARGET_ACCOUNT_VISIBLE_COLUMNS = new Set([
+  "profile_picture_url",
+  "post_count",
+  "follower_count",
+  "following_count",
+  "profile_description",
+]);
+
+export function buildExtractionFieldGroupOptions(options: ExtractionFieldOption[]) {
+  return EXTRACTION_FIELD_GROUPS.map((group) => ({
+    label: group.title,
+    options: options
+      .filter((item) => {
+        if (item.table !== group.table) {
+          return false;
+        }
+        if (group.table !== "social_target_accounts") {
+          return true;
+        }
+        return TARGET_ACCOUNT_VISIBLE_COLUMNS.has(item.column);
+      })
+      .map((item) => ({
+        label: item.label === item.column ? item.label : `${item.label} (${item.column})`,
+        value: item.column,
+      })),
+  })).filter((group) => group.options.length > 0);
+}
 
 export function platformDisplayLabel(platform: PlatformName) {
   if (platform === "twitter") {
@@ -46,7 +75,7 @@ export function resolveFieldOptionValue(
 }
 
 export function usesTargetAccount(mode: ExtractionMode) {
-  return mode === "post";
+  return mode === "post" || mode === "profile";
 }
 
 export function formatConfigTimestamp(value: string) {

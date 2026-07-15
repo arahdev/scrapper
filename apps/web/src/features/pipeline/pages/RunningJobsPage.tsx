@@ -1,13 +1,28 @@
+import { useMemo, useState } from "react";
+import { Alert, Button, Card, Col, Descriptions, Flex, Form, Input, Modal, Row, Select, Space, Statistic, Switch, Table, Tabs, Tag, Tooltip, Typography } from "antd";
+import type { ColumnsType } from "antd/es/table";
+import {
+  CopyOutlined,
+  EyeOutlined,
+  PauseCircleOutlined,
+  PlayCircleOutlined,
+  RedoOutlined,
+  ReloadOutlined,
+  RetweetOutlined,
+  SyncOutlined,
+} from "@ant-design/icons";
+
 import type {
+  ExtractionJobDetail,
+  ExtractionJobDetailList,
   ExtractionConfig,
-  PipelineExecutionSummary,
   PipelineStatus,
   PipelineStatusMode,
   PlatformName,
   SocialAccount,
   SocialPlatform,
   SocialTargetAccount,
-  TargetScope,
+  WorkerPoolSessionStatus,
   WorkerSessionStatus,
 } from "../../../lib/api";
 import {
@@ -19,11 +34,9 @@ import {
   platformLabel,
   type RecentJobRow,
 } from "../../../lib/app-helpers";
-import { Button } from "../../../components/ui/button";
-import { Card, CardContent, CardHeader, CardTitle } from "../../../components/ui/card";
-import { Checkbox } from "../../../components/ui/checkbox";
-import { Input } from "../../../components/ui/input";
-import { Select } from "../../../components/ui/select";
+import StatDonutChart from "../../../components/charts/StatDonutChart";
+
+const { Paragraph, Text, Title } = Typography;
 
 type ActionKind = "discover-once" | "full-pipeline-once" | "start-auto" | "stop-auto";
 
@@ -39,11 +52,9 @@ export type RunningJobsPageProps = {
   selectedAccountId: string;
   validAccounts: SocialAccount[];
   onSelectAccount: (accountId: string) => Promise<void>;
-  targetScope: TargetScope;
-  onTargetScopeChange: (value: TargetScope) => void;
   activeTargetCount: number;
-  selectedTargetAccountId: string;
-  onSelectedTargetAccountChange: (value: string) => void;
+  selectedTargetAccountIds: string[];
+  onSelectedTargetAccountsChange: (value: string[]) => void;
   targetAccounts: SocialTargetAccount[];
   pipelineTargetUrl: string;
   specificTargetCrawlMode: string;
@@ -80,18 +91,180 @@ export type RunningJobsPageProps = {
   onRefreshWorkerSession: () => Promise<void>;
   onRestartWorkerBrowserSession: () => Promise<void>;
   workerSession: WorkerSessionStatus | null;
+  workerPoolSessions: WorkerPoolSessionStatus[];
   workerSessionApiUnavailable: boolean;
   effectivePipelineMode: PipelineStatusMode;
   pipelineStatus: PipelineStatus | null;
   statusMessage: string | null;
   pipelineApiUnavailable: boolean;
   selectedExecution: RecentJobRow | null;
+  selectedExecutionJobs: ExtractionJobDetailList | null;
   recentJobRows: RecentJobRow[];
   isExecutionHistoryAutoRefreshing: boolean;
   onSelectExecutionJob: (jobId: string) => void;
+  onRefreshExecutionDetail: (jobId: string, page?: number) => Promise<void>;
+  onSelectedExecutionJobsPageChange: (page: number) => void;
   onRetryJob: (jobId: string) => Promise<void>;
   onCopyError: (message: string | null) => Promise<void>;
 };
+
+function renderStatusTag(status: string) {
+  const normalized = status.toLowerCase();
+  if (normalized.includes("success") || normalized === "succeeded" || normalized === "valid") {
+    return <Tag color="success">{status}</Tag>;
+  }
+  if (normalized.includes("run") || normalized.includes("auto")) {
+    return <Tag color="processing">{status}</Tag>;
+  }
+  if (normalized.includes("fail") || normalized.includes("error")) {
+    return <Tag color="error">{status}</Tag>;
+  }
+  if (normalized.includes("queue") || normalized.includes("pending")) {
+    return <Tag>{status}</Tag>;
+  }
+  return <Tag color="default">{status}</Tag>;
+}
+
+function buildJobColumns(
+  selectedJobId: string,
+  onViewDetail: (jobId: string) => void,
+  onRetryJob: (jobId: string) => Promise<void>,
+  onCopyError: (message: string | null) => Promise<void>,
+): ColumnsType<RecentJobRow> {
+  return [
+    {
+      title: "Time",
+      dataIndex: "started_at",
+      key: "started_at",
+      render: (_, job) => formatDate(job.started_at || job.finished_at),
+    },
+    {
+      title: "Execution Type",
+      dataIndex: "execution_type",
+      key: "execution_type",
+    },
+    {
+      title: "Job Type",
+      dataIndex: "job_type",
+      key: "job_type",
+    },
+    {
+      title: "Target Account",
+      dataIndex: "target_account",
+      key: "target_account",
+      render: (value: string | null) => <span className="table-cell-wrap">{value || "-"}</span>,
+    },
+    {
+      title: "Assigned Worker",
+      dataIndex: "assigned_worker",
+      key: "assigned_worker",
+      render: (value: string | null | undefined) => <span className="table-cell-wrap">{value || "-"}</span>,
+    },
+    {
+      title: "Status",
+      dataIndex: "status",
+      key: "status",
+      render: (value: string) => renderStatusTag(value),
+    },
+    {
+      title: "Found",
+      key: "found",
+      render: (_, job) => {
+        const progress = flattenStageProgress(job.stage_progress);
+        return job.found ?? progress.found ?? "-";
+      },
+    },
+    {
+      title: "New",
+      key: "new",
+      render: (_, job) => {
+        const progress = flattenStageProgress(job.stage_progress);
+        return job.new ?? progress.new ?? "-";
+      },
+    },
+    {
+      title: "Processed",
+      key: "processed",
+      render: (_, job) => {
+        const progress = flattenStageProgress(job.stage_progress);
+        return job.processed ?? progress.processed ?? "-";
+      },
+    },
+    {
+      title: "Failed",
+      key: "failed",
+      render: (_, job) => {
+        const progress = flattenStageProgress(job.stage_progress);
+        return job.failed ?? progress.failed ?? "-";
+      },
+    },
+    {
+      title: "Duration",
+      key: "duration",
+      render: (_, job) => job.duration || formatDurationFromDates(job.started_at, job.finished_at),
+    },
+    {
+      title: "Action",
+      key: "action",
+      render: (_, job) => (
+        <Space wrap>
+          <Button
+            type={selectedJobId === job.job_id ? "primary" : "default"}
+            icon={<EyeOutlined />}
+            onClick={() => onViewDetail(job.job_id)}
+          >
+            {selectedJobId === job.job_id ? "Viewing" : "View"}
+          </Button>
+          <Tooltip title="Retry Job">
+            <Button shape="circle" icon={<RetweetOutlined />} onClick={() => void onRetryJob(job.job_id)} aria-label="Retry Job" />
+          </Tooltip>
+          <Tooltip title="Copy Error">
+            <Button shape="circle" icon={<CopyOutlined />} onClick={() => void onCopyError(job.error_message)} aria-label="Copy Error" />
+          </Tooltip>
+        </Space>
+      ),
+    },
+  ];
+}
+
+function buildExtractionJobColumns(): ColumnsType<ExtractionJobDetail> {
+  return [
+    {
+      title: "Job Type",
+      dataIndex: "job_type",
+      key: "job_type",
+    },
+    {
+      title: "Status",
+      dataIndex: "status",
+      key: "status",
+      render: (value: string) => renderStatusTag(value),
+    },
+    {
+      title: "Assigned Worker",
+      dataIndex: "assigned_worker",
+      key: "assigned_worker",
+      render: (value: string | null | undefined) => <span className="table-cell-wrap">{value || "-"}</span>,
+    },
+    {
+      title: "Started At",
+      dataIndex: "started_at",
+      key: "started_at",
+      render: (value: string | null) => formatDate(value),
+    },
+    {
+      title: "Finished At",
+      dataIndex: "finished_at",
+      key: "finished_at",
+      render: (value: string | null) => formatDate(value),
+    },
+    {
+      title: "Duration",
+      key: "duration",
+      render: (_, job) => job.duration || formatDurationFromDates(job.started_at, job.finished_at),
+    },
+  ];
+}
 
 export default function RunningJobsPage({
   activePlatform,
@@ -101,11 +274,9 @@ export default function RunningJobsPage({
   selectedAccountId,
   validAccounts,
   onSelectAccount,
-  targetScope,
-  onTargetScopeChange,
   activeTargetCount,
-  selectedTargetAccountId,
-  onSelectedTargetAccountChange,
+  selectedTargetAccountIds,
+  onSelectedTargetAccountsChange,
   targetAccounts,
   pipelineTargetUrl,
   specificTargetCrawlMode,
@@ -142,721 +313,690 @@ export default function RunningJobsPage({
   onRefreshWorkerSession,
   onRestartWorkerBrowserSession,
   workerSession,
+  workerPoolSessions,
   workerSessionApiUnavailable,
   effectivePipelineMode,
   pipelineStatus,
   statusMessage,
   pipelineApiUnavailable,
   selectedExecution,
+  selectedExecutionJobs,
   recentJobRows,
   isExecutionHistoryAutoRefreshing,
   onSelectExecutionJob,
+  onRefreshExecutionDetail,
+  onSelectedExecutionJobsPageChange,
   onRetryJob,
   onCopyError,
 }: RunningJobsPageProps) {
+  const [isDetailModalOpen, setIsDetailModalOpen] = useState(false);
+  const [selectedWorkerTab, setSelectedWorkerTab] = useState<string>("");
+  const selectedJobId = isDetailModalOpen ? selectedExecution?.job_id || "" : "";
+
+  const chartData = useMemo(
+    () => [
+      { label: "Queued", value: stats.queued, color: "#8aa098" },
+      { label: "Running", value: stats.running, color: "#1d6b4f" },
+      { label: "Failed", value: stats.failed, color: "#b0412c" },
+      { label: "Targets", value: activeTargetCount, color: "#d5a55a" },
+    ],
+    [activeTargetCount, stats.failed, stats.queued, stats.running],
+  );
+
+  const jobColumns = useMemo(
+    () => buildJobColumns(selectedJobId, handleViewDetail, onRetryJob, onCopyError),
+    [selectedJobId, onRetryJob, onCopyError],
+  );
+
+  const extractionJobColumns = useMemo(() => buildExtractionJobColumns(), []);
+  const effectiveWorkerTabKey = useMemo(() => {
+    if (selectedWorkerTab && workerPoolSessions.some((item) => item.worker_url === selectedWorkerTab)) {
+      return selectedWorkerTab;
+    }
+    return workerPoolSessions[0]?.worker_url || "";
+  }, [selectedWorkerTab, workerPoolSessions]);
+  const selectedWorkerRuntime = useMemo(
+    () => workerPoolSessions.find((item) => item.worker_url === effectiveWorkerTabKey) || null,
+    [effectiveWorkerTabKey, workerPoolSessions],
+  );
+  const selectedWorkerName =
+    selectedWorkerRuntime?.worker_name ||
+    workerSession?.worker_name ||
+    "Primary worker";
+
+  function handleViewDetail(jobId: string) {
+    onSelectExecutionJob(jobId);
+    setIsDetailModalOpen(true);
+  }
+
   return (
     <>
-      <section className="mb-7">
-        <div className="mb-4 flex flex-col items-stretch justify-between gap-5 lg:flex-row lg:items-end">
+      <section className="page-section">
+        <Flex justify="space-between" align="end" gap={16} wrap className="section-header">
           <div>
-            <p className="mini-label">Overview</p>
-            <h3 className="m-0">Pipeline status and run control</h3>
+            <Text className="eyebrow-text">Overview</Text>
+            <Title level={3} className="section-title">
+              Pipeline status and run control
+            </Title>
           </div>
-          <p className="section-copy">
+          <Paragraph className="section-copy">
             Pisahkan kebutuhan manual testing dengan scheduler. Run Once fokus ke satu target,
             sedangkan Auto Pipeline memproses semua target aktif.
-          </p>
-        </div>
+          </Paragraph>
+        </Flex>
 
-        <div className="metric-grid">
-          <Card className="metric-card">
-            <CardContent className="p-5">
-              <p className="metric-label">Queued</p>
-              <p className="metric-value">{stats.queued}</p>
-              <p className="metric-foot">Menunggu dieksekusi</p>
-            </CardContent>
-          </Card>
-          <Card className="metric-card">
-            <CardContent className="p-5">
-              <p className="metric-label">Running</p>
-              <p className="metric-value">{stats.running}</p>
-              <p className="metric-foot">Sedang diproses worker</p>
-            </CardContent>
-          </Card>
-          <Card className="metric-card">
-            <CardContent className="p-5">
-              <p className="metric-label">Active Targets</p>
-              <p className="metric-value">{activeTargetCount}</p>
-              <p className="metric-foot">Target Instagram aktif di registry</p>
-            </CardContent>
-          </Card>
-          <Card className="metric-card alert">
-            <CardContent className="p-5">
-              <p className="metric-label">Failed</p>
-              <p className="metric-value">{stats.failed}</p>
-              <p className="metric-foot">Perlu investigasi</p>
-            </CardContent>
-          </Card>
-        </div>
+        <Row gutter={[16, 16]}>
+          <Col xs={24} sm={12} xl={6}>
+            <Card className="panel-card metric-card">
+              <Statistic title="Queued" value={stats.queued} suffix={<Text type="secondary">job</Text>} />
+              <Paragraph className="section-copy">Menunggu dieksekusi</Paragraph>
+            </Card>
+          </Col>
+          <Col xs={24} sm={12} xl={6}>
+            <Card className="panel-card metric-card">
+              <Statistic title="Running" value={stats.running} suffix={<Text type="secondary">job</Text>} />
+              <Paragraph className="section-copy">Sedang diproses worker</Paragraph>
+            </Card>
+          </Col>
+          <Col xs={24} sm={12} xl={6}>
+            <Card className="panel-card metric-card">
+              <Statistic title="Active Targets" value={activeTargetCount} />
+              <Paragraph className="section-copy">Target aktif di registry</Paragraph>
+            </Card>
+          </Col>
+          <Col xs={24} sm={12} xl={6}>
+            <Card className="panel-card metric-card alert">
+              <Statistic title="Failed" value={stats.failed} />
+              <Paragraph className="section-copy">Perlu investigasi</Paragraph>
+            </Card>
+          </Col>
+        </Row>
+      </section>
 
-        <div className="overview-grid">
-          <Card className="command-panel">
-            <CardHeader className="panel-header">
-              <div>
-                <p className="mini-label">Command Center</p>
-                <CardTitle>{platformLabel(activePlatform, platforms)} Operational Workspace</CardTitle>
-              </div>
-              <span className="status-chip online">{healthStatus || "loading"}</span>
-            </CardHeader>
-
-            <CardContent className="pt-0">
-              <div className="job-form">
-                <div className="grid gap-3 rounded-[22px] border border-[rgba(29,107,79,0.1)] bg-[rgba(255,255,255,0.68)] p-4">
-                  <p className="mini-label">Execution Context</p>
-                  <label className="grid gap-2" htmlFor="job-account-id">
-                    <span>{platformLabel(activePlatform, platforms)} Account</span>
-                    <Select
-                      id="job-account-id"
-                      value={selectedAccountId}
-                      onChange={(event) => void onSelectAccount(event.target.value)}
-                    >
-                      <option value="">Pilih account</option>
-                      {validAccounts.map((account) => (
-                        <option key={account.id} value={account.id}>
-                          {account.label}
-                          {account.username ? ` (@${account.username})` : ""}
-                        </option>
-                      ))}
-                    </Select>
-                  </label>
+      <section className="page-section">
+        <Row gutter={[18, 18]}>
+          <Col xs={24} xl={15}>
+            <Card
+              className="panel-card"
+              title={
+                <Flex justify="space-between" align="center" wrap gap={12}>
+                  <div>
+                    <Text className="eyebrow-text">Command Center</Text>
+                    <Title level={4} style={{ margin: "8px 0 0" }}>
+                      {platformLabel(activePlatform, platforms)} Operational Workspace
+                    </Title>
+                  </div>
+                  {renderStatusTag(healthStatus || "loading")}
+                </Flex>
+              }
+            >
+              <Flex vertical gap={16}>
+                <div className="soft-block">
+                  <Text className="eyebrow-text">Execution Context</Text>
+                  <Form layout="vertical">
+                    <Form.Item label={`${platformLabel(activePlatform, platforms)} Account`} style={{ marginBottom: 0 }}>
+                      <Select
+                        value={selectedAccountId || undefined}
+                        placeholder="Pilih account"
+                        options={validAccounts.map((account) => ({
+                          value: account.id,
+                          label: `${account.label}${account.username ? ` (@${account.username})` : ""}`,
+                        }))}
+                        onChange={(value) => void onSelectAccount(value)}
+                      />
+                    </Form.Item>
+                  </Form>
                   {!validAccounts.length ? (
-                    <p className="status-text small">
-                      Belum ada account dengan session VALID. Selesaikan login dulu di menu
-                      Instagram Auth.
-                    </p>
+                    <Alert
+                      style={{ marginTop: 12 }}
+                      type="warning"
+                      showIcon
+                      message="Belum ada account dengan session VALID. Selesaikan login dulu di menu Auth."
+                    />
                   ) : null}
                 </div>
 
-                <div className="grid gap-3 rounded-[22px] border border-[rgba(29,107,79,0.1)] bg-[rgba(255,255,255,0.68)] p-4">
-                  <p className="mini-label">Target Scope</p>
-                  <label className="grid gap-2" htmlFor="target-scope">
-                    <span>Execution Scope</span>
-                    <Select
-                      id="target-scope"
-                      value={targetScope}
-                      onChange={(event) => onTargetScopeChange(event.target.value as TargetScope)}
-                    >
-                      <option value="all_active_targets">All Active Targets</option>
-                      <option value="specific_target">Specific Target</option>
-                    </Select>
-                  </label>
-
-                  {targetScope === "all_active_targets" ? (
-                    <div className="briefing-note">
-                      Auto Pipeline will process all active Instagram target accounts.
-                      <br />
-                      Total active targets: {activeTargetCount}
-                    </div>
-                  ) : (
-                    <>
-                      <label className="grid gap-2" htmlFor="job-target-account">
-                        <span>Registered Target Account</span>
-                        <Select
-                          id="job-target-account"
-                          value={selectedTargetAccountId}
-                          onChange={(event) => onSelectedTargetAccountChange(event.target.value)}
-                        >
-                          <option value="">Pilih target account</option>
-                          {targetAccounts.map((target) => (
-                            <option key={target.id} value={String(target.id)}>
-                              {target.label} (@{target.username})
-                            </option>
-                          ))}
-                        </Select>
-                      </label>
-                      <p className="status-text small">Effective Target: {pipelineTargetUrl || "-"}</p>
-                    </>
-                  )}
+                <div className="soft-block">
+                  <Text className="eyebrow-text">Target Selection</Text>
+                  <Form layout="vertical">
+                    <Form.Item label="Registered Target Accounts" style={{ marginBottom: 8 }}>
+                      <Select
+                        mode="multiple"
+                        value={selectedTargetAccountIds}
+                        placeholder="Pilih satu atau lebih target account"
+                        options={targetAccounts.map((target) => ({
+                          value: String(target.id),
+                          label: `${target.label} (@${target.username})`,
+                        }))}
+                        onChange={onSelectedTargetAccountsChange}
+                      />
+                    </Form.Item>
+                    <Text type="secondary">
+                      {selectedTargetAccountIds.length
+                        ? `Selected targets: ${selectedTargetAccountIds.length} dari ${activeTargetCount} active target(s).`
+                        : "Belum ada target yang dipilih."}
+                    </Text>
+                    {pipelineTargetUrl ? <Text type="secondary">Effective Target: {pipelineTargetUrl}</Text> : null}
+                  </Form>
                 </div>
 
-                <div className="grid gap-3 rounded-[22px] border border-[rgba(29,107,79,0.1)] bg-[rgba(255,255,255,0.68)] p-4">
-                  <p className="mini-label">Crawl Strategy</p>
-                  {targetScope === "all_active_targets" ? (
-                    <div className="briefing-note">
-                      Crawl mode will be detected per target account during scheduled execution.
-                    </div>
-                  ) : (
-                    <>
-                      <div className="briefing-row">
-                        <span>Detected mode</span>
-                        <strong>{specificTargetCrawlMode}</strong>
-                      </div>
-                      <p className="status-text small">
-                        Initial atau incremental bukan berdasarkan klik run pertama/kedua, tetapi
-                        berdasarkan apakah target account sudah pernah dicrawl.
-                      </p>
-                      {!hasLastCrawledAtField ? (
-                        <p className="status-text small">
-                          `last_crawled_at` belum tersedia di response target account, jadi mode ini
-                          masih estimasi di frontend.
-                        </p>
-                      ) : null}
-                    </>
-                  )}
-                </div>
-
-                <div className="grid gap-3 rounded-[22px] border border-[rgba(29,107,79,0.1)] bg-[rgba(255,255,255,0.68)] p-4">
-                  <p className="mini-label">Crawl Controls</p>
-                  <div className="pipeline-limit-grid">
-                    <div className="pipeline-limit-block">
-                      <p className="status-label">Global</p>
-                      <label className="grid gap-2" htmlFor="global-max-scroll">
-                        <span>max_scroll</span>
-                        <Input
-                          id="global-max-scroll"
-                          value={maxScroll}
-                          onChange={(event) => onMaxScrollChange(event.target.value)}
-                          inputMode="numeric"
-                        />
-                      </label>
-                      <label className="grid gap-2" htmlFor="global-stop-after-nonew">
-                        <span>stop_after_no_new_items</span>
-                        <Input
-                          id="global-stop-after-nonew"
-                          value={stopAfterNoNew}
-                          onChange={(event) => onStopAfterNoNewChange(event.target.value)}
-                          inputMode="numeric"
-                        />
-                      </label>
-                    </div>
-                    <div className="pipeline-limit-block">
-                      <p className="status-label">Delay</p>
-                      <label className="grid gap-2" htmlFor="global-min-delay">
-                        <span>min_delay</span>
-                        <Input
-                          id="global-min-delay"
-                          value={minDelay}
-                          onChange={(event) => onMinDelayChange(event.target.value)}
-                          inputMode="numeric"
-                        />
-                      </label>
-                      <label className="grid gap-2" htmlFor="global-max-delay">
-                        <span>max_delay</span>
-                        <Input
-                          id="global-max-delay"
-                          value={maxDelay}
-                          onChange={(event) => onMaxDelayChange(event.target.value)}
-                          inputMode="numeric"
-                        />
-                      </label>
-                    </div>
-                  </div>
-                </div>
-
-                <div className="grid gap-3 rounded-[22px] border border-[rgba(29,107,79,0.1)] bg-[rgba(255,255,255,0.68)] p-4">
-                  <p className="mini-label">Advanced Limits</p>
-                  <div className="pipeline-limit-grid">
-                    <div className="pipeline-limit-block">
-                      <p className="status-label">Initial Crawl</p>
-                      <label className="grid gap-2" htmlFor="initial-max-posts">
-                        <span>max_posts</span>
-                        <Input
-                          id="initial-max-posts"
-                          value={initialMaxPosts}
-                          onChange={(event) => onInitialMaxPostsChange(event.target.value)}
-                          inputMode="numeric"
-                        />
-                      </label>
-                    </div>
-                    <div className="pipeline-limit-block">
-                      <p className="status-label">Incremental Crawl</p>
-                      <label className="grid gap-2" htmlFor="incremental-max-posts">
-                        <span>max_posts</span>
-                        <Input
-                          id="incremental-max-posts"
-                          value={incrementalMaxPosts}
-                          onChange={(event) => onIncrementalMaxPostsChange(event.target.value)}
-                          inputMode="numeric"
-                        />
-                      </label>
-                    </div>
-                  </div>
-                </div>
-
-                <div className="grid gap-3 rounded-[22px] border border-[rgba(29,107,79,0.1)] bg-[rgba(255,255,255,0.68)] p-4">
-                  <p className="mini-label">Stage Config</p>
-                  <label className="grid gap-2" htmlFor="job-discover-config">
-                    <span>Job 1: Discover Profile Posts</span>
-                    <span className="status-text small">Expected mode: post</span>
-                    <Select
-                      id="job-discover-config"
-                      value={selectedDiscoverConfigId}
-                      onChange={(event) => onSelectedDiscoverConfigIdChange(event.target.value)}
-                    >
-                      <option value="">Pilih config discover</option>
-                      {discoverConfigs.map((config) => (
-                        <option key={config.id} value={config.id}>
-                          {extractionConfigOptionLabel(config, discoverConfigs)}
-                        </option>
-                      ))}
-                    </Select>
-                  </label>
-                  <label className="grid gap-2" htmlFor="job-caption-config">
-                    <span>Job 2: Extract Post Detail / Caption</span>
-                    <span className="status-text small">Expected mode: caption</span>
-                    <Select
-                      id="job-caption-config"
-                      value={selectedCaptionConfigId}
-                      onChange={(event) => onSelectedCaptionConfigIdChange(event.target.value)}
-                    >
-                      <option value="">Pilih config caption</option>
-                      {captionConfigs.map((config) => (
-                        <option key={config.id} value={config.id}>
-                          {extractionConfigOptionLabel(config, captionConfigs)}
-                        </option>
-                      ))}
-                    </Select>
-                  </label>
-                  <label className="grid gap-2" htmlFor="job-comments-config">
-                    <span>Job 3: Extract Post Comments</span>
-                    <span className="status-text small">Expected mode: comment</span>
-                    <Select
-                      id="job-comments-config"
-                      value={selectedCommentsConfigId}
-                      onChange={(event) => onSelectedCommentsConfigIdChange(event.target.value)}
-                      disabled={!runCommentStage}
-                    >
-                      <option value="">Pilih config comments</option>
-                      {commentConfigs.map((config) => (
-                        <option key={config.id} value={config.id}>
-                          {extractionConfigOptionLabel(config, commentConfigs)}
-                        </option>
-                      ))}
-                    </Select>
-                  </label>
-                  <label className="flex items-center gap-3 rounded-2xl border border-[rgba(29,107,79,0.08)] bg-white/65 px-4 py-3">
-                    <Checkbox
-                      checked={runCommentStage}
-                      onChange={(event) => onRunCommentStageChange(event.target.checked)}
+                <div className="soft-block">
+                  <Text className="eyebrow-text">Crawl Strategy</Text>
+                  {selectedTargetAccountIds.length !== 1 ? (
+                    <Alert
+                      type="info"
+                      showIcon
+                      message="Crawl mode akan dideteksi per target account. Jika target yang dipilih campuran, batch ini bisa berisi initial dan incremental crawl sekaligus."
                     />
-                    <span>Aktifkan stage comments</span>
-                  </label>
+                  ) : (
+                    <Flex vertical gap={8}>
+                      <Descriptions size="small" column={1} bordered>
+                        <Descriptions.Item label="Detected mode">
+                          {specificTargetCrawlMode}
+                        </Descriptions.Item>
+                      </Descriptions>
+                      <Text type="secondary">
+                        Initial atau incremental ditentukan dari riwayat crawl target account,
+                        bukan dari urutan klik run pertama atau kedua.
+                      </Text>
+                      {!hasLastCrawledAtField ? (
+                        <Alert
+                          type="warning"
+                          showIcon
+                          message="`last_crawled_at` belum tersedia di response target account, jadi mode ini masih estimasi di frontend."
+                        />
+                      ) : null}
+                    </Flex>
+                  )}
                 </div>
 
-                <div className="grid gap-3 rounded-[22px] border border-dashed border-[rgba(29,107,79,0.18)] bg-[rgba(216,236,227,0.24)] p-4">
-                  <p className="mini-label">Action</p>
-                  <p className="status-text small">
-                    Run Once dipakai untuk manual testing satu target. Auto Pipeline dipakai untuk
-                    scheduler semua target aktif.
-                  </p>
-                  <div className="actions">
+                <Row gutter={[16, 16]}>
+                  <Col xs={24} lg={12}>
+                    <Card className="soft-panel" title="Crawl Controls">
+                      <Form layout="vertical" className="inline-field-form">
+                        <Form.Item label="max_scroll" className="inline-field-item">
+                          <Input value={maxScroll} inputMode="numeric" onChange={(event) => onMaxScrollChange(event.target.value)} />
+                        </Form.Item>
+                        <Form.Item label="stop_after_no_new_items" className="inline-field-item" style={{ marginBottom: 0 }}>
+                          <Input
+                            value={stopAfterNoNew}
+                            inputMode="numeric"
+                            onChange={(event) => onStopAfterNoNewChange(event.target.value)}
+                          />
+                        </Form.Item>
+                      </Form>
+                    </Card>
+                  </Col>
+                  <Col xs={24} lg={12}>
+                    <Card className="soft-panel" title="Delay">
+                      <Form layout="vertical" className="inline-field-form">
+                        <Form.Item label="min_delay" className="inline-field-item">
+                          <Input value={minDelay} inputMode="numeric" onChange={(event) => onMinDelayChange(event.target.value)} />
+                        </Form.Item>
+                        <Form.Item label="max_delay" className="inline-field-item" style={{ marginBottom: 0 }}>
+                          <Input value={maxDelay} inputMode="numeric" onChange={(event) => onMaxDelayChange(event.target.value)} />
+                        </Form.Item>
+                      </Form>
+                    </Card>
+                  </Col>
+                  <Col xs={24} lg={12}>
+                    <Card className="soft-panel" title="Initial Crawl">
+                      <Form layout="vertical" className="inline-field-form">
+                        <Form.Item label="max_posts" className="inline-field-item" style={{ marginBottom: 0 }}>
+                          <Input
+                            value={initialMaxPosts}
+                            inputMode="numeric"
+                            onChange={(event) => onInitialMaxPostsChange(event.target.value)}
+                          />
+                        </Form.Item>
+                      </Form>
+                    </Card>
+                  </Col>
+                  <Col xs={24} lg={12}>
+                    <Card className="soft-panel" title="Incremental Crawl">
+                      <Form layout="vertical" className="inline-field-form">
+                        <Form.Item label="max_posts" className="inline-field-item" style={{ marginBottom: 0 }}>
+                          <Input
+                            value={incrementalMaxPosts}
+                            inputMode="numeric"
+                            onChange={(event) => onIncrementalMaxPostsChange(event.target.value)}
+                          />
+                        </Form.Item>
+                      </Form>
+                    </Card>
+                  </Col>
+                </Row>
+
+                <div className="soft-block">
+                  <Text className="eyebrow-text">Stage Config</Text>
+                  <Form layout="vertical" className="stage-config-form">
+                    <Form.Item
+                      className="stage-config-item"
+                      label={
+                        <Flex vertical gap={2} className="stage-config-label">
+                          <span>Job 1: Discover Profile Posts</span>
+                          <Text type="secondary">Expected mode: post</Text>
+                        </Flex>
+                      }
+                    >
+                      <Select
+                        value={selectedDiscoverConfigId || undefined}
+                        placeholder="Pilih config discover"
+                        options={discoverConfigs.map((config) => ({
+                          value: config.id,
+                          label: extractionConfigOptionLabel(config, discoverConfigs),
+                        }))}
+                        onChange={onSelectedDiscoverConfigIdChange}
+                      />
+                    </Form.Item>
+                    <Form.Item
+                      className="stage-config-item"
+                      label={
+                        <Flex vertical gap={2} className="stage-config-label">
+                          <span>Job 2: Extract Post Detail / Caption</span>
+                          <Text type="secondary">Expected mode: caption</Text>
+                        </Flex>
+                      }
+                    >
+                      <Select
+                        value={selectedCaptionConfigId || undefined}
+                        placeholder="Pilih config caption"
+                        options={captionConfigs.map((config) => ({
+                          value: config.id,
+                          label: extractionConfigOptionLabel(config, captionConfigs),
+                        }))}
+                        onChange={onSelectedCaptionConfigIdChange}
+                      />
+                    </Form.Item>
+                    <Form.Item
+                      className="stage-config-item"
+                      label={
+                        <Flex vertical gap={2} className="stage-config-label">
+                          <span>Job 3: Extract Post Comments</span>
+                          <Text type="secondary">Expected mode: comment</Text>
+                        </Flex>
+                      }
+                      style={{ marginBottom: 12 }}
+                    >
+                      <Select
+                        value={selectedCommentsConfigId || undefined}
+                        placeholder="Pilih config comments"
+                        disabled={!runCommentStage}
+                        options={commentConfigs.map((config) => ({
+                          value: config.id,
+                          label: extractionConfigOptionLabel(config, commentConfigs),
+                        }))}
+                        onChange={onSelectedCommentsConfigIdChange}
+                      />
+                    </Form.Item>
+                    <Flex align="center" gap={12}>
+                      <Switch checked={runCommentStage} onChange={onRunCommentStageChange} />
+                      <Text>Aktifkan stage comments</Text>
+                    </Flex>
+                  </Form>
+                </div>
+
+                <div className="soft-block dashed">
+                  <Text className="eyebrow-text">Action</Text>
+                  <Paragraph className="section-copy">
+                    Manual dan Auto sekarang memakai daftar target yang sama. Pilih satu atau lebih
+                    target, lalu action akan dijalankan ke semua target terpilih.
+                  </Paragraph>
+                  <Space wrap>
                     <Button
-                      type="button"
-                      disabled={isSubmitting}
+                      type="primary"
+                      loading={isSubmitting}
+                      icon={<PlayCircleOutlined />}
                       onClick={() => void onExecuteAction("discover-once")}
                     >
                       Run Discover Once
                     </Button>
-                    <Button
-                      type="button"
-                      variant="secondary"
-                      disabled={isSubmitting}
-                      onClick={() => void onExecuteAction("full-pipeline-once")}
-                    >
+                    <Button loading={isSubmitting} onClick={() => void onExecuteAction("full-pipeline-once")}>
                       Run Full Pipeline Once
                     </Button>
-                    <Button
-                      type="button"
-                      variant="secondary"
-                      disabled={isSubmitting}
-                      onClick={() => void onExecuteAction("start-auto")}
-                    >
+                    <Button loading={isSubmitting} icon={<SyncOutlined />} onClick={() => void onExecuteAction("start-auto")}>
                       Start Auto Pipeline
                     </Button>
-                    <Button
-                      type="button"
-                      variant="secondary"
-                      disabled={isSubmitting}
-                      onClick={() => void onExecuteAction("stop-auto")}
-                    >
+                    <Button loading={isSubmitting} icon={<PauseCircleOutlined />} onClick={() => void onExecuteAction("stop-auto")}>
                       Stop Auto Pipeline
                     </Button>
-                    <Button
-                      type="button"
-                      variant="secondary"
-                      disabled={isSubmitting}
-                      onClick={() => void onSync()}
-                    >
-                      Sync
-                    </Button>
-                  </div>
+                    <Tooltip title="Sync">
+                      <Button shape="circle" loading={isSubmitting} icon={<ReloadOutlined />} onClick={() => void onSync()} aria-label="Sync" />
+                    </Tooltip>
+                  </Space>
                 </div>
-              </div>
-            </CardContent>
-          </Card>
+              </Flex>
+            </Card>
+          </Col>
 
-          <div className="pipeline-side-grid">
-            <Card className="briefing-panel">
-              <CardHeader className="panel-header">
-                <div>
-                  <p className="mini-label">Worker Session</p>
-                  <CardTitle>Chromium and session monitor</CardTitle>
-                </div>
-                <span className={`status-chip ${workerBrowserStatus === "online" ? "online" : ""}`}>
-                  {workerRuntimeLabel}
-                </span>
-              </CardHeader>
+          <Col xs={24} xl={9}>
+            <Flex vertical gap={18}>
+              <Card className="panel-card" title="Execution Snapshot">
+                <StatDonutChart data={chartData} />
+              </Card>
 
-              <CardContent className="pt-0">
-                <div className="briefing-content">
-                  <div className="actions">
+              <Card className="panel-card" title="Worker Session">
+                <Space wrap style={{ marginBottom: 16 }}>
+                  <Tag color={workerBrowserStatus === "online" ? "success" : "default"}>{workerRuntimeLabel}</Tag>
+                  <Tooltip title="Refresh Session">
+                    <Button shape="circle" loading={workerSessionBusy} icon={<ReloadOutlined />} onClick={() => void onRefreshWorkerSession()} aria-label="Refresh Session" />
+                  </Tooltip>
+                  <Tooltip title="Restart Browser">
                     <Button
-                      type="button"
-                      variant="secondary"
-                      disabled={workerSessionBusy}
-                      onClick={() => void onRefreshWorkerSession()}
-                    >
-                      Refresh Session
-                    </Button>
-                    <Button
-                      type="button"
-                      variant="secondary"
-                      disabled={workerSessionBusy || !selectedAccountId}
+                      shape="circle"
+                      loading={workerSessionBusy}
+                      icon={<RedoOutlined />}
+                      disabled={!selectedAccountId}
                       onClick={() => void onRestartWorkerBrowserSession()}
-                    >
-                      Restart Browser
-                    </Button>
-                  </div>
-                  <div className="briefing-row">
-                    <span>Worker state</span>
-                    <strong>
-                      {workerSession?.worker_busy ? "busy" : "idle"}
-                      {workerSession && workerSession.worker_queue_depth > 1
-                        ? ` | queued ${workerSession.worker_queued_tasks}`
-                        : ""}
-                    </strong>
-                  </div>
-                  <div className="briefing-row">
-                    <span>Current action</span>
-                    <strong>{workerSession?.worker_current_action || "-"}</strong>
-                  </div>
-                  <div className="briefing-row">
-                    <span>Action started</span>
-                    <strong>{formatDate(workerSession?.worker_action_started_at || null)}</strong>
-                  </div>
-                  <div className="briefing-row">
-                    <span>Last completed</span>
-                    <strong>{formatDate(workerSession?.worker_last_completed_at || null)}</strong>
-                  </div>
-                  <div className="briefing-row">
-                    <span>Last worker error</span>
-                    <strong>{workerSession?.worker_last_error || "-"}</strong>
-                  </div>
-                  <div className="briefing-row">
-                    <span>Browser</span>
-                    <strong>{workerSession?.has_browser ? "Open" : "Closed"}</strong>
-                  </div>
-                  <div className="briefing-row">
-                    <span>Context</span>
-                    <strong>{workerSession?.has_context ? "Ready" : "None"}</strong>
-                  </div>
-                  <div className="briefing-row">
-                    <span>Page</span>
-                    <strong>{workerSession?.has_page ? "Attached" : "None"}</strong>
-                  </div>
-                  <div className="briefing-row">
-                    <span>Headless</span>
-                    <strong>{workerSession ? String(workerSession.headless) : "-"}</strong>
-                  </div>
-                  <div className="briefing-row">
-                    <span>Extraction mode</span>
-                    <strong>{workerSession?.extraction_mode || "-"}</strong>
-                  </div>
-                  <div className="briefing-row">
-                    <span>Candidate count</span>
-                    <strong>{workerSession?.candidate_count ?? "-"}</strong>
-                  </div>
-                  <div className="briefing-row">
-                    <span>Storage state</span>
-                    <strong>{workerSession?.storage_state_path || "-"}</strong>
-                  </div>
-                  <div className="briefing-row">
-                    <span>URL</span>
-                    <strong>{workerSession?.url || "-"}</strong>
-                  </div>
-                  <div className="briefing-row">
-                    <span>Title</span>
-                    <strong>{workerSession?.title || "-"}</strong>
-                  </div>
-                  <div className="briefing-note">
-                    {workerSessionApiUnavailable
+                      aria-label="Restart Browser"
+                    />
+                  </Tooltip>
+                </Space>
+                <Alert
+                  style={{ marginBottom: 16 }}
+                  type="info"
+                  showIcon
+                  message={`Backend queue: ${stats.queued} queued, ${stats.running} running.`}
+                  description="Queued/running di sini merepresentasikan orchestration queue pada backend/Celery. Tabel worker di bawah menunjukkan runtime state dan queue depth internal masing-masing worker."
+                />
+                <Descriptions size="small" column={1} bordered>
+                  <Descriptions.Item label="Worker name">
+                    {selectedWorkerName}
+                  </Descriptions.Item>
+                  <Descriptions.Item label="Selected worker state">
+                    {selectedWorkerRuntime?.available === false
+                      ? "unavailable"
+                      : selectedWorkerRuntime?.worker_busy
+                        ? "busy"
+                        : "idle"}
+                    {selectedWorkerRuntime && (selectedWorkerRuntime.worker_queue_depth || 0) > 1
+                      ? ` | queued ${selectedWorkerRuntime.worker_queued_tasks ?? 0}`
+                      : ""}
+                  </Descriptions.Item>
+                  <Descriptions.Item label="Current action">
+                    {selectedWorkerRuntime?.worker_current_action || selectedWorkerRuntime?.error || "-"}
+                  </Descriptions.Item>
+                  <Descriptions.Item label="Action started">
+                    {formatDate(selectedWorkerRuntime?.worker_action_started_at || null)}
+                  </Descriptions.Item>
+                  <Descriptions.Item label="Last completed">
+                    {formatDate(selectedWorkerRuntime?.worker_last_completed_at || null)}
+                  </Descriptions.Item>
+                  <Descriptions.Item label="Last worker error">
+                    {selectedWorkerRuntime?.worker_last_error || selectedWorkerRuntime?.error || "-"}
+                  </Descriptions.Item>
+                  <Descriptions.Item label="Browser">
+                    {selectedWorkerRuntime?.has_browser ? "Open" : "Closed"}
+                  </Descriptions.Item>
+                  <Descriptions.Item label="Context">
+                    {selectedWorkerRuntime?.has_context ? "Ready" : "None"}
+                  </Descriptions.Item>
+                  <Descriptions.Item label="Page">
+                    {selectedWorkerRuntime?.has_page ? "Attached" : "None"}
+                  </Descriptions.Item>
+                  <Descriptions.Item label="Headless">
+                    {selectedWorkerRuntime?.headless != null ? String(selectedWorkerRuntime.headless) : "-"}
+                  </Descriptions.Item>
+                  <Descriptions.Item label="Extraction mode">
+                    {selectedWorkerRuntime?.extraction_mode || "-"}
+                  </Descriptions.Item>
+                  <Descriptions.Item label="Candidate count">
+                    {selectedWorkerRuntime?.candidate_count ?? "-"}
+                  </Descriptions.Item>
+                  <Descriptions.Item label="Storage state">
+                    <span className="table-cell-wrap">{selectedWorkerRuntime?.storage_state_path || "-"}</span>
+                  </Descriptions.Item>
+                  <Descriptions.Item label="URL">
+                    <span className="table-cell-wrap">{selectedWorkerRuntime?.url || "-"}</span>
+                  </Descriptions.Item>
+                  <Descriptions.Item label="Title">
+                    <span className="table-cell-wrap">{selectedWorkerRuntime?.title || "-"}</span>
+                  </Descriptions.Item>
+                </Descriptions>
+                <Tabs
+                  activeKey={effectiveWorkerTabKey}
+                  onChange={setSelectedWorkerTab}
+                  style={{ marginTop: 16 }}
+                  items={workerPoolSessions.map((row) => ({
+                    key: row.worker_url,
+                    label: row.worker_name || row.worker_url,
+                  }))}
+                />
+                <Table<WorkerPoolSessionStatus>
+                  size="small"
+                  rowKey={(record) => record.worker_url}
+                  pagination={false}
+                  style={{ marginTop: 16 }}
+                  dataSource={workerPoolSessions}
+                  columns={[
+                    {
+                      title: "Worker",
+                      key: "worker",
+                      render: (_, row) => (
+                        <span className="table-cell-wrap">{row.worker_name || row.worker_url}</span>
+                      ),
+                    },
+                    {
+                      title: "State",
+                      key: "state",
+                      render: (_, row) =>
+                        row.available
+                          ? row.worker_busy
+                            ? "busy"
+                            : "idle"
+                          : "unavailable",
+                    },
+                    {
+                      title: "Worker Queue Depth",
+                      key: "queue",
+                      render: (_, row) => row.worker_queue_depth ?? "-",
+                    },
+                    {
+                      title: "Action",
+                      key: "action",
+                      render: (_, row) => (
+                        <span className="table-cell-wrap">
+                          {row.error || row.worker_current_action || "-"}
+                        </span>
+                      ),
+                    },
+                  ]}
+                />
+                <Alert
+                  style={{ marginTop: 16 }}
+                  type={workerSessionApiUnavailable ? "warning" : "info"}
+                  showIcon
+                  message={
+                    workerSessionApiUnavailable
                       ? "Worker session monitor belum tersedia atau worker sedang tidak bisa dijangkau."
-                      : "Panel ini hanya untuk observability operasional. Debug interaktif tetap dilakukan di Instagram Lab."}
-                  </div>
-                </div>
-              </CardContent>
-            </Card>
+                      : "Panel ini menunjukkan runtime state worker. Backlog utama pipeline tetap berada di backend queue sebelum target dipilih ke worker yang idle."
+                  }
+                />
+              </Card>
 
-            <Card className="briefing-panel">
-              <CardHeader className="panel-header">
-                <div>
-                  <p className="mini-label">Pipeline Status</p>
-                  <CardTitle>Scheduler and execution state</CardTitle>
-                </div>
-              </CardHeader>
+              <Card className="panel-card" title="Pipeline Status">
+                <Descriptions size="small" column={1} bordered>
+                  <Descriptions.Item label="Mode">
+                    {renderStatusTag(formatPipelineMode(effectivePipelineMode))}
+                  </Descriptions.Item>
+                  <Descriptions.Item label="Started at">
+                    {formatDate(pipelineStatus?.started_at || null)}
+                  </Descriptions.Item>
+                  <Descriptions.Item label="Last scheduled run">
+                    {formatDate(pipelineStatus?.last_scheduled_run_at || null)}
+                  </Descriptions.Item>
+                  <Descriptions.Item label="Next scheduled run">
+                    {formatDate(pipelineStatus?.next_scheduled_run_at || null)}
+                  </Descriptions.Item>
+                  <Descriptions.Item label="Interval">
+                    {pipelineStatus?.interval_label || "every 3 hours (TODO backend)"}
+                  </Descriptions.Item>
+                </Descriptions>
+                <Alert
+                  style={{ marginTop: 16 }}
+                  type={pipelineApiUnavailable ? "warning" : "info"}
+                  showIcon
+                  message={
+                    pipelineStatus?.message ||
+                    statusMessage ||
+                    (pipelineApiUnavailable
+                      ? "Endpoint pipeline status belum tersedia. Panel ini masih fallback ke data /jobs."
+                      : "Belum ada status scheduler yang dikirim backend.")
+                  }
+                />
+              </Card>
 
-              <CardContent className="pt-0">
-                <div className="briefing-content">
-                  <div className="briefing-row">
-                    <span>Mode</span>
-                    <strong className={`status-pill status-${effectivePipelineMode}`}>
-                      {formatPipelineMode(effectivePipelineMode)}
-                    </strong>
-                  </div>
-                  <div className="briefing-row">
-                    <span>Started at</span>
-                    <strong>{formatDate(pipelineStatus?.started_at || null)}</strong>
-                  </div>
-                  <div className="briefing-row">
-                    <span>Last scheduled run</span>
-                    <strong>{formatDate(pipelineStatus?.last_scheduled_run_at || null)}</strong>
-                  </div>
-                  <div className="briefing-row">
-                    <span>Next scheduled run</span>
-                    <strong>{formatDate(pipelineStatus?.next_scheduled_run_at || null)}</strong>
-                  </div>
-                  <div className="briefing-row">
-                    <span>Interval</span>
-                    <strong>{pipelineStatus?.interval_label || "every 3 hours (TODO backend)"}</strong>
-                  </div>
-                  <div className="briefing-note">
-                    {pipelineStatus?.message ||
-                      statusMessage ||
-                      (pipelineApiUnavailable
-                        ? "Endpoint pipeline status belum tersedia. Panel ini masih fallback ke data /jobs."
-                        : "Belum ada status scheduler yang dikirim backend.")}
-                  </div>
-                </div>
-              </CardContent>
-            </Card>
-
-            <Card className="briefing-panel">
-              <CardHeader className="panel-header">
-                <div>
-                  <p className="mini-label">Stage Progress</p>
-                  <CardTitle>Latest stage metrics</CardTitle>
-                </div>
-              </CardHeader>
-
-              <CardContent className="pt-0">
-                <div className="briefing-content">
-                  <div className="briefing-note">
-                    {selectedExecution?.source === "jobs-fallback"
-                      ? "Detailed stage progress belum tersedia dari backend pipeline. Tabel di bawah masih memakai fallback dari /jobs."
-                      : "Progress diambil dari latest execution bila endpoint pipeline tersedia."}
-                  </div>
-                  <div className="briefing-row">
-                    <span>Job 1</span>
-                    <strong>
-                      found {selectedExecution?.stage_progress?.job_1?.found ?? "-"} | new{" "}
-                      {selectedExecution?.stage_progress?.job_1?.new ?? "-"} | existing{" "}
-                      {selectedExecution?.stage_progress?.job_1?.existing ?? "-"} | duration{" "}
-                      {selectedExecution?.stage_progress?.job_1?.duration ?? "-"}
-                    </strong>
-                  </div>
-                  <div className="briefing-row">
-                    <span>Job 2</span>
-                    <strong>
-                      processed {selectedExecution?.stage_progress?.job_2?.processed ?? "-"} |
-                      succeeded {selectedExecution?.stage_progress?.job_2?.succeeded ?? "-"} |
-                      failed {selectedExecution?.stage_progress?.job_2?.failed ?? "-"} | duration{" "}
-                      {selectedExecution?.stage_progress?.job_2?.duration ?? "-"}
-                    </strong>
-                  </div>
-                  <div className="briefing-row">
-                    <span>Job 3</span>
-                    <strong>
-                      processed {selectedExecution?.stage_progress?.job_3?.processed ?? "-"} |
-                      comments {selectedExecution?.stage_progress?.job_3?.collected_comments ?? "-"} |
-                      failed {selectedExecution?.stage_progress?.job_3?.failed ?? "-"} | duration{" "}
-                      {selectedExecution?.stage_progress?.job_3?.duration ?? "-"}
-                    </strong>
-                  </div>
-                  <div className="briefing-row">
-                    <span>Job 3 scroll audit</span>
-                    <strong>
-                      stop_reason {selectedExecution?.stage_progress?.job_3?.last_stop_reason ?? "-"} |
-                      performed_scrolls{" "}
-                      {selectedExecution?.stage_progress?.job_3?.last_performed_scrolls ?? "-"} |
-                      max_scroll {selectedExecution?.stage_progress?.job_3?.last_max_scroll ?? "-"} |
-                      target_comment_count{" "}
-                      {selectedExecution?.stage_progress?.job_3?.last_target_comment_count ?? "-"}
-                    </strong>
-                  </div>
-                </div>
-              </CardContent>
-            </Card>
-
-            <Card className="briefing-panel">
-              <CardHeader className="panel-header">
-                <div>
-                  <p className="mini-label">Latest Execution</p>
-                  <CardTitle>Most recent or selected job</CardTitle>
-                </div>
-              </CardHeader>
-
-              <CardContent className="pt-0">
+              <Card className="panel-card" title="Latest Execution">
                 {selectedExecution ? (
-                  <div className="briefing-content">
-                    <div className="briefing-row">
-                      <span>job_id</span>
-                      <strong>{selectedExecution.job_id}</strong>
-                    </div>
-                    <div className="briefing-row">
-                      <span>execution_type</span>
-                      <strong>{selectedExecution.execution_type}</strong>
-                    </div>
-                    <div className="briefing-row">
-                      <span>job_type</span>
-                      <strong>{selectedExecution.job_type}</strong>
-                    </div>
-                    <div className="briefing-row">
-                      <span>target_account</span>
-                      <strong>{selectedExecution.target_account || "-"}</strong>
-                    </div>
-                    <div className="briefing-row">
-                      <span>status</span>
-                      <strong className={`status-pill status-${selectedExecution.status}`}>
-                        {selectedExecution.status}
-                      </strong>
-                    </div>
-                    <div className="briefing-row">
-                      <span>started_at</span>
-                      <strong>{formatDate(selectedExecution.started_at)}</strong>
-                    </div>
-                    <div className="briefing-row">
-                      <span>finished_at</span>
-                      <strong>{formatDate(selectedExecution.finished_at)}</strong>
-                    </div>
-                    <div className="briefing-row">
-                      <span>duration</span>
-                      <strong>
+                  <>
+                    <Descriptions size="small" column={1} bordered>
+                    <Descriptions.Item label="job_id">{selectedExecution.job_id}</Descriptions.Item>
+                      <Descriptions.Item label="assigned_worker">
+                        {selectedExecution.assigned_worker || "-"}
+                      </Descriptions.Item>
+                      <Descriptions.Item label="execution_type">{selectedExecution.execution_type}</Descriptions.Item>
+                      <Descriptions.Item label="job_type">{selectedExecution.job_type}</Descriptions.Item>
+                      <Descriptions.Item label="target_account">
+                        {selectedExecution.target_account || "-"}
+                      </Descriptions.Item>
+                      <Descriptions.Item label="status">
+                        {renderStatusTag(selectedExecution.status)}
+                      </Descriptions.Item>
+                      <Descriptions.Item label="started_at">
+                        {formatDate(selectedExecution.started_at)}
+                      </Descriptions.Item>
+                      <Descriptions.Item label="finished_at">
+                        {formatDate(selectedExecution.finished_at)}
+                      </Descriptions.Item>
+                      <Descriptions.Item label="duration">
                         {selectedExecution.duration ||
-                          formatDurationFromDates(
-                            selectedExecution.started_at,
-                            selectedExecution.finished_at,
-                          )}
-                      </strong>
-                    </div>
-                    <div className="briefing-note">
-                      {selectedExecution.error_message || "Tidak ada error message."}
-                    </div>
-                  </div>
+                          formatDurationFromDates(selectedExecution.started_at, selectedExecution.finished_at)}
+                      </Descriptions.Item>
+                    </Descriptions>
+                    <Alert
+                      style={{ marginTop: 16 }}
+                      type="info"
+                      showIcon
+                      message="Detail ini berasal dari social_pipeline_executions berdasarkan job_id yang dipilih."
+                    />
+                    <Alert
+                      style={{ marginTop: 12 }}
+                      type={selectedExecution.error_message ? "error" : "success"}
+                      showIcon
+                      message={selectedExecution.error_message || "Tidak ada error message."}
+                    />
+                  </>
                 ) : (
-                  <p className="empty-copy">Belum ada eksekusi yang tercatat.</p>
+                  <Text type="secondary">Belum ada eksekusi yang tercatat.</Text>
                 )}
-              </CardContent>
-            </Card>
-          </div>
-        </div>
+              </Card>
+            </Flex>
+          </Col>
+        </Row>
       </section>
 
-      <section className="mb-7">
-        <div className="mb-4 flex flex-col items-stretch justify-between gap-5 lg:flex-row lg:items-end">
+      <section className="page-section">
+        <Flex justify="space-between" align="end" gap={16} wrap className="section-header">
           <div>
-            <p className="mini-label">Jobs</p>
-            <h3 className="m-0">Recent pipeline executions</h3>
+            <Text className="eyebrow-text">Jobs</Text>
+            <Title level={3} className="section-title">
+              Recent pipeline executions
+            </Title>
           </div>
-          <p className="section-copy">
-            Jika endpoint pipeline belum tersedia, tabel ini fallback ke endpoint `/jobs` yang
-            sudah ada.
-          </p>
-        </div>
+          <Paragraph className="section-copy">
+            Tabel ini menampilkan riwayat eksekusi dari <span className="inline-code">social_pipeline_executions</span>.
+          </Paragraph>
+        </Flex>
 
-        <Card>
-          <CardHeader className="panel-header">
-            <div>
-              <p className="mini-label">Recent Jobs</p>
-              <CardTitle>Execution history</CardTitle>
-            </div>
-            {isExecutionHistoryAutoRefreshing ? (
-              <span className="status-chip online">Auto refresh active</span>
-            ) : null}
-          </CardHeader>
-
-          <CardContent className="pt-0">
-            {recentJobRows.length ? (
-              <div className="table-wrap jobs-table-wrap">
-                <table className="data-table">
-                  <thead>
-                    <tr>
-                      <th>Time</th>
-                      <th>Execution Type</th>
-                      <th>Job Type</th>
-                      <th>Target Account</th>
-                      <th>Status</th>
-                      <th>Found</th>
-                      <th>New</th>
-                      <th>Processed</th>
-                      <th>Failed</th>
-                      <th>Duration</th>
-                      <th>Action</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {recentJobRows.map((job) => {
-                      const progress = flattenStageProgress(job.stage_progress);
-                      return (
-                        <tr key={job.job_id}>
-                          <td>{formatDate(job.started_at || job.finished_at)}</td>
-                          <td>{job.execution_type}</td>
-                          <td>{job.job_type}</td>
-                          <td className="target-cell">{job.target_account || "-"}</td>
-                          <td>
-                            <span className={`status-pill status-${job.status}`}>{job.status}</span>
-                          </td>
-                          <td>{job.found ?? progress.found ?? "-"}</td>
-                          <td>{job.new ?? progress.new ?? "-"}</td>
-                          <td>{job.processed ?? progress.processed ?? "-"}</td>
-                          <td>{job.failed ?? progress.failed ?? "-"}</td>
-                          <td>{job.duration || formatDurationFromDates(job.started_at, job.finished_at)}</td>
-                          <td className="target-action-cell">
-                            <div className="table-actions">
-                              <button
-                                type="button"
-                                className="table-action-link"
-                                onClick={() => onSelectExecutionJob(job.job_id)}
-                              >
-                                View Detail
-                              </button>
-                              <button
-                                type="button"
-                                className="table-action-link"
-                                onClick={() => void onRetryJob(job.job_id)}
-                              >
-                                Retry
-                              </button>
-                              <button
-                                type="button"
-                                className="table-action-link"
-                                onClick={() => void onCopyError(job.error_message)}
-                              >
-                                Copy Error
-                              </button>
-                            </div>
-                          </td>
-                        </tr>
-                      );
-                    })}
-                  </tbody>
-                </table>
-              </div>
-            ) : (
-              <p className="empty-copy">No jobs yet.</p>
-            )}
-          </CardContent>
+        <Card
+          className="panel-card"
+          extra={isExecutionHistoryAutoRefreshing ? <Tag color="success">Auto refresh active</Tag> : null}
+          title="Execution history"
+        >
+          <Table<RecentJobRow>
+            rowKey="job_id"
+            columns={jobColumns}
+            dataSource={recentJobRows}
+            locale={{ emptyText: "No jobs yet." }}
+            pagination={{ pageSize: 10, showSizeChanger: false }}
+            scroll={{ x: 1200 }}
+            rowClassName={(job) => (job.job_id === selectedJobId ? "ant-table-row-selected" : "")}
+          />
         </Card>
       </section>
+
+      <Modal
+        open={isDetailModalOpen}
+        title="social_extraction_jobs detail"
+        width={1000}
+        footer={
+          <Space>
+            <Button
+              icon={<ReloadOutlined />}
+              disabled={!selectedExecution?.job_id}
+              onClick={() => {
+                if (!selectedExecution?.job_id) {
+                  return;
+                }
+                void onRefreshExecutionDetail(
+                  selectedExecution.job_id,
+                  selectedExecutionJobs?.page || 1,
+                );
+              }}
+            >
+              Refresh Data
+            </Button>
+            <Button onClick={() => setIsDetailModalOpen(false)}>
+              Close
+            </Button>
+          </Space>
+        }
+        onCancel={() => setIsDetailModalOpen(false)}
+      >
+        {selectedExecution ? (
+          <Descriptions size="small" column={1} bordered style={{ marginBottom: 16 }}>
+            <Descriptions.Item label="job_id">{selectedExecution.job_id}</Descriptions.Item>
+            <Descriptions.Item label="target_account">
+              {selectedExecution.target_account || "-"}
+            </Descriptions.Item>
+            <Descriptions.Item label="status">
+              {renderStatusTag(selectedExecution.status)}
+            </Descriptions.Item>
+          </Descriptions>
+        ) : null}
+
+        {selectedExecutionJobs === null ? (
+          <Text type="secondary">Memuat detail social_extraction_jobs...</Text>
+        ) : selectedExecutionJobs.items.length ? (
+          <>
+            <Alert
+              style={{ marginBottom: 16 }}
+              type="info"
+              showIcon
+              message="Menampilkan detail langsung dari tabel social_extraction_jobs, 10 data per halaman."
+            />
+            <Table<ExtractionJobDetail>
+              rowKey="job_id"
+              columns={extractionJobColumns}
+              dataSource={selectedExecutionJobs.items}
+              pagination={{
+                current: selectedExecutionJobs.page,
+                pageSize: selectedExecutionJobs.page_size,
+                total: selectedExecutionJobs.total_items,
+                onChange: onSelectedExecutionJobsPageChange,
+                showSizeChanger: false,
+              }}
+              scroll={{ x: 760 }}
+            />
+          </>
+        ) : (
+          <Alert
+            type="warning"
+            showIcon
+            message="Belum ada detail social_extraction_jobs untuk pipeline job ini. Untuk data lama, relasi ini memang belum tersimpan."
+          />
+        )}
+      </Modal>
     </>
   );
 }

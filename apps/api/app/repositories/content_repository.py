@@ -81,6 +81,41 @@ def _build_comment_external_id(
     return f"{prefix}{normalized_comment_external_id}"
 
 
+def _upsert_social_user(
+    cursor,
+    *,
+    platform: PlatformName,
+    username: str | None,
+    username_picture_url: str | None,
+) -> int | None:
+    normalized_username = _clean(username)
+    if not normalized_username:
+        return None
+    now = datetime.now(UTC)
+    cursor.execute(
+        """
+        insert into social_user (
+            platform, username, username_picture_url, created_at, updated_at
+        ) values (
+            %s, %s, %s, %s, %s
+        )
+        on conflict (platform, username) do update
+        set username_picture_url = coalesce(excluded.username_picture_url, social_user.username_picture_url),
+            updated_at = excluded.updated_at
+        returning id
+        """,
+        (
+            platform,
+            normalized_username,
+            _clean(username_picture_url) or None,
+            now,
+            now,
+        ),
+    )
+    row = cursor.fetchone()
+    return int(row[0]) if row and row[0] is not None else None
+
+
 def _normalize_content_url(platform: PlatformName, url: Any) -> str:
     text = _clean(url)
     if not text:
@@ -656,20 +691,28 @@ def upsert_comments(
                 if not comment_external_id:
                     failed += 1
                     continue
+                username_picture_url = field(row, "username_picture_url") or None
+                social_user_id = _upsert_social_user(
+                    cursor,
+                    platform=platform,
+                    username=username or None,
+                    username_picture_url=username_picture_url,
+                )
                 try:
                     cursor.execute(
                         """
                         insert into social_comments (
-                            platform, content_id, comment_external_id, parent_comment_id, username,
+                            platform, content_id, social_user_id, comment_external_id, parent_comment_id, username,
                             username_picture_url, comment_text, like_count, reply_count, commented_at,
                             comment_url, created_at, updated_at
                         ) values (
                             %s, %s, %s, %s, %s,
                             %s, %s, %s, %s, %s,
-                            %s, %s, %s
+                            %s, %s, %s, %s
                         )
                         on conflict (content_id, comment_external_id) do update
-                        set parent_comment_id = coalesce(excluded.parent_comment_id, social_comments.parent_comment_id),
+                        set social_user_id = coalesce(excluded.social_user_id, social_comments.social_user_id),
+                            parent_comment_id = coalesce(excluded.parent_comment_id, social_comments.parent_comment_id),
                             username = coalesce(excluded.username, social_comments.username),
                             username_picture_url = coalesce(excluded.username_picture_url, social_comments.username_picture_url),
                             comment_text = coalesce(excluded.comment_text, social_comments.comment_text),
@@ -682,10 +725,11 @@ def upsert_comments(
                         (
                             platform,
                             content_id,
+                            social_user_id,
                             comment_external_id,
                             field(row, "parent_comment_id"),
                             username or None,
-                            field(row, "username_picture_url") or None,
+                            username_picture_url,
                             comment_text or None,
                             _to_int(field(row, "like_count", "likes")),
                             _to_int(field(row, "reply_count", "replies")),
@@ -745,7 +789,7 @@ def finalize_comment_crawl(
             progress_made = total_collected > previous_collected
             no_progress_runs = 0 if progress_made else int(existing_no_progress_runs or 0) + 1
             effective_status_reason = status_reason
-            if not progress_made and status_reason == "target_comment_count_reached":
+            if not progress_made and status_reason == "target_extracted_row_count_reached":
                 effective_status_reason = "target_count_reached_without_saved_progress"
             next_comment_crawl_at, scheduled_is_engagement_final = _schedule_next_comment_crawl(
                 published_at=published_at,
@@ -761,6 +805,15 @@ def finalize_comment_crawl(
             if target_comments is not None and total_collected >= target_comments:
                 comment_status = "DONE"
                 effective_reason = "target_reached"
+                no_progress_runs = 0
+                next_comment_crawl_at = None
+            elif effective_status_reason == "target_count_reached_without_saved_progress":
+                comment_status = "FAILED"
+                effective_reason = "target_count_reached_without_saved_progress"
+                next_comment_crawl_at = None
+            elif effective_status_reason == "target_extracted_row_count_reached":
+                comment_status = "DONE"
+                effective_reason = "target_extracted_row_count_reached"
                 no_progress_runs = 0
                 next_comment_crawl_at = None
             elif effective_status_reason == "reached_end":

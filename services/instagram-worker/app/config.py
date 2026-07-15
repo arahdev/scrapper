@@ -6,6 +6,7 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 class Settings(BaseSettings):
     app_name: str = "instagram-worker"
     app_env: str = "development"
+    worker_name: str = "instagram-worker"
     database_url: str = "postgresql://postgres:postgres@localhost:5432/analytics"
     storage_state_path: str = "storage/instagram/storage_state.json"
     playwright_timeout_ms: int = 30000

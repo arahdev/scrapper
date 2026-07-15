@@ -1,46 +1,18 @@
 name: scrapper
 
 services:
-  db:
-    image: postgres:16.14-trixie@sha256:be01cf82fc7dbba824acf0a82e150b4b360f3ff93c6631d7844af431e841a95c
-    container_name: scrapper_db
-    restart: unless-stopped
-    env_file:
-      - ../env/postgres.env
-    command:
-      - postgres
-      - -c
-      - timezone=Asia/Jakarta
-      - -c
-      - log_timezone=Asia/Jakarta
-    ports:
-      - "127.0.0.1:5432:5432"
-    healthcheck:
-      test:
-        - CMD-SHELL
-        - pg_isready -U "$${POSTGRES_USER}" -d "$${POSTGRES_DB}"
-      interval: 10s
-      timeout: 5s
-      retries: 5
-      start_period: 10s
-    volumes:
-      - postgres_data:/var/lib/postgresql/data
-    networks:
-      - app_network
-
-  instagram-worker:
+  instagram-worker-1:
     image: scrapper-instagram-worker:latest
     build:
       context: ../..
       dockerfile: services/instagram-worker/Dockerfile
-    container_name: scrapper_instagram_worker
+    container_name: scrapper_instagram_worker_1
     restart: unless-stopped
     shm_size: "1gb"
     env_file:
       - ../env/instagram-worker.env
-    depends_on:
-      db:
-        condition: service_healthy
+    environment:
+      WORKER_NAME: instagram-worker-1
     healthcheck:
       test:
         - CMD
@@ -52,9 +24,38 @@ services:
       retries: 5
       start_period: 20s
     volumes:
-      - instagram_storage:/app/storage
+      - instagram_shared_storage:/app/storage
     networks:
       - app_network
+      - infra_shared_network
+
+  instagram-worker-2:
+    image: scrapper-instagram-worker:latest
+    build:
+      context: ../..
+      dockerfile: services/instagram-worker/Dockerfile
+    container_name: scrapper_instagram_worker_2
+    restart: unless-stopped
+    shm_size: "1gb"
+    env_file:
+      - ../env/instagram-worker.env
+    environment:
+      WORKER_NAME: instagram-worker-2
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - import urllib.request; urllib.request.urlopen("http://127.0.0.1:8010/health")
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
+    volumes:
+      - instagram_shared_storage:/app/storage
+    networks:
+      - app_network
+      - infra_shared_network
 
   api:
     image: scrapper-api:latest
@@ -68,9 +69,9 @@ services:
     ports:
       - "127.0.0.1:8000:8000"
     depends_on:
-      db:
+      instagram-worker-1:
         condition: service_healthy
-      instagram-worker:
+      instagram-worker-2:
         condition: service_healthy
     healthcheck:
       test:
@@ -84,6 +85,50 @@ services:
       start_period: 20s
     networks:
       - app_network
+      - infra_shared_network
+
+  celery-worker:
+    image: scrapper-api:latest
+    build:
+      context: ../..
+      dockerfile: apps/api/Dockerfile
+    container_name: scrapper_celery_worker
+    restart: unless-stopped
+    env_file:
+      - ../env/api.env
+    command:
+      - sh
+      - -c
+      - celery -A app.celery_app.celery_app worker --loglevel=INFO --concurrency=${CELERY_WORKER_CONCURRENCY:-2}
+    depends_on:
+      instagram-worker-1:
+        condition: service_healthy
+      instagram-worker-2:
+        condition: service_healthy
+    networks:
+      - app_network
+      - infra_shared_network
+
+  celery-beat:
+    image: scrapper-api:latest
+    build:
+      context: ../..
+      dockerfile: apps/api/Dockerfile
+    container_name: scrapper_celery_beat
+    restart: unless-stopped
+    env_file:
+      - ../env/api.env
+    command: ["celery", "-A", "app.celery_app.celery_app", "beat", "--loglevel=INFO"]
+    depends_on:
+      instagram-worker-1:
+        condition: service_healthy
+      instagram-worker-2:
+        condition: service_healthy
+      celery-worker:
+        condition: service_started
+    networks:
+      - app_network
+      - infra_shared_network
 
   web:
     image: scrapper-web:latest
@@ -118,9 +163,10 @@ networks:
   app_network:
     name: scrapper_app_network
     driver: bridge
+  infra_shared_network:
+    external: true
+    name: infra_shared_network
 
 volumes:
-  postgres_data:
-    name: scrapper_postgres_data
-  instagram_storage:
-    name: scrapper_instagram_storage
+  instagram_shared_storage:
+    name: scrapper_instagram_worker_1_storage

@@ -1,13 +1,22 @@
 import { request, withPlatform } from "./client";
 import type {
+  ExtractionJobDetailList,
   PipelineActionPayload,
+  PipelineDispatchResponse,
   PipelineExecutionSummary,
   PipelineStatus,
   PlatformName,
+  WorkerPoolSessionStatus,
 } from "./types";
 
 export function getPipelineStatus(platform: PlatformName) {
   return request<PipelineStatus>(withPlatform("/pipelines/instagram/status", platform));
+}
+
+export function getPipelineWorkerSessions(platform: PlatformName) {
+  return request<{ items: WorkerPoolSessionStatus[] }>(
+    withPlatform("/pipelines/instagram/workers", platform),
+  );
 }
 
 export function getLatestExecution(platform: PlatformName) {
@@ -22,8 +31,28 @@ export function getRecentJobs(platform: PlatformName) {
   );
 }
 
+export function getExecutionDetail(platform: PlatformName, jobId: string) {
+  return request<PipelineExecutionSummary | null>(
+    withPlatform(`/pipelines/instagram/executions/${jobId}`, platform),
+  );
+}
+
+export function getExecutionJobs(
+  platform: PlatformName,
+  jobId: string,
+  page = 1,
+  pageSize = 10,
+) {
+  return request<ExtractionJobDetailList>(
+    withPlatform(
+      `/pipelines/instagram/executions/${jobId}/jobs?page=${page}&page_size=${pageSize}`,
+      platform,
+    ),
+  );
+}
+
 export function runDiscoverOnce(payload: PipelineActionPayload) {
-  return request<PipelineExecutionSummary>("/pipelines/instagram/run-discover-once", {
+  return request<PipelineDispatchResponse>("/pipelines/instagram/run-discover-once", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(payload),
@@ -31,7 +60,7 @@ export function runDiscoverOnce(payload: PipelineActionPayload) {
 }
 
 export function runFullPipelineOnce(payload: PipelineActionPayload) {
-  return request<PipelineExecutionSummary>("/pipelines/instagram/run-full-pipeline-once", {
+  return request<PipelineDispatchResponse>("/pipelines/instagram/run-full-pipeline-once", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(payload),

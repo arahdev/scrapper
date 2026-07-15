@@ -11,8 +11,7 @@ import type {
 export function buildActionPayload({
   activePlatform,
   selectedAccountId,
-  targetScope,
-  selectedTargetAccountId,
+  selectedTargetAccountIds,
   maxScroll,
   stopAfterNoNew,
   minDelay,
@@ -27,11 +26,7 @@ export function buildActionPayload({
   return {
     platform: activePlatform,
     account_id: selectedAccountId,
-    target_scope: targetScope,
-    target_account_id:
-      targetScope === "specific_target" && selectedTargetAccountId
-        ? Number(selectedTargetAccountId)
-        : null,
+    target_account_ids: selectedTargetAccountIds.map((item) => Number(item)),
     crawl_settings: {
       max_scroll: Number(maxScroll),
       stop_after_no_new_items: Number(stopAfterNoNew),
@@ -68,8 +63,7 @@ export function validateBeforeAction({
   incrementalMaxPosts,
   minDelay,
   maxDelay,
-  targetScope,
-  selectedTargetAccountId,
+  selectedTargetAccountIds,
 }: ValidateBeforeActionOptions) {
   if (!selectedAccountId) {
     throw new Error(
@@ -112,13 +106,8 @@ export function validateBeforeAction({
     throw new Error("jeda max harus lebih besar atau sama dengan jeda min.");
   }
 
-  if (action === "discover-once" || action === "full-pipeline-once") {
-    if (targetScope !== "specific_target") {
-      throw new Error("Run Once dipakai untuk Specific Target agar manual testing lebih jelas.");
-    }
-    if (!selectedTargetAccountId) {
-      throw new Error("Pilih registered target account untuk Run Once.");
-    }
+  if (!selectedTargetAccountIds.length) {
+    throw new Error("Pilih minimal satu registered target account.");
   }
 }
 
@@ -132,17 +121,26 @@ export function derivePipelineStats(visibleJobs: JobSummary[]): PipelineStats {
 }
 
 export function deriveCrawlMode(selectedTargetAccount: SelectedTargetAccount): DerivedCrawlMode {
-  const hasLastCrawledAtField = selectedTargetAccount
-    ? Object.prototype.hasOwnProperty.call(selectedTargetAccount, "last_crawled_at")
-    : false;
+  if (!selectedTargetAccount.length) {
+    return {
+      hasLastCrawledAtField: false,
+      specificTargetCrawlMode: "Unknown",
+    };
+  }
 
-  const specificTargetCrawlMode = !selectedTargetAccount
-    ? "Unknown"
-    : !hasLastCrawledAtField
-      ? "Unknown"
-      : selectedTargetAccount.last_crawled_at
-        ? "Incremental Crawl"
-        : "Initial Crawl";
+  const hasLastCrawledAtField = selectedTargetAccount.every((target) =>
+    Object.prototype.hasOwnProperty.call(target, "last_crawled_at"),
+  );
+  const crawlModes = new Set(
+    selectedTargetAccount.map((target) =>
+      !hasLastCrawledAtField
+        ? "Unknown"
+        : target.last_crawled_at
+          ? "Incremental Crawl"
+          : "Initial Crawl",
+    ),
+  );
+  const specificTargetCrawlMode = crawlModes.size === 1 ? [...crawlModes][0] : "Mixed";
 
   return {
     hasLastCrawledAtField,

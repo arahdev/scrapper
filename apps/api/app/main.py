@@ -19,7 +19,7 @@ from app.features.extraction_configs.router import router as extraction_configs_
 from app.features.jobs.router import router as jobs_router
 from app.features.lab.router import router as lab_router
 from app.features.pipeline.router import router as pipelines_router
-from app.features.targets.router import router as targets_router
+from app.features.targets.router import public_router as public_targets_router, router as targets_router
 from app.features.users.router import router as users_router
 from app.routers.health import router as health_router
 from app.routers.platforms import router as platforms_router
@@ -45,6 +45,7 @@ app.include_router(jobs_router, dependencies=[Depends(get_current_user)])
 app.include_router(lab_router, dependencies=[Depends(get_current_user)])
 app.include_router(pipelines_router, dependencies=[Depends(get_current_user)])
 app.include_router(platforms_router, dependencies=[Depends(get_current_user)])
+app.include_router(public_targets_router)
 app.include_router(targets_router, dependencies=[Depends(get_current_user)])
 app.include_router(users_router)
 

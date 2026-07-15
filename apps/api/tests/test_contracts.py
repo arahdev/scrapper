@@ -21,9 +21,12 @@ from app.features.lab.service import ACTIVE_JOB_CONFLICT_DETAIL, ensure_lab_unlo
 from app.features.pipeline.schemas import (
     PipelineActionRequest,
     PipelineCrawlSettings,
+    PipelineExecutionSummary,
     PipelineLimits,
     PipelineStageConfigSelection,
+    PipelineStageProgress,
 )
+from app.features.pipeline.service import run_full_pipeline_once, start_auto_pipeline
 from app.features.targets.schemas import SocialTargetAccountResponse
 from app.features.users.schemas import UserStatusUpdateRequest
 from app.features.users.service import update_user_status
@@ -41,12 +44,13 @@ from app.services.content.schedule import (
     maturity_deadline,
     schedule_next_detail_crawl,
 )
-from app.repositories.content_repository import finalize_comment_crawl
+from app.repositories.content_repository import finalize_comment_crawl, upsert_comments
 from app.services.pipeline.validation import validate_pipeline_payload
 from app.services.pipeline.execution import (
     discover_execution_options as _discover_execution_options,
     followup_content_limit as _followup_content_limit,
 )
+from app.services.pipeline.scheduler import run_due_auto_pipeline_for_platform
 
 
 class ApiRouteContractTests(unittest.TestCase):
@@ -73,6 +77,8 @@ class ApiRouteContractTests(unittest.TestCase):
             "/pipelines/instagram/status",
             "/pipelines/instagram/run-discover-once",
             "/pipelines/instagram/run-full-pipeline-once",
+            "/pipelines/instagram/auto/start",
+            "/pipelines/instagram/auto/stop",
         }
 
         self.assertTrue(expected_routes.issubset(routes))
@@ -304,15 +310,15 @@ class PipelineValidationTests(unittest.TestCase):
     def test_valid_run_once_payload_passes(self) -> None:
         validate_pipeline_payload(
             self._payload(),
-            require_specific_target=True,
             require_full_pipeline=True,
         )
 
-    def test_run_once_requires_specific_target_scope(self) -> None:
-        with self.assertRaisesRegex(ValueError, "Run Once hanya boleh memakai specific_target."):
+    def test_payload_requires_at_least_one_target(self) -> None:
+        with self.assertRaisesRegex(ValueError, "Pilih minimal satu registered target account."):
             validate_pipeline_payload(
-                self._payload(target_scope="all_active_targets"),
-                require_specific_target=True,
+                self._payload(target_scope="all_active_targets").model_copy(
+                    update={"target_account_id": None, "target_account_ids": []}
+                ),
                 require_full_pipeline=True,
             )
 
@@ -323,23 +329,108 @@ class PipelineValidationTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "Config Job 2 wajib dipilih."):
             validate_pipeline_payload(
                 payload,
-                require_specific_target=True,
                 require_full_pipeline=True,
             )
 
-    def test_run_once_requires_target_selection(self) -> None:
-        payload = self._payload()
-        payload.target_account_id = None
 
-        with self.assertRaisesRegex(
-            ValueError,
-            "Pilih registered target account untuk Run Once.",
-        ):
-            validate_pipeline_payload(
-                payload,
-                require_specific_target=True,
-                require_full_pipeline=False,
-            )
+class AutoPipelineServiceTests(unittest.TestCase):
+    def _payload(self) -> PipelineActionRequest:
+        return PipelineActionRequest(
+            platform="instagram",
+            account_id=uuid4(),
+            target_scope="all_active_targets",
+            target_account_id=None,
+            crawl_settings=PipelineCrawlSettings(
+                max_scroll=10,
+                stop_after_no_new_items=3,
+                min_delay=1.0,
+                max_delay=2.0,
+            ),
+            initial_limits=PipelineLimits(max_posts=30),
+            incremental_limits=PipelineLimits(max_posts=10),
+            stage_configs=PipelineStageConfigSelection(
+                discover_config_id=uuid4(),
+                caption_config_id=uuid4(),
+                comments_config_id=uuid4(),
+                comments_enabled=True,
+            ),
+        )
+
+    @patch("app.features.pipeline.service.pipeline_store.start_auto")
+    def test_start_auto_pipeline_persists_auto_payload(self, start_auto) -> None:
+        payload = self._payload()
+
+        start_auto_pipeline(payload)
+
+        _, kwargs = start_auto.call_args
+        self.assertEqual(kwargs["auto_payload"], payload)
+        self.assertEqual(kwargs["message"], "Auto Pipeline aktif dan siap memproses target yang dipilih.")
+
+
+class ManualPipelineQueueDispatchTests(unittest.TestCase):
+    def _payload(self) -> PipelineActionRequest:
+        return PipelineActionRequest(
+            platform="instagram",
+            account_id=uuid4(),
+            target_scope="specific_target",
+            target_account_id=101,
+            crawl_settings=PipelineCrawlSettings(
+                max_scroll=10,
+                stop_after_no_new_items=3,
+                min_delay=1.0,
+                max_delay=2.0,
+            ),
+            initial_limits=PipelineLimits(max_posts=30),
+            incremental_limits=PipelineLimits(max_posts=10),
+            stage_configs=PipelineStageConfigSelection(
+                discover_config_id=uuid4(),
+                caption_config_id=uuid4(),
+                comments_config_id=uuid4(),
+                comments_enabled=True,
+            ),
+        )
+
+    def _summary(self) -> PipelineExecutionSummary:
+        now = datetime.now(UTC)
+        return PipelineExecutionSummary(
+            job_id=uuid4(),
+            execution_type="manual_once",
+            job_type="full_pipeline",
+            target_account="Target",
+            status="running",
+            started_at=now,
+            finished_at=None,
+            duration=None,
+            error_message=None,
+            stage_progress=PipelineStageProgress(),
+            found=None,
+            new=None,
+            processed=0,
+            failed=0,
+        )
+
+    @patch("app.features.pipeline.service.enqueue_continue_full_pipeline")
+    @patch("app.features.pipeline.service.submit_full_pipeline_once")
+    @patch("app.features.pipeline.service.pipeline_store.has_running_execution")
+    def test_run_full_pipeline_once_enqueues_celery_task(
+        self,
+        has_running_execution,
+        submit_full_pipeline_once,
+        enqueue_continue_full_pipeline,
+    ) -> None:
+        payload = self._payload()
+        summary = self._summary()
+        has_running_execution.return_value = False
+        submit_full_pipeline_once.return_value = summary
+
+        result = run_full_pipeline_once(payload)
+
+        self.assertEqual(result, summary)
+        enqueue_continue_full_pipeline.assert_called_once_with(
+            payload,
+            execution_id=str(summary.job_id),
+            started_at=summary.started_at,
+        )
 
 
 class ContentScheduleTests(unittest.TestCase):
@@ -497,7 +588,209 @@ class PipelineOrchestratorOptionTests(unittest.TestCase):
         self.assertEqual(_followup_content_limit(0), 0)
 
 
+class AutoPipelineSchedulerTests(unittest.TestCase):
+    def _payload(self) -> PipelineActionRequest:
+        return PipelineActionRequest(
+            platform="instagram",
+            account_id=uuid4(),
+            target_scope="all_active_targets",
+            target_account_id=None,
+            crawl_settings=PipelineCrawlSettings(
+                max_scroll=10,
+                stop_after_no_new_items=3,
+                min_delay=1.0,
+                max_delay=2.0,
+            ),
+            initial_limits=PipelineLimits(max_posts=30),
+            incremental_limits=PipelineLimits(max_posts=10),
+            stage_configs=PipelineStageConfigSelection(
+                discover_config_id=uuid4(),
+                caption_config_id=uuid4(),
+                comments_config_id=uuid4(),
+                comments_enabled=True,
+            ),
+        )
+
+    def _target(self, target_id: int, username: str) -> SocialTargetAccountResponse:
+        now = datetime.now(UTC)
+        return SocialTargetAccountResponse(
+            id=target_id,
+            platform="instagram",
+            label=username,
+            username=username,
+            target_url=f"https://instagram.com/{username}/",
+            is_active=True,
+            last_crawled_at=None,
+            created_at=now,
+            updated_at=now,
+        )
+
+    def _summary(self, *, status: str) -> PipelineExecutionSummary:
+        return PipelineExecutionSummary(
+            job_id=uuid4(),
+            execution_type="scheduled",
+            job_type="full_pipeline",
+            target_account="Target",
+            status=status,
+            started_at=datetime.now(UTC),
+            finished_at=datetime.now(UTC),
+            duration="1d",
+            error_message=None,
+            stage_progress=PipelineStageProgress(),
+            found=1,
+            new=1,
+            processed=1,
+            failed=0 if status == "succeeded" else 1,
+        )
+
+    @patch("app.services.pipeline.scheduler.pipeline_store.finish_auto_run")
+    @patch("app.services.pipeline.scheduler.execute_scheduled_full_pipeline")
+    @patch("app.services.pipeline.scheduler.list_social_target_accounts")
+    @patch("app.services.pipeline.scheduler.pipeline_store.claim_due_auto_run")
+    @patch("app.services.pipeline.scheduler.pipeline_store.has_running_execution")
+    def test_scheduler_runs_each_active_target(
+        self,
+        has_running_execution,
+        claim_due_auto_run,
+        list_social_target_accounts,
+        execute_scheduled_full_pipeline,
+        finish_auto_run,
+    ) -> None:
+        payload = self._payload()
+        has_running_execution.return_value = False
+        claim_due_auto_run.return_value = (Mock(), payload)
+        list_social_target_accounts.return_value = [
+            self._target(11, "alpha"),
+            self._target(12, "beta"),
+        ]
+        execute_scheduled_full_pipeline.side_effect = [
+            self._summary(status="succeeded"),
+            self._summary(status="failed"),
+        ]
+
+        handled = run_due_auto_pipeline_for_platform("instagram")
+
+        self.assertTrue(handled)
+        self.assertEqual(execute_scheduled_full_pipeline.call_count, 2)
+        first_payload = execute_scheduled_full_pipeline.call_args_list[0].args[0]
+        second_payload = execute_scheduled_full_pipeline.call_args_list[1].args[0]
+        self.assertEqual(first_payload.target_scope, "specific_target")
+        self.assertEqual(first_payload.target_account_id, 11)
+        self.assertEqual(second_payload.target_account_id, 12)
+        finish_auto_run.assert_called_once()
+        self.assertIn("berhasil: 1, gagal: 1", finish_auto_run.call_args.kwargs["message"])
+
+    @patch("app.services.pipeline.scheduler.pipeline_store.finish_auto_run")
+    @patch("app.services.pipeline.scheduler.pipeline_store.get_status")
+    @patch("app.services.pipeline.scheduler.execute_scheduled_full_pipeline")
+    @patch("app.services.pipeline.scheduler.list_social_target_accounts")
+    @patch("app.services.pipeline.scheduler.pipeline_store.claim_due_auto_run")
+    @patch("app.services.pipeline.scheduler.pipeline_store.has_running_execution")
+    def test_scheduler_stops_dispatching_when_auto_mode_is_stopped(
+        self,
+        has_running_execution,
+        claim_due_auto_run,
+        list_social_target_accounts,
+        execute_scheduled_full_pipeline,
+        get_status,
+        finish_auto_run,
+    ) -> None:
+        payload = self._payload()
+        has_running_execution.return_value = False
+        claim_due_auto_run.return_value = (Mock(), payload)
+        list_social_target_accounts.return_value = [
+            self._target(11, "alpha"),
+            self._target(12, "beta"),
+        ]
+        get_status.side_effect = [Mock(mode="auto_running"), Mock(mode="stopped")]
+        execute_scheduled_full_pipeline.return_value = self._summary(status="succeeded")
+
+        handled = run_due_auto_pipeline_for_platform("instagram")
+
+        self.assertTrue(handled)
+        self.assertEqual(execute_scheduled_full_pipeline.call_count, 1)
+        finish_auto_run.assert_called_once()
+
+
 class CommentCrawlFinalizationTests(unittest.TestCase):
+    @patch(
+        "app.repositories.content_repository._schedule_next_comment_crawl",
+        return_value=(datetime(2026, 7, 3, 9, 0, tzinfo=UTC), False),
+    )
+    @patch("app.repositories.content_repository.db_connection")
+    def test_target_extracted_row_count_reached_marks_comment_crawl_done(
+        self,
+        db_connection,
+        _schedule_next_comment_crawl,
+    ) -> None:
+        connection = MagicMock()
+        cursor = MagicMock()
+        db_connection.return_value.__enter__.return_value = connection
+        connection.cursor.return_value.__enter__.return_value = cursor
+        cursor.fetchone.return_value = (
+            datetime(2026, 7, 2, 12, 0, tzinfo=UTC),
+            datetime(2026, 7, 2, 12, 30, tzinfo=UTC),
+            990,
+            0,
+            "DONE",
+        )
+
+        finalize_comment_crawl(
+            platform="instagram",
+            content_id=12,
+            collected_comments=995,
+            target_comments=1300,
+            status_reason="target_extracted_row_count_reached",
+        )
+
+        _, update_args = cursor.execute.call_args_list[1][0]
+        self.assertEqual(update_args[0], 995)
+        self.assertEqual(update_args[1], "DONE")
+        self.assertEqual(update_args[2], "target_extracted_row_count_reached")
+        self.assertEqual(update_args[3], 0)
+        self.assertIsNone(update_args[5])
+        self.assertEqual(update_args[6], True)
+        connection.commit.assert_called()
+
+    @patch(
+        "app.repositories.content_repository._schedule_next_comment_crawl",
+        return_value=(datetime(2026, 7, 3, 9, 0, tzinfo=UTC), False),
+    )
+    @patch("app.repositories.content_repository.db_connection")
+    def test_target_count_reached_without_saved_progress_marks_comment_crawl_failed(
+        self,
+        db_connection,
+        _schedule_next_comment_crawl,
+    ) -> None:
+        connection = MagicMock()
+        cursor = MagicMock()
+        db_connection.return_value.__enter__.return_value = connection
+        connection.cursor.return_value.__enter__.return_value = cursor
+        cursor.fetchone.return_value = (
+            datetime(2026, 7, 2, 12, 0, tzinfo=UTC),
+            datetime(2026, 7, 2, 12, 30, tzinfo=UTC),
+            995,
+            0,
+            "DONE",
+        )
+
+        finalize_comment_crawl(
+            platform="instagram",
+            content_id=12,
+            collected_comments=995,
+            target_comments=1300,
+            status_reason="target_extracted_row_count_reached",
+        )
+
+        _, update_args = cursor.execute.call_args_list[1][0]
+        self.assertEqual(update_args[0], 995)
+        self.assertEqual(update_args[1], "FAILED")
+        self.assertEqual(update_args[2], "target_count_reached_without_saved_progress")
+        self.assertEqual(update_args[3], 1)
+        self.assertIsNone(update_args[5])
+        self.assertEqual(update_args[6], False)
+        connection.commit.assert_called()
+
     @patch(
         "app.repositories.content_repository._schedule_next_comment_crawl",
         return_value=(datetime(2026, 7, 3, 9, 0, tzinfo=UTC), False),
@@ -572,6 +865,50 @@ class CommentCrawlFinalizationTests(unittest.TestCase):
         self.assertEqual(update_args[2], "target_tolerance_reached_end")
         self.assertIsNone(update_args[5])
         self.assertEqual(update_args[6], True)
+
+
+class CommentPersistenceTests(unittest.TestCase):
+    @patch("app.repositories.content_repository.db_connection")
+    def test_upsert_comments_links_social_user(self, db_connection) -> None:
+        connection = MagicMock()
+        cursor = MagicMock()
+        db_connection.return_value.__enter__.return_value = connection
+        connection.cursor.return_value.__enter__.return_value = cursor
+        cursor.fetchone.side_effect = [
+            (77,),
+            (501,),
+            (1,),
+        ]
+
+        metrics = upsert_comments(
+            platform="instagram",
+            content_id=12,
+            rows=[
+                {
+                    "username": "alice",
+                    "username_picture_url": "https://cdn.example.com/alice.jpg",
+                    "comment_text": "halo",
+                    "comment_external_id": "comment-1",
+                }
+            ],
+            label_map={},
+        )
+
+        self.assertEqual(metrics["processed"], 1)
+        self.assertEqual(metrics["collected_comments"], 1)
+        self.assertEqual(metrics["failed"], 0)
+        social_user_sql, social_user_args = cursor.execute.call_args_list[1][0]
+        self.assertIn("insert into social_user", social_user_sql.lower())
+        self.assertEqual(social_user_args[0], "instagram")
+        self.assertEqual(social_user_args[1], "alice")
+
+        comment_sql, comment_args = cursor.execute.call_args_list[2][0]
+        self.assertIn("insert into social_comments", comment_sql.lower())
+        self.assertEqual(comment_args[2], 501)
+        self.assertEqual(comment_args[3], "77-comment-1")
+        self.assertEqual(comment_args[5], "alice")
+        self.assertEqual(comment_args[6], "https://cdn.example.com/alice.jpg")
+        connection.commit.assert_called_once()
 
 
 class LabLockTests(unittest.TestCase):

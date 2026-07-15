@@ -1,21 +1,27 @@
 from uuid import UUID
 
-from fastapi import APIRouter, BackgroundTasks, HTTPException
+from fastapi import APIRouter, HTTPException
 
 from app.clients.worker_client import WorkerClientError
+from app.features.jobs.schemas import ExtractionJobDetailListResponse
 from app.features.pipeline.schemas import (
     PipelineActionRequest,
+    PipelineDispatchResponse,
     PipelineExecutionListResponse,
     PipelineExecutionSummary,
     PipelineStatusResponse,
+    WorkerPoolSessionListResponse,
 )
 from app.features.pipeline.service import (
+    get_execution_jobs as get_execution_jobs_service,
+    get_execution_detail as get_execution_detail_service,
     PipelineBadRequestError,
     PipelineConflictError,
     PipelineNotFoundError,
     get_latest_execution as get_latest_execution_service,
     get_pipeline_status as get_pipeline_status_service,
     get_recent_executions as get_recent_executions_service,
+    get_worker_pool_sessions as get_worker_pool_sessions_service,
     retry_pipeline_job as retry_pipeline_job_service,
     run_discover_once as run_discover_once_service,
     run_full_pipeline_once as run_full_pipeline_once_service,
@@ -46,6 +52,14 @@ def get_pipeline_status(platform: PlatformName = "instagram"):
     )
 
 
+@router.get("/workers", response_model=ApiSuccessResponse[WorkerPoolSessionListResponse])
+def get_worker_pool_sessions(platform: PlatformName = "instagram"):
+    return success_response(
+        get_worker_pool_sessions_service(platform),
+        message="Status worker pool berhasil diambil.",
+    )
+
+
 @router.get("/executions/latest", response_model=ApiSuccessResponse[PipelineExecutionSummary | None])
 def get_latest_execution(platform: PlatformName = "instagram"):
     return success_response(
@@ -62,7 +76,28 @@ def get_recent_executions(platform: PlatformName = "instagram"):
     )
 
 
-@router.post("/run-discover-once", response_model=ApiSuccessResponse[PipelineExecutionSummary])
+@router.get("/executions/{job_id}", response_model=ApiSuccessResponse[PipelineExecutionSummary | None])
+def get_execution_detail(job_id: UUID, platform: PlatformName = "instagram"):
+    return success_response(
+        get_execution_detail_service(job_id, platform),
+        message="Detail eksekusi pipeline berhasil diambil.",
+    )
+
+
+@router.get("/executions/{job_id}/jobs", response_model=ApiSuccessResponse[ExtractionJobDetailListResponse])
+def get_execution_jobs(
+    job_id: UUID,
+    platform: PlatformName = "instagram",
+    page: int = 1,
+    page_size: int = 10,
+):
+    return success_response(
+        get_execution_jobs_service(job_id, platform, page=page, page_size=page_size),
+        message="Detail social extraction jobs berhasil diambil.",
+    )
+
+
+@router.post("/run-discover-once", response_model=ApiSuccessResponse[PipelineDispatchResponse])
 def run_discover_once(payload: PipelineActionRequest):
     try:
         return success_response(
@@ -75,14 +110,13 @@ def run_discover_once(payload: PipelineActionRequest):
         raise HTTPException(status_code=502, detail=str(exc)) from exc
 
 
-@router.post("/run-full-pipeline-once", response_model=ApiSuccessResponse[PipelineExecutionSummary])
+@router.post("/run-full-pipeline-once", response_model=ApiSuccessResponse[PipelineDispatchResponse])
 def run_full_pipeline_once(
     payload: PipelineActionRequest,
-    background_tasks: BackgroundTasks,
 ):
     try:
         return success_response(
-            run_full_pipeline_once_service(payload, background_tasks),
+            run_full_pipeline_once_service(payload),
             message="Full pipeline berhasil dijalankan.",
         )
     except (PipelineBadRequestError, PipelineNotFoundError, PipelineConflictError) as exc:
@@ -113,12 +147,11 @@ def stop_auto_pipeline(platform: PlatformName = "instagram"):
 @router.post("/jobs/{job_id}/retry", response_model=ApiSuccessResponse[PipelineExecutionSummary])
 def retry_pipeline_job(
     job_id: UUID,
-    background_tasks: BackgroundTasks,
     platform: PlatformName = "instagram",
 ):
     try:
         return success_response(
-            retry_pipeline_job_service(job_id, background_tasks, platform),
+            retry_pipeline_job_service(job_id, platform),
             message="Retry full pipeline berhasil dijalankan.",
         )
     except (PipelineBadRequestError, PipelineNotFoundError, PipelineConflictError) as exc:

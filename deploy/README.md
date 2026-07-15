@@ -7,16 +7,31 @@ Deployment assets live under `deploy/` as the primary home for Compose-based run
 - `compose/docker-compose.yml`: shared multi-service stack
 - `compose/docker-compose.dev.yml`: development override
 - `compose/docker-compose.prod.yml`: production web override
-- `env/postgres.env`: PostgreSQL runtime variables
 - `env/api.env`: backend API runtime variables
 - `env/web.env`: frontend runtime variables
 - `env/instagram-worker.env`: Instagram worker runtime variables
+- `celery-worker` dan `celery-beat` memakai `env/api.env` yang sama dengan API
+- stack ini mencontohkan pool `instagram-worker-1` dan `instagram-worker-2` dari codebase yang sama
+
+PostgreSQL lokal sudah dipindahkan ke stack `infra/`, jadi `scraping_data` sekarang hanya
+memakai database shared melalui external Docker network `infra_shared_network`.
 
 ## Usage
+
+Start infra first:
+
+```bash
+cd ../infra
+docker compose \
+  -f compose/docker-compose.yml \
+  -f compose/docker-compose.dev.yml \
+  up -d
+```
 
 Development:
 
 ```bash
+cd ../scraping_data
 docker compose \
   -f deploy/compose/docker-compose.yml \
   -f deploy/compose/docker-compose.dev.yml \
@@ -26,6 +41,7 @@ docker compose \
 Production-like:
 
 ```bash
+cd ../scraping_data
 docker compose \
   -f deploy/compose/docker-compose.yml \
   -f deploy/compose/docker-compose.prod.yml \
@@ -34,7 +50,35 @@ docker compose \
 
 For production-like runs, copy each `*.env.example` into the matching `*.env` file and replace secrets or hostnames before starting the stack.
 
+Database host for app services should point to `infra-postgres`, for example:
+
+```env
+DATABASE_URL=postgresql://scraping_data_user:replace-with-a-strong-password@infra-postgres:5432/scraping_data
+REDIS_URL=redis://infra-redis:6379/0
+REDIS_KEY_PREFIX=scraping_data:
+INSTAGRAM_WORKER_URL=http://instagram-worker-1:8010
+INSTAGRAM_WORKER_URLS=http://instagram-worker-1:8010,http://instagram-worker-2:8010
+CELERY_WORKER_CONCURRENCY=2
+```
+
 The `web` service now builds static assets with `npm run build` and serves them with Nginx. Runtime API URL is injected from `deploy/env/web.env`, so you can change `VITE_API_BASE_URL` without rebuilding application code.
+
+Auto pipeline scheduler tidak lagi berjalan di dalam proses FastAPI. Sekarang:
+
+- `celery-worker` memproses full pipeline background dan task pipeline lain
+- `celery-beat` memicu pengecekan scheduled auto pipeline secara periodik
+- Redis infra dipakai bersama, tetapi semua broker/result key scraping dibedakan dengan `REDIS_KEY_PREFIX`
+- `instagram-worker-1` bertindak sebagai worker utama untuk flow interaktif seperti auth/lab/session
+- job crawling batch dipilih dan dibagi ke pool `INSTAGRAM_WORKER_URLS`, sehingga target bisa berjalan paralel selama Celery concurrency dan jumlah worker mencukupi
+- kedua worker berbagi volume `/app/storage`, jadi login social account cukup sekali dan file session account yang tersimpan bisa dipakai oleh worker lain
+- `CELERY_WORKER_CONCURRENCY` dipakai untuk mengatur jumlah task Celery yang boleh berjalan paralel tanpa mengubah file Compose
+
+Scaling notes:
+
+- Menambah worker Instagram berikutnya tidak butuh perubahan backend/frontend besar. Biasanya cukup duplikasi service worker di Compose, beri `WORKER_NAME` unik, lalu tambahkan URL-nya ke `INSTAGRAM_WORKER_URLS`.
+- `INSTAGRAM_WORKER_URL` tetap menunjuk worker utama untuk flow interaktif.
+- `INSTAGRAM_WORKER_URLS` adalah seluruh pool worker yang boleh dipakai job batch.
+- Naikkan `CELERY_WORKER_CONCURRENCY` jika ingin Celery bisa mengeksekusi lebih banyak target paralel, tetapi tetap sesuaikan dengan jumlah worker Instagram dan resource host.
 
 Security notes:
 

@@ -22,6 +22,7 @@ docs/
   architecture.md       Boundary sistem target
   migration-instagram-poc.md
 instagram_poc/          POC lama, belum dimigrasikan penuh
+../infra/               Shared PostgreSQL, Redis, dan network lintas aplikasi
 ```
 
 ## Boundary
@@ -73,22 +74,30 @@ Aturan ini juga menjadi dasar untuk ekspansi multi-platform. Jika nanti ditambah
 
 ## Run Lokal
 
+Untuk resource bersama seperti PostgreSQL dan Redis, jalankan dulu stack `infra/`.
+
 Jalankan service dalam urutan ini:
 
-1. `services/instagram-worker`
-2. `apps/api`
-3. `apps/web`
+1. `../infra`
+2. `services/instagram-worker`
+3. `apps/api`
+4. `apps/web`
 
 ### Instagram Worker
 
 ```bash
 cd services/instagram-worker
 python3 -m venv .venv
-source .venv/bin/activate
-pip install -e .
-playwright install chromium
+source .venv/bin/activate 
+
+python -m pip install --upgrade pip
+python -m pip install -e .
+python -m playwright install chromium
+
 uvicorn app.main:app --host 0.0.0.0 --port 8010
 ```
+
+Catatan: instruksi manual di README root ini sengaja memakai mode `single worker` untuk setup development yang sederhana. API tetap kompatibel dengan mode ini. Konfigurasi `multi-worker` hanya diperlukan untuk deployment atau simulasi beban yang lebih production-like, dan didokumentasikan di `deploy/README.md`.
 
 ### API
 
@@ -96,13 +105,19 @@ uvicorn app.main:app --host 0.0.0.0 --port 8010
 cd apps/api
 python3 -m venv .venv
 source .venv/bin/activate
-pip install -e .
+
+python -m pip install --upgrade pip
+python -m pip install -e .
+
 alembic upgrade head
 or ./.venv/bin/alembic upgrade head
 uvicorn app.main:app --host 0.0.0.0 --port 8000
+celery -A app.celery_app.celery_app worker --loglevel=INFO --concurrency=1
+celery -A app.celery_app.celery_app beat --loglevel=INFO
 ```
 
 `alembic` akan membaca `DATABASE_URL` dari environment atau `apps/api/.env`, jadi migration bisa dijalankan tanpa perlu import konfigurasi aplikasi.
+Scheduler auto pipeline sekarang dijalankan lewat `celery beat`, sedangkan eksekusi pipeline background dijalankan lewat `celery worker`. Keduanya memakai Redis broker/backend dengan prefix key per project.
 
 ### Frontend
 

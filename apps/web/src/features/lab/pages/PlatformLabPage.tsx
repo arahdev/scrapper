@@ -1,3 +1,4 @@
+import { Flex, Typography } from "antd";
 import type {
   ExtractionConfig,
   PlatformName,
@@ -5,6 +6,8 @@ import type {
   SocialTargetAccount,
 } from "../../../lib/api";
 import PlatformLab from "../components/PlatformLab";
+
+const { Paragraph, Text, Title } = Typography;
 
 export type PlatformLabPageProps = {
   accounts: SocialAccount[];
@@ -19,16 +22,18 @@ export type PlatformLabPageProps = {
 
 export default function PlatformLabPage(props: PlatformLabPageProps) {
   return (
-    <section className="mb-7">
-      <div className="mb-4 flex flex-col items-stretch justify-between gap-5 lg:flex-row lg:items-end">
+    <section className="page-section">
+      <Flex justify="space-between" align="end" gap={16} wrap className="section-header">
         <div>
-          <p className="mini-label">Lab</p>
-          <h3 className="m-0">Interactive scraping workspace</h3>
+          <Text className="eyebrow-text">Lab</Text>
+          <Title level={3} className="section-title">
+            Interactive scraping workspace
+          </Title>
         </div>
-        <p className="section-copy">
+        <Paragraph className="section-copy">
           Halaman ini khusus untuk eksperimen selector, pagination, dan preview hasil ekstraksi pada platform aktif.
-        </p>
-      </div>
+        </Paragraph>
+      </Flex>
 
       <PlatformLab {...props} />
     </section>

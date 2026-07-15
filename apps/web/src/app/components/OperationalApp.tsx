@@ -1,3 +1,4 @@
+import { Alert } from "antd";
 import type { AuthUser } from "../../lib/api";
 import OperationalPageContent from "./OperationalPageContent";
 import OperationalShell from "./OperationalShell";
@@ -48,6 +49,7 @@ export default function OperationalApp({ currentUser, onLogout }: OperationalApp
     pipelineTargetUrl,
     platforms,
     recentJobRows,
+    refreshExecutionDetail,
     refreshWorkerSession,
     restartWorkerBrowserSession,
     runCommentStage,
@@ -56,7 +58,8 @@ export default function OperationalApp({ currentUser, onLogout }: OperationalApp
     selectedCommentsConfigId,
     selectedDiscoverConfigId,
     selectedExecution,
-    selectedTargetAccountId,
+    selectedExecutionJobs,
+    selectedTargetAccountIds,
     setIncrementalMaxPosts,
     setInitialMaxPosts,
     setMaxDelay,
@@ -67,18 +70,18 @@ export default function OperationalApp({ currentUser, onLogout }: OperationalApp
     setSelectedCommentsConfigId,
     setSelectedDiscoverConfigId,
     setSelectedExecutionJobId,
-    setSelectedTargetAccountId,
+    setSelectedExecutionJobsPage,
+    setSelectedTargetAccountIds,
     setStopAfterNoNew,
-    setTargetScope,
     specificTargetCrawlMode,
     stats,
     statusMessage,
     stopAfterNoNew,
     targetAccounts,
-    targetScope,
     validAccounts,
     workerBrowserStatus,
     workerRuntimeLabel,
+    workerPoolSessions,
     workerSession,
     workerSessionApiUnavailable,
     workerSessionBusy,
@@ -136,11 +139,9 @@ export default function OperationalApp({ currentUser, onLogout }: OperationalApp
           selectedAccountId,
           validAccounts,
           onSelectAccount: handleSelectAccount,
-          targetScope,
-          onTargetScopeChange: setTargetScope,
           activeTargetCount,
-          selectedTargetAccountId,
-          onSelectedTargetAccountChange: setSelectedTargetAccountId,
+          selectedTargetAccountIds,
+          onSelectedTargetAccountsChange: setSelectedTargetAccountIds,
           targetAccounts,
           pipelineTargetUrl,
           specificTargetCrawlMode,
@@ -177,21 +178,29 @@ export default function OperationalApp({ currentUser, onLogout }: OperationalApp
           onRefreshWorkerSession: refreshWorkerSession,
           onRestartWorkerBrowserSession: restartWorkerBrowserSession,
           workerSession,
+          workerPoolSessions,
           workerSessionApiUnavailable,
           effectivePipelineMode,
           pipelineStatus,
           statusMessage,
           pipelineApiUnavailable,
           selectedExecution,
+          selectedExecutionJobs,
           recentJobRows,
           isExecutionHistoryAutoRefreshing,
           onSelectExecutionJob: setSelectedExecutionJobId,
+          onRefreshExecutionDetail: refreshExecutionDetail,
+          onSelectedExecutionJobsPageChange: setSelectedExecutionJobsPage,
           onRetryJob: handleRetryJob,
           onCopyError: handleCopyError,
         }}
         targetsPageProps={{
           platform: activePlatform,
+          accounts,
+          extractionConfigs,
+          selectedAccountId,
           targets: targetAccounts,
+          onSelectAccount: handleSelectAccount,
           onRefreshTargets: refreshOperationalData,
         }}
         userManagementPageProps={{
@@ -201,7 +210,14 @@ export default function OperationalApp({ currentUser, onLogout }: OperationalApp
         }}
       />
 
-      {visibleError ? <p className="error-banner">{visibleError}</p> : null}
+      {visibleError ? (
+        <Alert
+          type="error"
+          showIcon
+          message={visibleError}
+          style={{ marginTop: 16 }}
+        />
+      ) : null}
     </OperationalShell>
   );
 }

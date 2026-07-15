@@ -16,6 +16,7 @@ ExtractionMode = Literal[
     "comment",
     "post",
     "caption",
+    "profile",
 ]
 
 JAKARTA_TIMEZONE = ZoneInfo("Asia/Jakarta")
@@ -367,6 +368,8 @@ class BrowserTableSession:
         self._ensure_page()
         if self.extraction_mode == "caption":
             return self._instagram_post_caption_preview()
+        if self.extraction_mode == "profile":
+            return self._instagram_profile_preview()
         if not self.candidates:
             return {
                 "url": self.url,
@@ -429,6 +432,66 @@ class BrowserTableSession:
             ),
             "extracted_row_count": len(transformed_rows),
             "source_row_count": len(raw_rows),
+            "next_button_selector": self.next_button_selector,
+            "headless": self.headless,
+            "scroll": self.last_scroll_result,
+            "extraction_mode": self.extraction_mode,
+            "extraction_profile": self.current_extraction_profile,
+            "transform_debug": transform_debug,
+        }
+
+    def _instagram_profile_preview(self) -> dict[str, Any]:
+        self._ensure_page()
+        profile_payload = self.page.evaluate(PROFILE_EXTRACT_SCRIPT)
+        row = {
+            "profile_picture_url": _clean_value((profile_payload or {}).get("profile_picture_url")),
+            "post_count": _clean_value((profile_payload or {}).get("post_count")),
+            "follower_count": _clean_value((profile_payload or {}).get("follower_count")),
+            "following_count": _clean_value((profile_payload or {}).get("following_count")),
+            "profile_description": _clean_value((profile_payload or {}).get("profile_description")),
+        }
+        row = {key: value for key, value in row.items() if value}
+
+        normalized_rows = [row] if row else []
+        transformed_rows = _apply_selected_column_transforms(
+            normalized_rows,
+            selected_columns=(self.current_extraction_profile or {}).get("columns"),
+        )
+        transform_debug = _build_transform_debug(
+            normalized_rows,
+            transformed_rows,
+            selected_columns=(self.current_extraction_profile or {}).get("columns"),
+            max_rows=self.settings.max_preview_rows,
+        )
+        columns, rows, column_paths = _tabularize_rows(
+            transformed_rows,
+            max_columns=self.settings.max_columns,
+            max_preview_rows=self.settings.max_preview_rows,
+            selected_columns=(self.current_extraction_profile or {}).get("columns"),
+        )
+
+        active = {
+            "selector": _clean_value(
+                ((self.current_extraction_profile or {}).get("candidate_selector")) or "main"
+            ),
+            "row_count": len(transformed_rows),
+            "area": 0,
+            "score": 0,
+            "sample_texts": [row.get("profile_description", "")] if row.get("profile_description") else [],
+        }
+        return {
+            "url": self.url,
+            "title": self.title,
+            "candidate_count": 1,
+            "active_index": 0,
+            "active_candidate": active,
+            "columns": columns,
+            "column_paths": column_paths,
+            "rows": rows,
+            "raw_rows": transformed_rows,
+            "source_raw_rows": normalized_rows,
+            "extracted_row_count": len(transformed_rows),
+            "source_row_count": len(normalized_rows),
             "next_button_selector": self.next_button_selector,
             "headless": self.headless,
             "scroll": self.last_scroll_result,
@@ -636,7 +699,16 @@ def _resolve_selected_column_transform(
     label = _clean_value(selected_column.get("label")).lower()
     if label in {"published_at", "commented_at"}:
         return _normalize_datetime_value
-    if label in {"like_count", "comment_count", "share_count", "repost_count", "reply_count"}:
+    if label in {
+        "like_count",
+        "comment_count",
+        "share_count",
+        "repost_count",
+        "reply_count",
+        "post_count",
+        "follower_count",
+        "following_count",
+    }:
         return _normalize_count_value
     return None
 
@@ -774,7 +846,16 @@ def _normalize_count_value(value: Any) -> str:
 
 def _selected_column_defaults_to_zero(selected_column: dict[str, str]) -> bool:
     label = _clean_value(selected_column.get("label")).lower()
-    return label in {"like_count", "comment_count", "share_count", "repost_count", "reply_count"}
+    return label in {
+        "like_count",
+        "comment_count",
+        "share_count",
+        "repost_count",
+        "reply_count",
+        "post_count",
+        "follower_count",
+        "following_count",
+    }
 
 
 def _parse_datetime_value(value: str) -> datetime | None:
@@ -951,6 +1032,8 @@ def _validate_extraction_mode(value: str) -> ExtractionMode:
         "post": "post",
         "instagram_post_captions": "caption",
         "caption": "caption",
+        "instagram_profile_description": "profile",
+        "profile": "profile",
     }
     resolved = aliases.get(normalized)
     if resolved is None:
@@ -1142,6 +1225,368 @@ def _detect_instagram_content_type(post_url: str) -> str:
     if "/p/" in post_url:
         return "post"
     return "unknown"
+
+
+PROFILE_EXTRACT_SCRIPT = r"""
+() => {
+  const clean = (value) => (value || "").replace(/\\u00a0/g, " ").replace(/\\s+/g, " ").trim();
+  const normalizeUrl = (value) => clean(value).replace(/&amp;/g, "&");
+  const textWithBreaks = (element) => {
+    if (!element) {
+      return "";
+    }
+    const clone = element.cloneNode(true);
+    clone.querySelectorAll("span, div").forEach((node) => {
+      const text = clean(node.textContent).toLowerCase();
+      if (text === "more" || text === "... more" || text === "...more") {
+        node.remove();
+      }
+    });
+    clone.querySelectorAll("br").forEach((node) => node.replaceWith("\\n"));
+    return (clone.textContent || "")
+      .replace(/\\u00a0/g, " ")
+      .replace(/\.{3}\s*more$/i, "")
+      .replace(/\\n\\s+/g, "\\n")
+      .replace(/\\s+\\n/g, "\\n")
+      .replace(/\\n{3,}/g, "\\n\\n")
+      .trim();
+  };
+
+  const isIgnoredBioText = (text) => {
+    const lowered = clean(text).toLowerCase();
+    return (
+      !lowered ||
+      lowered === "more" ||
+      lowered === "... more" ||
+      lowered === "...more" ||
+      lowered === "media" ||
+      lowered.includes("verified") ||
+      lowered.includes("options") ||
+      lowered.includes("followers") ||
+      lowered.includes("following") ||
+      lowered.includes("posts")
+    );
+  };
+
+  const countRegexByLabel = {
+    posts: /([\\d.,]+(?:\\s*[KMB])?)\\s+posts?/i,
+    followers: /([\\d.,]+(?:\\s*[KMB])?)\\s+followers?/i,
+    following: /([\\d.,]+(?:\\s*[KMB])?)\\s+following/i,
+  };
+
+  function findStatsContainer() {
+    const containers = Array.from(document.querySelectorAll("div"));
+    for (const container of containers) {
+      const text = clean(container.textContent);
+      if (!text) {
+        continue;
+      }
+      const lowered = text.toLowerCase();
+      if (
+        lowered.includes("posts") &&
+        lowered.includes("followers") &&
+        lowered.includes("following")
+      ) {
+        const directChildren = Array.from(container.children || []);
+        if (directChildren.length >= 3) {
+          const firstThree = directChildren.slice(0, 3).map((child) => clean(child.textContent).toLowerCase());
+          const looksLikeStatsRow =
+            firstThree.length === 3 &&
+            firstThree[0].includes("posts") &&
+            firstThree[1].includes("followers") &&
+            firstThree[2].includes("following");
+          if (looksLikeStatsRow) {
+            return container;
+          }
+        }
+
+        const nestedCandidates = directChildren.filter((child) => child instanceof Element);
+        for (const child of nestedCandidates) {
+          const nestedChildren = Array.from(child.children || []);
+          if (nestedChildren.length < 3) {
+            continue;
+          }
+          const firstThree = nestedChildren.slice(0, 3).map((item) => clean(item.textContent).toLowerCase());
+          const looksLikeStatsRow =
+            firstThree.length === 3 &&
+            firstThree[0].includes("posts") &&
+            firstThree[1].includes("followers") &&
+            firstThree[2].includes("following");
+          if (looksLikeStatsRow) {
+            return child;
+          }
+        }
+      }
+    }
+    return null;
+  }
+
+  function extractCountFromStatItem(item, label) {
+    if (!item) {
+      return "";
+    }
+    const text = clean(item.textContent);
+    if (!text) {
+      return "";
+    }
+
+    if (label === "followers") {
+      const titledNode = item.querySelector("[title]");
+      const titled = clean(titledNode && (titledNode.getAttribute("title") || titledNode.textContent));
+      if (titled) {
+        return titled;
+      }
+    }
+
+    const match = text.match(countRegexByLabel[label]);
+    if (match) {
+      return clean(match[1]);
+    }
+
+    const nestedSpanTexts = Array.from(item.querySelectorAll("span"))
+      .map((node) => clean(node.textContent))
+      .filter(Boolean);
+    for (const candidate of nestedSpanTexts) {
+      if (/^[\d.,]+(?:\s*[KMB])?$/i.test(candidate)) {
+        return candidate;
+      }
+    }
+
+    return "";
+  }
+
+  function findProfilePictureUrl() {
+    const currentPath = clean(window.location.pathname).replace(/\/+$/, "") || "/";
+    const currentSlug = currentPath.split("/").filter(Boolean)[0] || "";
+    const normalizedCurrentHref = currentSlug ? `/${currentSlug}/` : "";
+    const candidates = Array.from(document.querySelectorAll("img[alt*='profile picture']"));
+    const prioritized = candidates.sort((left, right) => {
+      const leftAlt = clean(left.getAttribute("alt")).toLowerCase();
+      const rightAlt = clean(right.getAttribute("alt")).toLowerCase();
+      const leftHref = clean(left.closest("a")?.getAttribute("href"));
+      const rightHref = clean(right.closest("a")?.getAttribute("href"));
+
+      const leftMatchesCurrentProfile =
+        (currentSlug && leftAlt.startsWith(`${currentSlug.toLowerCase()}'s profile picture`)) ||
+        (normalizedCurrentHref && leftHref === normalizedCurrentHref)
+          ? 1
+          : 0;
+      const rightMatchesCurrentProfile =
+        (currentSlug && rightAlt.startsWith(`${currentSlug.toLowerCase()}'s profile picture`)) ||
+        (normalizedCurrentHref && rightHref === normalizedCurrentHref)
+          ? 1
+          : 0;
+      if (leftMatchesCurrentProfile !== rightMatchesCurrentProfile) {
+        return rightMatchesCurrentProfile - leftMatchesCurrentProfile;
+      }
+
+      const leftInTopSection = left.closest("section.xlo4toe") ? 1 : 0;
+      const rightInTopSection = right.closest("section.xlo4toe") ? 1 : 0;
+      if (leftInTopSection !== rightInTopSection) {
+        return rightInTopSection - leftInTopSection;
+      }
+
+      const leftHasProfileLink = left.closest("a[href^='/']") ? 1 : 0;
+      const rightHasProfileLink = right.closest("a[href^='/']") ? 1 : 0;
+      if (leftHasProfileLink !== rightHasProfileLink) {
+        return rightHasProfileLink - leftHasProfileLink;
+      }
+
+      const leftWidth = Number(left.getAttribute("width")) || left.clientWidth || 0;
+      const rightWidth = Number(right.getAttribute("width")) || right.clientWidth || 0;
+      return rightWidth - leftWidth;
+    });
+
+    for (const node of prioritized) {
+      const src = normalizeUrl(
+        node.getAttribute("src") ||
+        node.getAttribute("data-src") ||
+        node.currentSrc
+      );
+      if (src) {
+        return src;
+      }
+    }
+    return "";
+  }
+
+  function findCount(label) {
+    const statsContainer = findStatsContainer();
+    if (statsContainer) {
+      const items = Array.from(statsContainer.children || []);
+      const itemIndexByLabel = {
+        posts: 0,
+        followers: 1,
+        following: 2,
+      };
+      const positionalItem = items[itemIndexByLabel[label]];
+      const positionalValue = extractCountFromStatItem(positionalItem, label);
+      if (positionalValue) {
+        return positionalValue;
+      }
+
+      for (const item of items) {
+        const text = clean(item.textContent);
+        if (!text) {
+          continue;
+        }
+        const lowered = text.toLowerCase();
+        if (!lowered.includes(label)) {
+          continue;
+        }
+        const matchedValue = extractCountFromStatItem(item, label);
+        if (matchedValue) {
+          return matchedValue;
+        }
+      }
+    }
+
+    const pattern = countRegexByLabel[label];
+    const elements = Array.from(document.querySelectorAll("a, span, div, li"));
+    for (const element of elements) {
+      const text = clean(element.textContent);
+      if (!text) {
+        continue;
+      }
+      const match = text.match(pattern);
+      if (!match) {
+        continue;
+      }
+      const titleNode = element.querySelector("[title]");
+      const titled = clean(titleNode && (titleNode.getAttribute("title") || titleNode.textContent));
+      if (titled) {
+        return titled;
+      }
+      return clean(match[1]);
+    }
+
+    const meta = document.querySelector("meta[property='og:description']");
+    const metaContent = clean(meta && meta.getAttribute("content"));
+    const metaMatch = metaContent.match(pattern);
+    return metaMatch ? clean(metaMatch[1]) : "";
+  }
+
+  function findDescription() {
+    const profileInfoBlocks = Array.from(document.querySelectorAll("div.x7a106z"));
+    for (const block of profileInfoBlocks) {
+      const buttonSpans = Array.from(block.querySelectorAll("span > div[role='button'] > span"));
+      const blockCandidates = [];
+      for (const node of buttonSpans) {
+        const text = textWithBreaks(node);
+        if (!text) {
+          continue;
+        }
+        if (node.closest("a[href*='threads.com']")) {
+          continue;
+        }
+        if (isIgnoredBioText(text)) {
+          continue;
+        }
+        blockCandidates.push(text);
+      }
+      if (blockCandidates.length) {
+        blockCandidates.sort((left, right) => right.length - left.length);
+        return blockCandidates[0];
+      }
+    }
+
+    const directBioSpans = Array.from(
+      document.querySelectorAll("span > div[role='button'] > span")
+    );
+    for (const node of directBioSpans) {
+      const text = textWithBreaks(node);
+      if (!text) {
+        continue;
+      }
+      if (node.closest("a[href*='threads.com']")) {
+        continue;
+      }
+      if (isIgnoredBioText(text)) {
+        continue;
+      }
+      if (text.includes("\n") || /[#@]/.test(text) || text.length >= 24) {
+        return text;
+      }
+    }
+
+    const mediaLabels = Array.from(document.querySelectorAll("div, span"))
+      .filter((element) => clean(element.textContent) === "Media");
+
+    for (const label of mediaLabels) {
+      const sectionRoot =
+        label.closest("section") ||
+        label.closest("div.x7a106z") ||
+        label.parentElement?.parentElement?.parentElement;
+      if (!sectionRoot) {
+        continue;
+      }
+
+      const bioCandidates = Array.from(sectionRoot.querySelectorAll("span"))
+        .filter((element) => {
+          if (element.closest("a[href*='threads.com']")) {
+            return false;
+          }
+          if (!element.querySelector("br")) {
+            return false;
+          }
+          const text = textWithBreaks(element);
+          const lowered = text.toLowerCase();
+          if (!text) {
+            return false;
+          }
+          if (lowered === "media") {
+            return false;
+          }
+          if (lowered.includes(" followers") || lowered.includes(" following") || lowered.includes(" posts")) {
+            return false;
+          }
+          return true;
+        })
+        .map((element) => textWithBreaks(element))
+        .filter(Boolean);
+
+      if (bioCandidates.length) {
+        return bioCandidates[0];
+      }
+    }
+
+    const main = document.querySelector("main") || document.body;
+    const fallbackCandidates = Array.from(main.querySelectorAll("span, div, p"))
+      .filter((element) => !element.closest("a[href*='threads.com']"))
+      .map((element) => textWithBreaks(element))
+      .filter(Boolean)
+      .filter((text) => {
+        const lowered = text.toLowerCase();
+        if (lowered.includes(" followers") || lowered.includes(" following") || lowered.includes(" posts")) {
+          return false;
+        }
+        if (lowered === "media" || lowered.includes("threads")) {
+          return false;
+        }
+        if (text.length < 12) {
+          return false;
+        }
+        return text.includes("\\n") || /[#@]/.test(text) || text.length >= 32;
+      })
+      .sort((left, right) => right.length - left.length);
+
+    if (fallbackCandidates.length) {
+      return fallbackCandidates[0];
+    }
+
+    const meta = document.querySelector("meta[property='og:description']");
+    return clean(meta && meta.getAttribute("content"));
+  }
+
+  return {
+    profile_picture_url: findProfilePictureUrl(),
+    post_count: findCount("posts"),
+    follower_count: findCount("followers"),
+    following_count: findCount("following"),
+    profile_description: findDescription(),
+  };
+}
+"""
 
 
 CAPTION_EXTRACT_SCRIPT = """

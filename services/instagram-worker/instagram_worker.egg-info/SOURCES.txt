@@ -1,6 +1,7 @@
 README.md
 pyproject.toml
 app/__init__.py
+app/auth_runtime.py
 app/config.py
 app/contracts.py
 app/main.py

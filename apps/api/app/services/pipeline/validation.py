@@ -4,7 +4,6 @@ from app.features.pipeline.schemas import PipelineActionRequest
 def validate_pipeline_payload(
     payload: PipelineActionRequest,
     *,
-    require_specific_target: bool,
     require_full_pipeline: bool,
 ) -> None:
     if payload.stage_configs.discover_config_id is None:
@@ -35,7 +34,5 @@ def validate_pipeline_payload(
     if payload.crawl_settings.max_delay < payload.crawl_settings.min_delay:
         raise ValueError("Jeda max harus lebih besar atau sama dengan jeda min.")
 
-    if require_specific_target and payload.target_scope != "specific_target":
-        raise ValueError("Run Once hanya boleh memakai specific_target.")
-    if require_specific_target and payload.target_account_id is None:
-        raise ValueError("Pilih registered target account untuk Run Once.")
+    if not payload.target_account_ids:
+        raise ValueError("Pilih minimal satu registered target account.")

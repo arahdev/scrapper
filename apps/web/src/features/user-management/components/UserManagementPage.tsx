@@ -1,10 +1,12 @@
 import { FormEvent, useState } from "react";
+import { CheckOutlined, PauseOutlined, ReloadOutlined } from "@ant-design/icons";
+import { Alert, Button, Card, Col, Flex, Form, Row, Space, Table, Tag, Tooltip, Typography, Input } from "antd";
+import type { ColumnsType } from "antd/es/table";
 
 import { createUser, updateUserStatus, type AuthUser } from "../../../lib/api";
 import { formatDate } from "../../../lib/app-helpers";
-import { Button } from "../../../components/ui/button";
-import { Card, CardContent, CardHeader, CardTitle } from "../../../components/ui/card";
-import { Input } from "../../../components/ui/input";
+
+const { Paragraph, Text, Title } = Typography;
 
 type UserManagementPageProps = {
   currentUser: AuthUser;
@@ -63,131 +65,145 @@ export default function UserManagementPage({
     }
   }
 
-  return (
-    <section className="mb-7">
-      <div className="mb-4 flex flex-col items-stretch justify-between gap-5 lg:flex-row lg:items-end">
-        <div>
-          <p className="mini-label">Access Control</p>
-          <h3 className="m-0">User management</h3>
-        </div>
-        <p className="section-copy">
-          Tambah admin baru dan kelola status aktif user tanpa kembali ke halaman login.
-        </p>
-      </div>
+  const columns: ColumnsType<AuthUser> = [
+    {
+      title: "User",
+      key: "user",
+      render: (_, user) => (
+        <Flex vertical gap={4}>
+          <strong>{user.display_name || user.email}</strong>
+          <span>{user.email}</span>
+        </Flex>
+      ),
+    },
+    {
+      title: "Role",
+      dataIndex: "role",
+      key: "role",
+    },
+    {
+      title: "Status",
+      key: "status",
+      render: (_, user) => (
+        <Tag color={user.is_active ? "success" : "default"}>{user.is_active ? "ACTIVE" : "INACTIVE"}</Tag>
+      ),
+    },
+    {
+      title: "Last Login",
+      dataIndex: "last_login_at",
+      key: "last_login_at",
+      render: (value: string | null) => formatDate(value),
+    },
+    {
+      title: "Created",
+      dataIndex: "created_at",
+      key: "created_at",
+      render: (value: string) => formatDate(value),
+    },
+    {
+      title: "Action",
+      key: "action",
+      render: (_, user) => {
+        const isCurrentUser = user.id === currentUser.id;
+        const isBusy = busyUserId === user.id;
+        return (
+          <Space direction="vertical" size="small">
+            <Tooltip title={user.is_active ? "Deactivate" : "Activate"}>
+              <Button
+                shape="circle"
+                icon={user.is_active ? <PauseOutlined /> : <CheckOutlined />}
+                disabled={isBusy || isCurrentUser}
+                onClick={() => void handleToggleUser(user)}
+                aria-label={user.is_active ? "Deactivate" : "Activate"}
+              />
+            </Tooltip>
+            {isCurrentUser ? (
+              <Text type="secondary">User yang sedang login tidak bisa diubah dari tabel ini.</Text>
+            ) : null}
+          </Space>
+        );
+      },
+    },
+  ];
 
-      <div className="grid gap-5 xl:grid-cols-[380px_minmax(0,1fr)]">
-        <Card>
-          <CardHeader className="panel-header">
-            <div>
-              <p className="mini-label">Create Admin</p>
-              <CardTitle>Tambah user dashboard</CardTitle>
-            </div>
-          </CardHeader>
-          <CardContent className="space-y-4 pt-0">
-            <form className="job-form" onSubmit={(event) => void handleCreateUser(event)}>
-              <label className="grid gap-2" htmlFor="user-display-name">
-                <span>Display Name</span>
+  return (
+    <section className="page-section">
+      <Flex justify="space-between" align="end" gap={16} wrap className="section-header">
+        <div>
+          <Text className="eyebrow-text">Access Control</Text>
+          <Title level={3} className="section-title">
+            User management
+          </Title>
+        </div>
+        <Paragraph className="section-copy">
+          Tambah admin baru dan kelola status aktif user tanpa kembali ke halaman login.
+        </Paragraph>
+      </Flex>
+
+      <Row gutter={[18, 18]}>
+        <Col xs={24} lg={8}>
+          <Card
+            className="panel-card"
+            title={
+              <>
+                <Text className="eyebrow-text">Create Admin</Text>
+                <Title level={4} style={{ margin: "8px 0 0" }}>
+                  Tambah user dashboard
+                </Title>
+              </>
+            }
+          >
+            <Form layout="vertical" onSubmitCapture={(event) => void handleCreateUser(event as FormEvent<HTMLFormElement>)}>
+              <Form.Item label="Display Name">
                 <Input
-                  id="user-display-name"
                   autoComplete="name"
                   value={displayName}
-                  onChange={(event) => setDisplayName(event.target.value)}
                   placeholder="Mis. Ops Admin Malam"
+                  onChange={(event) => setDisplayName(event.target.value)}
                 />
-              </label>
-
-              <label className="grid gap-2" htmlFor="user-email">
-                <span>Email</span>
-                <Input
-                  id="user-email"
-                  autoComplete="email"
-                  type="email"
-                  value={email}
-                  onChange={(event) => setEmail(event.target.value)}
-                  required
-                />
-              </label>
-
-              <label className="grid gap-2" htmlFor="user-password">
-                <span>Password</span>
-                <Input
-                  id="user-password"
+              </Form.Item>
+              <Form.Item label="Email">
+                <Input autoComplete="email" type="email" value={email} onChange={(event) => setEmail(event.target.value)} required />
+              </Form.Item>
+              <Form.Item label="Password">
+                <Input.Password
                   autoComplete="new-password"
-                  type="password"
                   value={password}
-                  onChange={(event) => setPassword(event.target.value)}
                   minLength={12}
+                  onChange={(event) => setPassword(event.target.value)}
                   required
                 />
-              </label>
-
-              <div className="actions">
-                <Button type="submit" disabled={isSubmitting}>
+              </Form.Item>
+              <Space wrap>
+                <Button type="primary" htmlType="submit" loading={isSubmitting}>
                   {isSubmitting ? "Processing..." : "Create Admin"}
                 </Button>
-                <Button type="button" variant="secondary" onClick={() => void onRefreshUsers()}>
-                  Refresh Users
-                </Button>
-              </div>
-            </form>
+                <Tooltip title="Refresh Users">
+                  <Button shape="circle" icon={<ReloadOutlined />} onClick={() => void onRefreshUsers()} aria-label="Refresh Users" />
+                </Tooltip>
+              </Space>
+            </Form>
 
-            <p className="status-text">{status}</p>
-            <p className="status-text small">
+            <Alert type="info" showIcon message={status} style={{ marginTop: 16 }} />
+            <Paragraph className="section-copy" style={{ marginTop: 12, marginBottom: 0 }}>
               Password minimal 12 karakter dan harus mengandung huruf serta angka.
-            </p>
-          </CardContent>
-        </Card>
+            </Paragraph>
+          </Card>
+        </Col>
 
-        <section className="grid gap-4">
-          {users.length ? (
-            users.map((user) => {
-              const isCurrentUser = user.id === currentUser.id;
-              const isBusy = busyUserId === user.id;
-              return (
-                <Card key={user.id}>
-                  <CardHeader className="panel-header">
-                    <div>
-                      <p className="mini-label">User</p>
-                      <CardTitle>{user.display_name || user.email}</CardTitle>
-                    </div>
-                    <span className={`status-pill ${user.is_active ? "status-valid" : "status-need_relogin"}`}>
-                      {user.is_active ? "ACTIVE" : "INACTIVE"}
-                    </span>
-                  </CardHeader>
-                  <CardContent className="grid gap-4 pt-0">
-                    <div className="grid gap-1">
-                      <p className="status-text small">Email: {user.email}</p>
-                      <p className="status-text small">Role: {user.role}</p>
-                      <p className="status-text small">Last Login: {formatDate(user.last_login_at)}</p>
-                      <p className="status-text small">Created: {formatDate(user.created_at)}</p>
-                    </div>
-
-                    <div className="actions">
-                      <Button
-                        type="button"
-                        variant="secondary"
-                        onClick={() => void handleToggleUser(user)}
-                        disabled={isBusy || isCurrentUser}
-                      >
-                        {user.is_active ? "Deactivate" : "Activate"}
-                      </Button>
-                      {isCurrentUser ? (
-                        <p className="status-text small">User yang sedang login tidak bisa diubah dari kartu ini.</p>
-                      ) : null}
-                    </div>
-                  </CardContent>
-                </Card>
-              );
-            })
-          ) : (
-            <Card>
-              <CardContent className="p-6">
-                <p className="empty-copy">Belum ada user terdaftar.</p>
-              </CardContent>
-            </Card>
-          )}
-        </section>
-      </div>
+        <Col xs={24} lg={16}>
+          <Card className="panel-card" title="Registered Users">
+            <Table<AuthUser>
+              rowKey="id"
+              columns={columns}
+              dataSource={users}
+              locale={{ emptyText: "Belum ada user terdaftar." }}
+              pagination={{ pageSize: 10, showSizeChanger: false }}
+              scroll={{ x: 860 }}
+            />
+          </Card>
+        </Col>
+      </Row>
     </section>
   );
 }

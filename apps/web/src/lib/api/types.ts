@@ -1,9 +1,22 @@
 export type ExtractionMode =
   | "post"
   | "caption"
-  | "comment";
+  | "comment"
+  | "profile";
 
 export type PlatformName = string;
+export type SocialTargetAccountType =
+  | "MEDIA"
+  | "GOVERNMENT"
+  | "POLITICIAN"
+  | "PUBLIC_FIGURE"
+  | "BRAND"
+  | "COMPANY"
+  | "ORGANIZATION"
+  | "COMMUNITY"
+  | "ACADEMIC"
+  | "INFLUENCER"
+  | "NGO";
 export type SocialContentMaturityStatus = "UNKNOWN" | "IMMATURE" | "MATURE";
 
 export type AuthUser = {
@@ -77,14 +90,22 @@ export type SocialTargetAccount = {
   platform: PlatformName;
   label: string;
   username: string;
+  account_type?: SocialTargetAccountType | null;
   target_url: string;
   is_active?: boolean;
+  comments_enabled?: boolean;
   last_crawled_at?: string | null;
+  profile_picture_url?: string | null;
+  post_count?: number | null;
+  follower_count?: number | null;
+  following_count?: number | null;
+  profile_description?: string | null;
   created_at: string;
   updated_at: string;
 };
 
 export type WorkerSessionStatus = {
+  worker_name?: string | null;
   has_browser: boolean;
   has_context: boolean;
   has_page: boolean;
@@ -107,7 +128,32 @@ export type WorkerSessionStatus = {
   worker_queue_depth: number;
 };
 
-export type TargetScope = "all_active_targets" | "specific_target";
+export type WorkerPoolSessionStatus = {
+  worker_url: string;
+  worker_name?: string | null;
+  available: boolean;
+  error?: string | null;
+  has_browser?: boolean | null;
+  has_context?: boolean | null;
+  has_page?: boolean | null;
+  url?: string | null;
+  title?: string | null;
+  candidate_count?: number | null;
+  active_index?: number | null;
+  next_button_selector?: string | null;
+  session_state_available?: boolean | null;
+  extraction_mode?: ExtractionMode | string | null;
+  has_extraction_profile?: boolean | null;
+  storage_state_path?: string | null;
+  headless?: boolean | null;
+  worker_busy?: boolean | null;
+  worker_queued_tasks?: number | null;
+  worker_current_action?: string | null;
+  worker_action_started_at?: string | null;
+  worker_last_completed_at?: string | null;
+  worker_last_error?: string | null;
+  worker_queue_depth?: number | null;
+};
 
 export type PipelineCrawlSettings = {
   max_scroll: number;
@@ -130,12 +176,18 @@ export type PipelineStageConfigs = {
 export type PipelineActionPayload = {
   platform: PlatformName;
   account_id: string;
-  target_scope: TargetScope;
-  target_account_id?: number | null;
+  target_account_ids: number[];
   crawl_settings: PipelineCrawlSettings;
   initial_limits: PipelineLimits;
   incremental_limits: PipelineLimits;
   stage_configs: PipelineStageConfigs;
+};
+
+export type PipelineDispatchResponse = {
+  items: PipelineExecutionSummary[];
+  total_targets: number;
+  skipped_target_ids: number[];
+  skipped_targets: string[];
 };
 
 export type PipelineStatusMode = "manual" | "auto_running" | "stopped" | "error";
@@ -179,6 +231,7 @@ export type PipelineExecutionSummary = {
   execution_type: "manual_once" | "scheduled";
   job_type: string;
   target_account: string | null;
+  assigned_worker?: string | null;
   status: string;
   started_at: string | null;
   finished_at: string | null;
@@ -189,6 +242,24 @@ export type PipelineExecutionSummary = {
   new?: number | null;
   processed?: number | null;
   failed?: number | null;
+};
+
+export type ExtractionJobDetail = {
+  job_id: string;
+  job_type: string;
+  status: string;
+  assigned_worker?: string | null;
+  started_at: string | null;
+  finished_at: string | null;
+  duration: string | null;
+};
+
+export type ExtractionJobDetailList = {
+  items: ExtractionJobDetail[];
+  page: number;
+  page_size: number;
+  total_items: number;
+  total_pages: number;
 };
 
 export type ExtractionConfigColumn = {
@@ -209,7 +280,21 @@ export type ExtractionConfig = {
 };
 
 export type ExtractionFieldOption = {
-  table: "social_contents" | "social_comments";
+  table: "social_contents" | "social_comments" | "social_target_accounts";
   column: string;
   label: string;
+};
+
+export type SocialTargetAccountProfileSyncItem = {
+  target_account_id: number;
+  username: string;
+  status: "succeeded" | "failed";
+  message: string;
+  target: SocialTargetAccount | null;
+};
+
+export type SocialTargetAccountProfileSyncResponse = {
+  items: SocialTargetAccountProfileSyncItem[];
+  synced_count: number;
+  failed_count: number;
 };

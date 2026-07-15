@@ -12,6 +12,7 @@ export type JobSummary = {
   job_id: string;
   service: string;
   status: string;
+  assigned_worker?: string | null;
   target_url: string;
   created_at: string;
   updated_at: string | null;
@@ -173,6 +174,7 @@ export function fallbackExecutionFromJob(job: JobSummary): RecentJobRow {
     execution_type: "manual_once",
     job_type: job.extraction_mode,
     target_account: job.target_url,
+    assigned_worker: job.assigned_worker ?? null,
     status: job.status,
     started_at: job.created_at,
     finished_at: job.updated_at,

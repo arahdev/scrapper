@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from app.clients.worker_client import WorkerClientError, execute_platform_job
+from app.clients.worker_client import WorkerClientError, execute_platform_job, pick_platform_job_worker
 from app.features.jobs.repository import get_extraction_config, get_social_account, job_store
 from app.features.jobs.schemas import ExtractionMode, JobCreateRequest, JobResponse, ServiceName
 from app.services.accounts.sessions import ensure_valid_account_session
@@ -29,6 +29,7 @@ def run_platform_job(
     extraction_mode: ExtractionMode,
     extraction_config_id=None,
     target_account_id=None,
+    pipeline_job_id=None,
     execution_options: dict[str, object] | None = None,
 ) -> JobResponse:
     account = get_social_account(account_id, service)
@@ -45,14 +46,18 @@ def run_platform_job(
 
     ensure_valid_account_session(account)
 
+    assigned_worker_url, assigned_worker = pick_platform_job_worker(account.platform)
+
     job = job_store.create(
         service=service,
         target_url=target_url,
         extraction_mode=extraction_mode,
         target_account_id=target_account_id,
         config_id=extraction_config_id,
+        pipeline_job_id=pipeline_job_id,
+        assigned_worker=assigned_worker,
     )
-    job_store.update(job.job_id, status="running")
+    job_store.update(job.job_id, status="running", assigned_worker=assigned_worker)
 
     try:
         worker_result = execute_platform_job(
@@ -70,12 +75,15 @@ def run_platform_job(
                 ),
                 "execution_options": execution_options,
             },
+            storage_state_path=account.storage_state_path,
+            worker_url=assigned_worker_url,
         )
     except WorkerClientError as exc:
         job_store.update(
             job.job_id,
             status="failed",
             error=str(exc),
+            assigned_worker=assigned_worker,
         )
         raise
 
@@ -84,6 +92,7 @@ def run_platform_job(
         status=worker_result.get("status", "failed"),
         result=worker_result.get("result"),
         error=worker_result.get("error"),
+        assigned_worker=assigned_worker,
     )
     return stored_job.model_copy(
         update={
