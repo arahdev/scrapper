@@ -587,7 +587,6 @@ class PipelineOrchestratorOptionTests(unittest.TestCase):
         self.assertEqual(_followup_content_limit(12), 12)
         self.assertEqual(_followup_content_limit(0), 0)
 
-
 class AutoPipelineSchedulerTests(unittest.TestCase):
     def _payload(self) -> PipelineActionRequest:
         return PipelineActionRequest(

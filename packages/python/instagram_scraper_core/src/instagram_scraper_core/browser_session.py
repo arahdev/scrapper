@@ -825,9 +825,25 @@ def _normalize_count_value(value: Any) -> str:
         digits_only = re.sub(r"[^\d]", "", lowered)
         return digits_only or "0"
 
-    number_text = match.group("number").replace(",", ".")
+    number_text = match.group("number")
     try:
-        number = float(number_text)
+        if "." in number_text and "," in number_text:
+            normalized_number_text = number_text.replace(",", "")
+            number = float(normalized_number_text)
+        elif "," in number_text:
+            parts = number_text.split(",")
+            if len(parts) > 1 and all(part.isdigit() for part in parts) and len(parts[-1]) == 3:
+                number = float("".join(parts))
+            else:
+                number = float(number_text.replace(",", "."))
+        elif "." in number_text:
+            parts = number_text.split(".")
+            if len(parts) > 1 and all(part.isdigit() for part in parts) and len(parts[-1]) == 3:
+                number = float("".join(parts))
+            else:
+                number = float(number_text)
+        else:
+            number = float(number_text)
     except ValueError:
         return text
 
