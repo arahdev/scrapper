@@ -44,7 +44,7 @@ from app.services.content.schedule import (
     maturity_deadline,
     schedule_next_detail_crawl,
 )
-from app.repositories.content_repository import finalize_comment_crawl
+from app.repositories.content_repository import finalize_comment_crawl, upsert_comments
 from app.services.pipeline.validation import validate_pipeline_payload
 from app.services.pipeline.execution import (
     discover_execution_options as _discover_execution_options,
@@ -865,6 +865,50 @@ class CommentCrawlFinalizationTests(unittest.TestCase):
         self.assertEqual(update_args[2], "target_tolerance_reached_end")
         self.assertIsNone(update_args[5])
         self.assertEqual(update_args[6], True)
+
+
+class CommentPersistenceTests(unittest.TestCase):
+    @patch("app.repositories.content_repository.db_connection")
+    def test_upsert_comments_links_social_user(self, db_connection) -> None:
+        connection = MagicMock()
+        cursor = MagicMock()
+        db_connection.return_value.__enter__.return_value = connection
+        connection.cursor.return_value.__enter__.return_value = cursor
+        cursor.fetchone.side_effect = [
+            (77,),
+            (501,),
+            (1,),
+        ]
+
+        metrics = upsert_comments(
+            platform="instagram",
+            content_id=12,
+            rows=[
+                {
+                    "username": "alice",
+                    "username_picture_url": "https://cdn.example.com/alice.jpg",
+                    "comment_text": "halo",
+                    "comment_external_id": "comment-1",
+                }
+            ],
+            label_map={},
+        )
+
+        self.assertEqual(metrics["processed"], 1)
+        self.assertEqual(metrics["collected_comments"], 1)
+        self.assertEqual(metrics["failed"], 0)
+        social_user_sql, social_user_args = cursor.execute.call_args_list[1][0]
+        self.assertIn("insert into social_user", social_user_sql.lower())
+        self.assertEqual(social_user_args[0], "instagram")
+        self.assertEqual(social_user_args[1], "alice")
+
+        comment_sql, comment_args = cursor.execute.call_args_list[2][0]
+        self.assertIn("insert into social_comments", comment_sql.lower())
+        self.assertEqual(comment_args[2], 501)
+        self.assertEqual(comment_args[3], "77-comment-1")
+        self.assertEqual(comment_args[5], "alice")
+        self.assertEqual(comment_args[6], "https://cdn.example.com/alice.jpg")
+        connection.commit.assert_called_once()
 
 
 class LabLockTests(unittest.TestCase):
