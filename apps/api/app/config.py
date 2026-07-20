@@ -27,6 +27,14 @@ class Settings(BaseSettings):
     instagram_worker_urls: str = ""
     pipeline_auto_interval_hours: int = 6
     pipeline_scheduler_poll_seconds: int = 60
+    llm_provider: str = "sumopod"
+    llm_api_key: str = ""
+    llm_base_url: str = ""
+    llm_model: str = "gpt-4o-mini"
+    llm_request_timeout_seconds: float = 60.0
+    llm_max_retries: int = 2
+    llm_default_max_tokens: int = 512
+    llm_default_temperature: float = 0.7
 
     model_config = SettingsConfigDict(
         env_file=".env",
@@ -100,6 +108,14 @@ class Settings(BaseSettings):
             raise ValueError("PIPELINE_SCHEDULER_POLL_SECONDS minimal 1.")
         if not self.redis_key_prefix.strip():
             raise ValueError("REDIS_KEY_PREFIX wajib diisi.")
+        if self.llm_request_timeout_seconds <= 0:
+            raise ValueError("LLM_REQUEST_TIMEOUT_SECONDS harus lebih besar dari 0.")
+        if self.llm_max_retries < 0:
+            raise ValueError("LLM_MAX_RETRIES minimal 0.")
+        if self.llm_default_max_tokens < 1:
+            raise ValueError("LLM_DEFAULT_MAX_TOKENS minimal 1.")
+        if not 0 <= self.llm_default_temperature <= 2:
+            raise ValueError("LLM_DEFAULT_TEMPERATURE harus berada di rentang 0 sampai 2.")
         return self
 
 
