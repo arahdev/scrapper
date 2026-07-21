@@ -125,6 +125,10 @@ export default function OperationalApp({ currentUser, onLogout }: OperationalApp
           activePlatform,
           platforms,
         }}
+        contentManagementPageProps={{
+          activePlatform,
+          platforms,
+        }}
         labPageProps={{
           accounts,
           platform: activePlatform,

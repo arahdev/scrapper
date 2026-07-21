@@ -1,0 +1,42 @@
+from __future__ import annotations
+
+from app.features.content_management.repository import (
+    get_classified_social_content_detail,
+    list_classified_social_contents,
+)
+from app.features.content_management.schemas import (
+    SocialContentManagementDetail,
+    SocialContentManagementFilters,
+    SocialContentManagementListResponse,
+)
+
+
+def list_social_contents(
+    filters: SocialContentManagementFilters,
+    *,
+    page: int,
+    page_size: int,
+) -> SocialContentManagementListResponse:
+    return SocialContentManagementListResponse(
+        **list_classified_social_contents(
+            platform=filters.platform,
+            page=page,
+            page_size=page_size,
+            published_from=filters.published_from,
+            published_to=filters.published_to,
+            should_enrich=filters.should_enrich,
+            skip_reason=filters.skip_reason,
+            primary_topic=filters.primary_topic,
+            subtopic=filters.subtopic,
+            keyword=filters.keyword,
+        )
+    )
+
+
+def get_social_content_detail(content_id: int, filters: SocialContentManagementFilters) -> SocialContentManagementDetail:
+    return SocialContentManagementDetail(
+        **get_classified_social_content_detail(
+            content_id=content_id,
+            platform=filters.platform,
+        )
+    )

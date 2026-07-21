@@ -3,6 +3,7 @@ import {
   AimOutlined,
   BulbOutlined,
   ExperimentOutlined,
+  FileTextOutlined,
   LogoutOutlined,
   MenuFoldOutlined,
   MenuUnfoldOutlined,
@@ -38,11 +39,12 @@ type OperationalShellProps = {
 
 const NAV_ITEMS: Array<{ id: PageId; label: string; kicker: string; icon: ReactNode }> = [
   { id: "running-jobs", label: "Running Jobs", kicker: "01", icon: <SafetyCertificateOutlined /> },
-  { id: "content-enrichment", label: "Content Enrichment", kicker: "02", icon: <BulbOutlined /> },
-  { id: "user-management", label: "User Management", kicker: "03", icon: <TeamOutlined /> },
-  { id: "instagram-auth", label: "Auth", kicker: "04", icon: <LogoutOutlined /> },
-  { id: "instagram-lab", label: "Lab", kicker: "05", icon: <ExperimentOutlined /> },
-  { id: "instagram-targets", label: "Targets", kicker: "06", icon: <AimOutlined /> },
+  { id: "content-management", label: "Content Management", kicker: "02", icon: <FileTextOutlined /> },
+  { id: "content-enrichment", label: "Content Enrichment", kicker: "03", icon: <BulbOutlined /> },
+  { id: "user-management", label: "User Management", kicker: "04", icon: <TeamOutlined /> },
+  { id: "instagram-auth", label: "Auth", kicker: "05", icon: <LogoutOutlined /> },
+  { id: "instagram-lab", label: "Lab", kicker: "06", icon: <ExperimentOutlined /> },
+  { id: "instagram-targets", label: "Targets", kicker: "07", icon: <AimOutlined /> },
 ];
 
 export default function OperationalShell({
@@ -67,7 +69,10 @@ export default function OperationalShell({
 
   const menuItems: MenuProps["items"] = NAV_ITEMS.map((item) => {
     const navLabel =
-      item.id === "user-management" || item.id === "running-jobs" || item.id === "content-enrichment"
+      item.id === "user-management" ||
+      item.id === "running-jobs" ||
+      item.id === "content-management" ||
+      item.id === "content-enrichment"
         ? item.label
         : `${platformNameLabel} ${item.label}`;
 

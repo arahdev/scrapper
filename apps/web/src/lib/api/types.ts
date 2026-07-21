@@ -287,6 +287,65 @@ export type ContentEnrichmentRunResponse = ContentEnrichmentStatus & {
   batch_size: number;
 };
 
+export type SocialContentEnrichmentStatus =
+  | "PENDING"
+  | "PROCESSING"
+  | "DONE"
+  | "FAILED"
+  | "SKIPPED";
+
+export type SocialContentManagementFilters = {
+  platform: PlatformName;
+  page?: number;
+  page_size?: number;
+  published_from?: string | null;
+  published_to?: string | null;
+  should_enrich?: boolean | null;
+  skip_reason?: string | null;
+  primary_topic?: string | null;
+  subtopic?: string | null;
+  keyword?: string | null;
+};
+
+export type SocialContentManagementItem = {
+  id: number;
+  platform: PlatformName;
+  author_username: string | null;
+  caption: string | null;
+  published_at: string | null;
+  should_enrich: boolean | null;
+  skip_reason: string | null;
+  primary_topic: string | null;
+  subtopic: string | null;
+  enrichment_status: SocialContentEnrichmentStatus;
+};
+
+export type SocialContentManagementList = {
+  items: SocialContentManagementItem[];
+  page: number;
+  page_size: number;
+  total_items: number;
+  total_pages: number;
+};
+
+export type SocialContentManagementDetail = SocialContentManagementItem & {
+  content_url: string;
+  like_count: number | null;
+  comment_count: number | null;
+  share_count: number | null;
+  view_count: number | null;
+  repost_count: number | null;
+  model_provider: string | null;
+  model_name: string | null;
+  prompt_version: string | null;
+  raw_response: string | null;
+  error_message: string | null;
+  processed_at: string | null;
+  input_token_count: number | null;
+  output_token_count: number | null;
+  raw_data: unknown;
+};
+
 export type ExtractionJobDetail = {
   job_id: string;
   job_type: string;
