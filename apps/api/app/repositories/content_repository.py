@@ -11,6 +11,7 @@ from app.services.content.schedule import (
     schedule_next_comment_crawl as _schedule_next_comment_crawl,
     schedule_next_detail_crawl as _schedule_next_detail_crawl,
 )
+from app.services.content.caption_cleaner import clean_caption
 from app.repositories.platform_repository import require_social_platform
 
 DETAIL_RETRY_STATUSES = ("WAITING", "PENDING", "PARTIAL", "FAILED")
@@ -312,6 +313,8 @@ def upsert_post_details(
     detail_status = _detail_status_for_row(row)
     published_at = _to_datetime(row.get("posted_at"))
     parsed_comment_count = _to_int(row.get("comments"))
+    caption_raw = _clean(row.get("caption")) or None
+    caption_cleaned = clean_caption(caption_raw)
     with db_connection() as connection:
         with connection.cursor() as cursor:
             cursor.execute(
@@ -365,14 +368,14 @@ def upsert_post_details(
                 """
                 insert into social_contents (
                     platform, target_account_id, external_id, shortcode, content_url, content_type,
-                    author_username, caption, like_count, comment_count, share_count, published_at,
+                    author_username, caption, caption_clean, like_count, comment_count, share_count, published_at,
                     hashtags, detail_status, comment_status, maturity_status, mature_at,
                     comment_status_reason, last_detail_crawled_at, next_detail_crawl_at, next_comment_crawl_at,
                     is_engagement_final, first_discovered_at, last_seen_at, created_at, updated_at
                 ) values (
                     %s, %s, %s, %s, %s, %s,
                     %s, %s, %s, %s, %s, %s,
-                    %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s
+                    %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s
                 )
                 on conflict (platform, external_id) do update
                 set target_account_id = coalesce(excluded.target_account_id, social_contents.target_account_id),
@@ -382,6 +385,7 @@ def upsert_post_details(
                     content_type = coalesce(excluded.content_type, social_contents.content_type),
                     author_username = coalesce(excluded.author_username, social_contents.author_username),
                     caption = coalesce(excluded.caption, social_contents.caption),
+                    caption_clean = coalesce(excluded.caption_clean, social_contents.caption_clean),
                     like_count = coalesce(excluded.like_count, social_contents.like_count),
                     comment_count = coalesce(excluded.comment_count, social_contents.comment_count),
                     share_count = coalesce(excluded.share_count, social_contents.share_count),
@@ -431,7 +435,8 @@ def upsert_post_details(
                     content_url,
                     _clean(row.get("content_type")) or None,
                     _clean(row.get("username")) or None,
-                    _clean(row.get("caption")) or None,
+                    caption_raw,
+                    caption_cleaned,
                     _to_int(row.get("likes")),
                     _to_int(row.get("comments")),
                     _to_int(row.get("reposts")),
