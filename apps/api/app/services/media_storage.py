@@ -49,6 +49,14 @@ def _object_path(
     return f"social_contents/{platform}/{account_part}/{shortcode}.jpg"
 
 
+def _target_profile_picture_object_path(
+    *,
+    platform: PlatformName,
+    target_account_id: int,
+) -> str:
+    return f"social_target_accounts/{platform}/{target_account_id}/profile_picture.jpg"
+
+
 def _minio_client() -> Minio:
     global _client
     if _client is None:
@@ -185,6 +193,55 @@ def _upload_with_retry(object_path: str, data: bytes) -> bool:
     return False
 
 
+def _store_instagram_image(
+    *,
+    source_url: str,
+    object_path: str,
+    log_context: str,
+    reuse_existing: bool,
+) -> str | None:
+    if not settings.media_use_minio:
+        logger.info("Skipping Instagram media storage for %s because MEDIA_USE_MINIO=false.", log_context)
+        return None
+    if not _media_url_is_downloadable(source_url):
+        return source_url
+
+    if reuse_existing:
+        existing_path = _existing_object_path(object_path)
+        if existing_path:
+            return existing_path
+
+    raw = _download(source_url)
+    if raw is None:
+        logger.warning("Skipping %s storage because media download failed.", log_context)
+        return None
+    resized = _resize_image(raw)
+    if resized is None:
+        logger.warning("Skipping %s storage because media resize failed.", log_context)
+        return None
+    resized_data, width, height = resized
+    if not _upload_with_retry(object_path, resized_data):
+        logger.warning("Skipping %s storage because MinIO upload failed.", log_context)
+        return None
+
+    stored = StoredMedia(
+        object_path=object_path,
+        content_type="image/jpeg",
+        width=width,
+        height=height,
+        size_bytes=len(resized_data),
+    )
+    logger.info(
+        "Stored Instagram media to MinIO: context=%s path=%s width=%s height=%s size=%s",
+        log_context,
+        stored.object_path,
+        stored.width,
+        stored.height,
+        stored.size_bytes,
+    )
+    return stored.object_path
+
+
 def store_instagram_media_for_content(
     *,
     platform: PlatformName,
@@ -196,46 +253,36 @@ def store_instagram_media_for_content(
     normalized_shortcode = _clean(shortcode)
     if platform != "instagram" or not source_url or not normalized_shortcode:
         return None
-    if not settings.media_use_minio:
-        logger.info("Skipping Instagram media storage because MEDIA_USE_MINIO=false.")
-        return None
-    if not _media_url_is_downloadable(source_url):
-        return source_url
 
     object_path = _object_path(
         platform=platform,
         target_account_id=target_account_id,
         shortcode=normalized_shortcode,
     )
-    existing_path = _existing_object_path(object_path)
-    if existing_path:
-        return existing_path
-
-    raw = _download(source_url)
-    if raw is None:
-        logger.warning("Skipping social_contents.media_url storage because media download failed.")
-        return None
-    resized = _resize_image(raw)
-    if resized is None:
-        logger.warning("Skipping social_contents.media_url storage because media resize failed.")
-        return None
-    resized_data, width, height = resized
-    if not _upload_with_retry(object_path, resized_data):
-        logger.warning("Skipping social_contents.media_url storage because MinIO upload failed.")
-        return None
-
-    stored = StoredMedia(
+    return _store_instagram_image(
+        source_url=source_url,
         object_path=object_path,
-        content_type="image/jpeg",
-        width=width,
-        height=height,
-        size_bytes=len(resized_data),
+        log_context="social_contents.media_url",
+        reuse_existing=True,
     )
-    logger.info(
-        "Stored Instagram media to MinIO: path=%s width=%s height=%s size=%s",
-        stored.object_path,
-        stored.width,
-        stored.height,
-        stored.size_bytes,
+
+
+def store_instagram_profile_picture_for_target(
+    *,
+    platform: PlatformName,
+    target_account_id: int,
+    profile_picture_url: str | None,
+) -> str | None:
+    source_url = _clean(profile_picture_url)
+    if platform != "instagram" or not source_url:
+        return None
+    object_path = _target_profile_picture_object_path(
+        platform=platform,
+        target_account_id=target_account_id,
     )
-    return stored.object_path
+    return _store_instagram_image(
+        source_url=source_url,
+        object_path=object_path,
+        log_context="social_target_accounts.profile_picture_url",
+        reuse_existing=False,
+    )
