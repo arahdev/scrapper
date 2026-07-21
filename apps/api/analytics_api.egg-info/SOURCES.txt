@@ -11,6 +11,7 @@ app/db.py
 app/main.py
 app/response.py
 app/clients/__init__.py
+app/clients/llm.py
 app/clients/worker_client.py
 app/features/__init__.py
 app/features/accounts/__init__.py
@@ -26,6 +27,11 @@ app/features/auth/router.py
 app/features/auth/schemas.py
 app/features/auth/security.py
 app/features/auth/service.py
+app/features/content_enrichment/__init__.py
+app/features/content_enrichment/prompt.txt
+app/features/content_enrichment/router.py
+app/features/content_enrichment/schemas.py
+app/features/content_enrichment/service.py
 app/features/extraction_configs/__init__.py
 app/features/extraction_configs/repository.py
 app/features/extraction_configs/router.py
@@ -67,6 +73,7 @@ app/features/users/service.py
 app/repositories/__init__.py
 app/repositories/account_repository.py
 app/repositories/auth_repository.py
+app/repositories/content_enrichment_repository.py
 app/repositories/content_repository.py
 app/repositories/extraction_config_repository.py
 app/repositories/extraction_field_repository.py
@@ -84,11 +91,16 @@ app/schemas/response.py
 app/services/__init__.py
 app/services/extraction_profiles.py
 app/services/platform_registry.py
+app/services/worker_reservations.py
 app/services/accounts/__init__.py
 app/services/accounts/sessions.py
 app/services/auth/__init__.py
 app/services/content/__init__.py
+app/services/content/caption_clean_backfill.py
+app/services/content/caption_cleaner.py
 app/services/content/schedule.py
+app/services/llm/__init__.py
+app/services/llm/generation.py
 app/services/pipeline/__init__.py
 app/services/pipeline/execution.py
 app/services/pipeline/helpers.py
@@ -97,4 +109,7 @@ app/services/pipeline/validation.py
 app/tasks/__init__.py
 app/tasks/pipeline.py
 tests/test_auth_security.py
+tests/test_caption_cleaner.py
+tests/test_content_enrichment.py
 tests/test_contracts.py
+tests/test_llm_client.py
