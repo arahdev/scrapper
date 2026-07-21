@@ -8,6 +8,7 @@ export {
   clearStoredAuthTokens,
   persistAuthSession,
 } from "./client";
+export * from "./content-enrichment";
 export * from "./extraction-configs";
 export * from "./jobs";
 export * from "./lab";

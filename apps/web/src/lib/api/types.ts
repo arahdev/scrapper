@@ -244,6 +244,53 @@ export type PipelineExecutionSummary = {
   failed?: number | null;
 };
 
+export type ContentEnrichmentSummary = {
+  eligible_content_count: number;
+  pending_count: number;
+  processing_count: number;
+  done_count: number;
+  skipped_count: number;
+  failed_count: number;
+};
+
+export type ContentEnrichmentItem = {
+  social_content_id: number;
+  enrichment_status: "PENDING" | "PROCESSING" | "DONE" | "FAILED" | "SKIPPED";
+  should_enrich?: boolean | null;
+  skip_reason?: string | null;
+  primary_topic?: string | null;
+  subtopic?: string | null;
+  error_message?: string | null;
+  processed_at?: string | null;
+  caption_clean?: string | null;
+};
+
+export type ContentEnrichmentStatus = {
+  platform: PlatformName;
+  provider: string;
+  model: string;
+  prompt_version: string;
+  summary: ContentEnrichmentSummary;
+  recent_items: ContentEnrichmentItem[];
+};
+
+export type ContentEnrichmentRunPayload = {
+  platform: PlatformName;
+  batch_count: number;
+  batch_size: number;
+};
+
+export type ContentEnrichmentRunResponse = ContentEnrichmentStatus & {
+  requested_batches: number;
+  batch_size: number;
+  batches_started: number;
+  processed: number;
+  enriched: number;
+  skipped: number;
+  failed: number;
+  remaining_candidates: number;
+};
+
 export type ExtractionJobDetail = {
   job_id: string;
   job_type: string;
