@@ -3,6 +3,7 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -41,6 +42,49 @@ class ContentEnrichmentError(Exception):
     pass
 
 
+class ContentEnrichmentJsonParseError(ContentEnrichmentError):
+    def __init__(self, message: str, *, is_truncated: bool) -> None:
+        super().__init__(message)
+        self.is_truncated = is_truncated
+        self.finish_reason: str | None = None
+        self.token_counts: dict[str, int | None] = {
+            "input_token_count": None,
+            "output_token_count": None,
+        }
+        self.output_length: int | None = None
+        self.output_text: str | None = None
+
+
+class LLMOutputTruncatedError(ContentEnrichmentError):
+    def __init__(self, message: str) -> None:
+        super().__init__(message)
+        self.finish_reason = "length"
+        self.token_counts: dict[str, int | None] = {
+            "input_token_count": None,
+            "output_token_count": None,
+        }
+        self.output_length: int | None = None
+        self.output_text: str | None = None
+
+
+@dataclass(frozen=True)
+class ContentEnrichmentBatch:
+    candidates: list[dict[str, Any]]
+    prompt_input: str
+    content_ids: list[int]
+    estimated_input_tokens: int
+    requested_output_tokens: int
+
+
+@dataclass(frozen=True)
+class ContentEnrichmentBatchResult:
+    processed: int
+    enriched: int
+    skipped: int
+    failed: int
+    llm_batches_started: int
+
+
 def get_content_enrichment_status(platform: str = "instagram") -> ContentEnrichmentStatusResponse:
     provider, model = _configured_provider_and_model()
     return _build_status_response(
@@ -63,15 +107,20 @@ def run_content_enrichment(
     skipped = 0
     failed = 0
     batches_started = 0
+    max_items_per_fetch = min(
+        payload.batch_size,
+        settings.content_enrichment_max_items_per_batch,
+    )
     logger.warning(
         "Content enrichment run started: platform=%s provider=%s model=%s "
-        "prompt_version=%s batch_count=%s batch_size=%s",
+        "prompt_version=%s batch_count=%s batch_size=%s max_items_per_fetch=%s",
         payload.platform,
         config.provider,
         config.model,
         PROMPT_VERSION,
         payload.batch_count,
         payload.batch_size,
+        max_items_per_fetch,
     )
 
     for _batch_number in range(payload.batch_count):
@@ -79,7 +128,7 @@ def run_content_enrichment(
             platform=payload.platform,
             prompt_version=PROMPT_VERSION,
             model_name=config.model,
-            limit=payload.batch_size,
+            limit=max_items_per_fetch,
         )
         if not candidates:
             logger.warning(
@@ -93,125 +142,53 @@ def run_content_enrichment(
             )
             break
 
-        batches_started += 1
-        content_ids = [int(item["id"]) for item in candidates]
         input_text_hashes = {
             int(item["id"]): _sha256_text(str(item["caption_clean"]))
             for item in candidates
         }
-        mark_content_enrichments_processing(
-            content_ids=content_ids,
-            provider=config.provider,
-            model_name=config.model,
-            prompt_version=PROMPT_VERSION,
-        )
-        logger.warning(
-            "Content enrichment batch marked processing: platform=%s provider=%s model=%s "
-            "prompt_version=%s batch_number=%s content_ids=%s",
-            payload.platform,
-            config.provider,
-            config.model,
-            PROMPT_VERSION,
-            batches_started,
-            content_ids,
+        dynamic_batches = _build_dynamic_batches(
+            candidates,
+            system_prompt=prompt,
         )
 
-        prompt_input = _build_prompt_input(candidates)
-        llm_output: str | None = None
-        logger.info(
-            "Content enrichment LLM request: platform=%s provider=%s model=%s "
-            "prompt_version=%s batch_number=%s content_ids=%s prompt_input=%s",
-            payload.platform,
-            config.provider,
-            config.model,
-            PROMPT_VERSION,
-            batches_started,
-            content_ids,
-            _truncate_log_text(prompt_input),
-        )
-        try:
-            llm_result = client.chat_completion(
-                [
-                    ChatMessage(role="system", content=prompt),
-                    ChatMessage(role="user", content=prompt_input),
-                ],
-                max_tokens=max(settings.llm_default_max_tokens, payload.batch_size * 80),
-                temperature=0,
-            )
-            llm_output = llm_result.content
-            logger.info(
-                "Content enrichment LLM response: platform=%s provider=%s model=%s "
-                "prompt_version=%s batch_number=%s content_ids=%s response=%s",
-                payload.platform,
-                config.provider,
-                config.model,
-                PROMPT_VERSION,
-                batches_started,
-                content_ids,
-                _truncate_log_text(llm_output),
-            )
-            parsed_results = _parse_llm_results(llm_output, expected_ids=content_ids)
-            token_counts = _extract_token_counts(llm_result.raw)
-            logger.warning(
-                "Content enrichment batch parsed: platform=%s provider=%s model=%s "
-                "prompt_version=%s batch_number=%s content_ids=%s result_count=%s",
-                payload.platform,
-                config.provider,
-                config.model,
-                PROMPT_VERSION,
-                batches_started,
-                content_ids,
-                len(parsed_results),
-            )
-            save_content_enrichment_results(
-                results=parsed_results,
+        for batch in dynamic_batches:
+            batches_started += 1
+            mark_content_enrichments_processing(
+                content_ids=batch.content_ids,
                 provider=config.provider,
                 model_name=config.model,
                 prompt_version=PROMPT_VERSION,
+            )
+            logger.warning(
+                "Content enrichment batch marked processing: platform=%s provider=%s model=%s "
+                "prompt_version=%s batch_number=%s batch_size=%s content_ids=%s "
+                "estimated_input_tokens=%s requested_output_tokens=%s",
+                payload.platform,
+                config.provider,
+                config.model,
+                PROMPT_VERSION,
+                batches_started,
+                len(batch.candidates),
+                batch.content_ids,
+                batch.estimated_input_tokens,
+                batch.requested_output_tokens,
+            )
+            batch_result = _process_llm_batch(
+                batch,
+                client=client,
+                system_prompt=prompt,
+                platform=payload.platform,
+                provider=config.provider,
+                model_name=config.model,
+                prompt_version=PROMPT_VERSION,
+                batch_number=batches_started,
                 input_text_hashes=input_text_hashes,
-                input_token_count=token_counts["input_token_count"],
-                output_token_count=token_counts["output_token_count"],
             )
-            logger.warning(
-                "Content enrichment batch saved: platform=%s provider=%s model=%s "
-                "prompt_version=%s batch_number=%s content_ids=%s enriched=%s skipped=%s",
-                payload.platform,
-                config.provider,
-                config.model,
-                PROMPT_VERSION,
-                batches_started,
-                content_ids,
-                sum(1 for item in parsed_results if item["should_enrich"]),
-                sum(1 for item in parsed_results if not item["should_enrich"]),
-            )
-        except (ContentEnrichmentError, LlmClientError) as exc:
-            logger.warning(
-                "Content enrichment LLM batch failed: platform=%s provider=%s model=%s "
-                "prompt_version=%s batch_number=%s content_ids=%s error=%s prompt_input=%s llm_output=%s",
-                payload.platform,
-                config.provider,
-                config.model,
-                PROMPT_VERSION,
-                batches_started,
-                content_ids,
-                exc,
-                _truncate_log_text(prompt_input),
-                _truncate_log_text(llm_output or ""),
-                exc_info=True,
-            )
-            failed += len(content_ids)
-            mark_content_enrichments_failed(
-                content_ids=content_ids,
-                provider=config.provider,
-                model_name=config.model,
-                prompt_version=PROMPT_VERSION,
-                error_message=str(exc),
-            )
-            continue
-
-        processed += len(parsed_results)
-        enriched += sum(1 for item in parsed_results if item["should_enrich"])
-        skipped += sum(1 for item in parsed_results if not item["should_enrich"])
+            processed += batch_result.processed
+            enriched += batch_result.enriched
+            skipped += batch_result.skipped
+            failed += batch_result.failed
+            batches_started += batch_result.llm_batches_started - 1
 
     summary = _get_summary(payload.platform, config.model)
     recent_items = _get_recent_items(payload.platform, config.model)
@@ -312,6 +289,433 @@ def _truncate_log_text(text: str, *, limit: int = LOG_TEXT_LIMIT) -> str:
     return f"{text[:limit]}...[truncated {len(text) - limit} chars]"
 
 
+def _build_dynamic_batches(
+    candidates: list[dict[str, Any]],
+    *,
+    system_prompt: str,
+) -> list[ContentEnrichmentBatch]:
+    batches: list[ContentEnrichmentBatch] = []
+    current: list[dict[str, Any]] = []
+    max_items = settings.content_enrichment_max_items_per_batch
+    max_input_tokens = settings.content_enrichment_max_input_tokens
+
+    for candidate in candidates[:max_items]:
+        prepared_candidate = _prepare_candidate_for_llm(candidate)
+        proposed = [*current, prepared_candidate]
+        proposed_batch = _build_llm_batch(proposed, system_prompt=system_prompt)
+        if current and proposed_batch.estimated_input_tokens > max_input_tokens:
+            batches.append(_build_llm_batch(current, system_prompt=system_prompt))
+            current = [prepared_candidate]
+            continue
+        current = proposed
+
+    if current:
+        batches.append(_build_llm_batch(current, system_prompt=system_prompt))
+    return batches
+
+
+def _prepare_candidate_for_llm(candidate: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "id": candidate["id"],
+        "caption_clean": _limit_text_tokens(
+            str(candidate.get("caption_clean") or ""),
+            settings.content_enrichment_max_text_tokens_per_item,
+        ),
+    }
+
+
+def _build_llm_batch(
+    candidates: list[dict[str, Any]],
+    *,
+    system_prompt: str,
+) -> ContentEnrichmentBatch:
+    prompt_input = _build_prompt_input(candidates)
+    estimated_input_tokens = (
+        _estimate_tokens(system_prompt)
+        + _estimate_tokens(prompt_input)
+        + settings.content_enrichment_token_safety_margin
+    )
+    requested_output_tokens = _requested_output_tokens(len(candidates))
+    return ContentEnrichmentBatch(
+        candidates=candidates,
+        prompt_input=prompt_input,
+        content_ids=[int(item["id"]) for item in candidates],
+        estimated_input_tokens=estimated_input_tokens,
+        requested_output_tokens=requested_output_tokens,
+    )
+
+
+def _process_llm_batch(
+    batch: ContentEnrichmentBatch,
+    *,
+    client: LlmClient,
+    system_prompt: str,
+    platform: str,
+    provider: str,
+    model_name: str,
+    prompt_version: str,
+    batch_number: int,
+    input_text_hashes: dict[int, str],
+    retry_attempt: int = 0,
+    split_depth: int = 0,
+) -> ContentEnrichmentBatchResult:
+    try:
+        parsed_results, token_counts, finish_reason, output_length = _request_and_parse_llm_batch(
+            batch,
+            client=client,
+            system_prompt=system_prompt,
+            retry_attempt=retry_attempt,
+            split_depth=split_depth,
+        )
+    except ContentEnrichmentJsonParseError as exc:
+        return _handle_retryable_batch_failure(
+            exc,
+            batch,
+            client=client,
+            system_prompt=system_prompt,
+            platform=platform,
+            provider=provider,
+            model_name=model_name,
+            prompt_version=prompt_version,
+            batch_number=batch_number,
+            input_text_hashes=input_text_hashes,
+            retry_attempt=retry_attempt,
+            split_depth=split_depth,
+            retryable=exc.is_truncated or not exc.finish_reason,
+            finish_reason=getattr(exc, "finish_reason", None),
+            token_counts=exc.token_counts,
+            output_length=getattr(exc, "output_length", None),
+            output_text=getattr(exc, "output_text", None),
+        )
+    except LLMOutputTruncatedError as exc:
+        return _handle_retryable_batch_failure(
+            exc,
+            batch,
+            client=client,
+            system_prompt=system_prompt,
+            platform=platform,
+            provider=provider,
+            model_name=model_name,
+            prompt_version=prompt_version,
+            batch_number=batch_number,
+            input_text_hashes=input_text_hashes,
+            retry_attempt=retry_attempt,
+            split_depth=split_depth,
+            retryable=True,
+            finish_reason=exc.finish_reason,
+            token_counts=exc.token_counts,
+            output_length=exc.output_length,
+            output_text=exc.output_text,
+        )
+    except ContentEnrichmentError as exc:
+        _mark_batch_failed(
+            exc,
+            batch,
+            platform=platform,
+            provider=provider,
+            model_name=model_name,
+            prompt_version=prompt_version,
+            batch_number=batch_number,
+            retry_attempt=retry_attempt,
+            split_depth=split_depth,
+            finish_reason=None,
+            token_counts={"input_token_count": None, "output_token_count": None},
+            output_length=None,
+            output_text=None,
+        )
+        return ContentEnrichmentBatchResult(0, 0, 0, len(batch.content_ids), 1)
+    except LlmClientError as exc:
+        _mark_batch_failed(
+            exc,
+            batch,
+            platform=platform,
+            provider=provider,
+            model_name=model_name,
+            prompt_version=prompt_version,
+            batch_number=batch_number,
+            retry_attempt=retry_attempt,
+            split_depth=split_depth,
+            finish_reason=None,
+            token_counts={"input_token_count": None, "output_token_count": None},
+            output_length=None,
+            output_text=None,
+        )
+        return ContentEnrichmentBatchResult(0, 0, 0, len(batch.content_ids), 1)
+
+    save_content_enrichment_results(
+        results=parsed_results,
+        provider=provider,
+        model_name=model_name,
+        prompt_version=prompt_version,
+        input_text_hashes=input_text_hashes,
+        input_token_count=token_counts["input_token_count"],
+        output_token_count=token_counts["output_token_count"],
+    )
+    enriched = sum(1 for item in parsed_results if item["should_enrich"])
+    skipped = sum(1 for item in parsed_results if not item["should_enrich"])
+    logger.warning(
+        "Content enrichment batch saved: platform=%s provider=%s model=%s "
+        "prompt_version=%s batch_number=%s batch_size=%s content_ids=%s "
+        "estimated_input_tokens=%s requested_output_tokens=%s actual_prompt_tokens=%s "
+        "actual_completion_tokens=%s finish_reason=%s retry_attempt=%s split_depth=%s "
+        "output_length=%s status=saved enriched=%s skipped=%s",
+        platform,
+        provider,
+        model_name,
+        prompt_version,
+        batch_number,
+        len(batch.candidates),
+        batch.content_ids,
+        batch.estimated_input_tokens,
+        batch.requested_output_tokens,
+        token_counts["input_token_count"],
+        token_counts["output_token_count"],
+        finish_reason,
+        retry_attempt,
+        split_depth,
+        output_length,
+        enriched,
+        skipped,
+    )
+    return ContentEnrichmentBatchResult(
+        processed=len(parsed_results),
+        enriched=enriched,
+        skipped=skipped,
+        failed=0,
+        llm_batches_started=1,
+    )
+
+
+def _request_and_parse_llm_batch(
+    batch: ContentEnrichmentBatch,
+    *,
+    client: LlmClient,
+    system_prompt: str,
+    retry_attempt: int,
+    split_depth: int,
+) -> tuple[list[dict[str, Any]], dict[str, int | None], str | None, int]:
+    logger.info(
+        "Content enrichment LLM request: batch_size=%s content_ids=%s "
+        "estimated_input_tokens=%s requested_output_tokens=%s actual_prompt_tokens=%s "
+        "actual_completion_tokens=%s finish_reason=%s retry_attempt=%s split_depth=%s "
+        "status=request prompt_input=%s",
+        len(batch.candidates),
+        batch.content_ids,
+        batch.estimated_input_tokens,
+        batch.requested_output_tokens,
+        None,
+        None,
+        None,
+        retry_attempt,
+        split_depth,
+        _truncate_log_text(batch.prompt_input),
+    )
+    llm_result = client.chat_completion(
+        [
+            ChatMessage(role="system", content=system_prompt),
+            ChatMessage(role="user", content=batch.prompt_input),
+        ],
+        max_tokens=batch.requested_output_tokens,
+        temperature=0,
+    )
+    finish_reason = _extract_finish_reason(llm_result.raw)
+    token_counts = _extract_token_counts(llm_result.raw)
+    output_length = len(llm_result.content)
+    logger.info(
+        "Content enrichment LLM response: batch_size=%s content_ids=%s "
+        "estimated_input_tokens=%s requested_output_tokens=%s actual_prompt_tokens=%s "
+        "actual_completion_tokens=%s finish_reason=%s retry_attempt=%s split_depth=%s "
+        "output_length=%s status=response response=%s",
+        len(batch.candidates),
+        batch.content_ids,
+        batch.estimated_input_tokens,
+        batch.requested_output_tokens,
+        token_counts["input_token_count"],
+        token_counts["output_token_count"],
+        finish_reason,
+        retry_attempt,
+        split_depth,
+        output_length,
+        _truncate_log_text(llm_result.content),
+    )
+    if finish_reason == "length":
+        exc = LLMOutputTruncatedError("LLM response terpotong karena finish_reason=length.")
+        exc.token_counts = token_counts
+        exc.output_length = output_length
+        exc.output_text = llm_result.content
+        raise exc
+
+    try:
+        parsed_results = _parse_llm_results(llm_result.content, expected_ids=batch.content_ids)
+    except ContentEnrichmentJsonParseError as exc:
+        exc.finish_reason = finish_reason
+        exc.token_counts = token_counts
+        exc.output_length = output_length
+        exc.output_text = llm_result.content
+        raise
+    return parsed_results, token_counts, finish_reason, output_length
+
+
+def _handle_retryable_batch_failure(
+    exc: Exception,
+    batch: ContentEnrichmentBatch,
+    *,
+    client: LlmClient,
+    system_prompt: str,
+    platform: str,
+    provider: str,
+    model_name: str,
+    prompt_version: str,
+    batch_number: int,
+    input_text_hashes: dict[int, str],
+    retry_attempt: int,
+    split_depth: int,
+    retryable: bool,
+    finish_reason: str | None,
+    token_counts: dict[str, int | None],
+    output_length: int | None,
+    output_text: str | None,
+) -> ContentEnrichmentBatchResult:
+    if retryable and len(batch.candidates) > 1 and retry_attempt < settings.content_enrichment_max_retries:
+        logger.warning(
+            "Content enrichment batch split retry: platform=%s provider=%s model=%s "
+            "prompt_version=%s batch_number=%s batch_size=%s content_ids=%s "
+            "estimated_input_tokens=%s requested_output_tokens=%s actual_prompt_tokens=%s "
+            "actual_completion_tokens=%s finish_reason=%s retry_attempt=%s split_depth=%s "
+            "output_length=%s status=split_retry error=%s",
+            platform,
+            provider,
+            model_name,
+            prompt_version,
+            batch_number,
+            len(batch.candidates),
+            batch.content_ids,
+            batch.estimated_input_tokens,
+            batch.requested_output_tokens,
+            token_counts["input_token_count"],
+            token_counts["output_token_count"],
+            finish_reason,
+            retry_attempt,
+            split_depth,
+            output_length,
+            exc,
+        )
+        left, right = _split_batch(batch, system_prompt=system_prompt)
+        left_result = _process_llm_batch(
+            left,
+            client=client,
+            system_prompt=system_prompt,
+            platform=platform,
+            provider=provider,
+            model_name=model_name,
+            prompt_version=prompt_version,
+            batch_number=batch_number,
+            input_text_hashes=input_text_hashes,
+            retry_attempt=retry_attempt + 1,
+            split_depth=split_depth + 1,
+        )
+        right_result = _process_llm_batch(
+            right,
+            client=client,
+            system_prompt=system_prompt,
+            platform=platform,
+            provider=provider,
+            model_name=model_name,
+            prompt_version=prompt_version,
+            batch_number=batch_number + left_result.llm_batches_started,
+            input_text_hashes=input_text_hashes,
+            retry_attempt=retry_attempt + 1,
+            split_depth=split_depth + 1,
+        )
+        return ContentEnrichmentBatchResult(
+            processed=left_result.processed + right_result.processed,
+            enriched=left_result.enriched + right_result.enriched,
+            skipped=left_result.skipped + right_result.skipped,
+            failed=left_result.failed + right_result.failed,
+            llm_batches_started=left_result.llm_batches_started + right_result.llm_batches_started,
+        )
+
+    _mark_batch_failed(
+        exc,
+        batch,
+        platform=platform,
+        provider=provider,
+        model_name=model_name,
+        prompt_version=prompt_version,
+        batch_number=batch_number,
+        retry_attempt=retry_attempt,
+        split_depth=split_depth,
+        finish_reason=finish_reason,
+        token_counts=token_counts,
+        output_length=output_length,
+        output_text=output_text,
+    )
+    return ContentEnrichmentBatchResult(0, 0, 0, len(batch.content_ids), 1)
+
+
+def _mark_batch_failed(
+    exc: Exception,
+    batch: ContentEnrichmentBatch,
+    *,
+    platform: str,
+    provider: str,
+    model_name: str,
+    prompt_version: str,
+    batch_number: int,
+    retry_attempt: int,
+    split_depth: int,
+    finish_reason: str | None,
+    token_counts: dict[str, int | None],
+    output_length: int | None,
+    output_text: str | None,
+) -> None:
+    logger.warning(
+        "Content enrichment batch failed: platform=%s provider=%s model=%s "
+        "prompt_version=%s batch_number=%s batch_size=%s content_ids=%s "
+        "estimated_input_tokens=%s requested_output_tokens=%s actual_prompt_tokens=%s "
+        "actual_completion_tokens=%s finish_reason=%s retry_attempt=%s split_depth=%s "
+        "output_length=%s status=failed error=%s prompt_input=%s llm_output=%s",
+        platform,
+        provider,
+        model_name,
+        prompt_version,
+        batch_number,
+        len(batch.candidates),
+        batch.content_ids,
+        batch.estimated_input_tokens,
+        batch.requested_output_tokens,
+        token_counts["input_token_count"],
+        token_counts["output_token_count"],
+        finish_reason,
+        retry_attempt,
+        split_depth,
+        output_length,
+        exc,
+        _truncate_log_text(batch.prompt_input),
+        _truncate_log_text(output_text or ""),
+        exc_info=True,
+    )
+    mark_content_enrichments_failed(
+        content_ids=batch.content_ids,
+        provider=provider,
+        model_name=model_name,
+        prompt_version=prompt_version,
+        error_message=str(exc),
+    )
+
+
+def _split_batch(
+    batch: ContentEnrichmentBatch,
+    *,
+    system_prompt: str,
+) -> tuple[ContentEnrichmentBatch, ContentEnrichmentBatch]:
+    middle = max(1, len(batch.candidates) // 2)
+    return (
+        _build_llm_batch(batch.candidates[:middle], system_prompt=system_prompt),
+        _build_llm_batch(batch.candidates[middle:], system_prompt=system_prompt),
+    )
+
+
 def _build_prompt_input(candidates: list[dict[str, Any]]) -> str:
     payload = {
         "items": [
@@ -325,11 +729,42 @@ def _build_prompt_input(candidates: list[dict[str, Any]]) -> str:
     return json.dumps(payload, ensure_ascii=False)
 
 
+def _estimate_tokens(text: str) -> int:
+    # Conservative fallback: Indonesian/social text usually lands below this ratio.
+    return max(1, (len(text) + 2) // 3)
+
+
+def _limit_text_tokens(text: str, max_tokens: int) -> str:
+    if _estimate_tokens(text) <= max_tokens:
+        return text
+    max_chars = max(1, max_tokens * 3)
+    truncated = text[:max_chars].rstrip()
+    newline_boundary = truncated.rfind("\n")
+    if newline_boundary > max_chars // 2:
+        return truncated[:newline_boundary].rstrip()
+    word_boundary = truncated.rfind(" ")
+    if word_boundary > max_chars // 2:
+        return truncated[:word_boundary].rstrip()
+    return truncated
+
+
+def _requested_output_tokens(item_count: int) -> int:
+    return min(
+        settings.content_enrichment_max_output_tokens,
+        settings.content_enrichment_output_base_tokens
+        + (settings.content_enrichment_output_tokens_per_item * item_count),
+    )
+
+
 def _parse_llm_results(content: str, *, expected_ids: list[int]) -> list[dict[str, Any]]:
+    normalized_content = _normalize_llm_json_content(content)
     try:
-        payload = json.loads(content)
+        payload = json.loads(normalized_content)
     except json.JSONDecodeError as exc:
-        raise ContentEnrichmentError("LLM response bukan JSON valid.") from exc
+        raise ContentEnrichmentJsonParseError(
+            "LLM response bukan JSON valid.",
+            is_truncated=_is_probably_truncated_json(normalized_content, exc),
+        ) from exc
 
     raw_results = payload.get("results") if isinstance(payload, dict) else None
     if not isinstance(raw_results, list):
@@ -338,14 +773,20 @@ def _parse_llm_results(content: str, *, expected_ids: list[int]) -> list[dict[st
         raise ContentEnrichmentError("Jumlah results LLM tidak sama dengan jumlah input.")
 
     parsed: list[dict[str, Any]] = []
-    expected_id_texts = [str(item) for item in expected_ids]
-    for index, item in enumerate(raw_results):
+    expected_id_texts = {str(item) for item in expected_ids}
+    parsed_by_id: dict[str, dict[str, Any]] = {}
+    for item in raw_results:
         if not isinstance(item, dict):
             raise ContentEnrichmentError("Setiap result LLM harus berupa object.")
         content_id = str(item.get("id"))
-        if content_id != expected_id_texts[index]:
-            raise ContentEnrichmentError("Urutan atau id results LLM tidak sesuai input.")
+        if content_id not in expected_id_texts:
+            raise ContentEnrichmentError("LLM response berisi id asing.")
+        if content_id in parsed_by_id:
+            raise ContentEnrichmentError("LLM response berisi id duplikat.")
 
+        required_fields = {"id", "should_enrich", "skip_reason", "primary_topic", "subtopic"}
+        if not required_fields.issubset(item):
+            raise ContentEnrichmentError("Field result LLM tidak lengkap.")
         should_enrich = item.get("should_enrich")
         skip_reason = item.get("skip_reason")
         primary_topic = item.get("primary_topic")
@@ -358,16 +799,50 @@ def _parse_llm_results(content: str, *, expected_ids: list[int]) -> list[dict[st
         elif not skip_reason or primary_topic is not None or subtopic is not None:
             raise ContentEnrichmentError("Result skipped wajib punya skip_reason dan topic/subtopic null.")
 
-        parsed.append(
-            {
-                "id": int(content_id),
-                "should_enrich": should_enrich,
-                "skip_reason": skip_reason,
-                "primary_topic": primary_topic,
-                "subtopic": subtopic,
-            }
-        )
-    return parsed
+        if skip_reason is not None and not isinstance(skip_reason, str):
+            raise ContentEnrichmentError("Field skip_reason harus string atau null.")
+        if primary_topic is not None and not isinstance(primary_topic, str):
+            raise ContentEnrichmentError("Field primary_topic harus string atau null.")
+        if subtopic is not None and not isinstance(subtopic, str):
+            raise ContentEnrichmentError("Field subtopic harus string atau null.")
+
+        parsed_by_id[content_id] = {
+            "id": int(content_id),
+            "should_enrich": should_enrich,
+            "skip_reason": skip_reason,
+            "primary_topic": primary_topic,
+            "subtopic": subtopic,
+        }
+    missing_ids = expected_id_texts - set(parsed_by_id)
+    if missing_ids:
+        raise ContentEnrichmentError("LLM response tidak berisi semua input id.")
+    return [parsed_by_id[str(content_id)] for content_id in expected_ids]
+
+
+def _normalize_llm_json_content(content: str) -> str:
+    stripped = content.strip()
+    if not stripped.startswith("```"):
+        return stripped
+
+    lines = stripped.splitlines()
+    if len(lines) < 3:
+        return stripped
+    opening_fence = lines[0].strip().lower()
+    closing_fence = lines[-1].strip()
+    if opening_fence in {"```", "```json"} and closing_fence == "```":
+        return "\n".join(lines[1:-1]).strip()
+    return stripped
+
+
+def _is_probably_truncated_json(content: str, exc: json.JSONDecodeError) -> bool:
+    stripped = content.rstrip()
+    if not stripped:
+        return False
+    if not stripped.startswith(("{", "[")):
+        return False
+    if exc.pos >= max(0, len(content) - 3):
+        return True
+    return not stripped.endswith(("}", "]"))
 
 
 def _extract_token_counts(raw_response: Any) -> dict[str, int | None]:
@@ -375,9 +850,19 @@ def _extract_token_counts(raw_response: Any) -> dict[str, int | None]:
     if usage is None:
         return {"input_token_count": None, "output_token_count": None}
     return {
-        "input_token_count": getattr(usage, "prompt_tokens", None),
-        "output_token_count": getattr(usage, "completion_tokens", None),
+        "input_token_count": getattr(usage, "prompt_tokens", None)
+        or getattr(usage, "input_tokens", None),
+        "output_token_count": getattr(usage, "completion_tokens", None)
+        or getattr(usage, "output_tokens", None),
     }
+
+
+def _extract_finish_reason(raw_response: Any) -> str | None:
+    choices = getattr(raw_response, "choices", None)
+    if not choices:
+        return None
+    first_choice = choices[0]
+    return getattr(first_choice, "finish_reason", None)
 
 
 def _sha256_text(text: str) -> str:

@@ -35,6 +35,14 @@ class Settings(BaseSettings):
     llm_max_retries: int = 2
     llm_default_max_tokens: int = 512
     llm_default_temperature: float = 0.7
+    content_enrichment_max_items_per_batch: int = 20
+    content_enrichment_max_input_tokens: int = 12000
+    content_enrichment_max_text_tokens_per_item: int = 600
+    content_enrichment_output_base_tokens: int = 1000
+    content_enrichment_output_tokens_per_item: int = 300
+    content_enrichment_max_output_tokens: int = 5000
+    content_enrichment_token_safety_margin: int = 1000
+    content_enrichment_max_retries: int = 2
 
     model_config = SettingsConfigDict(
         env_file=".env",
@@ -116,6 +124,22 @@ class Settings(BaseSettings):
             raise ValueError("LLM_DEFAULT_MAX_TOKENS minimal 1.")
         if not 0 <= self.llm_default_temperature <= 2:
             raise ValueError("LLM_DEFAULT_TEMPERATURE harus berada di rentang 0 sampai 2.")
+        if self.content_enrichment_max_items_per_batch < 1:
+            raise ValueError("CONTENT_ENRICHMENT_MAX_ITEMS_PER_BATCH minimal 1.")
+        if self.content_enrichment_max_input_tokens < 1:
+            raise ValueError("CONTENT_ENRICHMENT_MAX_INPUT_TOKENS minimal 1.")
+        if self.content_enrichment_max_text_tokens_per_item < 1:
+            raise ValueError("CONTENT_ENRICHMENT_MAX_TEXT_TOKENS_PER_ITEM minimal 1.")
+        if self.content_enrichment_output_base_tokens < 1:
+            raise ValueError("CONTENT_ENRICHMENT_OUTPUT_BASE_TOKENS minimal 1.")
+        if self.content_enrichment_output_tokens_per_item < 1:
+            raise ValueError("CONTENT_ENRICHMENT_OUTPUT_TOKENS_PER_ITEM minimal 1.")
+        if self.content_enrichment_max_output_tokens < 1:
+            raise ValueError("CONTENT_ENRICHMENT_MAX_OUTPUT_TOKENS minimal 1.")
+        if self.content_enrichment_token_safety_margin < 0:
+            raise ValueError("CONTENT_ENRICHMENT_TOKEN_SAFETY_MARGIN minimal 0.")
+        if self.content_enrichment_max_retries < 0:
+            raise ValueError("CONTENT_ENRICHMENT_MAX_RETRIES minimal 0.")
         return self
 
 
