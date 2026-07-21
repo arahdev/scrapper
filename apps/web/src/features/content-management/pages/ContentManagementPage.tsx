@@ -1,24 +1,33 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import {
+  CalendarOutlined,
   EyeOutlined,
   FileTextOutlined,
+  HeartOutlined,
+  LinkOutlined,
+  MessageOutlined,
   ReloadOutlined,
   SearchOutlined,
+  ShareAltOutlined,
 } from "@ant-design/icons";
 import {
   Alert,
   Button,
   Card,
+  Col,
   Descriptions,
   Drawer,
   Flex,
   Form,
   Input,
+  Skeleton,
   Select,
   Space,
+  Statistic,
   Table,
   Tag,
   Typography,
+  Row,
 } from "antd";
 import type { ColumnsType, TablePaginationConfig } from "antd/es/table";
 
@@ -132,14 +141,8 @@ function formatNumber(value: number | null | undefined) {
   return value === null || value === undefined ? "-" : value.toLocaleString("id-ID");
 }
 
-function prettyJson(value: unknown) {
-  if (value === null || value === undefined) {
-    return "-";
-  }
-  if (typeof value === "string") {
-    return value;
-  }
-  return JSON.stringify(value, null, 2);
+function detailValue(value: string | number | null | undefined) {
+  return value === null || value === undefined || value === "" ? "-" : value;
 }
 
 export default function ContentManagementPage({
@@ -391,58 +394,123 @@ export default function ContentManagementPage({
 
       <Drawer
         open={Boolean(selectedDetail) || isDetailLoading}
-        title="Detail Konten"
-        width={720}
+        title={
+          <Flex vertical gap={2}>
+            <Text className="eyebrow-text">Content Detail</Text>
+            <Text strong>{selectedDetail?.author_username || "Memuat konten"}</Text>
+          </Flex>
+        }
+        width="min(760px, 100vw)"
+        extra={
+          selectedDetail ? (
+            <Button
+              icon={<LinkOutlined />}
+              href={selectedDetail.content_url}
+              target="_blank"
+              rel="noreferrer"
+            >
+              Buka Post
+            </Button>
+          ) : null
+        }
         onClose={() => setSelectedDetail(null)}
       >
+        {isDetailLoading && !selectedDetail ? <Skeleton active paragraph={{ rows: 10 }} /> : null}
         {selectedDetail ? (
-          <Flex vertical gap={20}>
-            <Descriptions bordered column={1} size="small">
-              <Descriptions.Item label="Platform">{platformLabel(selectedDetail.platform, platforms)}</Descriptions.Item>
-              <Descriptions.Item label="Author">{selectedDetail.author_username || "-"}</Descriptions.Item>
-              <Descriptions.Item label="Published">{formatDate(selectedDetail.published_at)}</Descriptions.Item>
-              <Descriptions.Item label="URL">
-                <a href={selectedDetail.content_url} target="_blank" rel="noreferrer">
-                  {selectedDetail.content_url}
-                </a>
-              </Descriptions.Item>
-              <Descriptions.Item label="Engagement">
-                Likes {formatNumber(selectedDetail.like_count)} · Comments {formatNumber(selectedDetail.comment_count)} ·
-                Shares {formatNumber(selectedDetail.share_count)} · Views {formatNumber(selectedDetail.view_count)} ·
-                Reposts {formatNumber(selectedDetail.repost_count)}
-              </Descriptions.Item>
-              <Descriptions.Item label="Classification">
-                <Space size={4} wrap>
-                  <Tag color={statusColor(selectedDetail.enrichment_status)}>{selectedDetail.enrichment_status}</Tag>
-                  {selectedDetail.should_enrich !== null ? (
-                    <Tag color={selectedDetail.should_enrich ? "blue" : "default"}>
-                      should_enrich={String(selectedDetail.should_enrich)}
+          <Flex vertical gap={16}>
+            <Card className="panel-card" size="small">
+              <Flex vertical gap={12}>
+                <Flex align="center" justify="space-between" gap={12} wrap="wrap">
+                  <Space size={8} wrap>
+                    <Tag>{platformLabel(selectedDetail.platform, platforms)}</Tag>
+                    <Tag color={statusColor(selectedDetail.enrichment_status)}>
+                      {selectedDetail.enrichment_status}
                     </Tag>
-                  ) : null}
-                  {selectedDetail.skip_reason ? <Tag>{selectedDetail.skip_reason}</Tag> : null}
-                  {selectedDetail.primary_topic ? <Tag color="blue">{selectedDetail.primary_topic}</Tag> : null}
-                  {selectedDetail.subtopic ? <Tag>{selectedDetail.subtopic}</Tag> : null}
-                </Space>
+                    {selectedDetail.should_enrich !== null ? (
+                      <Tag color={selectedDetail.should_enrich ? "blue" : "default"}>
+                        should_enrich={String(selectedDetail.should_enrich)}
+                      </Tag>
+                    ) : null}
+                  </Space>
+                  <Text type="secondary">
+                    <CalendarOutlined /> {formatDate(selectedDetail.published_at)}
+                  </Text>
+                </Flex>
+
+                <Paragraph style={{ marginBottom: 0, whiteSpace: "pre-wrap" }}>
+                  {selectedDetail.caption || "-"}
+                </Paragraph>
+              </Flex>
+            </Card>
+
+            <Row gutter={[12, 12]}>
+              <Col xs={24} sm={8}>
+                <Card className="panel-card" size="small">
+                  <Statistic
+                    title="Likes"
+                    value={selectedDetail.like_count ?? 0}
+                    prefix={<HeartOutlined />}
+                    formatter={() => formatNumber(selectedDetail.like_count)}
+                  />
+                </Card>
+              </Col>
+              <Col xs={24} sm={8}>
+                <Card className="panel-card" size="small">
+                  <Statistic
+                    title="Comments"
+                    value={selectedDetail.comment_count ?? 0}
+                    prefix={<MessageOutlined />}
+                    formatter={() => formatNumber(selectedDetail.comment_count)}
+                  />
+                </Card>
+              </Col>
+              <Col xs={24} sm={8}>
+                <Card className="panel-card" size="small">
+                  <Statistic
+                    title="Shares"
+                    value={selectedDetail.share_count ?? 0}
+                    prefix={<ShareAltOutlined />}
+                    formatter={() => formatNumber(selectedDetail.share_count)}
+                  />
+                </Card>
+              </Col>
+            </Row>
+
+            <Descriptions bordered column={1} size="small" title="Klasifikasi AI">
+              <Descriptions.Item label="Primary Topic">
+                {selectedDetail.primary_topic ? <Tag color="blue">{selectedDetail.primary_topic}</Tag> : "-"}
               </Descriptions.Item>
-              <Descriptions.Item label="Model">{selectedDetail.model_name || "-"}</Descriptions.Item>
-              <Descriptions.Item label="Provider">{selectedDetail.model_provider || "-"}</Descriptions.Item>
-              <Descriptions.Item label="Prompt Version">{selectedDetail.prompt_version || "-"}</Descriptions.Item>
-              <Descriptions.Item label="Processed">{formatDate(selectedDetail.processed_at)}</Descriptions.Item>
+              <Descriptions.Item label="Subtopic">
+                {selectedDetail.subtopic ? <Tag>{selectedDetail.subtopic}</Tag> : "-"}
+              </Descriptions.Item>
+              <Descriptions.Item label="Skip Reason">
+                {selectedDetail.skip_reason ? <Tag>{selectedDetail.skip_reason}</Tag> : "-"}
+              </Descriptions.Item>
+              <Descriptions.Item label="Processed">
+                {formatDate(selectedDetail.processed_at)}
+              </Descriptions.Item>
             </Descriptions>
 
-            <Card className="panel-card" title="Caption">
-              <Paragraph style={{ whiteSpace: "pre-wrap", marginBottom: 0 }}>
-                {selectedDetail.caption || "-"}
-              </Paragraph>
-            </Card>
-
-            <Card className="panel-card" title="Raw Response">
-              <pre style={{ whiteSpace: "pre-wrap", margin: 0 }}>{selectedDetail.raw_response || "-"}</pre>
-            </Card>
-
-            <Card className="panel-card" title="Raw Data">
-              <pre style={{ whiteSpace: "pre-wrap", margin: 0 }}>{prettyJson(selectedDetail.raw_data)}</pre>
-            </Card>
+            <Descriptions bordered column={1} size="small" title="Metadata">
+              <Descriptions.Item label="Author">
+                {detailValue(selectedDetail.author_username)}
+              </Descriptions.Item>
+              <Descriptions.Item label="Model">
+                {detailValue(selectedDetail.model_name)}
+              </Descriptions.Item>
+              <Descriptions.Item label="Provider">
+                {detailValue(selectedDetail.model_provider)}
+              </Descriptions.Item>
+              <Descriptions.Item label="Prompt Version">
+                {detailValue(selectedDetail.prompt_version)}
+              </Descriptions.Item>
+              <Descriptions.Item label="Token">
+                Input {formatNumber(selectedDetail.input_token_count)} · Output {formatNumber(selectedDetail.output_token_count)}
+              </Descriptions.Item>
+              <Descriptions.Item label="Engagement Lainnya">
+                Views {formatNumber(selectedDetail.view_count)} · Reposts {formatNumber(selectedDetail.repost_count)}
+              </Descriptions.Item>
+            </Descriptions>
           </Flex>
         ) : null}
       </Drawer>

@@ -107,7 +107,7 @@ def get_classified_social_content_detail(
                     e.processed_at,
                     e.input_token_count,
                     e.output_token_count,
-                    c.raw_data
+                    to_jsonb(c) -> 'raw_data' as raw_data
                 { _base_from_sql() }
                 where c.platform = %s
                   and c.id = %s
