@@ -15,6 +15,7 @@ Deployment assets live under `deploy/` as the primary home for Compose-based run
 
 PostgreSQL lokal sudah dipindahkan ke stack `infra/`, jadi `scraping_data` sekarang hanya
 memakai database shared melalui external Docker network `infra_shared_network`.
+MinIO juga disediakan dari stack `infra/` untuk menyimpan salinan media Instagram dari Job 1 sebelum URL CDN kedaluwarsa.
 
 ## Usage
 
@@ -56,6 +57,9 @@ Database host for app services should point to `infra-postgres`, for example:
 DATABASE_URL=postgresql://scraping_data_user:replace-with-a-strong-password@infra-postgres:5432/scraping_data
 REDIS_URL=redis://infra-redis:6379/0
 REDIS_KEY_PREFIX=scraping_data:
+MEDIA_USE_MINIO=true
+MINIO_ENDPOINT=infra-minio:9000
+MINIO_BUCKET=scraping-data
 INSTAGRAM_WORKER_URL=http://instagram-worker-1:8010
 INSTAGRAM_WORKER_URLS=http://instagram-worker-1:8010,http://instagram-worker-2:8010
 CELERY_WORKER_CONCURRENCY=2
@@ -68,6 +72,7 @@ Auto pipeline scheduler tidak lagi berjalan di dalam proses FastAPI. Sekarang:
 - `celery-worker` memproses full pipeline background dan task pipeline lain
 - `celery-beat` memicu pengecekan scheduled auto pipeline secara periodik
 - Redis infra dipakai bersama, tetapi semua broker/result key scraping dibedakan dengan `REDIS_KEY_PREFIX`
+- MinIO infra dipakai bersama saat `MEDIA_USE_MINIO=true`, sedangkan media Job 1 disimpan di bucket `MINIO_BUCKET` dengan prefix object per platform/target/shortcode
 - `instagram-worker-1` bertindak sebagai worker utama untuk flow interaktif seperti auth/lab/session
 - job crawling batch dipilih dan dibagi ke pool `INSTAGRAM_WORKER_URLS`, sehingga target bisa berjalan paralel selama Celery concurrency dan jumlah worker mencukupi
 - kedua worker berbagi volume `/app/storage`, jadi login social account cukup sekali dan file session account yang tersimpan bisa dipakai oleh worker lain
