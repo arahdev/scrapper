@@ -40,12 +40,14 @@ function TargetProfileAvatar({ target }: { target: SocialTargetAccount }) {
   const [imageIndex, setImageIndex] = useState(0);
   const source = (target.label || target.username || "?").trim();
   const fallback = source.slice(0, 2).toUpperCase();
-  const proxyUrl = target.profile_picture_url
+  const profilePictureUrl = target.profile_picture_url || "";
+  const isRemoteImageUrl = /^https?:\/\//i.test(profilePictureUrl);
+  const proxyUrl = profilePictureUrl
     ? buildApiUrl(
-        `/public/social-target-accounts/profile-image?url=${encodeURIComponent(target.profile_picture_url)}`,
+        `/public/social-target-accounts/profile-image?url=${encodeURIComponent(profilePictureUrl)}`,
       )
     : null;
-  const imageCandidates = [target.profile_picture_url || null, proxyUrl].filter(
+  const imageCandidates = [isRemoteImageUrl ? profilePictureUrl : null, proxyUrl].filter(
     (value): value is string => Boolean(value),
   );
   const imageUrl = imageCandidates[imageIndex];

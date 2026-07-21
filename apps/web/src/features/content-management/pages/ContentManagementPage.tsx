@@ -41,6 +41,7 @@ import {
   type SocialContentManagementItem,
   type SocialPlatform,
 } from "../../../lib/api";
+import { buildApiUrl } from "../../../lib/api/client";
 import { formatDate, platformLabel } from "../../../lib/app-helpers";
 
 const { Paragraph, Text, Title } = Typography;
@@ -146,10 +147,22 @@ function detailValue(value: string | number | null | undefined) {
   return value === null || value === undefined || value === "" ? "-" : value;
 }
 
+function isRemoteUrl(value: string) {
+  return /^https?:\/\//i.test(value);
+}
+
+function contentMediaDisplayUrl(mediaUrl: string) {
+  if (isRemoteUrl(mediaUrl)) {
+    return mediaUrl;
+  }
+  return buildApiUrl(`/public/content-management/media?url=${encodeURIComponent(mediaUrl)}`);
+}
+
 function isVideoMedia(detail: SocialContentManagementDetail) {
   const mediaType = (detail.media_type || detail.content_type || "").toLowerCase();
   const mediaUrl = detail.media_url || "";
-  return mediaType.includes("video") || /\.(mp4|webm|mov)(\?|$)/i.test(mediaUrl);
+  const hasVideoExtension = /\.(mp4|webm|mov)(\?|$)/i.test(mediaUrl);
+  return hasVideoExtension || (isRemoteUrl(mediaUrl) && mediaType.includes("video"));
 }
 
 export default function ContentManagementPage({
@@ -430,13 +443,13 @@ export default function ContentManagementPage({
                 {isVideoMedia(selectedDetail) ? (
                   <video
                     controls
-                    src={selectedDetail.media_url}
+                    src={contentMediaDisplayUrl(selectedDetail.media_url)}
                     style={{ width: "100%" }}
                   />
                 ) : (
                   <Image
                     width="100%"
-                    src={selectedDetail.media_url}
+                    src={contentMediaDisplayUrl(selectedDetail.media_url)}
                     alt={selectedDetail.caption || "Media preview"}
                   />
                 )}
@@ -528,7 +541,7 @@ export default function ContentManagementPage({
               </Descriptions.Item>
               <Descriptions.Item label="Media URL">
                 {selectedDetail.media_url ? (
-                  <a href={selectedDetail.media_url} target="_blank" rel="noreferrer">
+                  <a href={contentMediaDisplayUrl(selectedDetail.media_url)} target="_blank" rel="noreferrer">
                     {selectedDetail.media_url}
                   </a>
                 ) : "-"}

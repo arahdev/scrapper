@@ -21,6 +21,11 @@ logger = logging.getLogger(__name__)
 _client: Minio | None = None
 _bucket_ready = False
 
+ALLOWED_PUBLIC_MEDIA_PREFIXES = (
+    "social_contents/",
+    "social_target_accounts/",
+)
+
 
 @dataclass(frozen=True)
 class StoredMedia:
@@ -37,6 +42,13 @@ def _clean(value: Any) -> str:
 
 def _media_url_is_downloadable(url: str) -> bool:
     return url.startswith(("http://", "https://"))
+
+
+def is_allowed_public_media_object_path(object_path: str) -> bool:
+    normalized = _clean(object_path).lstrip("/")
+    if not normalized or ".." in normalized.split("/"):
+        return False
+    return normalized.startswith(ALLOWED_PUBLIC_MEDIA_PREFIXES)
 
 
 def _object_path(
@@ -191,6 +203,27 @@ def _upload_with_retry(object_path: str, data: bytes) -> bool:
             if attempt < attempts:
                 time.sleep(min(2 ** (attempt - 1), 5))
     return False
+
+
+def read_public_media_object(object_path: str) -> tuple[bytes, str]:
+    normalized = _clean(object_path).lstrip("/")
+    if not is_allowed_public_media_object_path(normalized):
+        raise ValueError("Object path media tidak valid.")
+
+    response = None
+    try:
+        response = _minio_client().get_object(settings.minio_bucket, normalized)
+        content = response.read()
+        content_type = response.headers.get("content-type") or "image/jpeg"
+        return content, content_type
+    except S3Error as exc:
+        if exc.code in {"NoSuchKey", "NoSuchObject", "NotFound"}:
+            raise FileNotFoundError(normalized) from exc
+        raise
+    finally:
+        if response is not None:
+            response.close()
+            response.release_conn()
 
 
 def _store_instagram_image(
