@@ -919,8 +919,7 @@ textarea {
 }
 
 .ant-drawer .ant-drawer-body {
-  padding: 0;
-  background: linear-gradient(180deg, rgba(18, 44, 34, 0.97) 0%, rgba(19, 57, 43, 0.96) 100%);
+  background: var(--bg);
 }
 
 @media (min-width: 768px) {

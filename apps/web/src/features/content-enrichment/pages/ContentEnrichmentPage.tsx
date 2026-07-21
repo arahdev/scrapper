@@ -47,8 +47,8 @@ export default function ContentEnrichmentPage({
   activePlatform,
   platforms,
 }: ContentEnrichmentPageProps) {
-  const [batchCount, setBatchCount] = useState(1);
-  const [batchSize, setBatchSize] = useState(10);
+  const [batchCount, setBatchCount] = useState(5);
+  const [batchSize, setBatchSize] = useState(30);
   const [status, setStatus] = useState<ContentEnrichmentStatus | null>(null);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);

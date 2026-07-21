@@ -1,0 +1,67 @@
+from __future__ import annotations
+
+from datetime import date, datetime
+from typing import Any, Literal
+
+from pydantic import BaseModel, Field
+
+from app.features.content_enrichment.schemas import ContentEnrichmentStatus
+from app.features.shared.platforms import PlatformName
+
+SkipReason = Literal[
+    "COMMERCIAL",
+    "LOW_INFORMATION",
+    "SPAM_ENGAGEMENT",
+    "PERSONAL_NON_PUBLIC",
+    "OTHER",
+]
+
+
+class SocialContentManagementFilters(BaseModel):
+    platform: PlatformName = "instagram"
+    published_from: date | None = None
+    published_to: date | None = None
+    should_enrich: bool | None = None
+    skip_reason: SkipReason | None = None
+    primary_topic: str | None = Field(default=None, max_length=60)
+    subtopic: str | None = Field(default=None, max_length=60)
+    keyword: str | None = Field(default=None, max_length=200)
+
+
+class SocialContentManagementListItem(BaseModel):
+    id: int
+    platform: PlatformName
+    author_username: str | None = None
+    caption: str | None = None
+    published_at: datetime | None = None
+    should_enrich: bool | None = None
+    skip_reason: str | None = None
+    primary_topic: str | None = None
+    subtopic: str | None = None
+    enrichment_status: ContentEnrichmentStatus
+
+
+class SocialContentManagementListResponse(BaseModel):
+    items: list[SocialContentManagementListItem]
+    page: int
+    page_size: int
+    total_items: int
+    total_pages: int
+
+
+class SocialContentManagementDetail(SocialContentManagementListItem):
+    content_url: str
+    like_count: int | None = None
+    comment_count: int | None = None
+    share_count: int | None = None
+    view_count: int | None = None
+    repost_count: int | None = None
+    model_provider: str | None = None
+    model_name: str | None = None
+    prompt_version: str | None = None
+    raw_response: str | None = None
+    error_message: str | None = None
+    processed_at: datetime | None = None
+    input_token_count: int | None = None
+    output_token_count: int | None = None
+    raw_data: dict[str, Any] | list[Any] | str | int | float | bool | None = None

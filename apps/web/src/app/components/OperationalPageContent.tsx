@@ -10,6 +10,9 @@ import PlatformLabPage, { type PlatformLabPageProps } from "../../features/lab/p
 import ContentEnrichmentPage, {
   type ContentEnrichmentPageProps,
 } from "../../features/content-enrichment/pages/ContentEnrichmentPage";
+import ContentManagementPage, {
+  type ContentManagementPageProps,
+} from "../../features/content-management/pages/ContentManagementPage";
 import UserManagementPage, {
   type UserManagementPageProps,
 } from "../../features/user-management/pages/UserManagementPage";
@@ -18,6 +21,7 @@ type OperationalPageContentProps = {
   activePage: PageId;
   accountsPageProps: PlatformAccountsPageProps;
   contentEnrichmentPageProps: ContentEnrichmentPageProps;
+  contentManagementPageProps: ContentManagementPageProps;
   labPageProps: PlatformLabPageProps;
   runningJobsPageProps: RunningJobsPageProps;
   targetsPageProps: PlatformTargetAccountsPageProps;
@@ -28,6 +32,7 @@ export default function OperationalPageContent({
   activePage,
   accountsPageProps,
   contentEnrichmentPageProps,
+  contentManagementPageProps,
   labPageProps,
   runningJobsPageProps,
   targetsPageProps,
@@ -43,6 +48,10 @@ export default function OperationalPageContent({
 
   if (activePage === "content-enrichment") {
     return <ContentEnrichmentPage {...contentEnrichmentPageProps} />;
+  }
+
+  if (activePage === "content-management") {
+    return <ContentManagementPage {...contentManagementPageProps} />;
   }
 
   if (activePage === "instagram-auth") {

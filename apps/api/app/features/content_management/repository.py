@@ -1,0 +1,230 @@
+from __future__ import annotations
+
+from datetime import date
+from math import ceil
+from typing import Any
+
+from app.db import db_connection
+from app.features.shared.platforms import PlatformName
+
+
+class SocialContentNotFoundError(Exception):
+    pass
+
+
+def list_classified_social_contents(
+    *,
+    platform: PlatformName,
+    page: int,
+    page_size: int,
+    published_from: date | None = None,
+    published_to: date | None = None,
+    should_enrich: bool | None = None,
+    skip_reason: str | None = None,
+    primary_topic: str | None = None,
+    subtopic: str | None = None,
+    keyword: str | None = None,
+) -> dict[str, Any]:
+    where_sql, params = _build_filter_clause(
+        platform=platform,
+        published_from=published_from,
+        published_to=published_to,
+        should_enrich=should_enrich,
+        skip_reason=skip_reason,
+        primary_topic=primary_topic,
+        subtopic=subtopic,
+        keyword=keyword,
+    )
+    offset = (page - 1) * page_size
+
+    with db_connection() as connection:
+        with connection.cursor() as cursor:
+            cursor.execute(f"select count(*) { _base_from_sql() } {where_sql}", params)
+            total_items = int(cursor.fetchone()[0] or 0)
+
+            cursor.execute(
+                f"""
+                select
+                    c.id,
+                    c.platform,
+                    c.author_username,
+                    c.caption,
+                    c.published_at,
+                    e.should_enrich,
+                    e.skip_reason,
+                    e.primary_topic,
+                    e.subtopic,
+                    e.enrichment_status
+                { _base_from_sql() }
+                {where_sql}
+                order by c.published_at desc nulls last, c.id desc
+                limit %s offset %s
+                """,
+                [*params, page_size, offset],
+            )
+            rows = cursor.fetchall()
+
+    return {
+        "items": [_row_to_list_item(row) for row in rows],
+        "page": page,
+        "page_size": page_size,
+        "total_items": total_items,
+        "total_pages": ceil(total_items / page_size) if total_items else 0,
+    }
+
+
+def get_classified_social_content_detail(
+    *,
+    content_id: int,
+    platform: PlatformName,
+) -> dict[str, Any]:
+    with db_connection() as connection:
+        with connection.cursor() as cursor:
+            cursor.execute(
+                f"""
+                select
+                    c.id,
+                    c.platform,
+                    c.author_username,
+                    c.caption,
+                    c.published_at,
+                    e.should_enrich,
+                    e.skip_reason,
+                    e.primary_topic,
+                    e.subtopic,
+                    e.enrichment_status,
+                    c.content_url,
+                    c.like_count,
+                    c.comment_count,
+                    c.share_count,
+                    c.view_count,
+                    c.repost_count,
+                    e.model_provider,
+                    e.model_name,
+                    e.prompt_version,
+                    e.raw_response,
+                    e.error_message,
+                    e.processed_at,
+                    e.input_token_count,
+                    e.output_token_count,
+                    to_jsonb(c) -> 'raw_data' as raw_data
+                { _base_from_sql() }
+                where c.platform = %s
+                  and c.id = %s
+                """,
+                (platform, content_id),
+            )
+            row = cursor.fetchone()
+
+    if row is None:
+        raise SocialContentNotFoundError("Konten tidak ditemukan atau belum memiliki hasil klasifikasi AI.")
+    return _row_to_detail(row)
+
+
+def _base_from_sql() -> str:
+    return """
+    from social_contents c
+    join lateral (
+        select
+            e.social_content_id,
+            e.should_enrich,
+            e.skip_reason,
+            e.primary_topic,
+            e.subtopic,
+            e.enrichment_status,
+            to_jsonb(e) ->> 'raw_response' as raw_response,
+            e.error_message,
+            e.processed_at,
+            e.input_token_count,
+            e.output_token_count,
+            cfg.model_provider,
+            cfg.model_name,
+            cfg.prompt_version,
+            e.updated_at,
+            e.id
+        from social_content_enrichments e
+        join social_content_enrichment_configs cfg on cfg.id = e.config_id
+        where e.social_content_id = c.id
+        order by e.updated_at desc, e.id desc
+        limit 1
+    ) e on true
+    """
+
+
+def _build_filter_clause(
+    *,
+    platform: PlatformName,
+    published_from: date | None,
+    published_to: date | None,
+    should_enrich: bool | None,
+    skip_reason: str | None,
+    primary_topic: str | None,
+    subtopic: str | None,
+    keyword: str | None,
+) -> tuple[str, list[Any]]:
+    clauses = ["c.platform = %s"]
+    params: list[Any] = [platform]
+
+    if published_from is not None:
+        clauses.append("c.published_at >= %s::date")
+        params.append(published_from)
+    if published_to is not None:
+        clauses.append("c.published_at < (%s::date + interval '1 day')")
+        params.append(published_to)
+    if should_enrich is not None:
+        clauses.append("e.should_enrich = %s")
+        params.append(should_enrich)
+    if skip_reason:
+        clauses.append("e.skip_reason = %s")
+        params.append(skip_reason)
+    if primary_topic:
+        clauses.append("e.primary_topic = %s")
+        params.append(primary_topic)
+    if subtopic:
+        clauses.append("e.subtopic = %s")
+        params.append(subtopic)
+    if keyword:
+        keyword_param = f"%{keyword.strip()}%"
+        clauses.append("(c.caption ilike %s or c.caption_clean ilike %s)")
+        params.extend([keyword_param, keyword_param])
+
+    return f"where {' and '.join(clauses)}", params
+
+
+def _row_to_list_item(row: tuple[Any, ...]) -> dict[str, Any]:
+    return {
+        "id": int(row[0]),
+        "platform": row[1],
+        "author_username": row[2],
+        "caption": row[3],
+        "published_at": row[4],
+        "should_enrich": row[5],
+        "skip_reason": row[6],
+        "primary_topic": row[7],
+        "subtopic": row[8],
+        "enrichment_status": row[9],
+    }
+
+
+def _row_to_detail(row: tuple[Any, ...]) -> dict[str, Any]:
+    item = _row_to_list_item(row[:10])
+    item.update(
+        {
+            "content_url": row[10],
+            "like_count": row[11],
+            "comment_count": row[12],
+            "share_count": row[13],
+            "view_count": row[14],
+            "repost_count": row[15],
+            "model_provider": row[16],
+            "model_name": row[17],
+            "prompt_version": row[18],
+            "raw_response": row[19],
+            "error_message": row[20],
+            "processed_at": row[21],
+            "input_token_count": row[22],
+            "output_token_count": row[23],
+            "raw_data": row[24],
+        }
+    )
+    return item
