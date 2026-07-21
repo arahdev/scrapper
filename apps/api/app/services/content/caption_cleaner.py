@@ -11,12 +11,12 @@ _URL_RE = re.compile(
     r"""(?ix)
     \b(?:https?://|www\.)\S+
     |
-    \b[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?
+    (?<![@\w.-])[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?
     (?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+
     (?:/[^\s]*)?
     """
 )
-_MENTION_RE = re.compile(r"(?<![\w.])@[A-Za-z0-9_.]{1,30}")
+_MENTION_MARK_RE = re.compile(r"(?<![\w.])@(?=[A-Za-z0-9_.]{1,30}\b)")
 _HASHTAG_RE = re.compile(r"(?<![\w&])#[^\s#@]+")
 _LINE_BREAK_RE = re.compile(r"\r\n?|\u2028|\u2029")
 _HORIZONTAL_SPACE_RE = re.compile(r"[^\S\n]+")
@@ -51,7 +51,7 @@ def clean_caption(value: Any) -> str | None:
     text = _remove_invisible_and_control_characters(text)
     text = _normalize_line_breaks(text)
     text = _URL_RE.sub(" ", text)
-    text = _MENTION_RE.sub(" ", text)
+    text = _MENTION_MARK_RE.sub("", text)
     text = _HASHTAG_RE.sub(" ", text)
     text = _remove_clear_boilerplate_lines(text)
 

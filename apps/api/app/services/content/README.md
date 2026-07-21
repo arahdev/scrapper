@@ -25,7 +25,7 @@ Pipeline cleaning berjalan deterministik dengan urutan berikut:
 3. Hapus invisible/control characters
 4. Normalisasi line break
 5. Hapus URL
-6. Hapus mention
+6. Hapus simbol `@` dari mention
 7. Hapus hashtag
 8. Hapus boilerplate yang jelas
 9. Dedup paragraf
@@ -49,7 +49,7 @@ URL:
 Menghapus URL dengan skema `http://`, `https://`, `www.`, dan domain umum seperti `example.com/path`.
 
 Mention:
-Menghapus mention sosial seperti `@username` dan `@brand.id`.
+Menghapus hanya simbol `@` pada mention sosial. Username tetap dipertahankan karena bisa berisi informasi penting. Contoh: `@username` menjadi `username`, `@brand.id` menjadi `brand.id`.
 
 Hashtag:
 Menghapus hashtag seperti `#promo`, `#berita`, dan `#brandCampaign`.
@@ -97,7 +97,7 @@ Insight keempat tidak ikut.
 Output:
 
 ```text
-Promo terbaru!!! Cek detailnya di
+Promo terbaru!!! Cek detailnya di brand
 Insight kedua tentang produk.
 Insight ketiga tentang audiens.
 ```
@@ -105,7 +105,8 @@ Insight ketiga tentang audiens.
 Catatan:
 
 - Zero-width space pada `Promo​` dihapus.
-- URL, mention, dan hashtag dihapus.
+- URL dan hashtag dihapus.
+- Simbol `@` pada mention dihapus, tetapi teks `brand` tetap disimpan.
 - `Link di bio` dihapus karena boilerplate.
 - Paragraf promo yang berulang hanya disimpan sekali.
 - Paragraf keempat tidak ikut karena output dibatasi maksimal 3 paragraf.

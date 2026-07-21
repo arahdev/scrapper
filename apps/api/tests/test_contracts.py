@@ -940,7 +940,7 @@ class PostDetailPersistenceTests(unittest.TestCase):
         insert_sql, insert_args = cursor.execute.call_args_list[1][0]
         self.assertIn("caption_clean", insert_sql)
         self.assertEqual(insert_args[7], "Halo dunia @alice #tag https://example.com\n\nLink di bio")
-        self.assertEqual(insert_args[8], "Halo dunia")
+        self.assertEqual(insert_args[8], "Halo dunia alice")
         connection.commit.assert_called_once()
 
 
