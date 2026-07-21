@@ -1,6 +1,6 @@
 from types import SimpleNamespace
 import unittest
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 from app.clients.llm import LlmChatResult, LlmProviderConfig
 from app.features.content_enrichment.schemas import ContentEnrichmentRunRequest
@@ -9,7 +9,13 @@ from app.features.content_enrichment.service import (
     ContentEnrichmentError,
     PROMPT_PATH,
     _parse_llm_results,
+    _truncate_log_text,
     run_content_enrichment,
+)
+from app.repositories.content_enrichment_repository import (
+    PROCESSING_STALE_INTERVAL,
+    list_content_enrichment_candidates,
+    save_content_enrichment_results,
 )
 
 
@@ -18,6 +24,12 @@ class ContentEnrichmentParserTests(unittest.TestCase):
         self.assertEqual(PROMPT_PATH.name, "prompt.txt")
         self.assertEqual(PROMPT_PATH.parent.name, "content_enrichment")
         self.assertTrue(PROMPT_PATH.exists())
+
+    def test_truncate_log_text_keeps_short_text(self) -> None:
+        self.assertEqual(_truncate_log_text("abc", limit=10), "abc")
+
+    def test_truncate_log_text_marks_long_text(self) -> None:
+        self.assertEqual(_truncate_log_text("abcdefghijk", limit=5), "abcde...[truncated 6 chars]")
 
     def test_parse_llm_results_accepts_valid_prompt_output(self) -> None:
         results = _parse_llm_results(
@@ -150,6 +162,84 @@ class ContentEnrichmentServiceTests(unittest.TestCase):
         self.assertEqual(result.skipped, 1)
         mark_processing.assert_called_once()
         save_results.assert_called_once()
+
+
+class ContentEnrichmentRepositoryTests(unittest.TestCase):
+    @patch("app.repositories.content_enrichment_repository.db_connection")
+    def test_list_candidates_retries_failed_and_stale_processing_rows(self, db_connection) -> None:
+        connection = MagicMock()
+        cursor = MagicMock()
+        db_connection.return_value.__enter__.return_value = connection
+        connection.cursor.return_value.__enter__.return_value = cursor
+        cursor.fetchall.return_value = [(101, "caption")]
+
+        candidates = list_content_enrichment_candidates(
+            platform="instagram",
+            prompt_version="content-enrichment-v1",
+            model_name="MiniMax-M2.7-highspeed",
+            limit=2,
+        )
+
+        query, params = cursor.execute.call_args.args
+        self.assertIn("left join social_content_enrichments", query.lower())
+        self.assertIn("e.enrichment_status in ('PENDING', 'FAILED')", query)
+        self.assertIn("e.enrichment_status = 'PROCESSING'", query)
+        self.assertEqual(
+            params,
+            (
+                "content-enrichment-v1",
+                "MiniMax-M2.7-highspeed",
+                "instagram",
+                PROCESSING_STALE_INTERVAL,
+                2,
+            ),
+        )
+        self.assertEqual(candidates, [{"id": 101, "caption_clean": "caption"}])
+
+    @patch("app.repositories.content_enrichment_repository.db_connection")
+    def test_save_content_enrichment_results_uses_15_insert_parameters(self, db_connection) -> None:
+        connection = MagicMock()
+        cursor = MagicMock()
+        db_connection.return_value.__enter__.return_value = connection
+        connection.cursor.return_value.__enter__.return_value = cursor
+
+        save_content_enrichment_results(
+            results=[
+                {
+                    "id": 101,
+                    "should_enrich": True,
+                    "skip_reason": None,
+                    "primary_topic": "TECHNOLOGY_CYBER",
+                    "subtopic": "ARTIFICIAL_INTELLIGENCE",
+                }
+            ],
+            provider="sumopod",
+            model_name="gpt-4o-mini",
+            prompt_version="content-enrichment-v1",
+            input_text_hashes={101: "hash-101"},
+            input_token_count=12,
+            output_token_count=8,
+        )
+
+        _sql, rows = cursor.executemany.call_args.args
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(len(rows[0]), 15)
+        self.assertEqual(rows[0][0], 101)
+        self.assertEqual(rows[0][1], True)
+        self.assertIsNone(rows[0][2])
+        self.assertEqual(rows[0][3], "TECHNOLOGY_CYBER")
+        self.assertEqual(rows[0][4], "ARTIFICIAL_INTELLIGENCE")
+        self.assertEqual(rows[0][5], "DONE")
+        self.assertEqual(rows[0][6], "sumopod")
+        self.assertEqual(rows[0][7], "gpt-4o-mini")
+        self.assertEqual(rows[0][8], "content-enrichment-v1")
+        self.assertEqual(rows[0][9], "hash-101")
+        self.assertEqual(rows[0][10], 12)
+        self.assertEqual(rows[0][11], 8)
+        self.assertIsNotNone(rows[0][12])
+        self.assertIsNotNone(rows[0][13])
+        self.assertIsNotNone(rows[0][14])
+        connection.commit.assert_called_once()
 
 
 if __name__ == "__main__":

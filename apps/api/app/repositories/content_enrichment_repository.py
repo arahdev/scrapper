@@ -6,6 +6,9 @@ from typing import Any
 from app.db import db_connection
 from app.features.shared.platforms import PlatformName
 
+SAVE_RESULT_PARAM_COUNT = 15
+PROCESSING_STALE_INTERVAL = "30 minutes"
+
 
 def list_content_enrichment_candidates(
     *,
@@ -20,20 +23,25 @@ def list_content_enrichment_candidates(
                 """
                 select c.id, c.caption_clean
                 from social_contents c
+                left join social_content_enrichments e
+                  on e.social_content_id = c.id
+                 and e.prompt_version = %s
+                 and e.model_name = %s
                 where c.platform = %s
                   and c.caption_clean is not null
                   and btrim(c.caption_clean) <> ''
-                  and not exists (
-                    select 1
-                    from social_content_enrichments e
-                    where e.social_content_id = c.id
-                      and e.prompt_version = %s
-                      and e.model_name = %s
+                  and (
+                    e.id is null
+                    or e.enrichment_status in ('PENDING', 'FAILED')
+                    or (
+                      e.enrichment_status = 'PROCESSING'
+                      and e.updated_at < now() - %s::interval
+                    )
                   )
                 order by c.id asc
                 limit %s
                 """,
-                (platform, prompt_version, model_name, limit),
+                (prompt_version, model_name, platform, PROCESSING_STALE_INTERVAL, limit),
             )
             rows = cursor.fetchall()
     return [{"id": int(row[0]), "caption_clean": str(row[1])} for row in rows]
@@ -67,8 +75,23 @@ def mark_content_enrichments_processing(
                     processed_at = null,
                     updated_at = excluded.updated_at
                 where social_content_enrichments.enrichment_status in ('PENDING', 'FAILED')
+                   or (
+                     social_content_enrichments.enrichment_status = 'PROCESSING'
+                     and social_content_enrichments.updated_at < now() - %s::interval
+                   )
                 """,
-                [(content_id, provider, model_name, prompt_version, now, now) for content_id in content_ids],
+                [
+                    (
+                        content_id,
+                        provider,
+                        model_name,
+                        prompt_version,
+                        now,
+                        now,
+                        PROCESSING_STALE_INTERVAL,
+                    )
+                    for content_id in content_ids
+                ],
             )
         connection.commit()
 
@@ -108,8 +131,15 @@ def save_content_enrichment_results(
                 output_token_count,
                 now,
                 now,
+                now,
             )
         )
+
+    _validate_executemany_param_lengths(
+        rows,
+        expected_count=SAVE_RESULT_PARAM_COUNT,
+        query_name="save_content_enrichment_results",
+    )
 
     with db_connection() as connection:
         with connection.cursor() as cursor:
@@ -143,6 +173,19 @@ def save_content_enrichment_results(
                 rows,
             )
         connection.commit()
+
+
+def _validate_executemany_param_lengths(
+    rows: list[tuple[Any, ...]],
+    *,
+    expected_count: int,
+    query_name: str,
+) -> None:
+    for index, row in enumerate(rows):
+        if len(row) != expected_count:
+            raise ValueError(
+                f"{query_name} row {index} expected {expected_count} parameters, got {len(row)}."
+            )
 
 
 def mark_content_enrichments_failed(

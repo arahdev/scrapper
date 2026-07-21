@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 from pathlib import Path
 from typing import Any
 
@@ -31,6 +32,9 @@ from app.repositories.content_enrichment_repository import (
 
 PROMPT_VERSION = "content-enrichment-v1"
 PROMPT_PATH = Path(__file__).resolve().with_name("prompt.txt")
+LOG_TEXT_LIMIT = 12_000
+
+logger = logging.getLogger(__name__)
 
 
 class ContentEnrichmentError(Exception):
@@ -59,6 +63,16 @@ def run_content_enrichment(
     skipped = 0
     failed = 0
     batches_started = 0
+    logger.warning(
+        "Content enrichment run started: platform=%s provider=%s model=%s "
+        "prompt_version=%s batch_count=%s batch_size=%s",
+        payload.platform,
+        config.provider,
+        config.model,
+        PROMPT_VERSION,
+        payload.batch_count,
+        payload.batch_size,
+    )
 
     for _batch_number in range(payload.batch_count):
         candidates = list_content_enrichment_candidates(
@@ -68,6 +82,15 @@ def run_content_enrichment(
             limit=payload.batch_size,
         )
         if not candidates:
+            logger.warning(
+                "Content enrichment no candidates: platform=%s provider=%s model=%s "
+                "prompt_version=%s next_batch_number=%s",
+                payload.platform,
+                config.provider,
+                config.model,
+                PROMPT_VERSION,
+                batches_started + 1,
+            )
             break
 
         batches_started += 1
@@ -82,18 +105,64 @@ def run_content_enrichment(
             model_name=config.model,
             prompt_version=PROMPT_VERSION,
         )
+        logger.warning(
+            "Content enrichment batch marked processing: platform=%s provider=%s model=%s "
+            "prompt_version=%s batch_number=%s content_ids=%s",
+            payload.platform,
+            config.provider,
+            config.model,
+            PROMPT_VERSION,
+            batches_started,
+            content_ids,
+        )
 
+        prompt_input = _build_prompt_input(candidates)
+        llm_output: str | None = None
+        logger.info(
+            "Content enrichment LLM request: platform=%s provider=%s model=%s "
+            "prompt_version=%s batch_number=%s content_ids=%s prompt_input=%s",
+            payload.platform,
+            config.provider,
+            config.model,
+            PROMPT_VERSION,
+            batches_started,
+            content_ids,
+            _truncate_log_text(prompt_input),
+        )
         try:
             llm_result = client.chat_completion(
                 [
                     ChatMessage(role="system", content=prompt),
-                    ChatMessage(role="user", content=_build_prompt_input(candidates)),
+                    ChatMessage(role="user", content=prompt_input),
                 ],
                 max_tokens=max(settings.llm_default_max_tokens, payload.batch_size * 80),
                 temperature=0,
             )
-            parsed_results = _parse_llm_results(llm_result.content, expected_ids=content_ids)
+            llm_output = llm_result.content
+            logger.info(
+                "Content enrichment LLM response: platform=%s provider=%s model=%s "
+                "prompt_version=%s batch_number=%s content_ids=%s response=%s",
+                payload.platform,
+                config.provider,
+                config.model,
+                PROMPT_VERSION,
+                batches_started,
+                content_ids,
+                _truncate_log_text(llm_output),
+            )
+            parsed_results = _parse_llm_results(llm_output, expected_ids=content_ids)
             token_counts = _extract_token_counts(llm_result.raw)
+            logger.warning(
+                "Content enrichment batch parsed: platform=%s provider=%s model=%s "
+                "prompt_version=%s batch_number=%s content_ids=%s result_count=%s",
+                payload.platform,
+                config.provider,
+                config.model,
+                PROMPT_VERSION,
+                batches_started,
+                content_ids,
+                len(parsed_results),
+            )
             save_content_enrichment_results(
                 results=parsed_results,
                 provider=config.provider,
@@ -103,7 +172,33 @@ def run_content_enrichment(
                 input_token_count=token_counts["input_token_count"],
                 output_token_count=token_counts["output_token_count"],
             )
+            logger.warning(
+                "Content enrichment batch saved: platform=%s provider=%s model=%s "
+                "prompt_version=%s batch_number=%s content_ids=%s enriched=%s skipped=%s",
+                payload.platform,
+                config.provider,
+                config.model,
+                PROMPT_VERSION,
+                batches_started,
+                content_ids,
+                sum(1 for item in parsed_results if item["should_enrich"]),
+                sum(1 for item in parsed_results if not item["should_enrich"]),
+            )
         except (ContentEnrichmentError, LlmClientError) as exc:
+            logger.warning(
+                "Content enrichment LLM batch failed: platform=%s provider=%s model=%s "
+                "prompt_version=%s batch_number=%s content_ids=%s error=%s prompt_input=%s llm_output=%s",
+                payload.platform,
+                config.provider,
+                config.model,
+                PROMPT_VERSION,
+                batches_started,
+                content_ids,
+                exc,
+                _truncate_log_text(prompt_input),
+                _truncate_log_text(llm_output or ""),
+                exc_info=True,
+            )
             failed += len(content_ids)
             mark_content_enrichments_failed(
                 content_ids=content_ids,
@@ -128,6 +223,19 @@ def run_content_enrichment(
         - summary.done_count
         - summary.skipped_count
         - summary.failed_count,
+    )
+    logger.warning(
+        "Content enrichment run finished: platform=%s provider=%s model=%s "
+        "prompt_version=%s batches_started=%s processed=%s enriched=%s skipped=%s failed=%s",
+        payload.platform,
+        config.provider,
+        config.model,
+        PROMPT_VERSION,
+        batches_started,
+        processed,
+        enriched,
+        skipped,
+        failed,
     )
 
     return ContentEnrichmentRunResponse(
@@ -196,6 +304,12 @@ def _get_recent_items(platform: str, model: str) -> list[ContentEnrichmentItem]:
 
 def _load_prompt() -> str:
     return PROMPT_PATH.read_text(encoding="utf-8").strip()
+
+
+def _truncate_log_text(text: str, *, limit: int = LOG_TEXT_LIMIT) -> str:
+    if len(text) <= limit:
+        return text
+    return f"{text[:limit]}...[truncated {len(text) - limit} chars]"
 
 
 def _build_prompt_input(candidates: list[dict[str, Any]]) -> str:
