@@ -7,12 +7,18 @@ from app.features.content_enrichment.schemas import ContentEnrichmentRunRequest
 from app.features.content_enrichment.schemas import ContentEnrichmentSummary
 from app.features.content_enrichment.service import (
     ContentEnrichmentError,
+    PROMPT_PATH,
     _parse_llm_results,
     run_content_enrichment,
 )
 
 
 class ContentEnrichmentParserTests(unittest.TestCase):
+    def test_prompt_path_uses_feature_prompt_file(self) -> None:
+        self.assertEqual(PROMPT_PATH.name, "prompt.txt")
+        self.assertEqual(PROMPT_PATH.parent.name, "content_enrichment")
+        self.assertTrue(PROMPT_PATH.exists())
+
     def test_parse_llm_results_accepts_valid_prompt_output(self) -> None:
         results = _parse_llm_results(
             """

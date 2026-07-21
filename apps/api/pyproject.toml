@@ -23,4 +23,4 @@ build-backend = "setuptools.build_meta"
 include = ["app*"]
 
 [tool.setuptools.package-data]
-app = ["py.typed"]
+app = ["py.typed", "**/*.txt"]

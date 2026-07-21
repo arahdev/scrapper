@@ -30,7 +30,7 @@ from app.repositories.content_enrichment_repository import (
 )
 
 PROMPT_VERSION = "content-enrichment-v1"
-PROMPT_PATH = Path(__file__).resolve().parents[2] / "services" / "llm" / "prompt.txt"
+PROMPT_PATH = Path(__file__).resolve().with_name("prompt.txt")
 
 
 class ContentEnrichmentError(Exception):
