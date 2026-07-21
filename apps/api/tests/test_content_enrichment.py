@@ -14,6 +14,7 @@ from app.features.content_enrichment.service import (
     PROMPT_PATH,
     _build_dynamic_batches,
     _build_llm_batch,
+    _estimate_item_token_counts,
     _limit_text_tokens,
     _parse_llm_results,
     _process_llm_batch,
@@ -194,6 +195,44 @@ class ContentEnrichmentServiceTests(unittest.TestCase):
         ):
             self.assertEqual(_requested_output_tokens(1), 280)
             self.assertEqual(_requested_output_tokens(5), 300)
+
+    def test_batch_token_counts_are_estimated_per_item(self) -> None:
+        batch = _build_llm_batch(
+            [
+                {"id": 1, "caption_clean": "short"},
+                {"id": 2, "caption_clean": "long " * 100},
+            ],
+            system_prompt="Prompt",
+        )
+        parsed_results = [
+            {
+                "id": 1,
+                "should_enrich": True,
+                "skip_reason": None,
+                "primary_topic": "TECHNOLOGY_CYBER",
+                "subtopic": "GENERAL",
+            },
+            {
+                "id": 2,
+                "should_enrich": True,
+                "skip_reason": None,
+                "primary_topic": "TECHNOLOGY_CYBER",
+                "subtopic": "ARTIFICIAL_INTELLIGENCE",
+            },
+        ]
+
+        token_counts = _estimate_item_token_counts(
+            batch=batch,
+            parsed_results=parsed_results,
+            token_counts={"input_token_count": 100, "output_token_count": 50},
+        )
+
+        self.assertEqual(sum(token_counts["input_token_count"].values()), 100)
+        self.assertEqual(sum(token_counts["output_token_count"].values()), 50)
+        self.assertGreater(
+            token_counts["input_token_count"][2],
+            token_counts["input_token_count"][1],
+        )
 
     def test_parse_llm_results_accepts_unordered_valid_json(self) -> None:
         parsed = _parse_llm_results(
@@ -614,6 +653,44 @@ class ContentEnrichmentRepositoryTests(unittest.TestCase):
         self.assertIsNotNone(rows[0][13])
         self.assertIsNotNone(rows[0][14])
         connection.commit.assert_called_once()
+
+    @patch("app.repositories.content_enrichment_repository.db_connection")
+    def test_save_content_enrichment_results_accepts_per_item_token_counts(self, db_connection) -> None:
+        connection = MagicMock()
+        cursor = MagicMock()
+        db_connection.return_value.__enter__.return_value = connection
+        connection.cursor.return_value.__enter__.return_value = cursor
+
+        save_content_enrichment_results(
+            results=[
+                {
+                    "id": 101,
+                    "should_enrich": True,
+                    "skip_reason": None,
+                    "primary_topic": "TECHNOLOGY_CYBER",
+                    "subtopic": "ARTIFICIAL_INTELLIGENCE",
+                },
+                {
+                    "id": 102,
+                    "should_enrich": False,
+                    "skip_reason": "LOW_INFORMATION",
+                    "primary_topic": None,
+                    "subtopic": None,
+                },
+            ],
+            provider="sumopod",
+            model_name="gpt-4o-mini",
+            prompt_version="content-enrichment-v1",
+            input_text_hashes={101: "hash-101", 102: "hash-102"},
+            input_token_count={101: 7, 102: 5},
+            output_token_count={101: 6, 102: 2},
+        )
+
+        _sql, rows = cursor.executemany.call_args.args
+        self.assertEqual(rows[0][10], 7)
+        self.assertEqual(rows[0][11], 6)
+        self.assertEqual(rows[1][10], 5)
+        self.assertEqual(rows[1][11], 2)
 
 
 if __name__ == "__main__":

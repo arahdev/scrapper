@@ -442,14 +442,19 @@ def _process_llm_batch(
         )
         return ContentEnrichmentBatchResult(0, 0, 0, len(batch.content_ids), 1)
 
+    estimated_token_counts = _estimate_item_token_counts(
+        batch=batch,
+        parsed_results=parsed_results,
+        token_counts=token_counts,
+    )
     save_content_enrichment_results(
         results=parsed_results,
         provider=provider,
         model_name=model_name,
         prompt_version=prompt_version,
         input_text_hashes=input_text_hashes,
-        input_token_count=token_counts["input_token_count"],
-        output_token_count=token_counts["output_token_count"],
+        input_token_count=estimated_token_counts["input_token_count"],
+        output_token_count=estimated_token_counts["output_token_count"],
     )
     enriched = sum(1 for item in parsed_results if item["should_enrich"])
     skipped = sum(1 for item in parsed_results if not item["should_enrich"])
@@ -754,6 +759,61 @@ def _requested_output_tokens(item_count: int) -> int:
         settings.content_enrichment_output_base_tokens
         + (settings.content_enrichment_output_tokens_per_item * item_count),
     )
+
+
+def _estimate_item_token_counts(
+    *,
+    batch: ContentEnrichmentBatch,
+    parsed_results: list[dict[str, Any]],
+    token_counts: dict[str, int | None],
+) -> dict[str, dict[int, int | None]]:
+    return {
+        "input_token_count": _allocate_token_count(
+            token_counts["input_token_count"],
+            {
+                int(item["id"]): _estimate_tokens(str(item["id"]))
+                + _estimate_tokens(str(item.get("caption_clean") or ""))
+                for item in batch.candidates
+            },
+        ),
+        "output_token_count": _allocate_token_count(
+            token_counts["output_token_count"],
+            {
+                int(item["id"]): _estimate_tokens(json.dumps(item, ensure_ascii=False))
+                for item in parsed_results
+            },
+        ),
+    }
+
+
+def _allocate_token_count(
+    total_token_count: int | None,
+    weights: dict[int, int],
+) -> dict[int, int | None]:
+    if total_token_count is None:
+        return {content_id: None for content_id in weights}
+    if not weights:
+        return {}
+
+    normalized_weights = {
+        content_id: max(1, weight)
+        for content_id, weight in weights.items()
+    }
+    total_weight = sum(normalized_weights.values())
+    allocated: dict[int, int] = {}
+    allocated_total = 0
+    ordered_ids = list(normalized_weights)
+
+    for content_id in ordered_ids:
+        value = (total_token_count * normalized_weights[content_id]) // total_weight
+        allocated[content_id] = value
+        allocated_total += value
+
+    remainder = total_token_count - allocated_total
+    for content_id in ordered_ids[:remainder]:
+        allocated[content_id] += 1
+
+    return allocated
 
 
 def _parse_llm_results(content: str, *, expected_ids: list[int]) -> list[dict[str, Any]]:

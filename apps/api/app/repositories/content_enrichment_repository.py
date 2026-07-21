@@ -103,8 +103,8 @@ def save_content_enrichment_results(
     model_name: str,
     prompt_version: str,
     input_text_hashes: dict[int, str],
-    input_token_count: int | None = None,
-    output_token_count: int | None = None,
+    input_token_count: int | dict[int, int | None] | None = None,
+    output_token_count: int | dict[int, int | None] | None = None,
 ) -> None:
     if not results:
         return
@@ -127,8 +127,8 @@ def save_content_enrichment_results(
                 model_name,
                 prompt_version,
                 input_text_hashes.get(content_id),
-                input_token_count,
-                output_token_count,
+                _token_count_for_content(input_token_count, content_id),
+                _token_count_for_content(output_token_count, content_id),
                 now,
                 now,
                 now,
@@ -173,6 +173,15 @@ def save_content_enrichment_results(
                 rows,
             )
         connection.commit()
+
+
+def _token_count_for_content(
+    token_count: int | dict[int, int | None] | None,
+    content_id: int,
+) -> int | None:
+    if isinstance(token_count, dict):
+        return token_count.get(content_id)
+    return token_count
 
 
 def _validate_executemany_param_lengths(
