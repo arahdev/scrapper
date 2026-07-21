@@ -2,15 +2,14 @@ from fastapi import APIRouter, HTTPException
 
 from app.clients.llm import LlmClientError
 from app.features.content_enrichment.schemas import (
+    ContentEnrichmentDispatchResponse,
     ContentEnrichmentRunRequest,
-    ContentEnrichmentRunResponse,
     ContentEnrichmentStatusResponse,
 )
 from app.features.content_enrichment.service import (
-    ContentEnrichmentError,
     get_content_enrichment_status as get_content_enrichment_status_service,
-    run_content_enrichment as run_content_enrichment_service,
 )
+from app.tasks.content_enrichment import enqueue_content_enrichment
 from app.features.shared.platforms import PlatformName
 from app.features.shared.response import ApiSuccessResponse, STANDARD_ERROR_RESPONSES
 from app.response import success_response
@@ -33,14 +32,19 @@ def get_content_enrichment_status(platform: PlatformName = "instagram"):
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
-@router.post("/run", response_model=ApiSuccessResponse[ContentEnrichmentRunResponse])
+@router.post("/run", response_model=ApiSuccessResponse[ContentEnrichmentDispatchResponse])
 def run_content_enrichment(payload: ContentEnrichmentRunRequest):
     try:
+        task_id = enqueue_content_enrichment(payload)
+        status = get_content_enrichment_status_service(payload.platform)
         return success_response(
-            run_content_enrichment_service(payload),
-            message="Content enrichment batch berhasil diproses.",
+            ContentEnrichmentDispatchResponse(
+                **status.model_dump(),
+                task_id=task_id,
+                requested_batches=payload.batch_count,
+                batch_size=payload.batch_size,
+            ),
+            message="Content enrichment batch berhasil masuk queue.",
         )
     except LlmClientError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
-    except ContentEnrichmentError as exc:
-        raise HTTPException(status_code=422, detail=str(exc)) from exc

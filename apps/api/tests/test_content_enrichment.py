@@ -5,6 +5,7 @@ from unittest.mock import MagicMock, patch
 from app.clients.llm import LlmChatResult, LlmProviderConfig
 from app.features.content_enrichment.schemas import ContentEnrichmentRunRequest
 from app.features.content_enrichment.schemas import ContentEnrichmentSummary
+from app.features.content_enrichment.router import run_content_enrichment as dispatch_content_enrichment
 from app.features.content_enrichment.service import (
     ContentEnrichmentError,
     PROMPT_PATH,
@@ -17,6 +18,7 @@ from app.repositories.content_enrichment_repository import (
     list_content_enrichment_candidates,
     save_content_enrichment_results,
 )
+from app.tasks.content_enrichment import enqueue_content_enrichment
 
 
 class ContentEnrichmentParserTests(unittest.TestCase):
@@ -162,6 +164,57 @@ class ContentEnrichmentServiceTests(unittest.TestCase):
         self.assertEqual(result.skipped, 1)
         mark_processing.assert_called_once()
         save_results.assert_called_once()
+
+
+class ContentEnrichmentDispatchTests(unittest.TestCase):
+    @patch("app.tasks.content_enrichment.run_content_enrichment_task.delay")
+    def test_enqueue_content_enrichment_returns_task_id(self, delay) -> None:
+        delay.return_value = SimpleNamespace(id="task-123")
+
+        task_id = enqueue_content_enrichment(
+            ContentEnrichmentRunRequest(platform="instagram", batch_count=2, batch_size=5)
+        )
+
+        self.assertEqual(task_id, "task-123")
+        delay.assert_called_once_with(
+            {
+                "platform": "instagram",
+                "batch_count": 2,
+                "batch_size": 5,
+            }
+        )
+
+    @patch("app.features.content_enrichment.router.enqueue_content_enrichment", return_value="task-123")
+    @patch(
+        "app.features.content_enrichment.router.get_content_enrichment_status_service",
+        return_value=SimpleNamespace(
+            model_dump=lambda: {
+                "platform": "instagram",
+                "provider": "sumopod",
+                "model": "gpt-4o-mini",
+                "prompt_version": "content-enrichment-v1",
+                "summary": {
+                    "eligible_content_count": 2,
+                    "pending_count": 0,
+                    "processing_count": 0,
+                    "done_count": 0,
+                    "skipped_count": 0,
+                    "failed_count": 0,
+                },
+                "recent_items": [],
+            }
+        ),
+    )
+    def test_run_endpoint_enqueues_content_enrichment(self, status_service, enqueue) -> None:
+        response = dispatch_content_enrichment(
+            ContentEnrichmentRunRequest(platform="instagram", batch_count=1, batch_size=2)
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertIn(b'"task_id":"task-123"', response.body)
+        self.assertIn(b'"queued":true', response.body)
+        enqueue.assert_called_once()
+        status_service.assert_called_once_with("instagram")
 
 
 class ContentEnrichmentRepositoryTests(unittest.TestCase):

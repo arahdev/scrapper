@@ -281,14 +281,10 @@ export type ContentEnrichmentRunPayload = {
 };
 
 export type ContentEnrichmentRunResponse = ContentEnrichmentStatus & {
+  task_id: string;
+  queued: boolean;
   requested_batches: number;
   batch_size: number;
-  batches_started: number;
-  processed: number;
-  enriched: number;
-  skipped: number;
-  failed: number;
-  remaining_candidates: number;
 };
 
 export type ExtractionJobDetail = {

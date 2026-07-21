@@ -10,7 +10,7 @@ celery_app = Celery(
     "analytics_api",
     broker=settings.celery_broker_url,
     backend=settings.celery_result_backend,
-    include=["app.tasks.pipeline"],
+    include=["app.tasks.pipeline", "app.tasks.content_enrichment"],
 )
 
 celery_app.conf.update(
@@ -18,6 +18,7 @@ celery_app.conf.update(
     task_queues=(Queue(settings.celery_queue_name),),
     task_routes={
         "app.tasks.pipeline.*": {"queue": settings.celery_queue_name},
+        "app.tasks.content_enrichment.*": {"queue": settings.celery_queue_name},
     },
     broker_transport_options={
         "global_keyprefix": f"{settings.redis_key_prefix}broker:",

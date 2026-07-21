@@ -62,3 +62,10 @@ class ContentEnrichmentStatusResponse(BaseModel):
     prompt_version: str
     summary: ContentEnrichmentSummary
     recent_items: list[ContentEnrichmentItem]
+
+
+class ContentEnrichmentDispatchResponse(ContentEnrichmentStatusResponse):
+    task_id: str
+    queued: bool = True
+    requested_batches: int
+    batch_size: int

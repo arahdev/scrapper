@@ -78,8 +78,9 @@ export default function ContentEnrichmentPage({
       });
       setStatus(response);
       setStatusMessage(
-        `Selesai: ${response.processed} diproses, ${response.enriched} enriched, ${response.skipped} skipped, ${response.failed} failed.`,
+        `Masuk queue: ${response.requested_batches} batch, ukuran batch ${response.batch_size}. Task ${response.task_id}.`,
       );
+      void loadStatus();
     } catch (exc) {
       setError(exc instanceof Error ? exc.message : "Content enrichment gagal dijalankan.");
     } finally {
