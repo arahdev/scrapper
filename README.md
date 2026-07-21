@@ -101,6 +101,8 @@ Catatan: instruksi manual di README root ini sengaja memakai mode `single worker
 
 ### API
 
+Install dependency dan jalankan migration:
+
 ```bash
 cd apps/api
 python3 -m venv .venv
@@ -111,13 +113,41 @@ python -m pip install -e .
 
 alembic upgrade head
 or ./.venv/bin/alembic upgrade head
+```
+
+Jalankan FastAPI di terminal pertama:
+
+```bash
+cd apps/api
+source .venv/bin/activate
 uvicorn app.main:app --host 0.0.0.0 --port 8000
+```
+
+Jalankan Celery worker di terminal kedua:
+
+```bash
+cd apps/api
+source .venv/bin/activate
 celery -A app.celery_app.celery_app worker --loglevel=INFO --concurrency=1
+```
+
+Jalankan Celery beat di terminal ketiga jika ingin auto pipeline scheduler aktif:
+
+```bash
+cd apps/api
+source .venv/bin/activate
 celery -A app.celery_app.celery_app beat --loglevel=INFO
 ```
 
 `alembic` akan membaca `DATABASE_URL` dari environment atau `apps/api/.env`, jadi migration bisa dijalankan tanpa perlu import konfigurasi aplikasi.
-Scheduler auto pipeline sekarang dijalankan lewat `celery beat`, sedangkan eksekusi pipeline background dijalankan lewat `celery worker`. Keduanya memakai Redis broker/backend dengan prefix key per project.
+Scheduler auto pipeline sekarang dijalankan lewat `celery beat`, sedangkan eksekusi pipeline background dan content enrichment dijalankan lewat `celery worker`. Keduanya memakai Redis broker/backend dengan prefix key per project.
+
+Catatan manual run:
+
+- `uvicorn app.main:app --host 0.0.0.0 --port 8000` hanya menjalankan API HTTP.
+- Endpoint `POST /content-enrichment/run` sekarang hanya memasukkan task ke queue.
+- Proses content enrichment sebenarnya berjalan di `celery worker`, jadi log seperti `Content enrichment run started`, request/response LLM, dan `batch saved` muncul di terminal Celery worker.
+- Jika Celery worker tidak jalan, task akan masuk queue Redis tetapi tidak diproses.
 
 ### Frontend
 

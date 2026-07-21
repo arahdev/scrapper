@@ -1,0 +1,400 @@
+from __future__ import annotations
+
+from datetime import UTC, datetime
+from typing import Any
+
+from app.db import db_connection
+from app.features.shared.platforms import PlatformName
+
+SAVE_RESULT_PARAM_COUNT = 13
+PROCESSING_STALE_INTERVAL = "30 minutes"
+
+
+def list_content_enrichment_candidates(
+    *,
+    platform: PlatformName,
+    provider: str,
+    prompt_version: str,
+    model_name: str,
+    limit: int,
+) -> list[dict[str, Any]]:
+    with db_connection() as connection:
+        with connection.cursor() as cursor:
+            config_id = _get_content_enrichment_config_id(
+                cursor,
+                provider=provider,
+                model_name=model_name,
+                prompt_version=prompt_version,
+            )
+            cursor.execute(
+                """
+                select c.id, c.caption_clean
+                from social_contents c
+                left join social_content_enrichments e
+                  on e.social_content_id = c.id
+                 and e.config_id = %s
+                where c.platform = %s
+                  and c.caption_clean is not null
+                  and btrim(c.caption_clean) <> ''
+                  and (
+                    e.id is null
+                    or e.enrichment_status in ('PENDING', 'FAILED')
+                    or (
+                      e.enrichment_status = 'PROCESSING'
+                      and e.updated_at < now() - %s::interval
+                    )
+                  )
+                order by c.id asc
+                limit %s
+                """,
+                (config_id or -1, platform, PROCESSING_STALE_INTERVAL, limit),
+            )
+            rows = cursor.fetchall()
+    return [{"id": int(row[0]), "caption_clean": str(row[1])} for row in rows]
+
+
+def mark_content_enrichments_processing(
+    *,
+    content_ids: list[int],
+    provider: str,
+    model_name: str,
+    prompt_version: str,
+) -> None:
+    if not content_ids:
+        return
+
+    now = datetime.now(UTC)
+    with db_connection() as connection:
+        with connection.cursor() as cursor:
+            config_id = _ensure_content_enrichment_config(
+                cursor,
+                provider=provider,
+                model_name=model_name,
+                prompt_version=prompt_version,
+                now=now,
+            )
+            cursor.executemany(
+                """
+                insert into social_content_enrichments (
+                    social_content_id, config_id, enrichment_status, created_at, updated_at
+                ) values (
+                    %s, %s, 'PROCESSING', %s, %s
+                )
+                on conflict (social_content_id, config_id) do update
+                set enrichment_status = 'PROCESSING',
+                    error_message = null,
+                    processed_at = null,
+                    updated_at = excluded.updated_at
+                where social_content_enrichments.enrichment_status in ('PENDING', 'FAILED')
+                   or (
+                     social_content_enrichments.enrichment_status = 'PROCESSING'
+                     and social_content_enrichments.updated_at < now() - %s::interval
+                   )
+                """,
+                [
+                    (
+                        content_id,
+                        config_id,
+                        now,
+                        now,
+                        PROCESSING_STALE_INTERVAL,
+                    )
+                    for content_id in content_ids
+                ],
+            )
+        connection.commit()
+
+
+def save_content_enrichment_results(
+    *,
+    results: list[dict[str, Any]],
+    provider: str,
+    model_name: str,
+    prompt_version: str,
+    input_text_hashes: dict[int, str],
+    input_token_count: int | dict[int, int | None] | None = None,
+    output_token_count: int | dict[int, int | None] | None = None,
+) -> None:
+    if not results:
+        return
+
+    now = datetime.now(UTC)
+    rows = []
+    with db_connection() as connection:
+        with connection.cursor() as cursor:
+            config_id = _ensure_content_enrichment_config(
+                cursor,
+                provider=provider,
+                model_name=model_name,
+                prompt_version=prompt_version,
+                now=now,
+            )
+            for result in results:
+                content_id = int(result["id"])
+                should_enrich = bool(result["should_enrich"])
+                status = "DONE" if should_enrich else "SKIPPED"
+                rows.append(
+                    (
+                        content_id,
+                        config_id,
+                        should_enrich,
+                        result.get("skip_reason"),
+                        result.get("primary_topic"),
+                        result.get("subtopic"),
+                        status,
+                        input_text_hashes.get(content_id),
+                        _token_count_for_content(input_token_count, content_id),
+                        _token_count_for_content(output_token_count, content_id),
+                        now,
+                        now,
+                        now,
+                    )
+                )
+
+            _validate_executemany_param_lengths(
+                rows,
+                expected_count=SAVE_RESULT_PARAM_COUNT,
+                query_name="save_content_enrichment_results",
+            )
+
+            cursor.executemany(
+                """
+                insert into social_content_enrichments (
+                    social_content_id, config_id, should_enrich, skip_reason, primary_topic,
+                    subtopic, enrichment_status, input_text_hash, input_token_count,
+                    output_token_count, processed_at, created_at, updated_at
+                ) values (
+                    %s, %s, %s, %s, %s,
+                    %s, %s, %s, %s,
+                    %s, %s, %s, %s
+                )
+                on conflict (social_content_id, config_id) do update
+                set should_enrich = excluded.should_enrich,
+                    skip_reason = excluded.skip_reason,
+                    primary_topic = excluded.primary_topic,
+                    subtopic = excluded.subtopic,
+                    enrichment_status = excluded.enrichment_status,
+                    input_text_hash = excluded.input_text_hash,
+                    input_token_count = excluded.input_token_count,
+                    output_token_count = excluded.output_token_count,
+                    error_message = null,
+                    processed_at = excluded.processed_at,
+                    updated_at = excluded.updated_at
+                """,
+                rows,
+            )
+        connection.commit()
+
+
+def _token_count_for_content(
+    token_count: int | dict[int, int | None] | None,
+    content_id: int,
+) -> int | None:
+    if isinstance(token_count, dict):
+        return token_count.get(content_id)
+    return token_count
+
+
+def _validate_executemany_param_lengths(
+    rows: list[tuple[Any, ...]],
+    *,
+    expected_count: int,
+    query_name: str,
+) -> None:
+    for index, row in enumerate(rows):
+        if len(row) != expected_count:
+            raise ValueError(
+                f"{query_name} row {index} expected {expected_count} parameters, got {len(row)}."
+            )
+
+
+def mark_content_enrichments_failed(
+    *,
+    content_ids: list[int],
+    provider: str,
+    model_name: str,
+    prompt_version: str,
+    error_message: str,
+) -> None:
+    if not content_ids:
+        return
+
+    now = datetime.now(UTC)
+    with db_connection() as connection:
+        with connection.cursor() as cursor:
+            config_id = _ensure_content_enrichment_config(
+                cursor,
+                provider=provider,
+                model_name=model_name,
+                prompt_version=prompt_version,
+                now=now,
+            )
+            cursor.executemany(
+                """
+                insert into social_content_enrichments (
+                    social_content_id, config_id, enrichment_status, error_message,
+                    created_at, updated_at
+                ) values (
+                    %s, %s, 'FAILED', %s, %s, %s
+                )
+                on conflict (social_content_id, config_id) do update
+                set enrichment_status = 'FAILED',
+                    error_message = excluded.error_message,
+                    updated_at = excluded.updated_at
+                """,
+                [
+                    (
+                        content_id,
+                        config_id,
+                        error_message[:2_000],
+                        now,
+                        now,
+                    )
+                    for content_id in content_ids
+                ],
+            )
+        connection.commit()
+
+
+def get_content_enrichment_summary(
+    *,
+    platform: PlatformName,
+    provider: str,
+    prompt_version: str,
+    model_name: str,
+) -> dict[str, int]:
+    with db_connection() as connection:
+        with connection.cursor() as cursor:
+            config_id = _get_content_enrichment_config_id(
+                cursor,
+                provider=provider,
+                model_name=model_name,
+                prompt_version=prompt_version,
+            )
+            cursor.execute(
+                """
+                select
+                    count(*) filter (
+                        where c.caption_clean is not null and btrim(c.caption_clean) <> ''
+                    ) as eligible_content_count,
+                    count(e.id) filter (where e.enrichment_status = 'PENDING') as pending_count,
+                    count(e.id) filter (where e.enrichment_status = 'PROCESSING') as processing_count,
+                    count(e.id) filter (where e.enrichment_status = 'DONE') as done_count,
+                    count(e.id) filter (where e.enrichment_status = 'SKIPPED') as skipped_count,
+                    count(e.id) filter (where e.enrichment_status = 'FAILED') as failed_count
+                from social_contents c
+                left join social_content_enrichments e
+                  on e.social_content_id = c.id
+                 and e.config_id = %s
+                where c.platform = %s
+                """,
+                (config_id or -1, platform),
+            )
+            row = cursor.fetchone()
+
+    return {
+        "eligible_content_count": int(row[0] or 0),
+        "pending_count": int(row[1] or 0),
+        "processing_count": int(row[2] or 0),
+        "done_count": int(row[3] or 0),
+        "skipped_count": int(row[4] or 0),
+        "failed_count": int(row[5] or 0),
+    }
+
+
+def list_recent_content_enrichments(
+    *,
+    platform: PlatformName,
+    provider: str,
+    prompt_version: str,
+    model_name: str,
+    limit: int,
+) -> list[dict[str, Any]]:
+    with db_connection() as connection:
+        with connection.cursor() as cursor:
+            config_id = _get_content_enrichment_config_id(
+                cursor,
+                provider=provider,
+                model_name=model_name,
+                prompt_version=prompt_version,
+            )
+            if config_id is None:
+                return []
+
+            cursor.execute(
+                """
+                select e.social_content_id, e.enrichment_status, e.should_enrich, e.skip_reason,
+                       e.primary_topic, e.subtopic, e.error_message, e.processed_at, c.caption_clean
+                from social_content_enrichments e
+                join social_contents c on c.id = e.social_content_id
+                where c.platform = %s
+                  and e.config_id = %s
+                order by e.updated_at desc, e.id desc
+                limit %s
+                """,
+                (platform, config_id, limit),
+            )
+            rows = cursor.fetchall()
+
+    return [
+        {
+            "social_content_id": int(row[0]),
+            "enrichment_status": row[1],
+            "should_enrich": row[2],
+            "skip_reason": row[3],
+            "primary_topic": row[4],
+            "subtopic": row[5],
+            "error_message": row[6],
+            "processed_at": row[7],
+            "caption_clean": row[8],
+        }
+        for row in rows
+    ]
+
+
+def _ensure_content_enrichment_config(
+    cursor: Any,
+    *,
+    provider: str,
+    model_name: str,
+    prompt_version: str,
+    now: datetime,
+) -> int:
+    cursor.execute(
+        """
+        insert into social_content_enrichment_configs (
+            model_provider, model_name, prompt_version, created_at, updated_at
+        ) values (
+            %s, %s, %s, %s, %s
+        )
+        on conflict (model_provider, model_name, prompt_version) do update
+        set updated_at = excluded.updated_at
+        returning id
+        """,
+        (provider, model_name, prompt_version, now, now),
+    )
+    row = cursor.fetchone()
+    return int(row[0])
+
+
+def _get_content_enrichment_config_id(
+    cursor: Any,
+    *,
+    provider: str,
+    model_name: str,
+    prompt_version: str,
+) -> int | None:
+    cursor.execute(
+        """
+        select id
+        from social_content_enrichment_configs
+        where model_provider = %s
+          and model_name = %s
+          and prompt_version = %s
+        """,
+        (provider, model_name, prompt_version),
+    )
+    row = cursor.fetchone()
+    if row is None:
+        return None
+    return int(row[0])

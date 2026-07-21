@@ -121,6 +121,10 @@ export default function OperationalApp({ currentUser, onLogout }: OperationalApp
           onSelectAccount: handleSelectAccount,
           onRefreshAccounts: refreshOperationalData,
         }}
+        contentEnrichmentPageProps={{
+          activePlatform,
+          platforms,
+        }}
         labPageProps={{
           accounts,
           platform: activePlatform,

@@ -1,0 +1,699 @@
+import json
+from types import SimpleNamespace
+import unittest
+from unittest.mock import MagicMock, patch
+
+from app.clients.llm import LlmChatResult, LlmProviderConfig
+from app.features.content_enrichment.schemas import ContentEnrichmentRunRequest
+from app.features.content_enrichment.schemas import ContentEnrichmentSummary
+from app.features.content_enrichment.router import run_content_enrichment as dispatch_content_enrichment
+from app.features.content_enrichment.service import (
+    ContentEnrichmentError,
+    ContentEnrichmentJsonParseError,
+    LLMOutputTruncatedError,
+    PROMPT_PATH,
+    _build_dynamic_batches,
+    _build_llm_batch,
+    _estimate_item_token_counts,
+    _limit_text_tokens,
+    _parse_llm_results,
+    _process_llm_batch,
+    _request_and_parse_llm_batch,
+    _requested_output_tokens,
+    _truncate_log_text,
+    run_content_enrichment,
+)
+from app.repositories.content_enrichment_repository import (
+    PROCESSING_STALE_INTERVAL,
+    list_content_enrichment_candidates,
+    save_content_enrichment_results,
+)
+from app.tasks.content_enrichment import enqueue_content_enrichment
+
+
+class ContentEnrichmentParserTests(unittest.TestCase):
+    def test_prompt_path_uses_feature_prompt_file(self) -> None:
+        self.assertEqual(PROMPT_PATH.name, "prompt.txt")
+        self.assertEqual(PROMPT_PATH.parent.name, "content_enrichment")
+        self.assertTrue(PROMPT_PATH.exists())
+
+    def test_truncate_log_text_keeps_short_text(self) -> None:
+        self.assertEqual(_truncate_log_text("abc", limit=10), "abc")
+
+    def test_truncate_log_text_marks_long_text(self) -> None:
+        self.assertEqual(_truncate_log_text("abcdefghijk", limit=5), "abcde...[truncated 6 chars]")
+
+    def test_parse_llm_results_accepts_valid_prompt_output(self) -> None:
+        results = _parse_llm_results(
+            """
+            {
+              "results": [
+                {
+                  "id": "101",
+                  "should_enrich": true,
+                  "skip_reason": null,
+                  "primary_topic": "TECHNOLOGY_CYBER",
+                  "subtopic": "ARTIFICIAL_INTELLIGENCE"
+                },
+                {
+                  "id": "102",
+                  "should_enrich": false,
+                  "skip_reason": "LOW_INFORMATION",
+                  "primary_topic": null,
+                  "subtopic": null
+                }
+              ]
+            }
+            """,
+            expected_ids=[101, 102],
+        )
+
+        self.assertEqual(results[0]["primary_topic"], "TECHNOLOGY_CYBER")
+        self.assertEqual(results[1]["skip_reason"], "LOW_INFORMATION")
+
+    def test_parse_llm_results_rejects_reordered_ids(self) -> None:
+        with self.assertRaises(ContentEnrichmentError):
+            _parse_llm_results(
+                """
+                {
+                  "results": [
+                    {
+                      "id": "102",
+                      "should_enrich": true,
+                      "skip_reason": null,
+                      "primary_topic": "TECHNOLOGY_CYBER",
+                      "subtopic": "GENERAL"
+                    }
+                  ]
+                }
+                """,
+                expected_ids=[101],
+            )
+
+
+class FakeLlmClient:
+    def __init__(self) -> None:
+        self.requests = []
+
+    def chat_completion(self, messages, **kwargs):
+        self.requests.append((messages, kwargs))
+        return LlmChatResult(
+            content=(
+                '{"results": ['
+                '{"id": "1", "should_enrich": true, "skip_reason": null, '
+                '"primary_topic": "TECHNOLOGY_CYBER", "subtopic": "ARTIFICIAL_INTELLIGENCE"},'
+                '{"id": "2", "should_enrich": false, "skip_reason": "LOW_INFORMATION", '
+                '"primary_topic": null, "subtopic": null}'
+                "]}"
+            ),
+            model="gpt-4o-mini",
+            provider="sumopod",
+            raw=SimpleNamespace(
+                usage=SimpleNamespace(prompt_tokens=100, completion_tokens=40)
+            ),
+        )
+
+
+class SequencedLlmClient:
+    def __init__(self, responses) -> None:
+        self.responses = list(responses)
+        self.requests = []
+
+    def chat_completion(self, messages, **kwargs):
+        self.requests.append((messages, kwargs))
+        response = self.responses.pop(0)
+        if isinstance(response, Exception):
+            raise response
+        return response
+
+
+def llm_result(content: str, *, finish_reason: str = "stop") -> LlmChatResult:
+    return LlmChatResult(
+        content=content,
+        model="gpt-4o-mini",
+        provider="sumopod",
+        raw=SimpleNamespace(
+            choices=[SimpleNamespace(finish_reason=finish_reason)],
+            usage=SimpleNamespace(prompt_tokens=100, completion_tokens=40),
+        ),
+    )
+
+
+def result_json(ids: list[int]) -> str:
+    return json.dumps(
+        {
+            "results": [
+                {
+                    "id": str(content_id),
+                    "should_enrich": True,
+                    "skip_reason": None,
+                    "primary_topic": "TECHNOLOGY_CYBER",
+                    "subtopic": "GENERAL",
+                }
+                for content_id in ids
+            ]
+        }
+    )
+
+
+def request_content_ids(request) -> list[int]:
+    messages, _kwargs = request
+    payload = json.loads(messages[1].content)
+    return [int(item["id"]) for item in payload["items"]]
+
+
+class ContentEnrichmentServiceTests(unittest.TestCase):
+    def test_dynamic_batches_split_by_estimated_input_tokens(self) -> None:
+        candidates = [
+            {"id": 1, "caption_clean": "a" * 90},
+            {"id": 2, "caption_clean": "b" * 90},
+        ]
+
+        with patch("app.features.content_enrichment.service.settings.content_enrichment_max_items_per_batch", 20), patch(
+            "app.features.content_enrichment.service.settings.content_enrichment_max_input_tokens", 70
+        ), patch(
+            "app.features.content_enrichment.service.settings.content_enrichment_token_safety_margin", 0
+        ), patch(
+            "app.features.content_enrichment.service.settings.content_enrichment_max_text_tokens_per_item", 600
+        ):
+            batches = _build_dynamic_batches(candidates, system_prompt="Prompt")
+
+        self.assertEqual([batch.content_ids for batch in batches], [[1], [2]])
+
+    def test_long_caption_is_limited_only_for_llm_payload(self) -> None:
+        text = "word " * 200
+        limited = _limit_text_tokens(text, 10)
+
+        self.assertLess(len(limited), len(text))
+        self.assertEqual(text, "word " * 200)
+
+    def test_requested_output_tokens_are_dynamic_and_capped(self) -> None:
+        with patch("app.features.content_enrichment.service.settings.content_enrichment_output_base_tokens", 200), patch(
+            "app.features.content_enrichment.service.settings.content_enrichment_output_tokens_per_item", 80
+        ), patch(
+            "app.features.content_enrichment.service.settings.content_enrichment_max_output_tokens", 300
+        ):
+            self.assertEqual(_requested_output_tokens(1), 280)
+            self.assertEqual(_requested_output_tokens(5), 300)
+
+    def test_batch_token_counts_are_estimated_per_item(self) -> None:
+        batch = _build_llm_batch(
+            [
+                {"id": 1, "caption_clean": "short"},
+                {"id": 2, "caption_clean": "long " * 100},
+            ],
+            system_prompt="Prompt",
+        )
+        parsed_results = [
+            {
+                "id": 1,
+                "should_enrich": True,
+                "skip_reason": None,
+                "primary_topic": "TECHNOLOGY_CYBER",
+                "subtopic": "GENERAL",
+            },
+            {
+                "id": 2,
+                "should_enrich": True,
+                "skip_reason": None,
+                "primary_topic": "TECHNOLOGY_CYBER",
+                "subtopic": "ARTIFICIAL_INTELLIGENCE",
+            },
+        ]
+
+        token_counts = _estimate_item_token_counts(
+            batch=batch,
+            parsed_results=parsed_results,
+            token_counts={"input_token_count": 100, "output_token_count": 50},
+        )
+
+        self.assertEqual(sum(token_counts["input_token_count"].values()), 100)
+        self.assertEqual(sum(token_counts["output_token_count"].values()), 50)
+        self.assertGreater(
+            token_counts["input_token_count"][2],
+            token_counts["input_token_count"][1],
+        )
+
+    def test_parse_llm_results_accepts_unordered_valid_json(self) -> None:
+        parsed = _parse_llm_results(
+            """
+            {
+              "results": [
+                {"id": "2", "should_enrich": false, "skip_reason": "LOW_INFORMATION", "primary_topic": null, "subtopic": null},
+                {"id": "1", "should_enrich": true, "skip_reason": null, "primary_topic": "TECHNOLOGY_CYBER", "subtopic": "GENERAL"}
+              ]
+            }
+            """,
+            expected_ids=[1, 2],
+        )
+
+        self.assertEqual([item["id"] for item in parsed], [1, 2])
+
+    def test_parse_llm_results_marks_truncated_json(self) -> None:
+        with self.assertRaises(ContentEnrichmentJsonParseError) as context:
+            _parse_llm_results('{"results":[{"id":"1","should_enrich":true,"primary_topic":"TECH', expected_ids=[1])
+
+        self.assertTrue(context.exception.is_truncated)
+
+    def test_parse_llm_results_accepts_json_markdown_fence(self) -> None:
+        parsed = _parse_llm_results(
+            """
+            ```json
+            {
+              "results": [
+                {"id": "1", "should_enrich": true, "skip_reason": null, "primary_topic": "TECHNOLOGY_CYBER", "subtopic": "GENERAL"}
+              ]
+            }
+            ```
+            """,
+            expected_ids=[1],
+        )
+
+        self.assertEqual(parsed[0]["primary_topic"], "TECHNOLOGY_CYBER")
+
+    def test_finish_reason_length_is_checked_before_json_parsing(self) -> None:
+        batch = _build_llm_batch([{"id": 1, "caption_clean": "AI"}], system_prompt="Prompt")
+        client = SequencedLlmClient([llm_result("not json", finish_reason="length")])
+
+        with self.assertRaises(LLMOutputTruncatedError):
+            _request_and_parse_llm_batch(
+                batch,
+                client=client,
+                system_prompt="Prompt",
+                retry_attempt=0,
+                split_depth=0,
+            )
+
+    @patch("app.features.content_enrichment.service.mark_content_enrichments_failed")
+    @patch("app.features.content_enrichment.service.save_content_enrichment_results")
+    def test_finish_reason_length_splits_five_items_into_two_and_three(self, save_results, mark_failed) -> None:
+        candidates = [
+            {"id": content_id, "caption_clean": f"Caption {content_id}"}
+            for content_id in range(1, 6)
+        ]
+        batch = _build_llm_batch(candidates, system_prompt="Prompt")
+        client = SequencedLlmClient(
+            [
+                llm_result("not json", finish_reason="length"),
+                llm_result(result_json([1, 2])),
+                llm_result(result_json([3, 4, 5])),
+            ]
+        )
+
+        with patch("app.features.content_enrichment.service.settings.content_enrichment_max_retries", 1):
+            result = _process_llm_batch(
+                batch,
+                client=client,
+                system_prompt="Prompt",
+                platform="instagram",
+                provider="sumopod",
+                model_name="gpt-4o-mini",
+                prompt_version="content-enrichment-v1",
+                batch_number=1,
+                input_text_hashes={content_id: f"hash-{content_id}" for content_id in range(1, 6)},
+            )
+
+        self.assertEqual([request_content_ids(request) for request in client.requests], [[1, 2, 3, 4, 5], [1, 2], [3, 4, 5]])
+        self.assertEqual(result.processed, 5)
+        self.assertEqual(result.failed, 0)
+        self.assertEqual(save_results.call_count, 2)
+        mark_failed.assert_not_called()
+
+    @patch("app.features.content_enrichment.service.mark_content_enrichments_failed")
+    @patch("app.features.content_enrichment.service.save_content_enrichment_results")
+    def test_truncated_three_item_sub_batch_splits_into_one_and_two(self, save_results, mark_failed) -> None:
+        candidates = [
+            {"id": content_id, "caption_clean": f"Caption {content_id}"}
+            for content_id in range(1, 6)
+        ]
+        batch = _build_llm_batch(candidates, system_prompt="Prompt")
+        client = SequencedLlmClient(
+            [
+                llm_result("not json", finish_reason="length"),
+                llm_result(result_json([1, 2])),
+                llm_result("not json", finish_reason="length"),
+                llm_result(result_json([3])),
+                llm_result(result_json([4, 5])),
+            ]
+        )
+
+        with patch("app.features.content_enrichment.service.settings.content_enrichment_max_retries", 2):
+            result = _process_llm_batch(
+                batch,
+                client=client,
+                system_prompt="Prompt",
+                platform="instagram",
+                provider="sumopod",
+                model_name="gpt-4o-mini",
+                prompt_version="content-enrichment-v1",
+                batch_number=1,
+                input_text_hashes={content_id: f"hash-{content_id}" for content_id in range(1, 6)},
+            )
+
+        self.assertEqual(
+            [request_content_ids(request) for request in client.requests],
+            [[1, 2, 3, 4, 5], [1, 2], [3, 4, 5], [3], [4, 5]],
+        )
+        self.assertEqual(result.processed, 5)
+        self.assertEqual(result.failed, 0)
+        self.assertEqual(save_results.call_count, 3)
+        mark_failed.assert_not_called()
+
+    @patch("app.features.content_enrichment.service.mark_content_enrichments_failed")
+    @patch("app.features.content_enrichment.service.save_content_enrichment_results")
+    def test_single_item_truncated_output_is_marked_failed(self, save_results, mark_failed) -> None:
+        batch = _build_llm_batch([{"id": 1, "caption_clean": "AI"}], system_prompt="Prompt")
+        client = SequencedLlmClient([llm_result("not json", finish_reason="length")])
+
+        result = _process_llm_batch(
+            batch,
+            client=client,
+            system_prompt="Prompt",
+            platform="instagram",
+            provider="sumopod",
+            model_name="gpt-4o-mini",
+            prompt_version="content-enrichment-v1",
+            batch_number=1,
+            input_text_hashes={1: "hash-1"},
+        )
+
+        self.assertEqual(result.processed, 0)
+        self.assertEqual(result.failed, 1)
+        save_results.assert_not_called()
+        mark_failed.assert_called_once()
+        self.assertEqual(mark_failed.call_args.kwargs["content_ids"], [1])
+
+    @patch("app.features.content_enrichment.service.mark_content_enrichments_failed")
+    @patch("app.features.content_enrichment.service.save_content_enrichment_results")
+    def test_finish_reason_length_splits_batch_and_succeeds(self, save_results, mark_failed) -> None:
+        candidates = [
+            {"id": 1, "caption_clean": "AI"},
+            {"id": 2, "caption_clean": "Hai"},
+        ]
+        batch = _build_llm_batch(candidates, system_prompt="Prompt")
+        client = SequencedLlmClient(
+            [
+                llm_result(
+                    '{"results":['
+                    '{"id":"1","should_enrich":true,"skip_reason":null,"primary_topic":"TECHNOLOGY_CYBER","subtopic":"GENERAL"},'
+                    '{"id":"2","should_enrich":false,"skip_reason":"LOW_INFORMATION","primary_topic":null,"subtopic":null}'
+                    "]}",
+                    finish_reason="length",
+                ),
+                llm_result(
+                    '{"results":[{"id":"1","should_enrich":true,"skip_reason":null,"primary_topic":"TECHNOLOGY_CYBER","subtopic":"GENERAL"}]}'
+                ),
+                llm_result(
+                    '{"results":[{"id":"2","should_enrich":false,"skip_reason":"LOW_INFORMATION","primary_topic":null,"subtopic":null}]}'
+                ),
+            ]
+        )
+
+        with patch("app.features.content_enrichment.service.settings.content_enrichment_max_retries", 1):
+            result = _process_llm_batch(
+                batch,
+                client=client,
+                system_prompt="Prompt",
+                platform="instagram",
+                provider="sumopod",
+                model_name="gpt-4o-mini",
+                prompt_version="content-enrichment-v1",
+                batch_number=1,
+                input_text_hashes={1: "hash-1", 2: "hash-2"},
+            )
+
+        self.assertEqual(result.processed, 2)
+        self.assertEqual(result.failed, 0)
+        self.assertEqual(result.llm_batches_started, 2)
+        self.assertEqual(save_results.call_count, 2)
+        mark_failed.assert_not_called()
+
+    @patch("app.features.content_enrichment.service.mark_content_enrichments_failed")
+    @patch("app.features.content_enrichment.service.save_content_enrichment_results")
+    def test_split_batch_marks_only_failed_sub_batch(self, save_results, mark_failed) -> None:
+        candidates = [
+            {"id": 1, "caption_clean": "AI"},
+            {"id": 2, "caption_clean": "Hai"},
+        ]
+        batch = _build_llm_batch(candidates, system_prompt="Prompt")
+        client = SequencedLlmClient(
+            [
+                llm_result('{"results":[', finish_reason="length"),
+                llm_result(
+                    '{"results":[{"id":"1","should_enrich":true,"skip_reason":null,"primary_topic":"TECHNOLOGY_CYBER","subtopic":"GENERAL"}]}'
+                ),
+                llm_result('{"results":[', finish_reason="length"),
+            ]
+        )
+
+        with patch("app.features.content_enrichment.service.settings.content_enrichment_max_retries", 1):
+            result = _process_llm_batch(
+                batch,
+                client=client,
+                system_prompt="Prompt",
+                platform="instagram",
+                provider="sumopod",
+                model_name="gpt-4o-mini",
+                prompt_version="content-enrichment-v1",
+                batch_number=1,
+                input_text_hashes={1: "hash-1", 2: "hash-2"},
+            )
+
+        self.assertEqual(result.processed, 1)
+        self.assertEqual(result.failed, 1)
+        save_results.assert_called_once()
+        mark_failed.assert_called_once()
+        self.assertEqual(mark_failed.call_args.kwargs["content_ids"], [2])
+
+    @patch("app.features.content_enrichment.service._load_prompt", return_value="Prompt")
+    @patch("app.features.content_enrichment.service._get_recent_items", return_value=[])
+    @patch(
+        "app.features.content_enrichment.service._get_summary",
+        return_value=ContentEnrichmentSummary(
+            eligible_content_count=10,
+            pending_count=0,
+            processing_count=0,
+            done_count=1,
+            skipped_count=1,
+            failed_count=0,
+        ),
+    )
+    @patch("app.features.content_enrichment.service.save_content_enrichment_results")
+    @patch("app.features.content_enrichment.service.mark_content_enrichments_processing")
+    @patch(
+        "app.features.content_enrichment.service.list_content_enrichment_candidates",
+        side_effect=[
+            [
+                {"id": 1, "caption_clean": "Diskusi AI untuk layanan publik."},
+                {"id": 2, "caption_clean": "Hai!"},
+            ],
+            [],
+        ],
+    )
+    @patch(
+        "app.features.content_enrichment.service.build_llm_provider_config",
+        return_value=LlmProviderConfig(
+            provider="sumopod",
+            api_key="sk-test",
+            base_url="https://ai.sumopod.com/v1",
+            model="gpt-4o-mini",
+            timeout_seconds=60,
+            max_retries=2,
+            default_max_tokens=512,
+            default_temperature=0.7,
+        ),
+    )
+    def test_run_content_enrichment_processes_available_batch(
+        self,
+        _config,
+        _candidates,
+        mark_processing,
+        save_results,
+        _summary,
+        _recent_items,
+        _prompt,
+    ) -> None:
+        result = run_content_enrichment(
+            ContentEnrichmentRunRequest(batch_count=2, batch_size=2),
+            llm_client=FakeLlmClient(),
+        )
+
+        self.assertEqual(result.batches_started, 1)
+        self.assertEqual(result.processed, 2)
+        self.assertEqual(result.enriched, 1)
+        self.assertEqual(result.skipped, 1)
+        mark_processing.assert_called_once()
+        save_results.assert_called_once()
+
+
+class ContentEnrichmentDispatchTests(unittest.TestCase):
+    @patch("app.tasks.content_enrichment.run_content_enrichment_task.delay")
+    def test_enqueue_content_enrichment_returns_task_id(self, delay) -> None:
+        delay.return_value = SimpleNamespace(id="task-123")
+
+        task_id = enqueue_content_enrichment(
+            ContentEnrichmentRunRequest(platform="instagram", batch_count=2, batch_size=5)
+        )
+
+        self.assertEqual(task_id, "task-123")
+        delay.assert_called_once_with(
+            {
+                "platform": "instagram",
+                "batch_count": 2,
+                "batch_size": 5,
+            }
+        )
+
+    @patch("app.features.content_enrichment.router.enqueue_content_enrichment", return_value="task-123")
+    @patch(
+        "app.features.content_enrichment.router.get_content_enrichment_status_service",
+        return_value=SimpleNamespace(
+            model_dump=lambda: {
+                "platform": "instagram",
+                "provider": "sumopod",
+                "model": "gpt-4o-mini",
+                "prompt_version": "content-enrichment-v1",
+                "summary": {
+                    "eligible_content_count": 2,
+                    "pending_count": 0,
+                    "processing_count": 0,
+                    "done_count": 0,
+                    "skipped_count": 0,
+                    "failed_count": 0,
+                },
+                "recent_items": [],
+            }
+        ),
+    )
+    def test_run_endpoint_enqueues_content_enrichment(self, status_service, enqueue) -> None:
+        response = dispatch_content_enrichment(
+            ContentEnrichmentRunRequest(platform="instagram", batch_count=1, batch_size=2)
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertIn(b'"task_id":"task-123"', response.body)
+        self.assertIn(b'"queued":true', response.body)
+        enqueue.assert_called_once()
+        status_service.assert_called_once_with("instagram")
+
+
+class ContentEnrichmentRepositoryTests(unittest.TestCase):
+    @patch("app.repositories.content_enrichment_repository.db_connection")
+    def test_list_candidates_retries_failed_and_stale_processing_rows(self, db_connection) -> None:
+        connection = MagicMock()
+        cursor = MagicMock()
+        db_connection.return_value.__enter__.return_value = connection
+        connection.cursor.return_value.__enter__.return_value = cursor
+        cursor.fetchone.return_value = (77,)
+        cursor.fetchall.return_value = [(101, "caption")]
+
+        candidates = list_content_enrichment_candidates(
+            platform="instagram",
+            provider="sumopod",
+            prompt_version="content-enrichment-v1",
+            model_name="MiniMax-M2.7-highspeed",
+            limit=2,
+        )
+
+        query, params = cursor.execute.call_args_list[-1].args
+        self.assertIn("left join social_content_enrichments", query.lower())
+        self.assertIn("e.config_id = %s", query)
+        self.assertIn("e.enrichment_status in ('PENDING', 'FAILED')", query)
+        self.assertIn("e.enrichment_status = 'PROCESSING'", query)
+        self.assertEqual(
+            params,
+            (
+                77,
+                "instagram",
+                PROCESSING_STALE_INTERVAL,
+                2,
+            ),
+        )
+        self.assertEqual(candidates, [{"id": 101, "caption_clean": "caption"}])
+
+    @patch("app.repositories.content_enrichment_repository.db_connection")
+    def test_save_content_enrichment_results_uses_13_insert_parameters(self, db_connection) -> None:
+        connection = MagicMock()
+        cursor = MagicMock()
+        db_connection.return_value.__enter__.return_value = connection
+        connection.cursor.return_value.__enter__.return_value = cursor
+        cursor.fetchone.return_value = (77,)
+
+        save_content_enrichment_results(
+            results=[
+                {
+                    "id": 101,
+                    "should_enrich": True,
+                    "skip_reason": None,
+                    "primary_topic": "TECHNOLOGY_CYBER",
+                    "subtopic": "ARTIFICIAL_INTELLIGENCE",
+                }
+            ],
+            provider="sumopod",
+            model_name="gpt-4o-mini",
+            prompt_version="content-enrichment-v1",
+            input_text_hashes={101: "hash-101"},
+            input_token_count=12,
+            output_token_count=8,
+        )
+
+        _sql, rows = cursor.executemany.call_args.args
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(len(rows[0]), 13)
+        self.assertEqual(rows[0][0], 101)
+        self.assertEqual(rows[0][1], 77)
+        self.assertEqual(rows[0][2], True)
+        self.assertIsNone(rows[0][3])
+        self.assertEqual(rows[0][4], "TECHNOLOGY_CYBER")
+        self.assertEqual(rows[0][5], "ARTIFICIAL_INTELLIGENCE")
+        self.assertEqual(rows[0][6], "DONE")
+        self.assertEqual(rows[0][7], "hash-101")
+        self.assertEqual(rows[0][8], 12)
+        self.assertEqual(rows[0][9], 8)
+        self.assertIsNotNone(rows[0][10])
+        self.assertIsNotNone(rows[0][11])
+        self.assertIsNotNone(rows[0][12])
+        connection.commit.assert_called_once()
+
+    @patch("app.repositories.content_enrichment_repository.db_connection")
+    def test_save_content_enrichment_results_accepts_per_item_token_counts(self, db_connection) -> None:
+        connection = MagicMock()
+        cursor = MagicMock()
+        db_connection.return_value.__enter__.return_value = connection
+        connection.cursor.return_value.__enter__.return_value = cursor
+        cursor.fetchone.return_value = (77,)
+
+        save_content_enrichment_results(
+            results=[
+                {
+                    "id": 101,
+                    "should_enrich": True,
+                    "skip_reason": None,
+                    "primary_topic": "TECHNOLOGY_CYBER",
+                    "subtopic": "ARTIFICIAL_INTELLIGENCE",
+                },
+                {
+                    "id": 102,
+                    "should_enrich": False,
+                    "skip_reason": "LOW_INFORMATION",
+                    "primary_topic": None,
+                    "subtopic": None,
+                },
+            ],
+            provider="sumopod",
+            model_name="gpt-4o-mini",
+            prompt_version="content-enrichment-v1",
+            input_text_hashes={101: "hash-101", 102: "hash-102"},
+            input_token_count={101: 7, 102: 5},
+            output_token_count={101: 6, 102: 2},
+        )
+
+        _sql, rows = cursor.executemany.call_args.args
+        self.assertEqual(rows[0][8], 7)
+        self.assertEqual(rows[0][9], 6)
+        self.assertEqual(rows[1][8], 5)
+        self.assertEqual(rows[1][9], 2)
+
+
+if __name__ == "__main__":
+    unittest.main()

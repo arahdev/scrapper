@@ -44,7 +44,7 @@ from app.services.content.schedule import (
     maturity_deadline,
     schedule_next_detail_crawl,
 )
-from app.repositories.content_repository import finalize_comment_crawl, upsert_comments
+from app.repositories.content_repository import finalize_comment_crawl, upsert_comments, upsert_post_details
 from app.services.pipeline.validation import validate_pipeline_payload
 from app.services.pipeline.execution import (
     discover_execution_options as _discover_execution_options,
@@ -907,6 +907,40 @@ class CommentPersistenceTests(unittest.TestCase):
         self.assertEqual(comment_args[3], "77-comment-1")
         self.assertEqual(comment_args[5], "alice")
         self.assertEqual(comment_args[6], "https://cdn.example.com/alice.jpg")
+        connection.commit.assert_called_once()
+
+
+class PostDetailPersistenceTests(unittest.TestCase):
+    @patch("app.repositories.content_repository.db_connection")
+    def test_upsert_post_details_persists_clean_caption(self, db_connection) -> None:
+        connection = MagicMock()
+        cursor = MagicMock()
+        db_connection.return_value.__enter__.return_value = connection
+        connection.cursor.return_value.__enter__.return_value = cursor
+        cursor.fetchone.return_value = None
+
+        metrics = upsert_post_details(
+            platform="instagram",
+            target_account_id=77,
+            row={
+                "post_url": "https://www.instagram.com/p/abc123/",
+                "content_type": "reel",
+                "username": "alice",
+                "caption": "Halo dunia @alice #tag https://example.com\n\nLink di bio",
+                "likes": "10",
+                "comments": "0",
+                "reposts": "1",
+                "posted_at": "2026-07-20 10:00:00",
+                "hashtags": "#tag",
+            },
+        )
+
+        self.assertEqual(metrics["processed"], 1)
+        self.assertEqual(metrics["succeeded"], 1)
+        insert_sql, insert_args = cursor.execute.call_args_list[1][0]
+        self.assertIn("caption_clean", insert_sql)
+        self.assertEqual(insert_args[7], "Halo dunia @alice #tag https://example.com\n\nLink di bio")
+        self.assertEqual(insert_args[8], "Halo dunia alice")
         connection.commit.assert_called_once()
 
 

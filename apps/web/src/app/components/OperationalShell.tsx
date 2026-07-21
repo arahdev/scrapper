@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 import {
   AimOutlined,
+  BulbOutlined,
   ExperimentOutlined,
   LogoutOutlined,
   MenuFoldOutlined,
@@ -37,10 +38,11 @@ type OperationalShellProps = {
 
 const NAV_ITEMS: Array<{ id: PageId; label: string; kicker: string; icon: ReactNode }> = [
   { id: "running-jobs", label: "Running Jobs", kicker: "01", icon: <SafetyCertificateOutlined /> },
-  { id: "user-management", label: "User Management", kicker: "02", icon: <TeamOutlined /> },
-  { id: "instagram-auth", label: "Auth", kicker: "03", icon: <LogoutOutlined /> },
-  { id: "instagram-lab", label: "Lab", kicker: "04", icon: <ExperimentOutlined /> },
-  { id: "instagram-targets", label: "Targets", kicker: "05", icon: <AimOutlined /> },
+  { id: "content-enrichment", label: "Content Enrichment", kicker: "02", icon: <BulbOutlined /> },
+  { id: "user-management", label: "User Management", kicker: "03", icon: <TeamOutlined /> },
+  { id: "instagram-auth", label: "Auth", kicker: "04", icon: <LogoutOutlined /> },
+  { id: "instagram-lab", label: "Lab", kicker: "05", icon: <ExperimentOutlined /> },
+  { id: "instagram-targets", label: "Targets", kicker: "06", icon: <AimOutlined /> },
 ];
 
 export default function OperationalShell({
@@ -65,7 +67,7 @@ export default function OperationalShell({
 
   const menuItems: MenuProps["items"] = NAV_ITEMS.map((item) => {
     const navLabel =
-      item.id === "user-management" || item.id === "running-jobs"
+      item.id === "user-management" || item.id === "running-jobs" || item.id === "content-enrichment"
         ? item.label
         : `${platformNameLabel} ${item.label}`;
 

@@ -27,6 +27,7 @@ export type JobSummary = {
 
 export type PageId =
   | "running-jobs"
+  | "content-enrichment"
   | "user-management"
   | "instagram-auth"
   | "instagram-targets"
@@ -62,6 +63,9 @@ export function pageTitle(page: PageId, platform: PlatformName, platforms: Socia
   }
   if (page === "user-management") {
     return "User Management";
+  }
+  if (page === "content-enrichment") {
+    return "Content Enrichment";
   }
   if (page === "instagram-auth") {
     return `${platformLabel(platform, platforms)} Account Session Manager`;

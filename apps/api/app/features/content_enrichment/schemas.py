@@ -1,0 +1,71 @@
+from __future__ import annotations
+
+from datetime import datetime
+from typing import Literal
+
+from pydantic import BaseModel, Field
+
+from app.features.shared.platforms import PlatformName
+
+
+ContentEnrichmentStatus = Literal["PENDING", "PROCESSING", "DONE", "FAILED", "SKIPPED"]
+
+
+class ContentEnrichmentRunRequest(BaseModel):
+    platform: PlatformName = "instagram"
+    batch_count: int = Field(default=1, ge=1, le=20)
+    batch_size: int = Field(default=10, ge=1, le=100)
+
+
+class ContentEnrichmentSummary(BaseModel):
+    eligible_content_count: int
+    pending_count: int
+    processing_count: int
+    done_count: int
+    skipped_count: int
+    failed_count: int
+
+
+class ContentEnrichmentItem(BaseModel):
+    social_content_id: int
+    enrichment_status: ContentEnrichmentStatus
+    should_enrich: bool | None = None
+    skip_reason: str | None = None
+    primary_topic: str | None = None
+    subtopic: str | None = None
+    error_message: str | None = None
+    processed_at: datetime | None = None
+    caption_clean: str | None = None
+
+
+class ContentEnrichmentRunResponse(BaseModel):
+    platform: PlatformName
+    provider: str
+    model: str
+    prompt_version: str
+    requested_batches: int
+    batch_size: int
+    batches_started: int
+    processed: int
+    enriched: int
+    skipped: int
+    failed: int
+    remaining_candidates: int
+    summary: ContentEnrichmentSummary
+    recent_items: list[ContentEnrichmentItem]
+
+
+class ContentEnrichmentStatusResponse(BaseModel):
+    platform: PlatformName
+    provider: str
+    model: str
+    prompt_version: str
+    summary: ContentEnrichmentSummary
+    recent_items: list[ContentEnrichmentItem]
+
+
+class ContentEnrichmentDispatchResponse(ContentEnrichmentStatusResponse):
+    task_id: str
+    queued: bool = True
+    requested_batches: int
+    batch_size: int
