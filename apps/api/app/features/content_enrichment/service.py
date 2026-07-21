@@ -126,6 +126,7 @@ def run_content_enrichment(
     for _batch_number in range(payload.batch_count):
         candidates = list_content_enrichment_candidates(
             platform=payload.platform,
+            provider=config.provider,
             prompt_version=PROMPT_VERSION,
             model_name=config.model,
             limit=max_items_per_fetch,
@@ -190,8 +191,8 @@ def run_content_enrichment(
             failed += batch_result.failed
             batches_started += batch_result.llm_batches_started - 1
 
-    summary = _get_summary(payload.platform, config.model)
-    recent_items = _get_recent_items(payload.platform, config.model)
+    summary = _get_summary(payload.platform, config.provider, config.model)
+    recent_items = _get_recent_items(payload.platform, config.provider, config.model)
     remaining_candidates = max(
         0,
         summary.eligible_content_count
@@ -244,8 +245,8 @@ def _build_status_response(
         provider=provider,
         model=model,
         prompt_version=PROMPT_VERSION,
-        summary=_get_summary(platform, model),
-        recent_items=_get_recent_items(platform, model),
+        summary=_get_summary(platform, provider, model),
+        recent_items=_get_recent_items(platform, provider, model),
     )
 
 
@@ -257,21 +258,23 @@ def _configured_provider_and_model() -> tuple[str, str]:
     return provider, model
 
 
-def _get_summary(platform: str, model: str) -> ContentEnrichmentSummary:
+def _get_summary(platform: str, provider: str, model: str) -> ContentEnrichmentSummary:
     return ContentEnrichmentSummary(
         **get_content_enrichment_summary(
             platform=platform,
+            provider=provider,
             prompt_version=PROMPT_VERSION,
             model_name=model,
         )
     )
 
 
-def _get_recent_items(platform: str, model: str) -> list[ContentEnrichmentItem]:
+def _get_recent_items(platform: str, provider: str, model: str) -> list[ContentEnrichmentItem]:
     return [
         ContentEnrichmentItem(**item)
         for item in list_recent_content_enrichments(
             platform=platform,
+            provider=provider,
             prompt_version=PROMPT_VERSION,
             model_name=model,
             limit=20,

@@ -584,24 +584,26 @@ class ContentEnrichmentRepositoryTests(unittest.TestCase):
         cursor = MagicMock()
         db_connection.return_value.__enter__.return_value = connection
         connection.cursor.return_value.__enter__.return_value = cursor
+        cursor.fetchone.return_value = (77,)
         cursor.fetchall.return_value = [(101, "caption")]
 
         candidates = list_content_enrichment_candidates(
             platform="instagram",
+            provider="sumopod",
             prompt_version="content-enrichment-v1",
             model_name="MiniMax-M2.7-highspeed",
             limit=2,
         )
 
-        query, params = cursor.execute.call_args.args
+        query, params = cursor.execute.call_args_list[-1].args
         self.assertIn("left join social_content_enrichments", query.lower())
+        self.assertIn("e.config_id = %s", query)
         self.assertIn("e.enrichment_status in ('PENDING', 'FAILED')", query)
         self.assertIn("e.enrichment_status = 'PROCESSING'", query)
         self.assertEqual(
             params,
             (
-                "content-enrichment-v1",
-                "MiniMax-M2.7-highspeed",
+                77,
                 "instagram",
                 PROCESSING_STALE_INTERVAL,
                 2,
@@ -610,11 +612,12 @@ class ContentEnrichmentRepositoryTests(unittest.TestCase):
         self.assertEqual(candidates, [{"id": 101, "caption_clean": "caption"}])
 
     @patch("app.repositories.content_enrichment_repository.db_connection")
-    def test_save_content_enrichment_results_uses_15_insert_parameters(self, db_connection) -> None:
+    def test_save_content_enrichment_results_uses_13_insert_parameters(self, db_connection) -> None:
         connection = MagicMock()
         cursor = MagicMock()
         db_connection.return_value.__enter__.return_value = connection
         connection.cursor.return_value.__enter__.return_value = cursor
+        cursor.fetchone.return_value = (77,)
 
         save_content_enrichment_results(
             results=[
@@ -636,22 +639,20 @@ class ContentEnrichmentRepositoryTests(unittest.TestCase):
 
         _sql, rows = cursor.executemany.call_args.args
         self.assertEqual(len(rows), 1)
-        self.assertEqual(len(rows[0]), 15)
+        self.assertEqual(len(rows[0]), 13)
         self.assertEqual(rows[0][0], 101)
-        self.assertEqual(rows[0][1], True)
-        self.assertIsNone(rows[0][2])
-        self.assertEqual(rows[0][3], "TECHNOLOGY_CYBER")
-        self.assertEqual(rows[0][4], "ARTIFICIAL_INTELLIGENCE")
-        self.assertEqual(rows[0][5], "DONE")
-        self.assertEqual(rows[0][6], "sumopod")
-        self.assertEqual(rows[0][7], "gpt-4o-mini")
-        self.assertEqual(rows[0][8], "content-enrichment-v1")
-        self.assertEqual(rows[0][9], "hash-101")
-        self.assertEqual(rows[0][10], 12)
-        self.assertEqual(rows[0][11], 8)
+        self.assertEqual(rows[0][1], 77)
+        self.assertEqual(rows[0][2], True)
+        self.assertIsNone(rows[0][3])
+        self.assertEqual(rows[0][4], "TECHNOLOGY_CYBER")
+        self.assertEqual(rows[0][5], "ARTIFICIAL_INTELLIGENCE")
+        self.assertEqual(rows[0][6], "DONE")
+        self.assertEqual(rows[0][7], "hash-101")
+        self.assertEqual(rows[0][8], 12)
+        self.assertEqual(rows[0][9], 8)
+        self.assertIsNotNone(rows[0][10])
+        self.assertIsNotNone(rows[0][11])
         self.assertIsNotNone(rows[0][12])
-        self.assertIsNotNone(rows[0][13])
-        self.assertIsNotNone(rows[0][14])
         connection.commit.assert_called_once()
 
     @patch("app.repositories.content_enrichment_repository.db_connection")
@@ -660,6 +661,7 @@ class ContentEnrichmentRepositoryTests(unittest.TestCase):
         cursor = MagicMock()
         db_connection.return_value.__enter__.return_value = connection
         connection.cursor.return_value.__enter__.return_value = cursor
+        cursor.fetchone.return_value = (77,)
 
         save_content_enrichment_results(
             results=[
@@ -687,10 +689,10 @@ class ContentEnrichmentRepositoryTests(unittest.TestCase):
         )
 
         _sql, rows = cursor.executemany.call_args.args
-        self.assertEqual(rows[0][10], 7)
-        self.assertEqual(rows[0][11], 6)
-        self.assertEqual(rows[1][10], 5)
-        self.assertEqual(rows[1][11], 2)
+        self.assertEqual(rows[0][8], 7)
+        self.assertEqual(rows[0][9], 6)
+        self.assertEqual(rows[1][8], 5)
+        self.assertEqual(rows[1][9], 2)
 
 
 if __name__ == "__main__":
