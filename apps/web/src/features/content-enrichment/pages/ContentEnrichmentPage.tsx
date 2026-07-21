@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   ApiOutlined,
   CheckCircleOutlined,
@@ -20,6 +20,7 @@ import {
 import { formatDate, platformLabel } from "../../../lib/app-helpers";
 
 const { Paragraph, Text, Title } = Typography;
+const AUTO_REFRESH_INTERVAL_MS = 60_000;
 
 export type ContentEnrichmentPageProps = {
   activePlatform: PlatformName;
@@ -53,18 +54,23 @@ export default function ContentEnrichmentPage({
   const [error, setError] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(false);
   const [isRunning, setIsRunning] = useState(false);
+  const isAutoRefreshingRef = useRef(false);
 
-  async function loadStatus() {
-    setIsLoading(true);
+  const loadStatus = useCallback(async (options: { silent?: boolean } = {}) => {
+    if (!options.silent) {
+      setIsLoading(true);
+    }
     setError(null);
     try {
       setStatus(await getContentEnrichmentStatus(activePlatform));
     } catch (exc) {
       setError(exc instanceof Error ? exc.message : "Gagal mengambil status content enrichment.");
     } finally {
-      setIsLoading(false);
+      if (!options.silent) {
+        setIsLoading(false);
+      }
     }
-  }
+  }, [activePlatform]);
 
   async function handleRun() {
     setIsRunning(true);
@@ -90,9 +96,24 @@ export default function ContentEnrichmentPage({
 
   useEffect(() => {
     void loadStatus();
-  }, [activePlatform]);
+  }, [loadStatus]);
 
   const summary = status?.summary;
+
+  useEffect(() => {
+    const intervalId = window.setInterval(() => {
+      if (isAutoRefreshingRef.current) {
+        return;
+      }
+      isAutoRefreshingRef.current = true;
+      void loadStatus({ silent: true }).finally(() => {
+        isAutoRefreshingRef.current = false;
+      });
+    }, AUTO_REFRESH_INTERVAL_MS);
+
+    return () => window.clearInterval(intervalId);
+  }, [loadStatus]);
+
   const columns: ColumnsType<ContentEnrichmentItem> = [
     {
       title: "Content ID",
