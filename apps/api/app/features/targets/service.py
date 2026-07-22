@@ -16,6 +16,7 @@ from app.features.targets.schemas import (
 from app.repositories.extraction_config_repository import get_extraction_config
 from app.services.accounts.sessions import ensure_valid_account_session
 from app.services.extraction_profiles import build_extraction_profile_payload
+from app.services.media_storage import store_instagram_profile_picture_for_target
 
 from app.features.targets.repository import (
     create_social_target_account,
@@ -122,10 +123,15 @@ def sync_target_profiles(payload) -> SocialTargetAccountProfileSyncResponse:
             if isinstance(worker_result.get("result"), dict):
                 raw_rows = list(worker_result["result"].get("raw_rows") or [])
             row = raw_rows[0] if raw_rows else {}
+            profile_picture_url = store_instagram_profile_picture_for_target(
+                platform=payload.platform,
+                target_account_id=target.id,
+                profile_picture_url=str(row.get("profile_picture_url") or "").strip() or None,
+            )
             updated = update_social_target_account_profile(
                 target.id,
                 platform=payload.platform,
-                profile_picture_url=str(row.get("profile_picture_url") or "").strip() or None,
+                profile_picture_url=profile_picture_url,
                 post_count=_to_int(row.get("post_count")),
                 follower_count=_to_int(row.get("follower_count")),
                 following_count=_to_int(row.get("following_count")),

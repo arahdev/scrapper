@@ -12,6 +12,7 @@ from app.services.content.schedule import (
     schedule_next_detail_crawl as _schedule_next_detail_crawl,
 )
 from app.services.content.caption_cleaner import clean_caption
+from app.services.media_storage import store_instagram_media_for_content
 from app.repositories.platform_repository import require_social_platform
 
 DETAIL_RETRY_STATUSES = ("WAITING", "PENDING", "PARTIAL", "FAILED")
@@ -207,7 +208,7 @@ def upsert_discovered_posts(
                 processed += 1
                 cursor.execute(
                     """
-                    select id
+                    select id, media_url
                     from social_contents
                     where platform = %s and external_id = %s
                     """,
@@ -216,6 +217,14 @@ def upsert_discovered_posts(
                 found = cursor.fetchone()
                 if found:
                     existing += 1
+                    stored_media_url = None
+                    if not _clean(found[1]):
+                        stored_media_url = store_instagram_media_for_content(
+                            platform=platform,
+                            target_account_id=target_account_id,
+                            shortcode=shortcode,
+                            media_url=_clean(row.get("media_url")),
+                        )
                     cursor.execute(
                         """
                         update social_contents
@@ -240,7 +249,7 @@ def upsert_discovered_posts(
                             _clean(row.get("content_type")),
                             _clean(row.get("media_type")),
                             _clean(row.get("username")),
-                            _clean(row.get("media_url")),
+                            stored_media_url,
                             now,
                             now,
                             platform,
@@ -250,6 +259,12 @@ def upsert_discovered_posts(
                     continue
 
                 inserted += 1
+                stored_media_url = store_instagram_media_for_content(
+                    platform=platform,
+                    target_account_id=target_account_id,
+                    shortcode=shortcode,
+                    media_url=_clean(row.get("media_url")),
+                )
                 cursor.execute(
                     """
                     insert into social_contents (
@@ -273,7 +288,7 @@ def upsert_discovered_posts(
                         _clean(row.get("content_type")) or None,
                         _clean(row.get("media_type")) or None,
                         _clean(row.get("username")) or None,
-                        _clean(row.get("media_url")) or None,
+                        stored_media_url,
                         "WAITING",
                         "WAITING",
                         "UNKNOWN",

@@ -51,6 +51,9 @@ class SocialContentManagementListResponse(BaseModel):
 
 class SocialContentManagementDetail(SocialContentManagementListItem):
     content_url: str
+    content_type: str | None = None
+    media_type: str | None = None
+    media_url: str | None = None
     like_count: int | None = None
     comment_count: int | None = None
     share_count: int | None = None

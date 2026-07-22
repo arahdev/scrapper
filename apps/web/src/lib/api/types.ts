@@ -330,6 +330,9 @@ export type SocialContentManagementList = {
 
 export type SocialContentManagementDetail = SocialContentManagementItem & {
   content_url: string;
+  content_type: string | null;
+  media_type: string | null;
+  media_url: string | null;
   like_count: number | null;
   comment_count: number | null;
   share_count: number | null;

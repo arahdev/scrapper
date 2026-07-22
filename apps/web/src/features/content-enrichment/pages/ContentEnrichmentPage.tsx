@@ -99,6 +99,12 @@ export default function ContentEnrichmentPage({
   }, [loadStatus]);
 
   const summary = status?.summary;
+  const notEnrichedCount = summary
+    ? Math.max(
+        0,
+        summary.eligible_content_count - summary.done_count - summary.skipped_count,
+      )
+    : 0;
 
   useEffect(() => {
     const intervalId = window.setInterval(() => {
@@ -191,6 +197,12 @@ export default function ContentEnrichmentPage({
           <Card className="panel-card">
             <Text type="secondary">Eligible</Text>
             <Title level={3}>{summary?.eligible_content_count ?? 0}</Title>
+          </Card>
+        </Col>
+        <Col xs={24} sm={12} lg={4}>
+          <Card className="panel-card">
+            <Text type="secondary">Belum Enrich</Text>
+            <Title level={3}>{notEnrichedCount}</Title>
           </Card>
         </Col>
         <Col xs={24} sm={12} lg={4}>

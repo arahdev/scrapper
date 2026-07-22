@@ -25,6 +25,16 @@ class Settings(BaseSettings):
     worker_request_timeout_seconds: int = 1500
     instagram_worker_url: str = "http://localhost:8010"
     instagram_worker_urls: str = ""
+    media_use_minio: bool = True
+    minio_endpoint: str = "localhost:9000"
+    minio_access_key: str = "minioadmin"
+    minio_secret_key: str = "minioadmin"
+    minio_bucket: str = "scraping-data"
+    minio_secure: bool = False
+    media_download_timeout_seconds: float = 15.0
+    media_download_max_retries: int = 2
+    media_image_max_dimension: int = 1600
+    media_image_quality: int = 85
     pipeline_auto_interval_hours: int = 6
     pipeline_scheduler_poll_seconds: int = 60
     llm_provider: str = "sumopod"
@@ -140,6 +150,23 @@ class Settings(BaseSettings):
             raise ValueError("CONTENT_ENRICHMENT_TOKEN_SAFETY_MARGIN minimal 0.")
         if self.content_enrichment_max_retries < 0:
             raise ValueError("CONTENT_ENRICHMENT_MAX_RETRIES minimal 0.")
+        if self.media_use_minio:
+            if not self.minio_endpoint.strip():
+                raise ValueError("MINIO_ENDPOINT wajib diisi saat MEDIA_USE_MINIO=true.")
+            if not self.minio_access_key.strip():
+                raise ValueError("MINIO_ACCESS_KEY wajib diisi saat MEDIA_USE_MINIO=true.")
+            if not self.minio_secret_key.strip():
+                raise ValueError("MINIO_SECRET_KEY wajib diisi saat MEDIA_USE_MINIO=true.")
+            if not self.minio_bucket.strip():
+                raise ValueError("MINIO_BUCKET wajib diisi saat MEDIA_USE_MINIO=true.")
+        if self.media_download_timeout_seconds <= 0:
+            raise ValueError("MEDIA_DOWNLOAD_TIMEOUT_SECONDS harus lebih besar dari 0.")
+        if self.media_download_max_retries < 0:
+            raise ValueError("MEDIA_DOWNLOAD_MAX_RETRIES minimal 0.")
+        if self.media_image_max_dimension < 1:
+            raise ValueError("MEDIA_IMAGE_MAX_DIMENSION minimal 1.")
+        if not 1 <= self.media_image_quality <= 95:
+            raise ValueError("MEDIA_IMAGE_QUALITY harus berada di rentang 1 sampai 95.")
         return self
 
 
