@@ -450,7 +450,7 @@ def list_active_issues(*, primary_topic: str, window_days: int) -> list[dict[str
             cursor.execute(
                 """
                 select id, centroid_embedding, content_count
-                from issues
+                from social_issues
                 where primary_topic = %s
                   and status in ('ACTIVE', 'COOLING_DOWN')
                   and last_seen_at >= now() - %s::interval
@@ -508,7 +508,7 @@ def assign_content_to_issue(
                 if update_centroid:
                     cursor.execute(
                         """
-                        update issues
+                        update social_issues
                         set centroid_embedding = (
                                 select array_agg(((old.value * content_count) + new.value) / (content_count + 1) order by old.idx)
                                 from unnest(centroid_embedding) with ordinality old(value, idx)
@@ -525,7 +525,7 @@ def assign_content_to_issue(
                 else:
                     cursor.execute(
                         """
-                        update issues
+                        update social_issues
                         set last_seen_at = %s,
                             content_count = content_count + 1,
                             updated_at = %s
@@ -703,7 +703,7 @@ def create_issue_and_assign_cluster(
         with connection.cursor() as cursor:
             cursor.execute(
                 """
-                insert into issues (
+                insert into social_issues (
                     name, category, summary, primary_topic, subtopic, centroid_embedding,
                     status, first_seen_at, last_seen_at, content_count, prompt_version,
                     created_at, updated_at
@@ -775,7 +775,7 @@ def update_issue_lifecycle_statuses(*, cooling_down_after_hours: int, close_afte
         with connection.cursor() as cursor:
             cursor.execute(
                 """
-                update issues
+                update social_issues
                 set status = 'COOLING_DOWN',
                     updated_at = now()
                 where status = 'ACTIVE'
@@ -787,7 +787,7 @@ def update_issue_lifecycle_statuses(*, cooling_down_after_hours: int, close_afte
             cooling_down = int(cursor.rowcount or 0)
             cursor.execute(
                 """
-                update issues
+                update social_issues
                 set status = 'CLOSED',
                     updated_at = now()
                 where status in ('ACTIVE', 'COOLING_DOWN')
