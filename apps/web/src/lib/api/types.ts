@@ -287,6 +287,28 @@ export type ContentEnrichmentRunResponse = ContentEnrichmentStatus & {
   batch_size: number;
 };
 
+export type IssueDetectionStep =
+  | "generate_pending_embeddings"
+  | "assign_existing_issues"
+  | "cluster_pending_contents"
+  | "generate_issues"
+  | "run_issue_detection_pipeline"
+  | "update_issue_lifecycle";
+
+export type IssueDetectionRunPayload = {
+  platform: PlatformName;
+  batch_size: number;
+  force_reprocess: boolean;
+};
+
+export type IssueDetectionRunResponse = {
+  task_id: string;
+  queued: boolean;
+  step: IssueDetectionStep;
+  requested_batch_size: number;
+  force_reprocess: boolean;
+};
+
 export type SocialContentEnrichmentStatus =
   | "PENDING"
   | "PROCESSING"

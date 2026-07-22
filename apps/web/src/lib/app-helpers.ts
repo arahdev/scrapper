@@ -29,6 +29,7 @@ export type PageId =
   | "running-jobs"
   | "content-management"
   | "content-enrichment"
+  | "issue-detection"
   | "user-management"
   | "instagram-auth"
   | "instagram-targets"
@@ -70,6 +71,9 @@ export function pageTitle(page: PageId, platform: PlatformName, platforms: Socia
   }
   if (page === "content-enrichment") {
     return "Content Enrichment";
+  }
+  if (page === "issue-detection") {
+    return "Issue Detection";
   }
   if (page === "instagram-auth") {
     return `${platformLabel(platform, platforms)} Account Session Manager`;

@@ -11,6 +11,7 @@ export {
 export * from "./content-management";
 export * from "./content-enrichment";
 export * from "./extraction-configs";
+export * from "./issue-detection";
 export * from "./jobs";
 export * from "./lab";
 export * from "./pipeline";

@@ -129,6 +129,10 @@ export default function OperationalApp({ currentUser, onLogout }: OperationalApp
           activePlatform,
           platforms,
         }}
+        issueDetectionPageProps={{
+          activePlatform,
+          platforms,
+        }}
         labPageProps={{
           accounts,
           platform: activePlatform,
