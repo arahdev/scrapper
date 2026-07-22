@@ -14,6 +14,7 @@ from app.repositories.issue_detection_repository import (
     assign_content_to_issue,
     claim_embedding_candidates,
     create_issue_and_assign_cluster,
+    get_issue_detection_candidate_diagnostics,
     list_active_issues,
     list_assignment_candidates,
     list_cluster_candidates,
@@ -47,6 +48,14 @@ _embedding_model: Any | None = None
 
 
 def generate_pending_embeddings(payload: IssueDetectionRunRequest) -> IssueDetectionRunResponse:
+    logger.warning(
+        "Issue detection embeddings started: platform=%s batch_size=%s force_reprocess=%s model=%s version=%s",
+        payload.platform,
+        payload.batch_size,
+        payload.force_reprocess,
+        settings.issue_detection_embedding_model,
+        settings.issue_detection_embedding_version,
+    )
     candidates = claim_embedding_candidates(
         platform=payload.platform,
         limit=min(payload.batch_size, settings.issue_detection_max_embeddings_per_run),
@@ -55,9 +64,17 @@ def generate_pending_embeddings(payload: IssueDetectionRunRequest) -> IssueDetec
         force_reprocess=payload.force_reprocess,
     )
     if not candidates:
+        logger.warning("Issue detection embeddings no candidates: platform=%s", payload.platform)
+        _log_candidate_diagnostics(payload.platform)
         return IssueDetectionRunResponse(step="generate_pending_embeddings")
 
     try:
+        logger.warning(
+            "Issue detection embeddings encoding: platform=%s candidate_count=%s content_ids=%s",
+            payload.platform,
+            len(candidates),
+            [int(item["id"]) for item in candidates],
+        )
         vectors = _encode_texts([str(item["caption_clean"]) for item in candidates])
     except Exception:
         mark_embedding_failed(content_ids=[int(item["id"]) for item in candidates])
@@ -78,6 +95,12 @@ def generate_pending_embeddings(payload: IssueDetectionRunRequest) -> IssueDetec
         vectors=vectors,
         ids=[int(item["id"]) for item in candidates],
     )
+    logger.warning(
+        "Issue detection embeddings finished: platform=%s processed=%s faiss_path=%s",
+        payload.platform,
+        len(candidates),
+        settings.issue_detection_faiss_path,
+    )
     return IssueDetectionRunResponse(
         step="generate_pending_embeddings",
         processed=len(candidates),
@@ -86,6 +109,13 @@ def generate_pending_embeddings(payload: IssueDetectionRunRequest) -> IssueDetec
 
 
 def assign_existing_issues(payload: IssueDetectionRunRequest) -> IssueDetectionRunResponse:
+    logger.warning(
+        "Issue detection assignment started: platform=%s batch_size=%s force_reprocess=%s threshold=%s",
+        payload.platform,
+        payload.batch_size,
+        payload.force_reprocess,
+        settings.issue_detection_assignment_threshold,
+    )
     candidates = list_assignment_candidates(
         platform=payload.platform,
         limit=min(payload.batch_size, settings.issue_detection_max_assignments_per_run),
@@ -93,6 +123,8 @@ def assign_existing_issues(payload: IssueDetectionRunRequest) -> IssueDetectionR
         force_reprocess=payload.force_reprocess,
     )
     if not candidates:
+        logger.warning("Issue detection assignment no candidates: platform=%s", payload.platform)
+        _log_candidate_diagnostics(payload.platform)
         return IssueDetectionRunResponse(step="assign_existing_issues")
 
     assigned = 0
@@ -120,6 +152,14 @@ def assign_existing_issues(payload: IssueDetectionRunRequest) -> IssueDetectionR
         )
         assigned += 1
 
+    logger.warning(
+        "Issue detection assignment finished: platform=%s processed=%s assigned=%s pending=%s topics=%s",
+        payload.platform,
+        len(candidates),
+        assigned,
+        len(candidates) - assigned,
+        sorted(issue_cache.keys()),
+    )
     return IssueDetectionRunResponse(
         step="assign_existing_issues",
         processed=len(candidates),
@@ -129,12 +169,25 @@ def assign_existing_issues(payload: IssueDetectionRunRequest) -> IssueDetectionR
 
 
 def cluster_pending_contents(payload: IssueDetectionRunRequest) -> IssueDetectionRunResponse:
+    logger.warning(
+        "Issue detection clustering started: platform=%s window_days=%s min_contents=%s cohesion_threshold=%s",
+        payload.platform,
+        settings.issue_detection_cluster_window_days,
+        settings.issue_detection_cluster_min_contents,
+        settings.issue_detection_cluster_cohesion_threshold,
+    )
     clusters = _cluster_pending(payload)
     for cluster in clusters:
         mark_cluster_members(
             cluster_id=cluster.cluster_id,
             content_ids=[int(item["id"]) for item in cluster.members],
         )
+    logger.warning(
+        "Issue detection clustering finished: platform=%s clusters=%s clustered_contents=%s",
+        payload.platform,
+        len(clusters),
+        sum(len(cluster.members) for cluster in clusters),
+    )
     return IssueDetectionRunResponse(
         step="cluster_pending_contents",
         processed=sum(len(cluster.members) for cluster in clusters),
@@ -147,6 +200,12 @@ def generate_issues(
     *,
     llm_client: LlmClient | None = None,
 ) -> IssueDetectionRunResponse:
+    logger.warning(
+        "Issue detection issue generation started: platform=%s max_clusters=%s prompt_version=%s",
+        payload.platform,
+        settings.issue_detection_max_clusters_per_run,
+        settings.issue_detection_prompt_version,
+    )
     stored_clusters = list_pending_clusters(
         platform=payload.platform,
         limit=settings.issue_detection_max_clusters_per_run,
@@ -171,14 +230,30 @@ def generate_issues(
                 content_ids=[int(item["id"]) for item in cluster.members],
             )
 
+    if not clusters:
+        logger.warning("Issue detection issue generation no clusters: platform=%s", payload.platform)
+        return IssueDetectionRunResponse(step="generate_issues")
+
     config = build_llm_provider_config(settings)
     client = llm_client or LlmClient(config)
     created = 0
     low_confidence = 0
     for cluster in clusters[: settings.issue_detection_max_clusters_per_run]:
+        logger.warning(
+            "Issue detection LLM cluster started: cluster_id=%s topic=%s members=%s cohesion=%s",
+            cluster.cluster_id,
+            cluster.primary_topic,
+            len(cluster.members),
+            round(cluster.cohesion, 4),
+        )
         result = _generate_issue_metadata(cluster, client=client)
         content_ids = [int(item["id"]) for item in cluster.members]
         if not result["is_valid_issue"]:
+            logger.warning(
+                "Issue detection LLM cluster low confidence: cluster_id=%s members=%s",
+                cluster.cluster_id,
+                len(content_ids),
+            )
             mark_cluster_low_confidence(
                 content_ids=content_ids,
                 assignment_version=settings.issue_detection_assignment_version,
@@ -198,7 +273,21 @@ def generate_issues(
         )
         if issue_id is not None:
             created += 1
+            logger.warning(
+                "Issue detection issue created: issue_id=%s cluster_id=%s members=%s name=%s",
+                issue_id,
+                cluster.cluster_id,
+                len(content_ids),
+                result["issue_name"],
+            )
 
+    logger.warning(
+        "Issue detection issue generation finished: platform=%s clusters=%s issues_created=%s low_confidence=%s",
+        payload.platform,
+        len(clusters),
+        created,
+        low_confidence,
+    )
     return IssueDetectionRunResponse(
         step="generate_issues",
         processed=sum(len(cluster.members) for cluster in clusters),
@@ -213,11 +302,31 @@ def run_issue_detection_pipeline(
     *,
     llm_client: LlmClient | None = None,
 ) -> IssueDetectionRunResponse:
+    logger.warning(
+        "Issue detection pipeline started: platform=%s batch_size=%s force_reprocess=%s",
+        payload.platform,
+        payload.batch_size,
+        payload.force_reprocess,
+    )
     embeddings = generate_pending_embeddings(payload)
+    logger.warning("Issue detection pipeline step finished: step=%s result=%s", embeddings.step, embeddings.model_dump(mode="json"))
     assignments = assign_existing_issues(payload)
-    cluster_pending_contents(payload)
+    logger.warning("Issue detection pipeline step finished: step=%s result=%s", assignments.step, assignments.model_dump(mode="json"))
+    clustering = cluster_pending_contents(payload)
+    logger.warning("Issue detection pipeline step finished: step=%s result=%s", clustering.step, clustering.model_dump(mode="json"))
     generated = generate_issues(payload, llm_client=llm_client)
+    logger.warning("Issue detection pipeline step finished: step=%s result=%s", generated.step, generated.model_dump(mode="json"))
     lifecycle = update_issue_lifecycle(payload)
+    logger.warning("Issue detection pipeline step finished: step=%s result=%s", lifecycle.step, lifecycle.model_dump(mode="json"))
+    logger.warning(
+        "Issue detection pipeline finished: platform=%s processed=%s assigned=%s clusters=%s issues_created=%s issues_updated=%s",
+        payload.platform,
+        embeddings.processed + assignments.processed + generated.processed,
+        assignments.assigned,
+        generated.clusters,
+        generated.issues_created,
+        lifecycle.issues_updated,
+    )
     return IssueDetectionRunResponse(
         step="run_issue_detection_pipeline",
         processed=embeddings.processed + assignments.processed + generated.processed,
@@ -233,9 +342,19 @@ def run_issue_detection_pipeline(
 
 def update_issue_lifecycle(payload: IssueDetectionRunRequest | None = None) -> IssueDetectionRunResponse:
     del payload
+    logger.warning(
+        "Issue detection lifecycle started: cooling_down_after_hours=%s close_after_hours=%s",
+        settings.issue_detection_cooling_down_after_hours,
+        settings.issue_detection_close_after_hours,
+    )
     result = update_issue_lifecycle_statuses(
         cooling_down_after_hours=settings.issue_detection_cooling_down_after_hours,
         close_after_hours=settings.issue_detection_close_after_hours,
+    )
+    logger.warning(
+        "Issue detection lifecycle finished: cooling_down=%s closed=%s",
+        result["cooling_down"],
+        result["closed"],
     )
     return IssueDetectionRunResponse(
         step="update_issue_lifecycle",
@@ -246,12 +365,25 @@ def update_issue_lifecycle(payload: IssueDetectionRunRequest | None = None) -> I
 def _encode_texts(texts: list[str]) -> list[list[float]]:
     global _embedding_model
     if _embedding_model is None:
+        logger.warning(
+            "Issue detection embedding model loading: model=%s device=cpu",
+            settings.issue_detection_embedding_model,
+        )
         try:
             from sentence_transformers import SentenceTransformer
         except ImportError as exc:
             raise IssueDetectionError("sentence-transformers belum terpasang.") from exc
         _embedding_model = SentenceTransformer(settings.issue_detection_embedding_model, device="cpu")
+        logger.warning(
+            "Issue detection embedding model loaded: model=%s device=cpu",
+            settings.issue_detection_embedding_model,
+        )
 
+    logger.warning(
+        "Issue detection embedding encode started: text_count=%s batch_size=%s",
+        len(texts),
+        settings.issue_detection_embedding_batch_size,
+    )
     vectors = _embedding_model.encode(
         texts,
         batch_size=settings.issue_detection_embedding_batch_size,
@@ -259,6 +391,7 @@ def _encode_texts(texts: list[str]) -> list[list[float]]:
         convert_to_numpy=True,
         show_progress_bar=False,
     )
+    logger.warning("Issue detection embedding encode finished: text_count=%s", len(texts))
     return [[float(value) for value in vector] for vector in vectors.tolist()]
 
 
@@ -321,6 +454,14 @@ def _cluster_pending(payload: IssueDetectionRunRequest) -> list[IssueCluster]:
         window_days=settings.issue_detection_cluster_window_days,
         limit_per_topic=settings.issue_detection_max_cluster_contents_per_topic,
     )
+    logger.warning(
+        "Issue detection clustering candidates loaded: platform=%s topics=%s total_contents=%s",
+        payload.platform,
+        len(grouped),
+        sum(len(members) for members in grouped.values()),
+    )
+    if not grouped:
+        _log_candidate_diagnostics(payload.platform)
     clusters: list[IssueCluster] = []
     for topic, members in grouped.items():
         if len(members) < settings.issue_detection_cluster_min_contents:
@@ -491,3 +632,20 @@ def _ids_hash(members: list[dict[str, Any]]) -> str:
 
 def _safe_index_name(value: str) -> str:
     return "".join(char if char.isalnum() or char in ("-", "_") else "_" for char in value)[:80]
+
+
+def _log_candidate_diagnostics(platform: str) -> None:
+    try:
+        diagnostics = get_issue_detection_candidate_diagnostics(
+            platform=platform,
+            assignment_window_days=settings.issue_detection_candidate_window_days,
+            cluster_window_days=settings.issue_detection_cluster_window_days,
+        )
+    except Exception:
+        logger.exception("Issue detection candidate diagnostics failed: platform=%s", platform)
+        return
+    logger.warning(
+        "Issue detection candidate diagnostics: platform=%s counts=%s",
+        platform,
+        diagnostics,
+    )

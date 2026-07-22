@@ -8,6 +8,114 @@ from app.db import db_connection
 PROCESSING_STALE_INTERVAL = "30 minutes"
 
 
+def get_issue_detection_candidate_diagnostics(
+    *,
+    platform: str,
+    assignment_window_days: int,
+    cluster_window_days: int,
+) -> dict[str, int]:
+    with db_connection() as connection:
+        with connection.cursor() as cursor:
+            cursor.execute(
+                """
+                select
+                    count(*) filter (where c.platform = %s) as platform_content_count,
+                    count(*) filter (
+                        where c.platform = %s
+                          and c.caption_clean is not null
+                          and btrim(c.caption_clean) <> ''
+                    ) as caption_clean_count,
+                    count(distinct c.id) filter (
+                        where c.platform = %s
+                          and e.enrichment_status = 'DONE'
+                          and e.should_enrich = true
+                    ) as enriched_should_count,
+                    count(distinct c.id) filter (
+                        where c.platform = %s
+                          and e.enrichment_status = 'DONE'
+                          and e.should_enrich = true
+                          and e.primary_topic is not null
+                          and e.subtopic is not null
+                    ) as enriched_with_topic_count,
+                    count(distinct c.id) filter (
+                        where c.platform = %s
+                          and e.enrichment_status = 'DONE'
+                          and e.should_enrich = true
+                          and e.primary_topic is not null
+                          and e.subtopic is not null
+                          and c.issue_id is null
+                    ) as unassigned_enriched_with_topic_count,
+                    count(distinct c.id) filter (
+                        where c.platform = %s
+                          and e.enrichment_status = 'DONE'
+                          and e.should_enrich = true
+                          and e.primary_topic is not null
+                          and e.subtopic is not null
+                          and c.issue_id is null
+                          and (
+                            c.embedding_status is null
+                            or c.embedding_status in ('PENDING', 'FAILED')
+                            or (
+                              c.embedding_status = 'PROCESSING'
+                              and c.updated_at < now() - %s::interval
+                            )
+                          )
+                    ) as embedding_candidate_count,
+                    count(distinct c.id) filter (
+                        where c.platform = %s
+                          and c.embedding_status = 'COMPLETED'
+                          and c.embedding is not null
+                          and c.issue_assignment_status = 'PENDING'
+                          and c.issue_id is null
+                    ) as assignment_candidate_count,
+                    count(distinct c.id) filter (
+                        where c.platform = %s
+                          and c.embedding_status = 'COMPLETED'
+                          and c.embedding is not null
+                          and c.issue_assignment_status = 'PENDING'
+                          and c.issue_id is null
+                          and coalesce(c.published_at, c.created_at) >= now() - %s::interval
+                    ) as assignment_candidate_in_window_count,
+                    count(distinct c.id) filter (
+                        where c.platform = %s
+                          and c.embedding_status = 'COMPLETED'
+                          and c.embedding is not null
+                          and c.issue_assignment_status = 'PENDING'
+                          and c.issue_id is null
+                          and coalesce(c.published_at, c.created_at) >= now() - %s::interval
+                    ) as cluster_candidate_count
+                from social_contents c
+                left join social_content_enrichments e on e.social_content_id = c.id
+                """,
+                (
+                    platform,
+                    platform,
+                    platform,
+                    platform,
+                    platform,
+                    platform,
+                    PROCESSING_STALE_INTERVAL,
+                    platform,
+                    platform,
+                    f"{assignment_window_days} days",
+                    platform,
+                    f"{cluster_window_days} days",
+                ),
+            )
+            row = cursor.fetchone()
+    return {
+        "platform_content_count": int(row[0] or 0),
+        "caption_clean_count": int(row[1] or 0),
+        "enriched_should_count": int(row[2] or 0),
+        "enriched_with_topic_count": int(row[3] or 0),
+        "unassigned_enriched_with_topic_count": int(row[4] or 0),
+        "embedding_candidate_count": int(row[5] or 0),
+        "assignment_candidate_count": int(row[6] or 0),
+        "assignment_candidate_in_window_count": int(row[7] or 0),
+        "cluster_candidate_count": int(row[8] or 0),
+    }
+
+
 def claim_embedding_candidates(
     *,
     platform: str,

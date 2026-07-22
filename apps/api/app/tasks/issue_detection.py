@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import logging
+
 from app.celery_app import celery_app
 from app.config import settings
 from app.features.issue_detection.schemas import IssueDetectionRunRequest, IssuePipelineStep
@@ -11,6 +13,8 @@ from app.features.issue_detection.service import (
     run_issue_detection_pipeline,
     update_issue_lifecycle,
 )
+
+logger = logging.getLogger(__name__)
 
 
 def enqueue_issue_detection(step: IssuePipelineStep, payload: IssueDetectionRunRequest) -> str:
@@ -66,6 +70,13 @@ def update_issue_lifecycle_task(payload: dict[str, object] | None = None) -> dic
 @celery_app.task(name="app.tasks.issue_detection.run_step", **ISSUE_TASK_RETRY_OPTIONS)
 def run_issue_detection_step_task(step: IssuePipelineStep, payload: dict[str, object]) -> dict[str, object]:
     request = IssueDetectionRunRequest.model_validate(payload)
+    logger.warning(
+        "Issue detection task started: step=%s platform=%s batch_size=%s force_reprocess=%s",
+        step,
+        request.platform,
+        request.batch_size,
+        request.force_reprocess,
+    )
     handlers = {
         "generate_pending_embeddings": generate_pending_embeddings,
         "assign_existing_issues": assign_existing_issues,
@@ -75,4 +86,9 @@ def run_issue_detection_step_task(step: IssuePipelineStep, payload: dict[str, ob
         "update_issue_lifecycle": update_issue_lifecycle,
     }
     result = handlers[step](request)
+    logger.warning(
+        "Issue detection task finished: step=%s result=%s",
+        step,
+        result.model_dump(mode="json"),
+    )
     return result.model_dump(mode="json")

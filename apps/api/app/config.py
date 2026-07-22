@@ -60,7 +60,7 @@ class Settings(BaseSettings):
     issue_detection_assignment_version: str = "issue-assignment-v1"
     issue_detection_prompt_version: str = "issue-generation-v1"
     issue_detection_candidate_window_days: int = 7
-    issue_detection_cluster_window_days: int = 3
+    issue_detection_cluster_window_days: int = 365
     issue_detection_assignment_threshold: float = 0.82
     issue_detection_centroid_update_threshold: float = 0.88
     issue_detection_cluster_eps: float = 0.18
