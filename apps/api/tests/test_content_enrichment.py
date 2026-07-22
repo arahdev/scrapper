@@ -637,7 +637,7 @@ class ContentEnrichmentRepositoryTests(unittest.TestCase):
             output_token_count=8,
         )
 
-        _sql, rows = cursor.executemany.call_args.args
+        _sql, rows = cursor.executemany.call_args_list[0].args
         self.assertEqual(len(rows), 1)
         self.assertEqual(len(rows[0]), 13)
         self.assertEqual(rows[0][0], 101)
@@ -653,6 +653,12 @@ class ContentEnrichmentRepositoryTests(unittest.TestCase):
         self.assertIsNotNone(rows[0][10])
         self.assertIsNotNone(rows[0][11])
         self.assertIsNotNone(rows[0][12])
+        embedding_sql, embedding_rows = cursor.executemany.call_args_list[1].args
+        self.assertIn("social_content_embeddings", embedding_sql)
+        self.assertEqual(embedding_rows, [(101, "intfloat/multilingual-e5-small", "issue-embedding-v1")])
+        assignment_sql, assignment_rows = cursor.executemany.call_args_list[2].args
+        self.assertIn("social_content_issue_assignments", assignment_sql)
+        self.assertEqual(assignment_rows, [(101, "issue-assignment-v1")])
         connection.commit.assert_called_once()
 
     @patch("app.repositories.content_enrichment_repository.db_connection")
@@ -688,7 +694,7 @@ class ContentEnrichmentRepositoryTests(unittest.TestCase):
             output_token_count={101: 6, 102: 2},
         )
 
-        _sql, rows = cursor.executemany.call_args.args
+        _sql, rows = cursor.executemany.call_args_list[0].args
         self.assertEqual(rows[0][8], 7)
         self.assertEqual(rows[0][9], 6)
         self.assertEqual(rows[1][8], 5)

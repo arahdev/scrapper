@@ -57,18 +57,24 @@ class IssueDetectionRepositoryTests(unittest.TestCase):
             limit=8,
             embedding_model="intfloat/multilingual-e5-small",
             embedding_version="issue-embedding-v1",
+            assignment_version="issue-assignment-v1",
         )
 
         query, params = cursor.execute.call_args.args
         normalized = " ".join(query.lower().split())
         self.assertIn("social_content_enrichments", normalized)
+        self.assertIn("social_content_embeddings", normalized)
+        self.assertIn("social_content_issue_assignments", normalized)
         self.assertIn("e.enrichment_status = 'done'", normalized)
         self.assertIn("e.should_enrich = true", normalized)
-        self.assertIn("c.issue_id is null", normalized)
+        self.assertIn("ass.issue_id is null", normalized)
         self.assertIn("for update of c skip locked", normalized)
-        self.assertEqual(params[0], PROCESSING_STALE_INTERVAL)
-        self.assertEqual(params[1], "instagram")
-        self.assertEqual(params[2], 8)
+        self.assertEqual(params[0], "intfloat/multilingual-e5-small")
+        self.assertEqual(params[1], "issue-embedding-v1")
+        self.assertEqual(params[2], "issue-assignment-v1")
+        self.assertEqual(params[3], PROCESSING_STALE_INTERVAL)
+        self.assertEqual(params[4], "instagram")
+        self.assertEqual(params[5], 8)
         self.assertEqual(candidates[0]["id"], 101)
         connection.commit.assert_called_once()
 

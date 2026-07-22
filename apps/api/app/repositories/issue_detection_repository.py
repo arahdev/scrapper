@@ -11,6 +11,9 @@ PROCESSING_STALE_INTERVAL = "30 minutes"
 def get_issue_detection_candidate_diagnostics(
     *,
     platform: str,
+    embedding_model: str,
+    embedding_version: str,
+    assignment_version: str,
     assignment_window_days: int,
     cluster_window_days: int,
 ) -> dict[str, int]:
@@ -43,7 +46,8 @@ def get_issue_detection_candidate_diagnostics(
                           and e.should_enrich = true
                           and e.primary_topic is not null
                           and e.subtopic is not null
-                          and c.issue_id is null
+                          and coalesce(ass.assignment_status, 'PENDING') <> 'ASSIGNED'
+                          and ass.issue_id is null
                     ) as unassigned_enriched_with_topic_count,
                     count(distinct c.id) filter (
                         where c.platform = %s
@@ -51,41 +55,49 @@ def get_issue_detection_candidate_diagnostics(
                           and e.should_enrich = true
                           and e.primary_topic is not null
                           and e.subtopic is not null
-                          and c.issue_id is null
+                          and coalesce(ass.assignment_status, 'PENDING') <> 'ASSIGNED'
+                          and ass.issue_id is null
                           and (
-                            c.embedding_status is null
-                            or c.embedding_status in ('PENDING', 'FAILED')
+                            emb.id is null
+                            or emb.embedding_status in ('PENDING', 'FAILED')
                             or (
-                              c.embedding_status = 'PROCESSING'
-                              and c.updated_at < now() - %s::interval
+                              emb.embedding_status = 'PROCESSING'
+                              and emb.updated_at < now() - %s::interval
                             )
                           )
                     ) as embedding_candidate_count,
                     count(distinct c.id) filter (
                         where c.platform = %s
-                          and c.embedding_status = 'COMPLETED'
-                          and c.embedding is not null
-                          and c.issue_assignment_status = 'PENDING'
-                          and c.issue_id is null
+                          and emb.embedding_status = 'COMPLETED'
+                          and emb.embedding is not null
+                          and ass.assignment_status = 'PENDING'
+                          and ass.issue_id is null
                     ) as assignment_candidate_count,
                     count(distinct c.id) filter (
                         where c.platform = %s
-                          and c.embedding_status = 'COMPLETED'
-                          and c.embedding is not null
-                          and c.issue_assignment_status = 'PENDING'
-                          and c.issue_id is null
+                          and emb.embedding_status = 'COMPLETED'
+                          and emb.embedding is not null
+                          and ass.assignment_status = 'PENDING'
+                          and ass.issue_id is null
                           and coalesce(c.published_at, c.created_at) >= now() - %s::interval
                     ) as assignment_candidate_in_window_count,
                     count(distinct c.id) filter (
                         where c.platform = %s
-                          and c.embedding_status = 'COMPLETED'
-                          and c.embedding is not null
-                          and c.issue_assignment_status = 'PENDING'
-                          and c.issue_id is null
+                          and emb.embedding_status = 'COMPLETED'
+                          and emb.embedding is not null
+                          and ass.assignment_status = 'PENDING'
+                          and ass.issue_id is null
                           and coalesce(c.published_at, c.created_at) >= now() - %s::interval
                     ) as cluster_candidate_count
                 from social_contents c
                 left join social_content_enrichments e on e.social_content_id = c.id
+                left join social_content_embeddings emb
+                  on emb.social_content_id = c.id
+                 and emb.embedding_model = %s
+                 and emb.embedding_version = %s
+                left join social_content_issue_assignments ass
+                  on ass.social_content_id = c.id
+                 and ass.assignment_version = %s
                 """,
                 (
                     platform,
@@ -100,6 +112,9 @@ def get_issue_detection_candidate_diagnostics(
                     f"{assignment_window_days} days",
                     platform,
                     f"{cluster_window_days} days",
+                    embedding_model,
+                    embedding_version,
+                    assignment_version,
                 ),
             )
             row = cursor.fetchone()
@@ -122,6 +137,7 @@ def claim_embedding_candidates(
     limit: int,
     embedding_model: str,
     embedding_version: str,
+    assignment_version: str,
     force_reprocess: bool = False,
 ) -> list[dict[str, Any]]:
     status_clause = (
@@ -129,14 +145,18 @@ def claim_embedding_candidates(
         if force_reprocess
         else """
         (
-            c.embedding_status is null
-            or c.embedding_status in ('PENDING', 'FAILED')
+            emb.id is null
+            or emb.embedding_status in ('PENDING', 'FAILED')
             or (
-                c.embedding_status = 'PROCESSING'
-                and c.updated_at < now() - %s::interval
+                emb.embedding_status = 'PROCESSING'
+                and emb.updated_at < now() - %s::interval
             )
         )
-        and c.issue_id is null
+        and (
+            ass.id is null
+            or ass.assignment_status in ('PENDING', 'FAILED')
+        )
+        and ass.issue_id is null
         """
     )
     params: list[Any] = []
@@ -152,6 +172,13 @@ def claim_embedding_candidates(
                 with candidates as (
                     select c.id
                     from social_contents c
+                    left join social_content_embeddings emb
+                      on emb.social_content_id = c.id
+                     and emb.embedding_model = %s
+                     and emb.embedding_version = %s
+                    left join social_content_issue_assignments ass
+                      on ass.social_content_id = c.id
+                     and ass.assignment_version = %s
                     join lateral (
                         select e.primary_topic, e.subtopic
                         from social_content_enrichments e
@@ -170,17 +197,34 @@ def claim_embedding_candidates(
                     order by c.id asc
                     limit %s
                     for update of c skip locked
+                ),
+                claimed as (
+                    insert into social_content_embeddings (
+                        social_content_id, embedding_status, embedding_model, embedding_version,
+                        error_message, created_at, updated_at
+                    )
+                    select id, 'PROCESSING', %s, %s, null, %s, %s
+                    from candidates
+                    on conflict (social_content_id, embedding_model, embedding_version) do update
+                    set embedding_status = 'PROCESSING',
+                        error_message = null,
+                        updated_at = excluded.updated_at
+                    returning social_content_id
+                ),
+                assignment_claims as (
+                    insert into social_content_issue_assignments (
+                        social_content_id, assignment_version, assignment_status,
+                        created_at, updated_at
+                    )
+                    select id, %s, 'PENDING', %s, %s
+                    from candidates
+                    on conflict (social_content_id, assignment_version) do update
+                    set updated_at = excluded.updated_at
+                    returning social_content_id
                 )
-                update social_contents c
-                set embedding_status = 'PROCESSING',
-                    embedding_model = %s,
-                    embedding_version = %s,
-                    issue_assignment_status = case
-                        when c.issue_id is null then 'PENDING'
-                        else c.issue_assignment_status
-                    end,
-                    updated_at = %s
+                select c.id, c.caption_clean, e.primary_topic, e.subtopic
                 from candidates
+                join social_contents c on c.id = candidates.id
                 join lateral (
                     select e.primary_topic, e.subtopic
                     from social_content_enrichments e
@@ -190,10 +234,21 @@ def claim_embedding_candidates(
                     order by e.processed_at desc nulls last, e.id desc
                     limit 1
                 ) e on true
-                where c.id = candidates.id
-                returning c.id, c.caption_clean, e.primary_topic, e.subtopic
+                order by c.id asc
                 """,
-                (*params, embedding_model, embedding_version, now),
+                (
+                    embedding_model,
+                    embedding_version,
+                    assignment_version,
+                    *params,
+                    embedding_model,
+                    embedding_version,
+                    now,
+                    now,
+                    assignment_version,
+                    now,
+                    now,
+                ),
             )
             rows = cursor.fetchall()
         connection.commit()
@@ -214,6 +269,7 @@ def save_content_embeddings(
     embeddings: list[dict[str, Any]],
     embedding_model: str,
     embedding_version: str,
+    assignment_version: str,
     force_reprocess: bool = False,
 ) -> None:
     if not embeddings:
@@ -223,26 +279,81 @@ def save_content_embeddings(
         with connection.cursor() as cursor:
             cursor.executemany(
                 """
-                update social_contents
+                insert into social_content_embeddings (
+                    social_content_id, embedding_status, embedding_model, embedding_version,
+                    embedding, error_message, processed_at, created_at, updated_at
+                ) values (
+                    %s, 'COMPLETED', %s, %s,
+                    %s, null, %s, %s, %s
+                )
+                on conflict (social_content_id, embedding_model, embedding_version) do update
                 set embedding_status = 'COMPLETED',
-                    embedding_model = %s,
-                    embedding_version = %s,
-                    embedding = %s,
-                    issue_assignment_status = case
-                        when issue_id is null then 'PENDING'
-                        else issue_assignment_status
-                    end,
-                    updated_at = %s
-                where id = %s
-                  and (%s or issue_id is null)
+                    embedding = excluded.embedding,
+                    error_message = null,
+                    processed_at = excluded.processed_at,
+                    updated_at = excluded.updated_at
                 """,
                 [
                     (
+                        int(item["id"]),
                         embedding_model,
                         embedding_version,
                         item["embedding"],
                         now,
+                        now,
+                        now,
+                    )
+                    for item in embeddings
+                ],
+            )
+            cursor.executemany(
+                """
+                insert into social_content_issue_assignments (
+                    social_content_id, assignment_version, assignment_status,
+                    created_at, updated_at
+                ) values (
+                    %s, %s, 'PENDING',
+                    %s, %s
+                )
+                on conflict (social_content_id, assignment_version) do update
+                set assignment_status = case
+                        when %s then 'PENDING'
+                        else social_content_issue_assignments.assignment_status
+                    end,
+                    issue_id = case
+                        when %s then null
+                        else social_content_issue_assignments.issue_id
+                    end,
+                    similarity = case
+                        when %s then null
+                        else social_content_issue_assignments.similarity
+                    end,
+                    cluster_id = case
+                        when %s then null
+                        else social_content_issue_assignments.cluster_id
+                    end,
+                    assigned_at = case
+                        when %s then null
+                        else social_content_issue_assignments.assigned_at
+                    end,
+                    updated_at = excluded.updated_at
+                where %s
+                   or (
+                       social_content_issue_assignments.issue_id is null
+                       and social_content_issue_assignments.assignment_status <> 'ASSIGNED'
+                   )
+                """,
+                [
+                    (
                         int(item["id"]),
+                        assignment_version,
+                        now,
+                        now,
+                        force_reprocess,
+                        force_reprocess,
+                        force_reprocess,
+                        force_reprocess,
+                        force_reprocess,
                         force_reprocess,
                     )
                     for item in embeddings
@@ -251,19 +362,26 @@ def save_content_embeddings(
         connection.commit()
 
 
-def mark_embedding_failed(*, content_ids: list[int]) -> None:
+def mark_embedding_failed(
+    *,
+    content_ids: list[int],
+    embedding_model: str,
+    embedding_version: str,
+) -> None:
     if not content_ids:
         return
     with db_connection() as connection:
         with connection.cursor() as cursor:
             cursor.execute(
                 """
-                update social_contents
+                update social_content_embeddings
                 set embedding_status = 'FAILED',
                     updated_at = now()
-                where id = any(%s)
+                where social_content_id = any(%s)
+                  and embedding_model = %s
+                  and embedding_version = %s
                 """,
-                (content_ids,),
+                (content_ids, embedding_model, embedding_version),
             )
         connection.commit()
 
@@ -271,17 +389,24 @@ def mark_embedding_failed(*, content_ids: list[int]) -> None:
 def list_assignment_candidates(
     *,
     platform: str,
+    embedding_model: str,
+    embedding_version: str,
+    assignment_version: str,
     limit: int,
     window_days: int,
     force_reprocess: bool = False,
 ) -> list[dict[str, Any]]:
-    assignment_clause = "true" if force_reprocess else "c.issue_assignment_status = 'PENDING' and c.issue_id is null"
+    assignment_clause = "true" if force_reprocess else "ass.assignment_status = 'PENDING' and ass.issue_id is null"
     with db_connection() as connection:
         with connection.cursor() as cursor:
             cursor.execute(
                 f"""
-                select c.id, c.embedding, e.primary_topic, e.subtopic, c.published_at
+                select c.id, emb.embedding, e.primary_topic, e.subtopic, c.published_at
                 from social_contents c
+                join social_content_embeddings emb on emb.social_content_id = c.id
+                join social_content_issue_assignments ass
+                  on ass.social_content_id = c.id
+                 and ass.assignment_version = %s
                 join lateral (
                     select e.primary_topic, e.subtopic
                     from social_content_enrichments e
@@ -294,14 +419,16 @@ def list_assignment_candidates(
                     limit 1
                 ) e on true
                 where c.platform = %s
-                  and c.embedding_status = 'COMPLETED'
-                  and c.embedding is not null
+                  and emb.embedding_model = %s
+                  and emb.embedding_version = %s
+                  and emb.embedding_status = 'COMPLETED'
+                  and emb.embedding is not null
                   and {assignment_clause}
                   and coalesce(c.published_at, c.created_at) >= now() - %s::interval
                 order by c.id asc
                 limit %s
                 """,
-                (platform, f"{window_days} days", limit),
+                (assignment_version, platform, embedding_model, embedding_version, f"{window_days} days", limit),
             )
             rows = cursor.fetchall()
 
@@ -357,19 +484,27 @@ def assign_content_to_issue(
         with connection.cursor() as cursor:
             cursor.execute(
                 """
-                update social_contents
-                set issue_id = %s,
-                    issue_similarity = %s,
-                    issue_assignment_status = 'ASSIGNED',
-                    issue_assignment_version = %s,
+                insert into social_content_issue_assignments (
+                    social_content_id, assignment_version, assignment_status,
+                    issue_id, similarity, cluster_id, assigned_at, created_at, updated_at
+                ) values (
+                    %s, %s, 'ASSIGNED',
+                    %s, %s, null, %s, %s, %s
+                )
+                on conflict (social_content_id, assignment_version) do update
+                set assignment_status = 'ASSIGNED',
+                    issue_id = excluded.issue_id,
+                    similarity = excluded.similarity,
                     cluster_id = null,
-                    updated_at = %s
-                where id = %s
-                  and (issue_id is null or issue_id = %s)
+                    assigned_at = excluded.assigned_at,
+                    updated_at = excluded.updated_at
+                where social_content_issue_assignments.issue_id is null
+                   or social_content_issue_assignments.issue_id = excluded.issue_id
+                returning id
                 """,
-                (issue_id, similarity, assignment_version, now, content_id, issue_id),
+                (content_id, assignment_version, issue_id, similarity, now, now, now),
             )
-            if cursor.rowcount:
+            if cursor.fetchone() is not None:
                 if update_centroid:
                     cursor.execute(
                         """
@@ -401,13 +536,25 @@ def assign_content_to_issue(
         connection.commit()
 
 
-def list_cluster_candidates(*, platform: str, window_days: int, limit_per_topic: int) -> dict[str, list[dict[str, Any]]]:
+def list_cluster_candidates(
+    *,
+    platform: str,
+    embedding_model: str,
+    embedding_version: str,
+    assignment_version: str,
+    window_days: int,
+    limit_per_topic: int,
+) -> dict[str, list[dict[str, Any]]]:
     with db_connection() as connection:
         with connection.cursor() as cursor:
             cursor.execute(
                 """
-                select c.id, c.embedding, c.caption_clean, e.primary_topic, e.subtopic, coalesce(c.published_at, c.created_at)
+                select c.id, emb.embedding, c.caption_clean, e.primary_topic, e.subtopic, coalesce(c.published_at, c.created_at)
                 from social_contents c
+                join social_content_embeddings emb on emb.social_content_id = c.id
+                join social_content_issue_assignments ass
+                  on ass.social_content_id = c.id
+                 and ass.assignment_version = %s
                 join lateral (
                     select e.primary_topic, e.subtopic
                     from social_content_enrichments e
@@ -420,14 +567,16 @@ def list_cluster_candidates(*, platform: str, window_days: int, limit_per_topic:
                     limit 1
                 ) e on true
                 where c.platform = %s
-                  and c.embedding_status = 'COMPLETED'
-                  and c.issue_assignment_status = 'PENDING'
-                  and c.issue_id is null
-                  and c.embedding is not null
+                  and emb.embedding_model = %s
+                  and emb.embedding_version = %s
+                  and emb.embedding_status = 'COMPLETED'
+                  and emb.embedding is not null
+                  and ass.assignment_status = 'PENDING'
+                  and ass.issue_id is null
                   and coalesce(c.published_at, c.created_at) >= now() - %s::interval
                 order by e.primary_topic asc, c.id asc
                 """,
-                (platform, f"{window_days} days"),
+                (assignment_version, platform, embedding_model, embedding_version, f"{window_days} days"),
             )
             rows = cursor.fetchall()
 
@@ -450,32 +599,44 @@ def list_cluster_candidates(*, platform: str, window_days: int, limit_per_topic:
     return grouped
 
 
-def mark_cluster_members(*, cluster_id: str, content_ids: list[int]) -> None:
+def mark_cluster_members(*, cluster_id: str, content_ids: list[int], assignment_version: str) -> None:
     if not content_ids:
         return
     with db_connection() as connection:
         with connection.cursor() as cursor:
             cursor.execute(
                 """
-                update social_contents
+                update social_content_issue_assignments
                 set cluster_id = %s,
                     updated_at = now()
-                where id = any(%s)
-                  and issue_assignment_status = 'PENDING'
+                where social_content_id = any(%s)
+                  and assignment_version = %s
+                  and assignment_status = 'PENDING'
                   and issue_id is null
                 """,
-                (cluster_id, content_ids),
+                (cluster_id, content_ids, assignment_version),
             )
         connection.commit()
 
 
-def list_pending_clusters(*, platform: str, limit: int) -> list[dict[str, Any]]:
+def list_pending_clusters(
+    *,
+    platform: str,
+    embedding_model: str,
+    embedding_version: str,
+    assignment_version: str,
+    limit: int,
+) -> list[dict[str, Any]]:
     with db_connection() as connection:
         with connection.cursor() as cursor:
             cursor.execute(
                 """
-                select c.cluster_id, c.id, c.embedding, c.caption_clean, e.primary_topic, e.subtopic
+                select ass.cluster_id, c.id, emb.embedding, c.caption_clean, e.primary_topic, e.subtopic
                 from social_contents c
+                join social_content_embeddings emb on emb.social_content_id = c.id
+                join social_content_issue_assignments ass
+                  on ass.social_content_id = c.id
+                 and ass.assignment_version = %s
                 join lateral (
                     select e.primary_topic, e.subtopic
                     from social_content_enrichments e
@@ -486,13 +647,16 @@ def list_pending_clusters(*, platform: str, limit: int) -> list[dict[str, Any]]:
                     limit 1
                 ) e on true
                 where c.platform = %s
-                  and c.cluster_id is not null
-                  and c.embedding_status = 'COMPLETED'
-                  and c.issue_assignment_status = 'PENDING'
-                  and c.issue_id is null
-                order by c.cluster_id asc, c.id asc
+                  and ass.cluster_id is not null
+                  and emb.embedding_model = %s
+                  and emb.embedding_version = %s
+                  and emb.embedding_status = 'COMPLETED'
+                  and emb.embedding is not null
+                  and ass.assignment_status = 'PENDING'
+                  and ass.issue_id is null
+                order by ass.cluster_id asc, c.id asc
                 """,
-                (platform,),
+                (assignment_version, platform, embedding_model, embedding_version),
             )
             rows = cursor.fetchall()
 
@@ -569,17 +733,18 @@ def create_issue_and_assign_cluster(
             issue_id = int(row[0])
             cursor.execute(
                 """
-                update social_contents
+                update social_content_issue_assignments
                 set issue_id = %s,
-                    issue_assignment_status = 'ASSIGNED',
-                    issue_assignment_version = %s,
-                    issue_similarity = null,
+                    assignment_status = 'ASSIGNED',
+                    similarity = null,
+                    assigned_at = %s,
                     updated_at = %s
-                where id = any(%s)
+                where social_content_id = any(%s)
+                  and assignment_version = %s
                   and issue_id is null
-                  and issue_assignment_status = 'PENDING'
+                  and assignment_status = 'PENDING'
                 """,
-                (issue_id, assignment_version, now, content_ids),
+                (issue_id, now, now, content_ids, assignment_version),
             )
         connection.commit()
     return issue_id
@@ -592,15 +757,15 @@ def mark_cluster_low_confidence(*, content_ids: list[int], assignment_version: s
         with connection.cursor() as cursor:
             cursor.execute(
                 """
-                update social_contents
-                set issue_assignment_status = 'LOW_CONFIDENCE',
-                    issue_assignment_version = %s,
+                update social_content_issue_assignments
+                set assignment_status = 'LOW_CONFIDENCE',
                     updated_at = now()
-                where id = any(%s)
+                where social_content_id = any(%s)
+                  and assignment_version = %s
                   and issue_id is null
-                  and issue_assignment_status = 'PENDING'
+                  and assignment_status = 'PENDING'
                 """,
-                (assignment_version, content_ids),
+                (content_ids, assignment_version),
             )
         connection.commit()
 

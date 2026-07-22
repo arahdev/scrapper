@@ -61,6 +61,7 @@ def generate_pending_embeddings(payload: IssueDetectionRunRequest) -> IssueDetec
         limit=min(payload.batch_size, settings.issue_detection_max_embeddings_per_run),
         embedding_model=settings.issue_detection_embedding_model,
         embedding_version=settings.issue_detection_embedding_version,
+        assignment_version=settings.issue_detection_assignment_version,
         force_reprocess=payload.force_reprocess,
     )
     if not candidates:
@@ -77,7 +78,11 @@ def generate_pending_embeddings(payload: IssueDetectionRunRequest) -> IssueDetec
         )
         vectors = _encode_texts([str(item["caption_clean"]) for item in candidates])
     except Exception:
-        mark_embedding_failed(content_ids=[int(item["id"]) for item in candidates])
+        mark_embedding_failed(
+            content_ids=[int(item["id"]) for item in candidates],
+            embedding_model=settings.issue_detection_embedding_model,
+            embedding_version=settings.issue_detection_embedding_version,
+        )
         logger.exception("Issue detection embedding generation failed.")
         raise
 
@@ -88,6 +93,7 @@ def generate_pending_embeddings(payload: IssueDetectionRunRequest) -> IssueDetec
         ],
         embedding_model=settings.issue_detection_embedding_model,
         embedding_version=settings.issue_detection_embedding_version,
+        assignment_version=settings.issue_detection_assignment_version,
         force_reprocess=payload.force_reprocess,
     )
     _write_faiss_index(
@@ -118,6 +124,9 @@ def assign_existing_issues(payload: IssueDetectionRunRequest) -> IssueDetectionR
     )
     candidates = list_assignment_candidates(
         platform=payload.platform,
+        embedding_model=settings.issue_detection_embedding_model,
+        embedding_version=settings.issue_detection_embedding_version,
+        assignment_version=settings.issue_detection_assignment_version,
         limit=min(payload.batch_size, settings.issue_detection_max_assignments_per_run),
         window_days=settings.issue_detection_candidate_window_days,
         force_reprocess=payload.force_reprocess,
@@ -181,6 +190,7 @@ def cluster_pending_contents(payload: IssueDetectionRunRequest) -> IssueDetectio
         mark_cluster_members(
             cluster_id=cluster.cluster_id,
             content_ids=[int(item["id"]) for item in cluster.members],
+            assignment_version=settings.issue_detection_assignment_version,
         )
     logger.warning(
         "Issue detection clustering finished: platform=%s clusters=%s clustered_contents=%s",
@@ -208,6 +218,9 @@ def generate_issues(
     )
     stored_clusters = list_pending_clusters(
         platform=payload.platform,
+        embedding_model=settings.issue_detection_embedding_model,
+        embedding_version=settings.issue_detection_embedding_version,
+        assignment_version=settings.issue_detection_assignment_version,
         limit=settings.issue_detection_max_clusters_per_run,
     )
     clusters = [
@@ -228,6 +241,7 @@ def generate_issues(
             mark_cluster_members(
                 cluster_id=cluster.cluster_id,
                 content_ids=[int(item["id"]) for item in cluster.members],
+                assignment_version=settings.issue_detection_assignment_version,
             )
 
     if not clusters:
@@ -451,6 +465,9 @@ def _cluster_pending(payload: IssueDetectionRunRequest) -> list[IssueCluster]:
 
     grouped = list_cluster_candidates(
         platform=payload.platform,
+        embedding_model=settings.issue_detection_embedding_model,
+        embedding_version=settings.issue_detection_embedding_version,
+        assignment_version=settings.issue_detection_assignment_version,
         window_days=settings.issue_detection_cluster_window_days,
         limit_per_topic=settings.issue_detection_max_cluster_contents_per_topic,
     )
@@ -638,6 +655,9 @@ def _log_candidate_diagnostics(platform: str) -> None:
     try:
         diagnostics = get_issue_detection_candidate_diagnostics(
             platform=platform,
+            embedding_model=settings.issue_detection_embedding_model,
+            embedding_version=settings.issue_detection_embedding_version,
+            assignment_version=settings.issue_detection_assignment_version,
             assignment_window_days=settings.issue_detection_candidate_window_days,
             cluster_window_days=settings.issue_detection_cluster_window_days,
         )
