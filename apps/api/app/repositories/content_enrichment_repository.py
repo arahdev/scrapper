@@ -183,6 +183,28 @@ def save_content_enrichment_results(
                 """,
                 rows,
             )
+            enriched_content_ids = [
+                int(result["id"])
+                for result in results
+                if bool(result["should_enrich"]) and result.get("primary_topic") and result.get("subtopic")
+            ]
+            if enriched_content_ids:
+                cursor.execute(
+                    """
+                    update social_contents
+                    set embedding_status = coalesce(embedding_status, 'PENDING'),
+                        issue_assignment_status = case
+                            when issue_id is null
+                                 and coalesce(issue_assignment_status, 'PENDING') <> 'ASSIGNED'
+                                then 'PENDING'
+                            else issue_assignment_status
+                        end,
+                        updated_at = now()
+                    where id = any(%s)
+                      and issue_id is null
+                    """,
+                    (enriched_content_ids,),
+                )
         connection.commit()
 
 

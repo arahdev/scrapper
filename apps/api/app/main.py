@@ -18,6 +18,7 @@ from app.features.auth.router import router as auth_router
 from app.features.content_management.router import public_router as public_content_management_router, router as content_management_router
 from app.features.content_enrichment.router import router as content_enrichment_router
 from app.features.extraction_configs.router import router as extraction_configs_router
+from app.features.issue_detection.router import router as issue_detection_router
 from app.features.jobs.router import router as jobs_router
 from app.features.lab.router import router as lab_router
 from app.features.pipeline.router import router as pipelines_router
@@ -45,6 +46,7 @@ app.include_router(public_content_management_router)
 app.include_router(content_management_router, dependencies=[Depends(get_current_user)])
 app.include_router(content_enrichment_router, dependencies=[Depends(get_current_user)])
 app.include_router(extraction_configs_router, dependencies=[Depends(get_current_user)])
+app.include_router(issue_detection_router, dependencies=[Depends(get_current_user)])
 app.include_router(health_router)
 app.include_router(jobs_router, dependencies=[Depends(get_current_user)])
 app.include_router(lab_router, dependencies=[Depends(get_current_user)])
