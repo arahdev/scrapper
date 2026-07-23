@@ -78,6 +78,8 @@ The `web` service now builds static assets with `npm run build` and serves them 
 
 Image `apps/api` pada stack Compose juga sudah meng-install dependency CPU untuk issue detection saat build, termasuk `torch` CPU dan extra `.[issue-detection]`. Artinya `api`, `celery-worker`, dan `celery-beat` tidak memerlukan langkah install manual tambahan di dalam container untuk menjalankan pipeline embedding.
 
+Untuk flow operasional issue detection, mode backfill, dan daftar environment variable yang dipakai pipeline ini, lihat `docs/issue-detection.md`.
+
 Auto pipeline scheduler tidak lagi berjalan di dalam proses FastAPI. Sekarang:
 
 - `celery-worker` memproses full pipeline background dan task pipeline lain

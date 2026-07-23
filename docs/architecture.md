@@ -20,6 +20,7 @@ Project ini diarahkan menjadi dashboard analytics dengan beberapa collector/scra
 - Auth, validasi request, orchestration, dan query result
 - Satu pintu untuk semua service internal
 - Detail auth login dan kontrol security ada di `docs/auth-security.md`
+- Menjalankan orchestration `content_enrichment` dan `issue_detection` melalui Celery task
 
 ### `services/instagram-worker`
 
@@ -100,3 +101,12 @@ Aturan praktis:
 - `repository.py` di feature: domain barrel menuju persistence yang relevan
 - `app/repositories/*`: raw SQL dan persistence implementation
 - `app/clients/*`: integrasi HTTP/service eksternal
+
+### Feature Operasional Saat Ini
+
+Selain pipeline crawling, `apps/api` saat ini juga memiliki dua flow analitik operasional yang penting:
+
+- `content_enrichment`
+- `issue_detection`
+
+`issue_detection` berjalan sepenuhnya di dalam boundary API/Celery yang sama, tidak memakai microservice tambahan. Detail flow, tabel, environment variable, dan mode backfill dijelaskan di `docs/issue-detection.md`.
