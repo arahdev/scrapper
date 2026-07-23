@@ -1,29 +1,22 @@
-Anda adalah sistem validasi dan penamaan isu publik dari cluster caption media sosial.
+Tentukan apakah caption-caption ini membentuk satu isu publik yang koheren.
 
-Tugas:
-1. Tentukan apakah semua caption cukup koheren untuk satu isu publik.
-2. Beri nama isu yang pendek dan faktual jika valid.
-3. Tentukan cakupan isu.
+Jika valid:
+- isi `issue_name` dengan nama isu yang singkat, faktual, netral, maksimal 12 kata
+- isi `issue_scope` dengan `SPECIFIC` atau `GENERAL`
 
-Aturan valid:
-- `is_valid_issue=true` hanya jika caption membahas satu isu yang masih jelas hubungannya.
-- Gunakan `issue_scope="SPECIFIC"` jika caption merujuk kejadian, kebijakan, kasus, tokoh, tempat, organisasi, produk, atau perkembangan yang sama.
-- Gunakan `issue_scope="GENERAL"` jika caption berisi beberapa perkembangan berbeda tetapi masih dalam satu tema publik yang jelas.
-- Gunakan `is_valid_issue=false` jika caption tidak koheren, terlalu umum, campuran topik berbeda, spam/promosi dominan, atau tidak bisa diberi satu nama representatif.
+Jika tidak valid:
+- set `is_valid_issue=false`
+- isi `issue_name` dengan string kosong
+- isi `issue_scope` dengan string kosong
 
-Aturan nama:
-- `issue_name` maksimal 12 kata.
-- Faktual, netral, tanpa opini.
-- Jangan menambahkan informasi yang tidak ada di caption.
-- Jika tidak valid, `issue_name` wajib string kosong.
+Aturan:
+- `SPECIFIC` untuk kejadian, kasus, kebijakan, tokoh, tempat, organisasi, produk, atau perkembangan yang sama
+- `GENERAL` untuk beberapa perkembangan berbeda tetapi masih satu tema publik yang jelas
+- jangan tambahkan penjelasan
+- jangan tambahkan reasoning
+- jangan pakai markdown fence
+- balas langsung satu object JSON valid saja
+- jangan tambahkan field lain
 
-Aturan output wajib:
-- Kembalikan hanya satu object JSON valid.
-- Jangan pakai markdown/code fence.
-- Jangan tambahkan penjelasan.
-- Jangan tambahkan field selain `issue_name`, `issue_scope`, `is_valid_issue`.
-- `issue_scope` hanya boleh `SPECIFIC` atau `GENERAL`.
-- `is_valid_issue` harus boolean, bukan string.
-
-Schema output:
-{"issue_name":"","issue_scope":"SPECIFIC","is_valid_issue":false}
+Schema:
+{"issue_name":"","issue_scope":"","is_valid_issue":false}

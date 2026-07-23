@@ -44,12 +44,9 @@ class LlmProviderConfigTests(unittest.TestCase):
 
 
 class FakeCompletions:
-    def __init__(self) -> None:
+    def __init__(self, response=None) -> None:
         self.last_request = None
-
-    def create(self, **kwargs):
-        self.last_request = kwargs
-        return SimpleNamespace(
+        self.response = response or SimpleNamespace(
             choices=[
                 SimpleNamespace(
                     message=SimpleNamespace(content="Halo dari LLM test.")
@@ -57,16 +54,20 @@ class FakeCompletions:
             ]
         )
 
+    def create(self, **kwargs):
+        self.last_request = kwargs
+        return self.response
+
 
 class FakeOpenAIClient:
-    def __init__(self) -> None:
-        self.completions = FakeCompletions()
+    def __init__(self, response=None) -> None:
+        self.completions = FakeCompletions(response=response)
         self.chat = SimpleNamespace(completions=self.completions)
 
 
 class LlmClientTests(unittest.TestCase):
-    def test_chat_completion_normalizes_messages_and_returns_content(self) -> None:
-        config = LlmProviderConfig(
+    def _config(self) -> LlmProviderConfig:
+        return LlmProviderConfig(
             provider="sumopod",
             api_key="sk-test",
             base_url="https://ai.sumopod.com/v1",
@@ -76,8 +77,10 @@ class LlmClientTests(unittest.TestCase):
             default_max_tokens=512,
             default_temperature=0.7,
         )
+
+    def test_chat_completion_normalizes_messages_and_returns_content(self) -> None:
         fake_client = FakeOpenAIClient()
-        llm_client = LlmClient(config, openai_client=fake_client)
+        llm_client = LlmClient(self._config(), openai_client=fake_client)
 
         result = llm_client.chat_completion(
             [ChatMessage(role="user", content="Say hello")],
@@ -93,18 +96,71 @@ class LlmClientTests(unittest.TestCase):
             [{"role": "user", "content": "Say hello"}],
         )
 
-    def test_chat_completion_rejects_invalid_role(self) -> None:
-        config = LlmProviderConfig(
-            provider="sumopod",
-            api_key="sk-test",
-            base_url="https://ai.sumopod.com/v1",
-            model="gpt-4o-mini",
-            timeout_seconds=60,
-            max_retries=2,
-            default_max_tokens=512,
-            default_temperature=0.7,
+    def test_chat_completion_rejects_newline_only_content(self) -> None:
+        response = SimpleNamespace(
+            choices=[
+                SimpleNamespace(
+                    message=SimpleNamespace(content="\n"),
+                    finish_reason="stop",
+                )
+            ],
+            usage=SimpleNamespace(prompt_tokens=10, completion_tokens=1),
         )
-        llm_client = LlmClient(config, openai_client=FakeOpenAIClient())
+        llm_client = LlmClient(self._config(), openai_client=FakeOpenAIClient(response=response))
+
+        with self.assertRaises(LlmClientError) as context:
+            llm_client.chat_completion([ChatMessage(role="user", content="Say hello")])
+
+        self.assertIn("empty response", str(context.exception))
+
+    def test_chat_completion_rejects_empty_content(self) -> None:
+        response = SimpleNamespace(
+            choices=[
+                SimpleNamespace(
+                    message=SimpleNamespace(content=""),
+                    finish_reason="stop",
+                )
+            ]
+        )
+        llm_client = LlmClient(self._config(), openai_client=FakeOpenAIClient(response=response))
+
+        with self.assertRaises(LlmClientError):
+            llm_client.chat_completion([ChatMessage(role="user", content="Say hello")])
+
+    def test_chat_completion_rejects_reasoning_only_response(self) -> None:
+        response = SimpleNamespace(
+            choices=[
+                SimpleNamespace(
+                    message=SimpleNamespace(content="\n", reasoning_content="internal reasoning"),
+                    finish_reason="stop",
+                )
+            ]
+        )
+        llm_client = LlmClient(self._config(), openai_client=FakeOpenAIClient(response=response))
+
+        with self.assertRaises(LlmClientError) as context:
+            llm_client.chat_completion([ChatMessage(role="user", content="Say hello")])
+
+        self.assertIn("reasoning_only=True", str(context.exception))
+
+    def test_chat_completion_rejects_length_finished_empty_content(self) -> None:
+        response = SimpleNamespace(
+            choices=[
+                SimpleNamespace(
+                    message=SimpleNamespace(content="\n"),
+                    finish_reason="length",
+                )
+            ]
+        )
+        llm_client = LlmClient(self._config(), openai_client=FakeOpenAIClient(response=response))
+
+        with self.assertRaises(LlmClientError) as context:
+            llm_client.chat_completion([ChatMessage(role="user", content="Say hello")])
+
+        self.assertIn("finish_reason=length", str(context.exception))
+
+    def test_chat_completion_rejects_invalid_role(self) -> None:
+        llm_client = LlmClient(self._config(), openai_client=FakeOpenAIClient())
 
         with self.assertRaises(LlmClientError):
             llm_client.chat_completion([{"role": "developer", "content": "Nope"}])

@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from app.clients.llm import ChatMessage, LlmClient, build_llm_provider_config
+from app.clients.llm import ChatMessage, LlmClient, LlmClientError, build_llm_provider_config
 from app.config import settings
 from app.features.issue_detection.schemas import IssueDetectionRunRequest, IssueDetectionRunResponse
 from app.repositories.issue_detection_repository import (
@@ -21,6 +21,7 @@ from app.repositories.issue_detection_repository import (
     list_cluster_candidates,
     list_pending_clusters,
     mark_cluster_low_confidence,
+    mark_cluster_failed,
     mark_cluster_members,
     mark_embedding_failed,
     save_content_embeddings,
@@ -254,6 +255,7 @@ def generate_issues(
     client = llm_client or LlmClient(config)
     created = 0
     low_confidence = 0
+    failed = 0
     for cluster in clusters[: settings.issue_detection_max_clusters_per_run]:
         logger.warning(
             "Issue detection LLM cluster started: cluster_id=%s topic=%s members=%s cohesion=%s",
@@ -262,8 +264,20 @@ def generate_issues(
             len(cluster.members),
             round(cluster.cohesion, 4),
         )
-        result = _generate_issue_metadata(cluster, client=client, job_id=job_id)
+        result = _generate_issue_metadata_with_retries(cluster, client=client, job_id=job_id)
         content_ids = [int(item["id"]) for item in cluster.members]
+        if result is None:
+            logger.warning(
+                "Issue detection LLM cluster failed after retries: cluster_id=%s members=%s",
+                cluster.cluster_id,
+                len(content_ids),
+            )
+            mark_cluster_failed(
+                content_ids=content_ids,
+                assignment_version=settings.issue_detection_assignment_version,
+            )
+            failed += len(content_ids)
+            continue
         if not result["is_valid_issue"]:
             logger.warning(
                 "Issue detection LLM cluster low confidence: cluster_id=%s members=%s",
@@ -297,11 +311,12 @@ def generate_issues(
             )
 
     logger.warning(
-        "Issue detection issue generation finished: platform=%s clusters=%s issues_created=%s low_confidence=%s",
+        "Issue detection issue generation finished: platform=%s clusters=%s issues_created=%s low_confidence=%s failed=%s",
         payload.platform,
         len(clusters),
         created,
         low_confidence,
+        failed,
     )
     return IssueDetectionRunResponse(
         step="generate_issues",
@@ -309,6 +324,7 @@ def generate_issues(
         clusters=len(clusters),
         issues_created=created,
         low_confidence=low_confidence,
+        failed=failed,
     )
 
 
@@ -479,17 +495,34 @@ def _cluster_pending(payload: IssueDetectionRunRequest) -> list[IssueCluster]:
         len(grouped),
         sum(len(members) for members in grouped.values()),
     )
+    if grouped:
+        logger.warning(
+            "Issue detection clustering topic distribution: platform=%s distribution=%s",
+            payload.platform,
+            {topic: len(members) for topic, members in grouped.items()},
+        )
     if not grouped:
         _log_candidate_diagnostics(payload.platform)
     clusters: list[IssueCluster] = []
     for topic, members in grouped.items():
         if len(members) < settings.issue_detection_cluster_min_contents:
+            logger.warning(
+                "Issue detection cluster rejected: topic=%s reason=below_min_contents member_count=%s min_contents=%s",
+                topic,
+                len(members),
+                settings.issue_detection_cluster_min_contents,
+            )
             continue
         labels = DBSCAN(
             eps=settings.issue_detection_cluster_eps,
             min_samples=settings.issue_detection_cluster_min_contents,
             metric="cosine",
         ).fit_predict([member["embedding"] for member in members])
+        logger.warning(
+            "Issue detection clustering labels: topic=%s labels=%s",
+            topic,
+            _cluster_label_distribution(labels),
+        )
         for label in sorted(set(labels)):
             if label == -1:
                 continue
@@ -504,15 +537,47 @@ def _cluster_pending(payload: IssueDetectionRunRequest) -> list[IssueCluster]:
 
 def _build_valid_cluster(topic: str, label: int, members: list[dict[str, Any]]) -> IssueCluster | None:
     if len(members) < settings.issue_detection_cluster_min_contents:
+        logger.warning(
+            "Issue detection cluster rejected: topic=%s label=%s reason=below_min_contents member_count=%s min_contents=%s",
+            topic,
+            label,
+            len(members),
+            settings.issue_detection_cluster_min_contents,
+        )
         return None
     vectors = [member["embedding"] for member in members]
     cohesion = _cohesion(vectors)
     if cohesion < settings.issue_detection_cluster_cohesion_threshold:
+        logger.warning(
+            "Issue detection cluster rejected: topic=%s label=%s reason=low_cohesion cohesion=%.4f threshold=%.4f member_count=%s",
+            topic,
+            label,
+            cohesion,
+            settings.issue_detection_cluster_cohesion_threshold,
+            len(members),
+        )
         return None
-    if _duplicate_dominance(vectors) > settings.issue_detection_duplicate_dominance_threshold:
+    duplicate_dominance = _duplicate_dominance(vectors)
+    if duplicate_dominance > settings.issue_detection_duplicate_dominance_threshold:
+        logger.warning(
+            "Issue detection cluster rejected: topic=%s label=%s reason=duplicate_dominance dominance=%.4f threshold=%.4f member_count=%s",
+            topic,
+            label,
+            duplicate_dominance,
+            settings.issue_detection_duplicate_dominance_threshold,
+            len(members),
+        )
         return None
     centroid = _centroid(vectors)
     subtopic = _dominant_subtopic(members)
+    logger.warning(
+        "Issue detection cluster accepted: topic=%s label=%s member_count=%s cohesion=%.4f dominant_subtopic=%s",
+        topic,
+        label,
+        len(members),
+        cohesion,
+        subtopic,
+    )
     return IssueCluster(
         cluster_id=f"{settings.issue_detection_assignment_version}:{topic}:{label}:{_ids_hash(members)}",
         primary_topic=topic,
@@ -523,7 +588,60 @@ def _build_valid_cluster(topic: str, label: int, members: list[dict[str, Any]]) 
     )
 
 
-def _generate_issue_metadata(cluster: IssueCluster, *, client: LlmClient, job_id: Any | None = None) -> dict[str, Any]:
+def _generate_issue_metadata_with_retries(
+    cluster: IssueCluster,
+    *,
+    client: LlmClient,
+    job_id: Any | None = None,
+) -> dict[str, Any] | None:
+    attempts = [
+        {"label": "default", "max_tokens": settings.issue_generation_max_tokens},
+        {"label": "fallback", "max_tokens": 1024},
+    ]
+    last_empty_length_failure = False
+    for attempt_index, attempt in enumerate(attempts, start=1):
+        try:
+            return _generate_issue_metadata(
+                cluster,
+                client=client,
+                job_id=job_id,
+                attempt=attempt_index,
+                max_tokens=int(attempt["max_tokens"]),
+            )
+        except (IssueDetectionError, LlmClientError) as exc:
+            finish_reason = getattr(exc, "finish_reason", None)
+            content_is_empty = bool(getattr(exc, "content_is_empty", False))
+            reasoning_only = bool(getattr(exc, "reasoning_only", False))
+            last_empty_length_failure = finish_reason == "length" and (content_is_empty or reasoning_only)
+            logger.warning(
+                "Issue detection LLM cluster attempt failed: cluster_id=%s attempt=%s max_attempts=%s max_tokens=%s finish_reason=%s content_empty=%s reasoning_only=%s error=%s",
+                cluster.cluster_id,
+                attempt_index,
+                len(attempts),
+                attempt["max_tokens"],
+                finish_reason,
+                content_is_empty,
+                reasoning_only,
+                exc,
+                exc_info=True,
+            )
+            should_retry = (
+                attempt_index < len(attempts)
+                and last_empty_length_failure
+            )
+            if not should_retry:
+                return None
+    return None
+
+
+def _generate_issue_metadata(
+    cluster: IssueCluster,
+    *,
+    client: LlmClient,
+    job_id: Any | None = None,
+    attempt: int,
+    max_tokens: int,
+) -> dict[str, Any]:
     payload = {
         "primary_topic": cluster.primary_topic,
         "subtopic": cluster.subtopic,
@@ -544,40 +662,108 @@ def _generate_issue_metadata(cluster: IssueCluster, *, client: LlmClient, job_id
             ChatMessage(role="system", content=PROMPT_PATH.read_text(encoding="utf-8").strip()),
             ChatMessage(role="user", content=json.dumps(payload, ensure_ascii=False)),
         ],
-        max_tokens=settings.issue_detection_llm_max_output_tokens,
+        max_tokens=max_tokens,
         temperature=0,
     )
     token_counts = _extract_token_counts(result.raw)
+    finish_reason = _extract_finish_reason(result.raw)
+    reasoning_tokens = _extract_reasoning_tokens(result.raw)
+    content_is_empty = not bool((result.content or "").strip())
     add_issue_detection_job_tokens(
         job_id=job_id,
         input_token_count=token_counts["input_token_count"],
         output_token_count=token_counts["output_token_count"],
     )
-    return _parse_issue_metadata(result.content)
+    logger.warning(
+        "Issue detection LLM cluster response: cluster_id=%s attempt=%s max_tokens=%s finish_reason=%s prompt_tokens=%s completion_tokens=%s reasoning_tokens=%s content_empty=%s raw=%r",
+        cluster.cluster_id,
+        attempt,
+        max_tokens,
+        finish_reason,
+        token_counts["input_token_count"],
+        token_counts["output_token_count"],
+        reasoning_tokens,
+        content_is_empty,
+        _truncate_raw_content(result.content),
+    )
+    try:
+        return _parse_issue_metadata(result.content)
+    except IssueDetectionError as exc:
+        setattr(exc, "finish_reason", finish_reason)
+        setattr(exc, "content_is_empty", content_is_empty)
+        setattr(exc, "reasoning_only", False)
+        raise
 
 
-def _parse_issue_metadata(text: str) -> dict[str, Any]:
-    stripped = text.strip()
-    if stripped.startswith("```"):
-        stripped = stripped.strip("`")
-        if stripped.lower().startswith("json"):
-            stripped = stripped[4:].strip()
-    data = json.loads(stripped)
+def _parse_issue_metadata(text: str | None) -> dict[str, Any]:
+    stripped = _normalize_issue_metadata_json(text)
+    if not stripped:
+        raise IssueDetectionError("Output LLM issue detection kosong.")
+    try:
+        data = json.loads(stripped)
+    except json.JSONDecodeError as exc:
+        raise IssueDetectionError(
+            f"Output LLM issue detection bukan JSON valid. raw={_raw_output_snippet(text)}"
+        ) from exc
     required = {"issue_name", "issue_scope", "is_valid_issue"}
-    if not isinstance(data, dict) or not required.issubset(data):
+    if not isinstance(data, dict):
+        raise IssueDetectionError(
+            f"Output LLM issue detection harus JSON object. raw={_raw_output_snippet(text)}"
+        )
+    if not required.issubset(data):
         raise IssueDetectionError("Output LLM issue detection tidak lengkap.")
     is_valid = bool(data["is_valid_issue"])
-    issue_scope = str(data.get("issue_scope") or "").strip().upper()
-    if issue_scope not in {"SPECIFIC", "GENERAL"}:
-        raise IssueDetectionError("issue_scope output LLM tidak valid.")
     issue_name = str(data.get("issue_name") or "").strip()[:180]
-    if is_valid and not issue_name:
-        raise IssueDetectionError("issue_name output LLM kosong.")
+    raw_scope = data.get("issue_scope")
+    issue_scope = str(raw_scope or "").strip().upper() if raw_scope is not None else ""
+    if is_valid:
+        if not issue_name:
+            raise IssueDetectionError("issue_name output LLM kosong.")
+        if issue_scope not in {"SPECIFIC", "GENERAL"}:
+            raise IssueDetectionError("issue_scope output LLM tidak valid.")
+    else:
+        issue_scope = issue_scope if issue_scope in {"SPECIFIC", "GENERAL"} else ""
     return {
         "issue_name": issue_name,
         "issue_scope": issue_scope,
         "is_valid_issue": is_valid,
     }
+
+
+def _normalize_issue_metadata_json(text: str | None) -> str:
+    if text is None:
+        return ""
+    stripped = text.strip()
+    if not stripped:
+        return ""
+
+    lines = stripped.splitlines()
+    if lines and lines[0].strip().lower() in {"```", "```json"}:
+        lines = lines[1:]
+        if lines and lines[-1].strip() == "```":
+            lines = lines[:-1]
+        stripped = "\n".join(lines).strip()
+
+    if stripped.lower().startswith("json"):
+        remainder = stripped[4:].lstrip()
+        if remainder.startswith(("{", "[")):
+            stripped = remainder
+    return stripped
+
+
+def _raw_output_snippet(text: str | None, *, limit: int = 500) -> str:
+    raw = "" if text is None else text
+    if len(raw) > limit:
+        raw = f"{raw[:limit]}...[truncated {len(raw) - limit} chars]"
+    return repr(raw)
+
+
+def _cluster_label_distribution(labels: Any) -> dict[int, int]:
+    counts: dict[int, int] = {}
+    for raw_label in labels:
+        label = int(raw_label)
+        counts[label] = counts.get(label, 0) + 1
+    return counts
 
 
 def _extract_token_counts(raw_response: Any) -> dict[str, int | None]:
@@ -590,6 +776,48 @@ def _extract_token_counts(raw_response: Any) -> dict[str, int | None]:
         "output_token_count": getattr(usage, "completion_tokens", None)
         or getattr(usage, "output_tokens", None),
     }
+
+
+def _extract_finish_reason(raw_response: Any) -> str | None:
+    choices = getattr(raw_response, "choices", None)
+    if not choices and isinstance(raw_response, dict):
+        choices = raw_response.get("choices")
+    if not choices:
+        return None
+    first_choice = choices[0]
+    value = getattr(first_choice, "finish_reason", None)
+    if value is None and isinstance(first_choice, dict):
+        value = first_choice.get("finish_reason")
+    return value
+
+
+def _extract_reasoning_tokens(raw_response: Any) -> int | None:
+    usage = getattr(raw_response, "usage", None)
+    if usage is None and isinstance(raw_response, dict):
+        usage = raw_response.get("usage")
+    if usage is None:
+        return None
+    if isinstance(usage, dict):
+        completion_details = usage.get("completion_tokens_details") or {}
+        if isinstance(completion_details, dict) and completion_details.get("reasoning_tokens") is not None:
+            return int(completion_details["reasoning_tokens"])
+        if usage.get("reasoning_tokens") is not None:
+            return int(usage["reasoning_tokens"])
+        return None
+    completion_details = getattr(usage, "completion_tokens_details", None)
+    if completion_details is not None:
+        reasoning_tokens = getattr(completion_details, "reasoning_tokens", None)
+        if reasoning_tokens is not None:
+            return int(reasoning_tokens)
+    reasoning_tokens = getattr(usage, "reasoning_tokens", None)
+    return int(reasoning_tokens) if reasoning_tokens is not None else None
+
+
+def _truncate_raw_content(text: str | None, *, limit: int = 500) -> str:
+    raw = "" if text is None else text
+    if len(raw) <= limit:
+        return raw
+    return f"{raw[:limit]}...[truncated {len(raw) - limit} chars]"
 
 
 def _representative_members(members: list[dict[str, Any]], centroid: list[float]) -> list[dict[str, Any]]:

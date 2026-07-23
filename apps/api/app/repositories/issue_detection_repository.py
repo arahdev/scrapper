@@ -1006,6 +1006,26 @@ def mark_cluster_low_confidence(*, content_ids: list[int], assignment_version: s
         connection.commit()
 
 
+def mark_cluster_failed(*, content_ids: list[int], assignment_version: str) -> None:
+    if not content_ids:
+        return
+    with db_connection() as connection:
+        with connection.cursor() as cursor:
+            cursor.execute(
+                """
+                update social_content_issue_assignments
+                set assignment_status = 'FAILED',
+                    updated_at = now()
+                where social_content_id = any(%s)
+                  and assignment_version = %s
+                  and issue_id is null
+                  and assignment_status = 'PENDING'
+                """,
+                (content_ids, assignment_version),
+            )
+        connection.commit()
+
+
 def update_issue_lifecycle_statuses(*, cooling_down_after_hours: int, close_after_hours: int) -> dict[str, int]:
     with db_connection() as connection:
         with connection.cursor() as cursor:
