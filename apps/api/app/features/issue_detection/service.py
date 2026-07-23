@@ -11,6 +11,7 @@ from app.clients.llm import ChatMessage, LlmClient, build_llm_provider_config
 from app.config import settings
 from app.features.issue_detection.schemas import IssueDetectionRunRequest, IssueDetectionRunResponse
 from app.repositories.issue_detection_repository import (
+    add_issue_detection_job_tokens,
     assign_content_to_issue,
     claim_embedding_candidates,
     create_issue_and_assign_cluster,
@@ -209,6 +210,7 @@ def generate_issues(
     payload: IssueDetectionRunRequest,
     *,
     llm_client: LlmClient | None = None,
+    job_id: Any | None = None,
 ) -> IssueDetectionRunResponse:
     logger.warning(
         "Issue detection issue generation started: platform=%s max_clusters=%s prompt_version=%s",
@@ -260,7 +262,7 @@ def generate_issues(
             len(cluster.members),
             round(cluster.cohesion, 4),
         )
-        result = _generate_issue_metadata(cluster, client=client)
+        result = _generate_issue_metadata(cluster, client=client, job_id=job_id)
         content_ids = [int(item["id"]) for item in cluster.members]
         if not result["is_valid_issue"]:
             logger.warning(
@@ -314,6 +316,7 @@ def run_issue_detection_pipeline(
     payload: IssueDetectionRunRequest,
     *,
     llm_client: LlmClient | None = None,
+    job_id: Any | None = None,
 ) -> IssueDetectionRunResponse:
     logger.warning(
         "Issue detection pipeline started: platform=%s batch_size=%s force_reprocess=%s",
@@ -327,7 +330,7 @@ def run_issue_detection_pipeline(
     logger.warning("Issue detection pipeline step finished: step=%s result=%s", assignments.step, assignments.model_dump(mode="json"))
     clustering = cluster_pending_contents(payload)
     logger.warning("Issue detection pipeline step finished: step=%s result=%s", clustering.step, clustering.model_dump(mode="json"))
-    generated = generate_issues(payload, llm_client=llm_client)
+    generated = generate_issues(payload, llm_client=llm_client, job_id=job_id)
     logger.warning("Issue detection pipeline step finished: step=%s result=%s", generated.step, generated.model_dump(mode="json"))
     lifecycle = update_issue_lifecycle(payload)
     logger.warning("Issue detection pipeline step finished: step=%s result=%s", lifecycle.step, lifecycle.model_dump(mode="json"))
@@ -520,7 +523,7 @@ def _build_valid_cluster(topic: str, label: int, members: list[dict[str, Any]]) 
     )
 
 
-def _generate_issue_metadata(cluster: IssueCluster, *, client: LlmClient) -> dict[str, Any]:
+def _generate_issue_metadata(cluster: IssueCluster, *, client: LlmClient, job_id: Any | None = None) -> dict[str, Any]:
     payload = {
         "primary_topic": cluster.primary_topic,
         "subtopic": cluster.subtopic,
@@ -528,7 +531,10 @@ def _generate_issue_metadata(cluster: IssueCluster, *, client: LlmClient) -> dic
         "captions": [
             {
                 "id": item["id"],
-                "caption": item["caption_clean"],
+                "caption": _limit_text_tokens(
+                    str(item["caption_clean"]),
+                    settings.issue_detection_llm_max_text_tokens_per_caption,
+                ),
             }
             for item in _representative_members(cluster.members, cluster.centroid)[:3]
         ],
@@ -538,8 +544,14 @@ def _generate_issue_metadata(cluster: IssueCluster, *, client: LlmClient) -> dic
             ChatMessage(role="system", content=PROMPT_PATH.read_text(encoding="utf-8").strip()),
             ChatMessage(role="user", content=json.dumps(payload, ensure_ascii=False)),
         ],
-        max_tokens=512,
+        max_tokens=settings.issue_detection_llm_max_output_tokens,
         temperature=0,
+    )
+    token_counts = _extract_token_counts(result.raw)
+    add_issue_detection_job_tokens(
+        job_id=job_id,
+        input_token_count=token_counts["input_token_count"],
+        output_token_count=token_counts["output_token_count"],
     )
     return _parse_issue_metadata(result.content)
 
@@ -565,6 +577,18 @@ def _parse_issue_metadata(text: str) -> dict[str, Any]:
         "issue_name": issue_name,
         "issue_scope": issue_scope,
         "is_valid_issue": is_valid,
+    }
+
+
+def _extract_token_counts(raw_response: Any) -> dict[str, int | None]:
+    usage = getattr(raw_response, "usage", None)
+    if usage is None:
+        return {"input_token_count": None, "output_token_count": None}
+    return {
+        "input_token_count": getattr(usage, "prompt_tokens", None)
+        or getattr(usage, "input_tokens", None),
+        "output_token_count": getattr(usage, "completion_tokens", None)
+        or getattr(usage, "output_tokens", None),
     }
 
 
@@ -633,6 +657,24 @@ def _cosine(left: list[float], right: list[float]) -> float:
     if not left or not right or len(left) != len(right):
         return 0.0
     return float(sum(a * b for a, b in zip(left, right, strict=True)))
+
+
+def _estimate_tokens(text: str) -> int:
+    return max(1, (len(text) + 2) // 3)
+
+
+def _limit_text_tokens(text: str, max_tokens: int) -> str:
+    if _estimate_tokens(text) <= max_tokens:
+        return text
+    max_chars = max(1, max_tokens * 3)
+    truncated = text[:max_chars].rstrip()
+    newline_boundary = truncated.rfind("\n")
+    if newline_boundary > max_chars // 2:
+        return truncated[:newline_boundary].rstrip()
+    word_boundary = truncated.rfind(" ")
+    if word_boundary > max_chars // 2:
+        return truncated[:word_boundary].rstrip()
+    return truncated
 
 
 def _dominant_subtopic(members: list[dict[str, Any]]) -> str | None:

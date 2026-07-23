@@ -1,8 +1,10 @@
 import { request } from "./client";
 import type {
+  IssueDetectionJobsResponse,
   IssueDetectionRunPayload,
   IssueDetectionRunResponse,
   IssueDetectionStep,
+  PlatformName,
 } from "./types";
 
 export function runIssueDetectionStep(
@@ -14,4 +16,10 @@ export function runIssueDetectionStep(
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(payload),
   });
+}
+
+export function getIssueDetectionJobs(platform: PlatformName, limit = 20) {
+  return request<IssueDetectionJobsResponse>(
+    `/issue-detection/jobs?platform=${encodeURIComponent(platform)}&limit=${limit}`,
+  );
 }

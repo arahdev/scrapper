@@ -68,6 +68,8 @@ class Settings(BaseSettings):
     issue_detection_cluster_cohesion_threshold: float = 0.78
     issue_detection_duplicate_similarity_threshold: float = 0.96
     issue_detection_duplicate_dominance_threshold: float = 0.6
+    issue_detection_llm_max_text_tokens_per_caption: int = 160
+    issue_detection_llm_max_output_tokens: int = 160
     issue_detection_max_embeddings_per_run: int = 200
     issue_detection_max_assignments_per_run: int = 500
     issue_detection_max_cluster_contents_per_topic: int = 500
@@ -202,6 +204,10 @@ class Settings(BaseSettings):
             raise ValueError("ISSUE_DETECTION_DUPLICATE_SIMILARITY_THRESHOLD harus berada di rentang 0 sampai 1.")
         if not 0 <= self.issue_detection_duplicate_dominance_threshold <= 1:
             raise ValueError("ISSUE_DETECTION_DUPLICATE_DOMINANCE_THRESHOLD harus berada di rentang 0 sampai 1.")
+        if self.issue_detection_llm_max_text_tokens_per_caption < 1:
+            raise ValueError("ISSUE_DETECTION_LLM_MAX_TEXT_TOKENS_PER_CAPTION minimal 1.")
+        if self.issue_detection_llm_max_output_tokens < 1:
+            raise ValueError("ISSUE_DETECTION_LLM_MAX_OUTPUT_TOKENS minimal 1.")
         if self.issue_detection_max_embeddings_per_run < 1:
             raise ValueError("ISSUE_DETECTION_MAX_EMBEDDINGS_PER_RUN minimal 1.")
         if self.issue_detection_max_assignments_per_run < 1:

@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import {
   BranchesOutlined,
   CheckCircleOutlined,
@@ -7,10 +7,13 @@ import {
   ReloadOutlined,
   ThunderboltOutlined,
 } from "@ant-design/icons";
-import { Alert, Button, Card, Checkbox, Collapse, Flex, Form, InputNumber, Space, Tag, Typography } from "antd";
+import { Alert, Button, Card, Checkbox, Collapse, Flex, Form, InputNumber, Space, Table, Tag, Typography } from "antd";
+import type { ColumnsType } from "antd/es/table";
 
 import {
+  getIssueDetectionJobs,
   runIssueDetectionStep,
+  type IssueDetectionJob,
   type IssueDetectionRunResponse,
   type IssueDetectionStep,
   type PlatformName,
@@ -74,11 +77,54 @@ export default function IssueDetectionPage({
   const [forceReprocess, setForceReprocess] = useState(false);
   const [runningStep, setRunningStep] = useState<IssueDetectionStep | null>(null);
   const [lastResponse, setLastResponse] = useState<IssueDetectionRunResponse | null>(null);
+  const [jobs, setJobs] = useState<IssueDetectionJob[]>([]);
+  const [jobsLoading, setJobsLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   const selectedPlatformLabel = useMemo(
     () => platformLabel(activePlatform, platforms),
     [activePlatform, platforms],
+  );
+
+  const jobColumns = useMemo<ColumnsType<IssueDetectionJob>>(
+    () => [
+      {
+        title: "Status",
+        dataIndex: "status",
+        render: (status: IssueDetectionJob["status"]) => (
+          <Tag color={status === "SUCCEEDED" ? "success" : status === "FAILED" ? "error" : "processing"}>
+            {status}
+          </Tag>
+        ),
+      },
+      {
+        title: "Step",
+        dataIndex: "step",
+        render: (step: string) => stepLabel(step as IssueDetectionStep),
+      },
+      {
+        title: "Retry",
+        dataIndex: "retry_count",
+        width: 80,
+      },
+      {
+        title: "Tokens",
+        render: (_value: unknown, job: IssueDetectionJob) =>
+          `${job.input_token_count ?? 0} / ${job.output_token_count ?? 0}`,
+      },
+      {
+        title: "Error",
+        dataIndex: "error",
+        ellipsis: true,
+        render: (value?: string | null) => value || "-",
+      },
+      {
+        title: "Started",
+        dataIndex: "started_at",
+        render: (value: string) => new Date(value).toLocaleString(),
+      },
+    ],
+    [],
   );
 
   async function handleRun(step: IssueDetectionStep) {
@@ -92,12 +138,29 @@ export default function IssueDetectionPage({
         force_reprocess: forceReprocess,
       });
       setLastResponse(response);
+      void refreshJobs();
     } catch (exc) {
       setError(exc instanceof Error ? exc.message : "Issue detection gagal dijalankan.");
     } finally {
       setRunningStep(null);
     }
   }
+
+  async function refreshJobs() {
+    setJobsLoading(true);
+    try {
+      const response = await getIssueDetectionJobs(activePlatform, 20);
+      setJobs(response.items);
+    } catch {
+      // Keep the run controls usable even if job history is temporarily unavailable.
+    } finally {
+      setJobsLoading(false);
+    }
+  }
+
+  useEffect(() => {
+    void refreshJobs();
+  }, [activePlatform]);
 
   return (
     <div className="page-section">
@@ -194,6 +257,26 @@ export default function IssueDetectionPage({
               ),
             },
           ]}
+        />
+      </Card>
+
+      <Card
+        className="panel-card"
+        title="Recent Jobs"
+        extra={
+          <Button icon={<ReloadOutlined />} loading={jobsLoading} onClick={() => void refreshJobs()}>
+            Refresh
+          </Button>
+        }
+        style={{ marginTop: 16 }}
+      >
+        <Table
+          rowKey="job_id"
+          size="small"
+          loading={jobsLoading}
+          dataSource={jobs}
+          pagination={false}
+          columns={jobColumns}
         />
       </Card>
     </div>

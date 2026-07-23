@@ -1,11 +1,152 @@
 from __future__ import annotations
 
+import json
 from datetime import UTC, datetime
 from typing import Any
+from uuid import UUID, uuid4
 
 from app.db import db_connection
 
 PROCESSING_STALE_INTERVAL = "30 minutes"
+
+
+def create_issue_detection_job(
+    *,
+    celery_task_id: str | None,
+    platform: str,
+    step: str,
+    payload: dict[str, Any],
+    retry_count: int,
+) -> UUID:
+    job_id = uuid4()
+    now = datetime.now(UTC)
+    with db_connection() as connection:
+        with connection.cursor() as cursor:
+            cursor.execute(
+                """
+                insert into social_issue_detection_jobs (
+                    job_id, celery_task_id, platform, step, status, payload_json,
+                    retry_count, started_at, created_at, updated_at
+                ) values (
+                    %s, %s, %s, %s, 'RUNNING', %s::jsonb,
+                    %s, %s, %s, %s
+                )
+                """,
+                (job_id, celery_task_id, platform, step, json.dumps(payload), retry_count, now, now, now),
+            )
+        connection.commit()
+    return job_id
+
+
+def mark_issue_detection_job_succeeded(
+    *,
+    job_id: UUID,
+    result: dict[str, Any],
+) -> None:
+    with db_connection() as connection:
+        with connection.cursor() as cursor:
+            cursor.execute(
+                """
+                update social_issue_detection_jobs
+                set status = 'SUCCEEDED',
+                    result_json = %s::jsonb,
+                    finished_at = now(),
+                    updated_at = now()
+                where job_id = %s
+                """,
+                (json.dumps(result), job_id),
+            )
+        connection.commit()
+
+
+def mark_issue_detection_job_failed(
+    *,
+    job_id: UUID,
+    error_message: str,
+    retry_count: int,
+    will_retry: bool,
+) -> None:
+    with db_connection() as connection:
+        with connection.cursor() as cursor:
+            cursor.execute(
+                """
+                update social_issue_detection_jobs
+                set status = %s,
+                    error_message = %s,
+                    retry_count = %s,
+                    finished_at = case when %s then null else now() end,
+                    updated_at = now()
+                where job_id = %s
+                """,
+                (
+                    "RETRYING" if will_retry else "FAILED",
+                    error_message[:2_000],
+                    retry_count,
+                    will_retry,
+                    job_id,
+                ),
+            )
+        connection.commit()
+
+
+def add_issue_detection_job_tokens(
+    *,
+    job_id: UUID | None,
+    input_token_count: int | None,
+    output_token_count: int | None,
+) -> None:
+    if job_id is None or (input_token_count is None and output_token_count is None):
+        return
+    with db_connection() as connection:
+        with connection.cursor() as cursor:
+            cursor.execute(
+                """
+                update social_issue_detection_jobs
+                set input_token_count = coalesce(input_token_count, 0) + coalesce(%s, 0),
+                    output_token_count = coalesce(output_token_count, 0) + coalesce(%s, 0),
+                    updated_at = now()
+                where job_id = %s
+                """,
+                (input_token_count, output_token_count, job_id),
+            )
+        connection.commit()
+
+
+def list_issue_detection_jobs(*, platform: str, limit: int = 20) -> list[dict[str, Any]]:
+    with db_connection() as connection:
+        with connection.cursor() as cursor:
+            cursor.execute(
+                """
+                select job_id, celery_task_id, platform, step, status, payload_json, result_json,
+                       error_message, retry_count, input_token_count, output_token_count,
+                       started_at, finished_at, updated_at
+                from social_issue_detection_jobs
+                where platform = %s
+                order by started_at desc
+                limit %s
+                """,
+                (platform, limit),
+            )
+            rows = cursor.fetchall()
+    return [
+        {
+            "job_id": row[0],
+            "celery_task_id": row[1],
+            "platform": row[2],
+            "step": row[3],
+            "status": row[4],
+            "payload": row[5] or {},
+            "result": row[6],
+            "error": row[7],
+            "retry_count": int(row[8] or 0),
+            "input_token_count": row[9],
+            "output_token_count": row[10],
+            "started_at": row[11],
+            "finished_at": row[12],
+            "updated_at": row[13],
+        }
+        for row in rows
+    ]
 
 
 def get_issue_detection_candidate_diagnostics(
@@ -88,7 +229,27 @@ def get_issue_detection_candidate_diagnostics(
                           and ass.assignment_status = 'PENDING'
                           and ass.issue_id is null
                           and coalesce(c.published_at, c.created_at) >= now() - %s::interval
-                    ) as cluster_candidate_count
+                    ) as cluster_candidate_count,
+                    count(distinct c.id) filter (
+                        where c.platform = %s
+                          and emb.embedding_status = 'COMPLETED'
+                          and emb.embedding is not null
+                    ) as embedding_completed_count,
+                    count(distinct c.id) filter (
+                        where c.platform = %s
+                          and emb.embedding_status = 'COMPLETED'
+                          and emb.embedding is not null
+                          and ass.id is null
+                    ) as completed_embedding_missing_assignment_count,
+                    count(distinct c.id) filter (
+                        where c.platform = %s
+                          and ass.assignment_status = 'PENDING'
+                          and ass.issue_id is null
+                    ) as assignment_pending_count,
+                    count(distinct c.id) filter (
+                        where c.platform = %s
+                          and emb.embedding_status = 'PROCESSING'
+                    ) as embedding_processing_count
                 from social_contents c
                 left join social_content_enrichments e on e.social_content_id = c.id
                 left join social_content_embeddings emb
@@ -112,6 +273,10 @@ def get_issue_detection_candidate_diagnostics(
                     f"{assignment_window_days} days",
                     platform,
                     f"{cluster_window_days} days",
+                    platform,
+                    platform,
+                    platform,
+                    platform,
                     embedding_model,
                     embedding_version,
                     assignment_version,
@@ -128,6 +293,10 @@ def get_issue_detection_candidate_diagnostics(
         "assignment_candidate_count": int(row[6] or 0),
         "assignment_candidate_in_window_count": int(row[7] or 0),
         "cluster_candidate_count": int(row[8] or 0),
+        "embedding_completed_count": int(row[9] or 0),
+        "completed_embedding_missing_assignment_count": int(row[10] or 0),
+        "assignment_pending_count": int(row[11] or 0),
+        "embedding_processing_count": int(row[12] or 0),
     }
 
 
@@ -396,6 +565,12 @@ def list_assignment_candidates(
     window_days: int,
     force_reprocess: bool = False,
 ) -> list[dict[str, Any]]:
+    _ensure_pending_assignments_for_completed_embeddings(
+        platform=platform,
+        embedding_model=embedding_model,
+        embedding_version=embedding_version,
+        assignment_version=assignment_version,
+    )
     assignment_clause = "true" if force_reprocess else "ass.assignment_status = 'PENDING' and ass.issue_id is null"
     with db_connection() as connection:
         with connection.cursor() as cursor:
@@ -468,6 +643,63 @@ def list_active_issues(*, primary_topic: str, window_days: int) -> list[dict[str
         }
         for row in rows
     ]
+
+
+def _ensure_pending_assignments_for_completed_embeddings(
+    *,
+    platform: str,
+    embedding_model: str,
+    embedding_version: str,
+    assignment_version: str,
+) -> int:
+    now = datetime.now(UTC)
+    with db_connection() as connection:
+        with connection.cursor() as cursor:
+            cursor.execute(
+                """
+                insert into social_content_issue_assignments (
+                    social_content_id, assignment_version, assignment_status,
+                    created_at, updated_at
+                )
+                select c.id, %s, 'PENDING', %s, %s
+                from social_contents c
+                join social_content_embeddings emb
+                  on emb.social_content_id = c.id
+                 and emb.embedding_model = %s
+                 and emb.embedding_version = %s
+                join lateral (
+                    select e.id
+                    from social_content_enrichments e
+                    where e.social_content_id = c.id
+                      and e.enrichment_status = 'DONE'
+                      and e.should_enrich = true
+                      and e.primary_topic is not null
+                      and e.subtopic is not null
+                    order by e.processed_at desc nulls last, e.id desc
+                    limit 1
+                ) e on true
+                left join social_content_issue_assignments ass
+                  on ass.social_content_id = c.id
+                 and ass.assignment_version = %s
+                where c.platform = %s
+                  and emb.embedding_status = 'COMPLETED'
+                  and emb.embedding is not null
+                  and ass.id is null
+                on conflict (social_content_id, assignment_version) do nothing
+                """,
+                (
+                    assignment_version,
+                    now,
+                    now,
+                    embedding_model,
+                    embedding_version,
+                    assignment_version,
+                    platform,
+                ),
+            )
+            inserted = int(cursor.rowcount or 0)
+        connection.commit()
+    return inserted
 
 
 def assign_content_to_issue(
@@ -545,6 +777,12 @@ def list_cluster_candidates(
     window_days: int,
     limit_per_topic: int,
 ) -> dict[str, list[dict[str, Any]]]:
+    _ensure_pending_assignments_for_completed_embeddings(
+        platform=platform,
+        embedding_model=embedding_model,
+        embedding_version=embedding_version,
+        assignment_version=assignment_version,
+    )
     with db_connection() as connection:
         with connection.cursor() as cursor:
             cursor.execute(

@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+from datetime import datetime
 from typing import Literal
+from uuid import UUID
 
 from pydantic import BaseModel, Field
 
@@ -41,3 +43,24 @@ class IssueDetectionDispatchResponse(BaseModel):
     step: IssuePipelineStep
     requested_batch_size: int
     force_reprocess: bool
+
+
+class IssueDetectionJob(BaseModel):
+    job_id: UUID
+    celery_task_id: str | None = None
+    platform: PlatformName
+    step: str
+    status: str
+    payload: dict[str, object]
+    result: dict[str, object] | None = None
+    error: str | None = None
+    retry_count: int
+    input_token_count: int | None = None
+    output_token_count: int | None = None
+    started_at: datetime
+    finished_at: datetime | None = None
+    updated_at: datetime
+
+
+class IssueDetectionJobsResponse(BaseModel):
+    items: list[IssueDetectionJob]

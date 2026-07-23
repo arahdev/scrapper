@@ -309,6 +309,27 @@ export type IssueDetectionRunResponse = {
   force_reprocess: boolean;
 };
 
+export type IssueDetectionJob = {
+  job_id: string;
+  celery_task_id?: string | null;
+  platform: PlatformName;
+  step: string;
+  status: "RUNNING" | "SUCCEEDED" | "FAILED" | "RETRYING";
+  payload: Record<string, unknown>;
+  result?: Record<string, unknown> | null;
+  error?: string | null;
+  retry_count: number;
+  input_token_count?: number | null;
+  output_token_count?: number | null;
+  started_at: string;
+  finished_at?: string | null;
+  updated_at: string;
+};
+
+export type IssueDetectionJobsResponse = {
+  items: IssueDetectionJob[];
+};
+
 export type SocialContentEnrichmentStatus =
   | "PENDING"
   | "PROCESSING"
