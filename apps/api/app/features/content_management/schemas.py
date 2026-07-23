@@ -39,6 +39,11 @@ class SocialContentManagementListItem(BaseModel):
     primary_topic: str | None = None
     subtopic: str | None = None
     enrichment_status: ContentEnrichmentStatus
+    issue_id: int | None = None
+    issue_name: str | None = None
+    issue_scope: str | None = None
+    issue_status: str | None = None
+    issue_assignment_status: str | None = None
 
 
 class SocialContentManagementListResponse(BaseModel):

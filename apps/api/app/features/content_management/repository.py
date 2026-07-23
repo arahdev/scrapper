@@ -54,7 +54,12 @@ def list_classified_social_contents(
                     e.skip_reason,
                     e.primary_topic,
                     e.subtopic,
-                    e.enrichment_status
+                    e.enrichment_status,
+                    ass.issue_id,
+                    si.name as issue_name,
+                    si.issue_scope,
+                    si.status as issue_status,
+                    ass.assignment_status
                 { _base_from_sql() }
                 {where_sql}
                 order by c.published_at desc nulls last, c.id desc
@@ -93,6 +98,11 @@ def get_classified_social_content_detail(
                     e.primary_topic,
                     e.subtopic,
                     e.enrichment_status,
+                    ass.issue_id,
+                    si.name as issue_name,
+                    si.issue_scope,
+                    si.status as issue_status,
+                    ass.assignment_status,
                     c.content_url,
                     c.content_type,
                     c.media_type,
@@ -151,6 +161,19 @@ def _base_from_sql() -> str:
         order by e.updated_at desc, e.id desc
         limit 1
     ) e on true
+    left join lateral (
+        select
+            a.social_content_id,
+            a.issue_id,
+            a.assignment_status,
+            a.updated_at,
+            a.id
+        from social_content_issue_assignments a
+        where a.social_content_id = c.id
+        order by a.updated_at desc, a.id desc
+        limit 1
+    ) ass on true
+    left join social_issues si on si.id = ass.issue_id
     """
 
 
@@ -206,31 +229,36 @@ def _row_to_list_item(row: tuple[Any, ...]) -> dict[str, Any]:
         "primary_topic": row[7],
         "subtopic": row[8],
         "enrichment_status": row[9],
+        "issue_id": row[10],
+        "issue_name": row[11],
+        "issue_scope": row[12],
+        "issue_status": row[13],
+        "issue_assignment_status": row[14],
     }
 
 
 def _row_to_detail(row: tuple[Any, ...]) -> dict[str, Any]:
-    item = _row_to_list_item(row[:10])
+    item = _row_to_list_item(row[:15])
     item.update(
         {
-            "content_url": row[10],
-            "content_type": row[11],
-            "media_type": row[12],
-            "media_url": row[13],
-            "like_count": row[14],
-            "comment_count": row[15],
-            "share_count": row[16],
-            "view_count": row[17],
-            "repost_count": row[18],
-            "model_provider": row[19],
-            "model_name": row[20],
-            "prompt_version": row[21],
-            "raw_response": row[22],
-            "error_message": row[23],
-            "processed_at": row[24],
-            "input_token_count": row[25],
-            "output_token_count": row[26],
-            "raw_data": row[27],
+            "content_url": row[15],
+            "content_type": row[16],
+            "media_type": row[17],
+            "media_url": row[18],
+            "like_count": row[19],
+            "comment_count": row[20],
+            "share_count": row[21],
+            "view_count": row[22],
+            "repost_count": row[23],
+            "model_provider": row[24],
+            "model_name": row[25],
+            "prompt_version": row[26],
+            "raw_response": row[27],
+            "error_message": row[28],
+            "processed_at": row[29],
+            "input_token_count": row[30],
+            "output_token_count": row[31],
+            "raw_data": row[32],
         }
     )
     return item

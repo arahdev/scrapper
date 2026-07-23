@@ -139,6 +139,22 @@ function statusColor(status: SocialContentEnrichmentStatus) {
   return "warning";
 }
 
+function issueAssignmentColor(status: string | null | undefined) {
+  if (status === "ASSIGNED") {
+    return "success";
+  }
+  if (status === "LOW_CONFIDENCE") {
+    return "warning";
+  }
+  if (status === "FAILED") {
+    return "error";
+  }
+  if (status === "PENDING") {
+    return "processing";
+  }
+  return "default";
+}
+
 function formatNumber(value: number | null | undefined) {
   return value === null || value === undefined ? "-" : value.toLocaleString("id-ID");
 }
@@ -303,6 +319,25 @@ export default function ContentManagementPage({
         key: "enrichment_status",
         width: 130,
         render: (value: SocialContentEnrichmentStatus) => <Tag color={statusColor(value)}>{value}</Tag>,
+      },
+      {
+        title: "Issue",
+        key: "issue",
+        width: 260,
+        render: (_, row) => {
+          if (row.issue_name) {
+            return (
+              <Space size={4} wrap>
+                <Tag color="purple">{row.issue_name}</Tag>
+                {row.issue_scope ? <Tag>{row.issue_scope}</Tag> : null}
+              </Space>
+            );
+          }
+          if (row.issue_assignment_status) {
+            return <Tag color={issueAssignmentColor(row.issue_assignment_status)}>{row.issue_assignment_status}</Tag>;
+          }
+          return "-";
+        },
       },
       {
         title: "",
@@ -523,6 +558,24 @@ export default function ContentManagementPage({
               </Descriptions.Item>
               <Descriptions.Item label="Skip Reason">
                 {selectedDetail.skip_reason ? <Tag>{selectedDetail.skip_reason}</Tag> : "-"}
+              </Descriptions.Item>
+              <Descriptions.Item label="Issue">
+                {selectedDetail.issue_name ? (
+                  <Space size={4} wrap>
+                    <Tag color="purple">{selectedDetail.issue_name}</Tag>
+                    {selectedDetail.issue_scope ? <Tag>{selectedDetail.issue_scope}</Tag> : null}
+                    {selectedDetail.issue_status ? <Tag>{selectedDetail.issue_status}</Tag> : null}
+                  </Space>
+                ) : (
+                  "-"
+                )}
+              </Descriptions.Item>
+              <Descriptions.Item label="Issue Assignment">
+                {selectedDetail.issue_assignment_status ? (
+                  <Tag color={issueAssignmentColor(selectedDetail.issue_assignment_status)}>
+                    {selectedDetail.issue_assignment_status}
+                  </Tag>
+                ) : "-"}
               </Descriptions.Item>
               <Descriptions.Item label="Processed">
                 {formatDate(selectedDetail.processed_at)}

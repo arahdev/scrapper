@@ -379,6 +379,11 @@ export type SocialContentManagementItem = {
   primary_topic: string | null;
   subtopic: string | null;
   enrichment_status: SocialContentEnrichmentStatus;
+  issue_id: number | null;
+  issue_name: string | null;
+  issue_scope: string | null;
+  issue_status: string | null;
+  issue_assignment_status: string | null;
 };
 
 export type SocialContentManagementList = {
