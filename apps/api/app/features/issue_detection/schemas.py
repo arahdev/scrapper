@@ -82,3 +82,48 @@ class IssueDetectionStatusResponse(BaseModel):
     embedding_version: str
     assignment_version: str
     summary: IssueDetectionSummary
+
+
+class SocialIssueListItem(BaseModel):
+    id: int
+    issue_name: str
+    issue_scope: str
+    primary_topic: str
+    subtopic: str | None = None
+    status: str
+    content_count: int
+    first_seen_at: datetime
+    last_seen_at: datetime
+    prompt_version: str
+
+
+class SocialIssueListResponse(BaseModel):
+    items: list[SocialIssueListItem]
+
+
+class SocialIssueContentItem(BaseModel):
+    content_id: int
+    author_username: str | None = None
+    caption: str | None = None
+    published_at: datetime | None = None
+    content_url: str
+    issue_assignment_status: str
+    assigned_at: datetime | None = None
+    similarity: float | None = None
+    cluster_id: str | None = None
+    primary_topic: str | None = None
+    subtopic: str | None = None
+
+
+class SocialIssueDetailResponse(BaseModel):
+    id: int
+    issue_name: str
+    issue_scope: str
+    primary_topic: str
+    subtopic: str | None = None
+    status: str
+    content_count: int
+    first_seen_at: datetime
+    last_seen_at: datetime
+    prompt_version: str
+    contents: list[SocialIssueContentItem]

@@ -348,6 +348,51 @@ export type IssueDetectionStatus = {
   summary: IssueDetectionSummary;
 };
 
+export type SocialIssueListItem = {
+  id: number;
+  issue_name: string;
+  issue_scope: string;
+  primary_topic: string;
+  subtopic: string | null;
+  status: "ACTIVE" | "COOLING_DOWN" | "CLOSED" | "MERGED" | "SPLIT";
+  content_count: number;
+  first_seen_at: string;
+  last_seen_at: string;
+  prompt_version: string;
+};
+
+export type SocialIssueListResponse = {
+  items: SocialIssueListItem[];
+};
+
+export type SocialIssueContentItem = {
+  content_id: number;
+  author_username: string | null;
+  caption: string | null;
+  published_at: string | null;
+  content_url: string;
+  issue_assignment_status: string;
+  assigned_at: string | null;
+  similarity: number | null;
+  cluster_id: string | null;
+  primary_topic: string | null;
+  subtopic: string | null;
+};
+
+export type SocialIssueDetail = {
+  id: number;
+  issue_name: string;
+  issue_scope: string;
+  primary_topic: string;
+  subtopic: string | null;
+  status: "ACTIVE" | "COOLING_DOWN" | "CLOSED" | "MERGED" | "SPLIT";
+  content_count: number;
+  first_seen_at: string;
+  last_seen_at: string;
+  prompt_version: string;
+  contents: SocialIssueContentItem[];
+};
+
 export type SocialContentEnrichmentStatus =
   | "PENDING"
   | "PROCESSING"

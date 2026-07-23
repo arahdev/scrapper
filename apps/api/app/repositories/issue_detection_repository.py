@@ -10,6 +10,10 @@ from app.db import db_connection
 PROCESSING_STALE_INTERVAL = "30 minutes"
 
 
+class SocialIssueNotFoundError(Exception):
+    pass
+
+
 def create_issue_detection_job(
     *,
     celery_task_id: str | None,
@@ -364,6 +368,156 @@ def get_issue_detection_status_summary(
         "failed_count": int(row[4] or 0),
         "embedding_completed_count": int(row[5] or 0),
         "processing_count": int(row[6] or 0),
+    }
+
+
+def list_social_issues(*, platform: str, assignment_version: str, limit: int = 100) -> list[dict[str, Any]]:
+    safe_limit = max(1, min(limit, 500))
+    with db_connection() as connection:
+        with connection.cursor() as cursor:
+            cursor.execute(
+                """
+                select
+                    si.id,
+                    si.name,
+                    si.issue_scope,
+                    si.primary_topic,
+                    si.subtopic,
+                    si.status,
+                    count(distinct ass.social_content_id) as content_count,
+                    si.first_seen_at,
+                    si.last_seen_at,
+                    si.prompt_version
+                from social_issues si
+                join social_content_issue_assignments ass
+                  on ass.issue_id = si.id
+                 and ass.assignment_version = %s
+                 and ass.assignment_status = 'ASSIGNED'
+                join social_contents c
+                  on c.id = ass.social_content_id
+                 and c.platform = %s
+                group by
+                    si.id, si.name, si.issue_scope, si.primary_topic, si.subtopic,
+                    si.status, si.first_seen_at, si.last_seen_at, si.prompt_version
+                order by si.last_seen_at desc, si.id desc
+                limit %s
+                """,
+                (assignment_version, platform, safe_limit),
+            )
+            rows = cursor.fetchall()
+    return [
+        {
+            "id": int(row[0]),
+            "issue_name": row[1],
+            "issue_scope": row[2],
+            "primary_topic": row[3],
+            "subtopic": row[4],
+            "status": row[5],
+            "content_count": int(row[6] or 0),
+            "first_seen_at": row[7],
+            "last_seen_at": row[8],
+            "prompt_version": row[9],
+        }
+        for row in rows
+    ]
+
+
+def get_social_issue_detail(*, issue_id: int, platform: str, assignment_version: str) -> dict[str, Any]:
+    with db_connection() as connection:
+        with connection.cursor() as cursor:
+            cursor.execute(
+                """
+                select
+                    si.id,
+                    si.name,
+                    si.issue_scope,
+                    si.primary_topic,
+                    si.subtopic,
+                    si.status,
+                    count(distinct ass.social_content_id) as content_count,
+                    si.first_seen_at,
+                    si.last_seen_at,
+                    si.prompt_version
+                from social_issues si
+                join social_content_issue_assignments ass
+                  on ass.issue_id = si.id
+                 and ass.assignment_version = %s
+                 and ass.assignment_status = 'ASSIGNED'
+                join social_contents c
+                  on c.id = ass.social_content_id
+                 and c.platform = %s
+                where si.id = %s
+                group by
+                    si.id, si.name, si.issue_scope, si.primary_topic, si.subtopic,
+                    si.status, si.first_seen_at, si.last_seen_at, si.prompt_version
+                """,
+                (assignment_version, platform, issue_id),
+            )
+            issue_row = cursor.fetchone()
+            if issue_row is None:
+                raise SocialIssueNotFoundError("Issue tidak ditemukan untuk platform ini.")
+
+            cursor.execute(
+                """
+                select
+                    c.id,
+                    c.author_username,
+                    c.caption,
+                    c.published_at,
+                    c.content_url,
+                    ass.assignment_status,
+                    ass.assigned_at,
+                    ass.similarity,
+                    ass.cluster_id,
+                    e.primary_topic,
+                    e.subtopic
+                from social_content_issue_assignments ass
+                join social_contents c
+                  on c.id = ass.social_content_id
+                 and c.platform = %s
+                left join lateral (
+                    select e.primary_topic, e.subtopic, e.id
+                    from social_content_enrichments e
+                    where e.social_content_id = c.id
+                    order by e.processed_at desc nulls last, e.id desc
+                    limit 1
+                ) e on true
+                where ass.issue_id = %s
+                  and ass.assignment_version = %s
+                  and ass.assignment_status = 'ASSIGNED'
+                order by ass.assigned_at desc nulls last, c.published_at desc nulls last, c.id desc
+                """,
+                (platform, issue_id, assignment_version),
+            )
+            content_rows = cursor.fetchall()
+
+    return {
+        "id": int(issue_row[0]),
+        "issue_name": issue_row[1],
+        "issue_scope": issue_row[2],
+        "primary_topic": issue_row[3],
+        "subtopic": issue_row[4],
+        "status": issue_row[5],
+        "content_count": int(issue_row[6] or 0),
+        "first_seen_at": issue_row[7],
+        "last_seen_at": issue_row[8],
+        "prompt_version": issue_row[9],
+        "contents": [
+            {
+                "content_id": int(row[0]),
+                "author_username": row[1],
+                "caption": row[2],
+                "published_at": row[3],
+                "content_url": row[4],
+                "issue_assignment_status": row[5],
+                "assigned_at": row[6],
+                "similarity": float(row[7]) if row[7] is not None else None,
+                "cluster_id": row[8],
+                "primary_topic": row[9],
+                "subtopic": row[10],
+            }
+            for row in content_rows
+        ],
     }
 
 

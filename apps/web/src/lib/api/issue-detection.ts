@@ -3,6 +3,8 @@ import type {
   IssueDetectionJobsResponse,
   IssueDetectionRunPayload,
   IssueDetectionRunResponse,
+  SocialIssueDetail,
+  SocialIssueListResponse,
   IssueDetectionStatus,
   IssueDetectionStep,
   PlatformName,
@@ -28,5 +30,17 @@ export function getIssueDetectionJobs(platform: PlatformName, limit = 20) {
 export function getIssueDetectionStatus(platform: PlatformName) {
   return request<IssueDetectionStatus>(
     `/issue-detection/status?platform=${encodeURIComponent(platform)}`,
+  );
+}
+
+export function listSocialIssues(platform: PlatformName, limit = 100) {
+  return request<SocialIssueListResponse>(
+    `/issue-detection/issues?platform=${encodeURIComponent(platform)}&limit=${limit}`,
+  );
+}
+
+export function getSocialIssueDetail(issueId: number, platform: PlatformName) {
+  return request<SocialIssueDetail>(
+    `/issue-detection/issues/${issueId}?platform=${encodeURIComponent(platform)}`,
   );
 }

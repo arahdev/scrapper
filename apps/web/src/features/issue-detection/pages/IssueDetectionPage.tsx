@@ -5,21 +5,26 @@ import {
   ClusterOutlined,
   CloseCircleOutlined,
   NodeIndexOutlined,
+  EyeOutlined,
   ReloadOutlined,
   ThunderboltOutlined,
 } from "@ant-design/icons";
-import { Alert, Button, Card, Checkbox, Col, Collapse, Flex, Form, InputNumber, Row, Space, Table, Tag, Typography } from "antd";
+import { Alert, Button, Card, Checkbox, Col, Collapse, Descriptions, Drawer, Flex, Form, InputNumber, Row, Space, Table, Tabs, Tag, Typography } from "antd";
 import type { ColumnsType } from "antd/es/table";
 
 import {
+  getSocialIssueDetail,
   getIssueDetectionJobs,
   getIssueDetectionStatus,
+  listSocialIssues,
   runIssueDetectionStep,
   type IssueDetectionJob,
   type IssueDetectionRunResponse,
   type IssueDetectionStatus,
   type IssueDetectionStep,
   type PlatformName,
+  type SocialIssueDetail,
+  type SocialIssueListItem,
   type SocialPlatform,
 } from "../../../lib/api";
 import { platformLabel } from "../../../lib/app-helpers";
@@ -76,12 +81,17 @@ export default function IssueDetectionPage({
   activePlatform,
   platforms,
 }: IssueDetectionPageProps) {
+  const [activeTab, setActiveTab] = useState("pipeline");
   const [batchSize, setBatchSize] = useState(100);
   const [forceReprocess, setForceReprocess] = useState(false);
   const [runningStep, setRunningStep] = useState<IssueDetectionStep | null>(null);
   const [lastResponse, setLastResponse] = useState<IssueDetectionRunResponse | null>(null);
   const [status, setStatus] = useState<IssueDetectionStatus | null>(null);
   const [jobs, setJobs] = useState<IssueDetectionJob[]>([]);
+  const [issues, setIssues] = useState<SocialIssueListItem[]>([]);
+  const [issuesLoading, setIssuesLoading] = useState(false);
+  const [selectedIssue, setSelectedIssue] = useState<SocialIssueDetail | null>(null);
+  const [issueDetailLoading, setIssueDetailLoading] = useState(false);
   const [statusLoading, setStatusLoading] = useState(false);
   const [jobsLoading, setJobsLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -132,6 +142,108 @@ export default function IssueDetectionPage({
     [],
   );
 
+  const issueColumns = useMemo<ColumnsType<SocialIssueListItem>>(
+    () => [
+      {
+        title: "Issue",
+        key: "issue_name",
+        render: (_value, issue) => (
+          <Flex vertical gap={2}>
+            <Text strong>{issue.issue_name}</Text>
+            <Space size={4} wrap>
+              <Tag color="purple">{issue.issue_scope}</Tag>
+              <Tag color="blue">{issue.primary_topic}</Tag>
+              {issue.subtopic ? <Tag>{issue.subtopic}</Tag> : null}
+            </Space>
+          </Flex>
+        ),
+      },
+      {
+        title: "Status",
+        dataIndex: "status",
+        width: 140,
+        render: (value: SocialIssueListItem["status"]) => <Tag color={value === "ACTIVE" ? "success" : "default"}>{value}</Tag>,
+      },
+      {
+        title: "Contents",
+        dataIndex: "content_count",
+        width: 100,
+      },
+      {
+        title: "First Seen",
+        dataIndex: "first_seen_at",
+        width: 180,
+        render: (value: string) => new Date(value).toLocaleString(),
+      },
+      {
+        title: "Last Seen",
+        dataIndex: "last_seen_at",
+        width: 180,
+        render: (value: string) => new Date(value).toLocaleString(),
+      },
+      {
+        title: "",
+        key: "action",
+        width: 72,
+        render: (_value, issue) => (
+          <Button
+            type="text"
+            icon={<EyeOutlined />}
+            aria-label="Lihat detail issue"
+            onClick={() => void openIssue(issue.id)}
+          />
+        ),
+      },
+    ],
+    [],
+  );
+
+  const issueContentColumns = useMemo<ColumnsType<NonNullable<SocialIssueDetail>["contents"][number]>>(
+    () => [
+      {
+        title: "Author",
+        dataIndex: "author_username",
+        width: 160,
+        render: (value: string | null) => value || "-",
+      },
+      {
+        title: "Caption",
+        dataIndex: "caption",
+        ellipsis: true,
+        render: (value: string | null) => value || "-",
+      },
+      {
+        title: "Published",
+        dataIndex: "published_at",
+        width: 180,
+        render: (value: string | null) => (value ? new Date(value).toLocaleString() : "-"),
+      },
+      {
+        title: "Assigned",
+        dataIndex: "assigned_at",
+        width: 180,
+        render: (value: string | null) => (value ? new Date(value).toLocaleString() : "-"),
+      },
+      {
+        title: "Similarity",
+        dataIndex: "similarity",
+        width: 110,
+        render: (value: number | null) => (value === null ? "-" : value.toFixed(4)),
+      },
+      {
+        title: "Link",
+        dataIndex: "content_url",
+        width: 100,
+        render: (value: string) => (
+          <Button type="link" href={value} target="_blank" rel="noreferrer">
+            Open
+          </Button>
+        ),
+      },
+    ],
+    [],
+  );
+
   const summary = status?.summary;
 
   async function handleRun(step: IssueDetectionStep) {
@@ -147,6 +259,7 @@ export default function IssueDetectionPage({
       setLastResponse(response);
       void refreshStatus();
       void refreshJobs();
+      void refreshIssues();
     } catch (exc) {
       setError(exc instanceof Error ? exc.message : "Issue detection gagal dijalankan.");
     } finally {
@@ -166,6 +279,18 @@ export default function IssueDetectionPage({
     }
   }
 
+  async function refreshIssues() {
+    setIssuesLoading(true);
+    try {
+      const response = await listSocialIssues(activePlatform, 100);
+      setIssues(response.items);
+    } catch {
+      // Keep pipeline controls usable if issue list is unavailable.
+    } finally {
+      setIssuesLoading(false);
+    }
+  }
+
   async function refreshStatus() {
     setStatusLoading(true);
     try {
@@ -178,9 +303,24 @@ export default function IssueDetectionPage({
     }
   }
 
+  async function openIssue(issueId: number) {
+    setIssueDetailLoading(true);
+    setSelectedIssue(null);
+    try {
+      const response = await getSocialIssueDetail(issueId, activePlatform);
+      setSelectedIssue(response);
+    } catch (exc) {
+      setError(exc instanceof Error ? exc.message : "Gagal mengambil detail issue.");
+    } finally {
+      setIssueDetailLoading(false);
+    }
+  }
+
   useEffect(() => {
     void refreshStatus();
     void refreshJobs();
+    void refreshIssues();
+    setSelectedIssue(null);
   }, [activePlatform]);
 
   return (
@@ -246,110 +386,192 @@ export default function IssueDetectionPage({
         </Col>
       </Row>
 
-      <Card className="panel-card" title="Pipeline Control" style={{ marginTop: 20 }}>
-        <Flex vertical gap={16}>
-          <Alert
-            type="info"
-            showIcon
-            message="Gunakan Run Pipeline untuk menjalankan issue detection end-to-end."
-          />
-          <Form layout="inline">
-            <Form.Item label="Batch Size">
-              <InputNumber min={1} max={1000} value={batchSize} onChange={(value) => setBatchSize(value || 1)} />
-            </Form.Item>
-            <Form.Item>
-              <Checkbox checked={forceReprocess} onChange={(event) => setForceReprocess(event.target.checked)}>
-                Force reprocess
-              </Checkbox>
-            </Form.Item>
-            <Form.Item>
-              <Button
-                type="primary"
-                icon={<ThunderboltOutlined />}
-                loading={runningStep === "run_issue_detection_pipeline"}
-                onClick={() => void handleRun("run_issue_detection_pipeline")}
-              >
-                Run Pipeline
-              </Button>
-            </Form.Item>
-          </Form>
+      <Tabs
+        activeKey={activeTab}
+        onChange={setActiveTab}
+        style={{ marginTop: 20 }}
+        items={[
+          {
+            key: "pipeline",
+            label: "Pipeline",
+            children: (
+              <>
+                <Card className="panel-card">
+                  <Flex vertical gap={16}>
+                    <Alert
+                      type="info"
+                      showIcon
+                      message="Gunakan Run Pipeline untuk menjalankan issue detection end-to-end."
+                    />
+                    <Form layout="inline">
+                      <Form.Item label="Batch Size">
+                        <InputNumber min={1} max={1000} value={batchSize} onChange={(value) => setBatchSize(value || 1)} />
+                      </Form.Item>
+                      <Form.Item>
+                        <Checkbox checked={forceReprocess} onChange={(event) => setForceReprocess(event.target.checked)}>
+                          Force reprocess
+                        </Checkbox>
+                      </Form.Item>
+                      <Form.Item>
+                        <Button
+                          type="primary"
+                          icon={<ThunderboltOutlined />}
+                          loading={runningStep === "run_issue_detection_pipeline"}
+                          onClick={() => void handleRun("run_issue_detection_pipeline")}
+                        >
+                          Run Pipeline
+                        </Button>
+                      </Form.Item>
+                    </Form>
 
-          {lastResponse ? (
-            <Alert
-              type="success"
-              showIcon
-              icon={<CheckCircleOutlined />}
-              message={`${stepLabel(lastResponse.step)} masuk queue. Task ${lastResponse.task_id}.`}
-            />
-          ) : null}
-          {error ? (
-            <Alert type="error" showIcon icon={<CloseCircleOutlined />} message={error} />
-          ) : null}
-        </Flex>
-      </Card>
+                    {lastResponse ? (
+                      <Alert
+                        type="success"
+                        showIcon
+                        icon={<CheckCircleOutlined />}
+                        message={`${stepLabel(lastResponse.step)} masuk queue. Task ${lastResponse.task_id}.`}
+                      />
+                    ) : null}
+                    {error ? (
+                      <Alert type="error" showIcon icon={<CloseCircleOutlined />} message={error} />
+                    ) : null}
+                  </Flex>
+                </Card>
 
-      <Card className="panel-card" style={{ marginTop: 16 }}>
-        <Collapse
-          ghost
-          items={[
-            {
-              key: "manual-steps",
-              label: (
-                <Space>
-                  <BranchesOutlined />
-                  <span>Advanced manual steps</span>
-                </Space>
-              ),
-              children: (
-                <Flex vertical gap={12}>
-                  {STEP_CONFIGS.map((item) => (
-                    <Flex key={item.step} align="center" justify="space-between" gap={16} wrap="wrap">
-                      <div>
-                        <Text strong>{item.label}</Text>
-                        <Paragraph type="secondary" style={{ margin: 0 }}>
-                          {item.description}
-                        </Paragraph>
-                      </div>
-                      <Button
-                        icon={<ReloadOutlined />}
-                        loading={runningStep === item.step}
-                        onClick={() => void handleRun(item.step)}
-                      >
-                        Run
+                <Card className="panel-card" style={{ marginTop: 16 }}>
+                  <Collapse
+                    ghost
+                    items={[
+                      {
+                        key: "manual-steps",
+                        label: (
+                          <Space>
+                            <BranchesOutlined />
+                            <span>Advanced manual steps</span>
+                          </Space>
+                        ),
+                        children: (
+                          <Flex vertical gap={12}>
+                            {STEP_CONFIGS.map((item) => (
+                              <Flex key={item.step} align="center" justify="space-between" gap={16} wrap="wrap">
+                                <div>
+                                  <Text strong>{item.label}</Text>
+                                  <Paragraph type="secondary" style={{ margin: 0 }}>
+                                    {item.description}
+                                  </Paragraph>
+                                </div>
+                                <Button
+                                  icon={<ReloadOutlined />}
+                                  loading={runningStep === item.step}
+                                  onClick={() => void handleRun(item.step)}
+                                >
+                                  Run
+                                </Button>
+                              </Flex>
+                            ))}
+                          </Flex>
+                        ),
+                      },
+                    ]}
+                  />
+                </Card>
+
+                <Card
+                  className="panel-card"
+                  title="Recent Jobs"
+                  extra={
+                    <Space>
+                      <Button icon={<ClusterOutlined />} loading={statusLoading} onClick={() => void refreshStatus()}>
+                        Refresh Summary
                       </Button>
-                    </Flex>
-                  ))}
-                </Flex>
-              ),
-            },
-          ]}
-        />
-      </Card>
+                      <Button icon={<ReloadOutlined />} loading={jobsLoading} onClick={() => void refreshJobs()}>
+                        Refresh Jobs
+                      </Button>
+                    </Space>
+                  }
+                  style={{ marginTop: 16 }}
+                >
+                  <Table
+                    rowKey="job_id"
+                    size="small"
+                    loading={jobsLoading}
+                    dataSource={jobs}
+                    pagination={false}
+                    columns={jobColumns}
+                  />
+                </Card>
+              </>
+            ),
+          },
+          {
+            key: "issues",
+            label: "Issues",
+            children: (
+              <Card
+                className="panel-card"
+                title="Detected Issues"
+                extra={
+                  <Button icon={<ReloadOutlined />} loading={issuesLoading} onClick={() => void refreshIssues()}>
+                    Refresh Issues
+                  </Button>
+                }
+              >
+                <Table
+                  rowKey="id"
+                  size="small"
+                  loading={issuesLoading}
+                  dataSource={issues}
+                  columns={issueColumns}
+                  pagination={{ pageSize: 10 }}
+                  scroll={{ x: 980 }}
+                />
+              </Card>
+            ),
+          },
+        ]}
+      />
 
-      <Card
-        className="panel-card"
-        title="Recent Jobs"
-        extra={
-          <Space>
-            <Button icon={<ClusterOutlined />} loading={statusLoading} onClick={() => void refreshStatus()}>
-              Refresh Summary
-            </Button>
-            <Button icon={<ReloadOutlined />} loading={jobsLoading} onClick={() => void refreshJobs()}>
-              Refresh Jobs
-            </Button>
-          </Space>
-        }
-        style={{ marginTop: 16 }}
+      <Drawer
+        open={Boolean(selectedIssue) || issueDetailLoading}
+        title={selectedIssue?.issue_name || "Detail Issue"}
+        width="min(980px, 100vw)"
+        onClose={() => setSelectedIssue(null)}
       >
-        <Table
-          rowKey="job_id"
-          size="small"
-          loading={jobsLoading}
-          dataSource={jobs}
-          pagination={false}
-          columns={jobColumns}
-        />
-      </Card>
+        {selectedIssue ? (
+          <Flex vertical gap={16}>
+            <Descriptions bordered column={1} size="small">
+              <Descriptions.Item label="Scope">
+                <Tag color="purple">{selectedIssue.issue_scope}</Tag>
+              </Descriptions.Item>
+              <Descriptions.Item label="Status">
+                <Tag color={selectedIssue.status === "ACTIVE" ? "success" : "default"}>{selectedIssue.status}</Tag>
+              </Descriptions.Item>
+              <Descriptions.Item label="Topic">
+                <Space size={4} wrap>
+                  <Tag color="blue">{selectedIssue.primary_topic}</Tag>
+                  {selectedIssue.subtopic ? <Tag>{selectedIssue.subtopic}</Tag> : null}
+                </Space>
+              </Descriptions.Item>
+              <Descriptions.Item label="Content Count">{selectedIssue.content_count}</Descriptions.Item>
+              <Descriptions.Item label="First Seen">{new Date(selectedIssue.first_seen_at).toLocaleString()}</Descriptions.Item>
+              <Descriptions.Item label="Last Seen">{new Date(selectedIssue.last_seen_at).toLocaleString()}</Descriptions.Item>
+              <Descriptions.Item label="Prompt Version">{selectedIssue.prompt_version}</Descriptions.Item>
+            </Descriptions>
+
+            <Card className="panel-card" size="small" title="Assigned Contents">
+              <Table
+                rowKey="content_id"
+                size="small"
+                loading={issueDetailLoading}
+                dataSource={selectedIssue.contents}
+                columns={issueContentColumns}
+                pagination={{ pageSize: 8 }}
+                scroll={{ x: 1080 }}
+              />
+            </Card>
+          </Flex>
+        ) : null}
+      </Drawer>
     </div>
   );
 }
