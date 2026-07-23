@@ -1,0 +1,22 @@
+Tentukan apakah caption-caption ini membentuk satu isu publik yang koheren.
+
+Jika valid:
+- isi `issue_name` dengan nama isu yang singkat, faktual, netral, maksimal 12 kata
+- isi `issue_scope` dengan `SPECIFIC` atau `GENERAL`
+
+Jika tidak valid:
+- set `is_valid_issue=false`
+- isi `issue_name` dengan string kosong
+- isi `issue_scope` dengan string kosong
+
+Aturan:
+- `SPECIFIC` untuk kejadian, kasus, kebijakan, tokoh, tempat, organisasi, produk, atau perkembangan yang sama
+- `GENERAL` untuk beberapa perkembangan berbeda tetapi masih satu tema publik yang jelas
+- jangan tambahkan penjelasan
+- jangan tambahkan reasoning
+- jangan pakai markdown fence
+- balas langsung satu object JSON valid saja
+- jangan tambahkan field lain
+
+Schema:
+{"issue_name":"","issue_scope":"","is_valid_issue":false}

@@ -115,6 +115,13 @@ alembic upgrade head
 or ./.venv/bin/alembic upgrade head
 ```
 
+Dependency `issue_detection` tidak ikut install default karena membutuhkan embedding stack yang besar. Jika ingin menjalankan task embedding/issue detection di development CPU-only, install Torch CPU lebih dulu lalu extra feature:
+
+```bash
+python -m pip install torch --index-url https://download.pytorch.org/whl/cpu
+python -m pip install -e ".[issue-detection]" -c constraints.issue-detection-cpu.txt
+```
+
 Jalankan FastAPI di terminal pertama:
 
 ```bash

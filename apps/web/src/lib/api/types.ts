@@ -287,6 +287,112 @@ export type ContentEnrichmentRunResponse = ContentEnrichmentStatus & {
   batch_size: number;
 };
 
+export type IssueDetectionStep =
+  | "generate_pending_embeddings"
+  | "assign_existing_issues"
+  | "cluster_pending_contents"
+  | "generate_issues"
+  | "run_issue_detection_pipeline"
+  | "update_issue_lifecycle";
+
+export type IssueDetectionRunPayload = {
+  platform: PlatformName;
+  batch_size: number;
+  force_reprocess: boolean;
+};
+
+export type IssueDetectionRunResponse = {
+  task_id: string;
+  queued: boolean;
+  step: IssueDetectionStep;
+  requested_batch_size: number;
+  force_reprocess: boolean;
+};
+
+export type IssueDetectionJob = {
+  job_id: string;
+  celery_task_id?: string | null;
+  platform: PlatformName;
+  step: string;
+  status: "RUNNING" | "SUCCEEDED" | "FAILED" | "RETRYING";
+  payload: Record<string, unknown>;
+  result?: Record<string, unknown> | null;
+  error?: string | null;
+  retry_count: number;
+  input_token_count?: number | null;
+  output_token_count?: number | null;
+  started_at: string;
+  finished_at?: string | null;
+  updated_at: string;
+};
+
+export type IssueDetectionJobsResponse = {
+  items: IssueDetectionJob[];
+};
+
+export type IssueDetectionSummary = {
+  eligible_content_count: number;
+  assigned_count: number;
+  pending_count: number;
+  processing_count: number;
+  low_confidence_count: number;
+  failed_count: number;
+  embedding_completed_count: number;
+};
+
+export type IssueDetectionStatus = {
+  platform: PlatformName;
+  embedding_model: string;
+  embedding_version: string;
+  assignment_version: string;
+  summary: IssueDetectionSummary;
+};
+
+export type SocialIssueListItem = {
+  id: number;
+  issue_name: string;
+  issue_scope: string;
+  primary_topic: string;
+  subtopic: string | null;
+  status: "ACTIVE" | "COOLING_DOWN" | "CLOSED" | "MERGED" | "SPLIT";
+  content_count: number;
+  first_seen_at: string;
+  last_seen_at: string;
+  prompt_version: string;
+};
+
+export type SocialIssueListResponse = {
+  items: SocialIssueListItem[];
+};
+
+export type SocialIssueContentItem = {
+  content_id: number;
+  author_username: string | null;
+  caption: string | null;
+  published_at: string | null;
+  content_url: string;
+  issue_assignment_status: string;
+  assigned_at: string | null;
+  similarity: number | null;
+  cluster_id: string | null;
+  primary_topic: string | null;
+  subtopic: string | null;
+};
+
+export type SocialIssueDetail = {
+  id: number;
+  issue_name: string;
+  issue_scope: string;
+  primary_topic: string;
+  subtopic: string | null;
+  status: "ACTIVE" | "COOLING_DOWN" | "CLOSED" | "MERGED" | "SPLIT";
+  content_count: number;
+  first_seen_at: string;
+  last_seen_at: string;
+  prompt_version: string;
+  contents: SocialIssueContentItem[];
+};
+
 export type SocialContentEnrichmentStatus =
   | "PENDING"
   | "PROCESSING"
@@ -318,6 +424,11 @@ export type SocialContentManagementItem = {
   primary_topic: string | null;
   subtopic: string | null;
   enrichment_status: SocialContentEnrichmentStatus;
+  issue_id: number | null;
+  issue_name: string | null;
+  issue_scope: string | null;
+  issue_status: string | null;
+  issue_assignment_status: string | null;
 };
 
 export type SocialContentManagementList = {

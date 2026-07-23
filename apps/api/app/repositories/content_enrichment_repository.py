@@ -3,6 +3,7 @@ from __future__ import annotations
 from datetime import UTC, datetime
 from typing import Any
 
+from app.config import settings
 from app.db import db_connection
 from app.features.shared.platforms import PlatformName
 
@@ -183,6 +184,53 @@ def save_content_enrichment_results(
                 """,
                 rows,
             )
+            enriched_content_ids = [
+                int(result["id"])
+                for result in results
+                if bool(result["should_enrich"]) and result.get("primary_topic") and result.get("subtopic")
+            ]
+            if enriched_content_ids:
+                cursor.executemany(
+                    """
+                    insert into social_content_embeddings (
+                        social_content_id, embedding_status, embedding_model, embedding_version,
+                        created_at, updated_at
+                    ) values (
+                        %s, 'PENDING', %s, %s,
+                        now(), now()
+                    )
+                    on conflict (social_content_id, embedding_model, embedding_version) do update
+                    set embedding_status = 'PENDING',
+                        error_message = null,
+                        updated_at = excluded.updated_at
+                    where social_content_embeddings.embedding_status in ('PENDING', 'FAILED')
+                    """,
+                    [
+                        (
+                            content_id,
+                            settings.issue_detection_embedding_model,
+                            settings.issue_detection_embedding_version,
+                        )
+                        for content_id in enriched_content_ids
+                    ],
+                )
+                cursor.executemany(
+                    """
+                    insert into social_content_issue_assignments (
+                        social_content_id, assignment_version, assignment_status, created_at, updated_at
+                    ) values (
+                        %s, %s, 'PENDING', now(), now()
+                    )
+                    on conflict (social_content_id, assignment_version) do update
+                    set updated_at = excluded.updated_at
+                    where social_content_issue_assignments.assignment_status <> 'ASSIGNED'
+                      and social_content_issue_assignments.issue_id is null
+                    """,
+                    [
+                        (content_id, settings.issue_detection_assignment_version)
+                        for content_id in enriched_content_ids
+                    ],
+                )
         connection.commit()
 
 
@@ -362,7 +410,7 @@ def _ensure_content_enrichment_config(
 ) -> int:
     cursor.execute(
         """
-        insert into social_content_enrichment_configs (
+        insert into content_enrichment_configs (
             model_provider, model_name, prompt_version, created_at, updated_at
         ) values (
             %s, %s, %s, %s, %s
@@ -387,7 +435,7 @@ def _get_content_enrichment_config_id(
     cursor.execute(
         """
         select id
-        from social_content_enrichment_configs
+        from content_enrichment_configs
         where model_provider = %s
           and model_name = %s
           and prompt_version = %s

@@ -44,7 +44,7 @@ class DatabasePipelineStore:
                     """
                     select mode, started_at, last_scheduled_run_at, next_scheduled_run_at,
                            interval_label, message
-                    from social_pipeline_statuses
+                    from pipeline_statuses
                     where platform = %s
                     """,
                     (platform,),
@@ -64,7 +64,7 @@ class DatabasePipelineStore:
             with connection.cursor() as cursor:
                 cursor.execute(
                     """
-                    insert into social_pipeline_statuses (
+                    insert into pipeline_statuses (
                         platform, mode, started_at, last_scheduled_run_at, next_scheduled_run_at,
                         interval_label, message, auto_payload_json, created_at, updated_at
                     ) values (%s, %s, %s, %s, %s, %s, %s, %s::jsonb, %s, %s)
@@ -75,7 +75,7 @@ class DatabasePipelineStore:
                         next_scheduled_run_at = excluded.next_scheduled_run_at,
                         interval_label = excluded.interval_label,
                         message = excluded.message,
-                        auto_payload_json = coalesce(excluded.auto_payload_json, social_pipeline_statuses.auto_payload_json),
+                        auto_payload_json = coalesce(excluded.auto_payload_json, pipeline_statuses.auto_payload_json),
                         updated_at = excluded.updated_at
                     returning mode, started_at, last_scheduled_run_at, next_scheduled_run_at,
                               interval_label, message
@@ -151,7 +151,7 @@ class DatabasePipelineStore:
             with connection.cursor() as cursor:
                 cursor.execute(
                     """
-                    update social_pipeline_statuses
+                    update pipeline_statuses
                     set last_scheduled_run_at = %s,
                         next_scheduled_run_at = %s,
                         interval_label = %s,
@@ -213,7 +213,7 @@ class DatabasePipelineStore:
             with connection.cursor() as cursor:
                 cursor.execute(
                     """
-                    insert into social_pipeline_executions (
+                    insert into pipeline_runs (
                         job_id, platform, execution_type, job_type, target_account_id, target_account, status,
                         assigned_worker, started_at, finished_at, stage_progress_json, duration, error_message,
                         found, new_count, processed, failed, retry_kind, retry_payload_json,
@@ -281,7 +281,7 @@ class DatabasePipelineStore:
                     select job_id, platform, execution_type, job_type, target_account_id, target_account, status,
                            assigned_worker, started_at, finished_at, stage_progress_json, duration, error_message,
                            found, new_count, processed, failed
-                    from social_pipeline_executions
+                    from pipeline_runs
                     where platform = %s
                     order by coalesce(started_at, created_at) desc, created_at desc
                     limit 100
@@ -321,7 +321,7 @@ class DatabasePipelineStore:
                     select job_id, platform, execution_type, job_type, target_account_id, target_account, status,
                            assigned_worker, started_at, finished_at, stage_progress_json, duration, error_message,
                            found, new_count, processed, failed
-                    from social_pipeline_executions
+                    from pipeline_runs
                     where platform = %s and job_id = %s
                     limit 1
                     """,
@@ -359,7 +359,7 @@ class DatabasePipelineStore:
                 cursor.execute(
                     """
                     select 1
-                    from social_pipeline_executions
+                    from pipeline_runs
                     where platform = %s
                       and status in ('running', 'queued', 'pending')
                       and (%s::text is null or job_type = %s)
@@ -384,7 +384,7 @@ class DatabasePipelineStore:
                 cursor.execute(
                     """
                     select distinct target_account_id
-                    from social_pipeline_executions
+                    from pipeline_runs
                     where platform = %s
                       and status in ('running', 'queued', 'pending')
                       and (%s::text is null or job_type = %s)
@@ -401,7 +401,7 @@ class DatabasePipelineStore:
                 cursor.execute(
                     """
                     select retry_kind, retry_payload_json
-                    from social_pipeline_executions
+                    from pipeline_runs
                     where job_id = %s
                     """,
                     (job_id,),

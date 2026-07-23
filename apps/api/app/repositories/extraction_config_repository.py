@@ -37,7 +37,7 @@ def list_extraction_configs(platform: PlatformName = "instagram") -> list[Extrac
                 """
                 select id, platform, name, extraction_mode, candidate_selector, columns_json,
                        next_button_selector, created_at, updated_at
-                from social_extraction_configs
+                from content_crawl_configs
                 where platform = %s
                 order by lower(trim(name)) asc, created_at asc
                 """,
@@ -57,7 +57,7 @@ def get_extraction_config(
                 """
                 select id, platform, name, extraction_mode, candidate_selector, columns_json,
                        next_button_selector, created_at, updated_at
-                from social_extraction_configs
+                from content_crawl_configs
                 where id = %s and platform = %s
                 """,
                 (config_id, platform),
@@ -101,7 +101,7 @@ def create_extraction_config(
             cursor.execute(
                 """
                 select 1
-                from social_extraction_configs
+                from content_crawl_configs
                 where platform = %s
                   and extraction_mode = %s
                   and lower(trim(name)) = lower(trim(%s))
@@ -115,7 +115,7 @@ def create_extraction_config(
                 )
             cursor.execute(
                 """
-                insert into social_extraction_configs (
+                insert into content_crawl_configs (
                     id, platform, name, extraction_mode, candidate_selector, columns_json,
                     next_button_selector, created_at, updated_at
                 ) values (%s, %s, %s, %s, %s, %s, %s, %s, %s)
@@ -175,7 +175,7 @@ def update_extraction_config(
             cursor.execute(
                 """
                 select 1
-                from social_extraction_configs
+                from content_crawl_configs
                 where platform = %s
                   and extraction_mode = %s
                   and lower(trim(name)) = lower(trim(%s))
@@ -190,7 +190,7 @@ def update_extraction_config(
                 )
             cursor.execute(
                 """
-                update social_extraction_configs
+                update content_crawl_configs
                 set name = %s,
                     extraction_mode = %s,
                     candidate_selector = %s,
@@ -222,7 +222,7 @@ def delete_extraction_config(config_id: UUID, platform: PlatformName = "instagra
     with db_connection() as connection:
         with connection.cursor() as cursor:
             cursor.execute(
-                "delete from social_extraction_configs where id = %s and platform = %s",
+                "delete from content_crawl_configs where id = %s and platform = %s",
                 (config_id, platform),
             )
             deleted = cursor.rowcount > 0

@@ -13,6 +13,9 @@ import ContentEnrichmentPage, {
 import ContentManagementPage, {
   type ContentManagementPageProps,
 } from "../../features/content-management/pages/ContentManagementPage";
+import IssueDetectionPage, {
+  type IssueDetectionPageProps,
+} from "../../features/issue-detection/pages/IssueDetectionPage";
 import UserManagementPage, {
   type UserManagementPageProps,
 } from "../../features/user-management/pages/UserManagementPage";
@@ -22,6 +25,7 @@ type OperationalPageContentProps = {
   accountsPageProps: PlatformAccountsPageProps;
   contentEnrichmentPageProps: ContentEnrichmentPageProps;
   contentManagementPageProps: ContentManagementPageProps;
+  issueDetectionPageProps: IssueDetectionPageProps;
   labPageProps: PlatformLabPageProps;
   runningJobsPageProps: RunningJobsPageProps;
   targetsPageProps: PlatformTargetAccountsPageProps;
@@ -33,6 +37,7 @@ export default function OperationalPageContent({
   accountsPageProps,
   contentEnrichmentPageProps,
   contentManagementPageProps,
+  issueDetectionPageProps,
   labPageProps,
   runningJobsPageProps,
   targetsPageProps,
@@ -48,6 +53,10 @@ export default function OperationalPageContent({
 
   if (activePage === "content-enrichment") {
     return <ContentEnrichmentPage {...contentEnrichmentPageProps} />;
+  }
+
+  if (activePage === "issue-detection") {
+    return <IssueDetectionPage {...issueDetectionPageProps} />;
   }
 
   if (activePage === "content-management") {

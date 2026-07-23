@@ -53,6 +53,30 @@ class Settings(BaseSettings):
     content_enrichment_max_output_tokens: int = 5000
     content_enrichment_token_safety_margin: int = 1000
     content_enrichment_max_retries: int = 2
+    issue_detection_embedding_model: str = "intfloat/multilingual-e5-small"
+    issue_detection_embedding_version: str = "issue-embedding-v1"
+    issue_detection_embedding_batch_size: int = 8
+    issue_detection_faiss_path: str = "storage/faiss"
+    issue_detection_assignment_version: str = "issue-assignment-v1"
+    issue_detection_prompt_version: str = "issue-generation-v1"
+    issue_detection_candidate_window_days: int = 7
+    issue_detection_cluster_window_days: int = 365
+    issue_detection_assignment_threshold: float = 0.82
+    issue_detection_centroid_update_threshold: float = 0.88
+    issue_detection_cluster_eps: float = 0.18
+    issue_detection_cluster_min_contents: int = 3
+    issue_detection_cluster_cohesion_threshold: float = 0.78
+    issue_detection_duplicate_similarity_threshold: float = 0.96
+    issue_detection_duplicate_dominance_threshold: float = 0.6
+    issue_detection_llm_max_text_tokens_per_caption: int = 220
+    issue_generation_max_tokens: int = 512
+    issue_detection_max_embeddings_per_run: int = 200
+    issue_detection_max_assignments_per_run: int = 500
+    issue_detection_max_cluster_contents_per_topic: int = 500
+    issue_detection_max_clusters_per_run: int = 20
+    issue_detection_max_retries: int = 2
+    issue_detection_cooling_down_after_hours: int = 24
+    issue_detection_close_after_hours: int = 72
 
     model_config = SettingsConfigDict(
         env_file=".env",
@@ -150,6 +174,54 @@ class Settings(BaseSettings):
             raise ValueError("CONTENT_ENRICHMENT_TOKEN_SAFETY_MARGIN minimal 0.")
         if self.content_enrichment_max_retries < 0:
             raise ValueError("CONTENT_ENRICHMENT_MAX_RETRIES minimal 0.")
+        if not self.issue_detection_embedding_model.strip():
+            raise ValueError("ISSUE_DETECTION_EMBEDDING_MODEL wajib diisi.")
+        if not self.issue_detection_embedding_version.strip():
+            raise ValueError("ISSUE_DETECTION_EMBEDDING_VERSION wajib diisi.")
+        if self.issue_detection_embedding_batch_size != 8:
+            raise ValueError("ISSUE_DETECTION_EMBEDDING_BATCH_SIZE harus 8 untuk tahap awal.")
+        if not self.issue_detection_faiss_path.strip():
+            raise ValueError("ISSUE_DETECTION_FAISS_PATH wajib diisi.")
+        if not self.issue_detection_assignment_version.strip():
+            raise ValueError("ISSUE_DETECTION_ASSIGNMENT_VERSION wajib diisi.")
+        if not self.issue_detection_prompt_version.strip():
+            raise ValueError("ISSUE_DETECTION_PROMPT_VERSION wajib diisi.")
+        if self.issue_detection_candidate_window_days < 1:
+            raise ValueError("ISSUE_DETECTION_CANDIDATE_WINDOW_DAYS minimal 1.")
+        if self.issue_detection_cluster_window_days < 1:
+            raise ValueError("ISSUE_DETECTION_CLUSTER_WINDOW_DAYS minimal 1.")
+        if not 0 <= self.issue_detection_assignment_threshold <= 1:
+            raise ValueError("ISSUE_DETECTION_ASSIGNMENT_THRESHOLD harus berada di rentang 0 sampai 1.")
+        if not 0 <= self.issue_detection_centroid_update_threshold <= 1:
+            raise ValueError("ISSUE_DETECTION_CENTROID_UPDATE_THRESHOLD harus berada di rentang 0 sampai 1.")
+        if self.issue_detection_cluster_eps <= 0:
+            raise ValueError("ISSUE_DETECTION_CLUSTER_EPS harus lebih besar dari 0.")
+        if self.issue_detection_cluster_min_contents < 3:
+            raise ValueError("ISSUE_DETECTION_CLUSTER_MIN_CONTENTS minimal 3.")
+        if not 0 <= self.issue_detection_cluster_cohesion_threshold <= 1:
+            raise ValueError("ISSUE_DETECTION_CLUSTER_COHESION_THRESHOLD harus berada di rentang 0 sampai 1.")
+        if not 0 <= self.issue_detection_duplicate_similarity_threshold <= 1:
+            raise ValueError("ISSUE_DETECTION_DUPLICATE_SIMILARITY_THRESHOLD harus berada di rentang 0 sampai 1.")
+        if not 0 <= self.issue_detection_duplicate_dominance_threshold <= 1:
+            raise ValueError("ISSUE_DETECTION_DUPLICATE_DOMINANCE_THRESHOLD harus berada di rentang 0 sampai 1.")
+        if self.issue_detection_llm_max_text_tokens_per_caption < 1:
+            raise ValueError("ISSUE_DETECTION_LLM_MAX_TEXT_TOKENS_PER_CAPTION minimal 1.")
+        if self.issue_generation_max_tokens < 1:
+            raise ValueError("ISSUE_GENERATION_MAX_TOKENS minimal 1.")
+        if self.issue_detection_max_embeddings_per_run < 1:
+            raise ValueError("ISSUE_DETECTION_MAX_EMBEDDINGS_PER_RUN minimal 1.")
+        if self.issue_detection_max_assignments_per_run < 1:
+            raise ValueError("ISSUE_DETECTION_MAX_ASSIGNMENTS_PER_RUN minimal 1.")
+        if self.issue_detection_max_cluster_contents_per_topic < self.issue_detection_cluster_min_contents:
+            raise ValueError("ISSUE_DETECTION_MAX_CLUSTER_CONTENTS_PER_TOPIC harus >= ISSUE_DETECTION_CLUSTER_MIN_CONTENTS.")
+        if self.issue_detection_max_clusters_per_run < 1:
+            raise ValueError("ISSUE_DETECTION_MAX_CLUSTERS_PER_RUN minimal 1.")
+        if self.issue_detection_max_retries < 0:
+            raise ValueError("ISSUE_DETECTION_MAX_RETRIES minimal 0.")
+        if self.issue_detection_cooling_down_after_hours < 1:
+            raise ValueError("ISSUE_DETECTION_COOLING_DOWN_AFTER_HOURS minimal 1.")
+        if self.issue_detection_close_after_hours <= self.issue_detection_cooling_down_after_hours:
+            raise ValueError("ISSUE_DETECTION_CLOSE_AFTER_HOURS harus lebih besar dari ISSUE_DETECTION_COOLING_DOWN_AFTER_HOURS.")
         if self.media_use_minio:
             if not self.minio_endpoint.strip():
                 raise ValueError("MINIO_ENDPOINT wajib diisi saat MEDIA_USE_MINIO=true.")

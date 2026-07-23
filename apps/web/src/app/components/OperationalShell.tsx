@@ -2,6 +2,7 @@ import type { ReactNode } from "react";
 import {
   AimOutlined,
   BulbOutlined,
+  ClusterOutlined,
   ExperimentOutlined,
   FileTextOutlined,
   LogoutOutlined,
@@ -41,10 +42,11 @@ const NAV_ITEMS: Array<{ id: PageId; label: string; kicker: string; icon: ReactN
   { id: "running-jobs", label: "Running Jobs", kicker: "01", icon: <SafetyCertificateOutlined /> },
   { id: "content-management", label: "Content Management", kicker: "02", icon: <FileTextOutlined /> },
   { id: "content-enrichment", label: "Content Enrichment", kicker: "03", icon: <BulbOutlined /> },
-  { id: "user-management", label: "User Management", kicker: "04", icon: <TeamOutlined /> },
-  { id: "instagram-auth", label: "Auth", kicker: "05", icon: <LogoutOutlined /> },
-  { id: "instagram-lab", label: "Lab", kicker: "06", icon: <ExperimentOutlined /> },
-  { id: "instagram-targets", label: "Targets", kicker: "07", icon: <AimOutlined /> },
+  { id: "issue-detection", label: "Issue Detection", kicker: "04", icon: <ClusterOutlined /> },
+  { id: "user-management", label: "User Management", kicker: "05", icon: <TeamOutlined /> },
+  { id: "instagram-auth", label: "Auth", kicker: "06", icon: <LogoutOutlined /> },
+  { id: "instagram-lab", label: "Lab", kicker: "07", icon: <ExperimentOutlined /> },
+  { id: "instagram-targets", label: "Targets", kicker: "08", icon: <AimOutlined /> },
 ];
 
 export default function OperationalShell({
@@ -72,7 +74,8 @@ export default function OperationalShell({
       item.id === "user-management" ||
       item.id === "running-jobs" ||
       item.id === "content-management" ||
-      item.id === "content-enrichment"
+      item.id === "content-enrichment" ||
+      item.id === "issue-detection"
         ? item.label
         : `${platformNameLabel} ${item.label}`;
 

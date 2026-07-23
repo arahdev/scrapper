@@ -8,8 +8,6 @@ from typing import Any
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
-from minio import Minio
-from minio.error import S3Error
 from PIL import Image, UnidentifiedImageError
 from urllib3 import PoolManager, Timeout
 
@@ -18,7 +16,7 @@ from app.features.shared.platforms import PlatformName
 
 logger = logging.getLogger(__name__)
 
-_client: Minio | None = None
+_client: Any | None = None
 _bucket_ready = False
 
 ALLOWED_PUBLIC_MEDIA_PREFIXES = (
@@ -42,6 +40,18 @@ def _clean(value: Any) -> str:
 
 def _media_url_is_downloadable(url: str) -> bool:
     return url.startswith(("http://", "https://"))
+
+
+def _minio_dependencies() -> tuple[Any, type[Exception]]:
+    try:
+        from minio import Minio
+        from minio.error import S3Error
+    except ImportError as exc:
+        raise RuntimeError(
+            "Package 'minio' belum terpasang. Install dependency API atau set MEDIA_USE_MINIO=false "
+            "untuk flow yang tidak membutuhkan MinIO."
+        ) from exc
+    return Minio, S3Error
 
 
 def is_allowed_public_media_object_path(object_path: str) -> bool:
@@ -69,9 +79,10 @@ def _target_profile_picture_object_path(
     return f"social_target_accounts/{platform}/{target_account_id}/profile_picture.jpg"
 
 
-def _minio_client() -> Minio:
+def _minio_client() -> Any:
     global _client
     if _client is None:
+        Minio, _S3Error = _minio_dependencies()
         _client = Minio(
             settings.minio_endpoint,
             access_key=settings.minio_access_key,
@@ -91,6 +102,7 @@ def _ensure_bucket() -> None:
     global _bucket_ready
     if _bucket_ready:
         return
+    _Minio, S3Error = _minio_dependencies()
     client = _minio_client()
     if not client.bucket_exists(settings.minio_bucket):
         try:
@@ -103,6 +115,7 @@ def _ensure_bucket() -> None:
 
 
 def _existing_object_path(object_path: str) -> str | None:
+    _Minio, S3Error = _minio_dependencies()
     try:
         _ensure_bucket()
         _minio_client().stat_object(settings.minio_bucket, object_path)
@@ -210,6 +223,7 @@ def read_public_media_object(object_path: str) -> tuple[bytes, str]:
     if not is_allowed_public_media_object_path(normalized):
         raise ValueError("Object path media tidak valid.")
 
+    _Minio, S3Error = _minio_dependencies()
     response = None
     try:
         response = _minio_client().get_object(settings.minio_bucket, normalized)
