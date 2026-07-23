@@ -67,6 +67,8 @@ CELERY_WORKER_CONCURRENCY=2
 
 The `web` service now builds static assets with `npm run build` and serves them with Nginx. Runtime API URL is injected from `deploy/env/web.env`, so you can change `VITE_API_BASE_URL` without rebuilding application code.
 
+Image `apps/api` pada stack Compose juga sudah meng-install dependency CPU untuk issue detection saat build, termasuk `torch` CPU dan extra `.[issue-detection]`. Artinya `api`, `celery-worker`, dan `celery-beat` tidak memerlukan langkah install manual tambahan di dalam container untuk menjalankan pipeline embedding.
+
 Auto pipeline scheduler tidak lagi berjalan di dalam proses FastAPI. Sekarang:
 
 - `celery-worker` memproses full pipeline background dan task pipeline lain

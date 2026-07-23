@@ -122,6 +122,8 @@ python -m pip install torch --index-url https://download.pytorch.org/whl/cpu
 python -m pip install -e ".[issue-detection]" -c constraints.issue-detection-cpu.txt
 ```
 
+Catatan: langkah manual ini hanya diperlukan untuk setup `venv` lokal. Image Docker `apps/api` di `deploy/compose` sudah meng-install dependency embedding CPU yang sama saat build, sehingga `api`, `celery-worker`, dan `celery-beat` siap menjalankan issue detection tanpa install tambahan di dalam container.
+
 Jalankan FastAPI di terminal pertama:
 
 ```bash
