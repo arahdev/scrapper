@@ -5,6 +5,8 @@ WORKDIR /app
 COPY apps/api/pyproject.toml ./
 COPY apps/api/constraints.txt ./
 COPY apps/api/constraints.issue-detection-cpu.txt ./
+COPY apps/api/alembic.ini ./
+COPY apps/api/alembic ./alembic
 COPY apps/api/app ./app
 
 RUN pip install --no-cache-dir -c constraints.txt . \
