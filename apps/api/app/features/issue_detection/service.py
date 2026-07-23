@@ -276,8 +276,7 @@ def generate_issues(
             continue
         issue_id = create_issue_and_assign_cluster(
             name=result["issue_name"],
-            category=result["issue_category"],
-            summary=result["summary"],
+            issue_scope=result["issue_scope"],
             primary_topic=cluster.primary_topic,
             subtopic=cluster.subtopic,
             centroid_embedding=cluster.centroid,
@@ -552,14 +551,19 @@ def _parse_issue_metadata(text: str) -> dict[str, Any]:
         if stripped.lower().startswith("json"):
             stripped = stripped[4:].strip()
     data = json.loads(stripped)
-    required = {"issue_name", "issue_category", "summary", "is_valid_issue"}
+    required = {"issue_name", "issue_scope", "is_valid_issue"}
     if not isinstance(data, dict) or not required.issubset(data):
         raise IssueDetectionError("Output LLM issue detection tidak lengkap.")
     is_valid = bool(data["is_valid_issue"])
+    issue_scope = str(data.get("issue_scope") or "").strip().upper()
+    if issue_scope not in {"SPECIFIC", "GENERAL"}:
+        raise IssueDetectionError("issue_scope output LLM tidak valid.")
+    issue_name = str(data.get("issue_name") or "").strip()[:180]
+    if is_valid and not issue_name:
+        raise IssueDetectionError("issue_name output LLM kosong.")
     return {
-        "issue_name": str(data.get("issue_name") or "").strip()[:180],
-        "issue_category": str(data.get("issue_category") or "").strip()[:80],
-        "summary": str(data.get("summary") or "").strip(),
+        "issue_name": issue_name,
+        "issue_scope": issue_scope,
         "is_valid_issue": is_valid,
     }
 

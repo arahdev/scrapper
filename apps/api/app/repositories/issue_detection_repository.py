@@ -687,8 +687,7 @@ def list_pending_clusters(
 def create_issue_and_assign_cluster(
     *,
     name: str,
-    category: str,
-    summary: str,
+    issue_scope: str,
     primary_topic: str,
     subtopic: str | None,
     centroid_embedding: list[float],
@@ -704,11 +703,11 @@ def create_issue_and_assign_cluster(
             cursor.execute(
                 """
                 insert into social_issues (
-                    name, category, summary, primary_topic, subtopic, centroid_embedding,
+                    name, issue_scope, primary_topic, subtopic, centroid_embedding,
                     status, first_seen_at, last_seen_at, content_count, prompt_version,
                     created_at, updated_at
                 ) values (
-                    %s, %s, %s, %s, %s, %s,
+                    %s, %s, %s, %s, %s,
                     'ACTIVE', %s, %s, %s, %s,
                     %s, %s
                 )
@@ -716,8 +715,7 @@ def create_issue_and_assign_cluster(
                 """,
                 (
                     name,
-                    category,
-                    summary,
+                    issue_scope,
                     primary_topic,
                     subtopic,
                     centroid_embedding,

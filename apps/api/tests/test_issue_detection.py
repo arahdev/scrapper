@@ -31,8 +31,7 @@ class IssueDetectionMathTests(unittest.TestCase):
             ```json
             {
               "issue_name": "Gangguan layanan publik",
-              "issue_category": "PUBLIC_SERVICE",
-              "summary": "Warga membahas gangguan layanan.",
+              "issue_scope": "SPECIFIC",
               "is_valid_issue": true
             }
             ```
@@ -40,7 +39,7 @@ class IssueDetectionMathTests(unittest.TestCase):
         )
 
         self.assertTrue(parsed["is_valid_issue"])
-        self.assertEqual(parsed["issue_category"], "PUBLIC_SERVICE")
+        self.assertEqual(parsed["issue_scope"], "SPECIFIC")
 
 
 class IssueDetectionRepositoryTests(unittest.TestCase):
