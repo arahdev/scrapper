@@ -24,7 +24,7 @@ def create_issue_detection_job(
         with connection.cursor() as cursor:
             cursor.execute(
                 """
-                insert into social_issue_detection_jobs (
+                insert into issue_detection_jobs (
                     job_id, celery_task_id, platform, step, status, payload_json,
                     retry_count, started_at, created_at, updated_at
                 ) values (
@@ -47,7 +47,7 @@ def mark_issue_detection_job_succeeded(
         with connection.cursor() as cursor:
             cursor.execute(
                 """
-                update social_issue_detection_jobs
+                update issue_detection_jobs
                 set status = 'SUCCEEDED',
                     result_json = %s::jsonb,
                     finished_at = now(),
@@ -70,7 +70,7 @@ def mark_issue_detection_job_failed(
         with connection.cursor() as cursor:
             cursor.execute(
                 """
-                update social_issue_detection_jobs
+                update issue_detection_jobs
                 set status = %s,
                     error_message = %s,
                     retry_count = %s,
@@ -101,7 +101,7 @@ def add_issue_detection_job_tokens(
         with connection.cursor() as cursor:
             cursor.execute(
                 """
-                update social_issue_detection_jobs
+                update issue_detection_jobs
                 set input_token_count = coalesce(input_token_count, 0) + coalesce(%s, 0),
                     output_token_count = coalesce(output_token_count, 0) + coalesce(%s, 0),
                     updated_at = now()
@@ -120,7 +120,7 @@ def list_issue_detection_jobs(*, platform: str, limit: int = 20) -> list[dict[st
                 select job_id, celery_task_id, platform, step, status, payload_json, result_json,
                        error_message, retry_count, input_token_count, output_token_count,
                        started_at, finished_at, updated_at
-                from social_issue_detection_jobs
+                from issue_detection_jobs
                 where platform = %s
                 order by started_at desc
                 limit %s

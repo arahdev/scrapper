@@ -410,7 +410,7 @@ def _ensure_content_enrichment_config(
 ) -> int:
     cursor.execute(
         """
-        insert into social_content_enrichment_configs (
+        insert into content_enrichment_configs (
             model_provider, model_name, prompt_version, created_at, updated_at
         ) values (
             %s, %s, %s, %s, %s
@@ -435,7 +435,7 @@ def _get_content_enrichment_config_id(
     cursor.execute(
         """
         select id
-        from social_content_enrichment_configs
+        from content_enrichment_configs
         where model_provider = %s
           and model_name = %s
           and prompt_version = %s

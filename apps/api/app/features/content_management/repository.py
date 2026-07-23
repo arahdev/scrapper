@@ -146,7 +146,7 @@ def _base_from_sql() -> str:
             e.updated_at,
             e.id
         from social_content_enrichments e
-        join social_content_enrichment_configs cfg on cfg.id = e.config_id
+        join content_enrichment_configs cfg on cfg.id = e.config_id
         where e.social_content_id = c.id
         order by e.updated_at desc, e.id desc
         limit 1

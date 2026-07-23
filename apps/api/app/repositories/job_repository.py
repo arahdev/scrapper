@@ -113,7 +113,7 @@ class DatabaseJobStore:
                 cursor.execute(
                     """
                     select 1
-                    from social_extraction_jobs
+                    from content_crawl_jobs
                     where platform = %s
                       and status = any(%s::text[])
                     order by created_at desc, id desc
@@ -131,7 +131,7 @@ class DatabaseJobStore:
                     """
                     select job_id, platform, status, assigned_worker, target_url, coalesce(extraction_mode, job_type),
                            created_at, result_json, error_message, updated_at
-                    from social_extraction_jobs
+                    from content_crawl_jobs
                     where job_id is not null
                     order by created_at desc, id desc
                     limit 100
@@ -157,7 +157,7 @@ class DatabaseJobStore:
             with connection.cursor() as cursor:
                 cursor.execute(
                     """
-                    insert into social_extraction_jobs (
+                    insert into content_crawl_jobs (
                         job_id, platform, job_type, target_account_id, status, target_url,
                         extraction_mode, config_id, pipeline_job_id, assigned_worker, created_at, updated_at
                     ) values (
@@ -238,7 +238,7 @@ class DatabaseJobStore:
                 cursor.execute(
                     """
                     select count(*)
-                    from social_extraction_jobs
+                    from content_crawl_jobs
                     where platform = %s and pipeline_job_id = %s
                     """,
                     (service, pipeline_job_id),
@@ -248,7 +248,7 @@ class DatabaseJobStore:
                     cursor.execute(
                         """
                         select job_id, job_type, status, assigned_worker, started_at, finished_at
-                        from social_extraction_jobs
+                        from content_crawl_jobs
                         where platform = %s and pipeline_job_id = %s
                         order by coalesce(started_at, created_at) desc, created_at desc, id desc
                         limit %s offset %s
@@ -260,7 +260,7 @@ class DatabaseJobStore:
                 cursor.execute(
                     """
                     select started_at, finished_at
-                    from social_pipeline_executions
+                    from pipeline_runs
                     where platform = %s and job_id = %s
                     limit 1
                     """,
@@ -281,7 +281,7 @@ class DatabaseJobStore:
                 cursor.execute(
                     """
                     select count(*)
-                    from social_extraction_jobs
+                    from content_crawl_jobs
                     where platform = %s
                       and created_at between %s and %s
                     """,
@@ -291,7 +291,7 @@ class DatabaseJobStore:
                 cursor.execute(
                     """
                     select job_id, job_type, status, assigned_worker, started_at, finished_at
-                    from social_extraction_jobs
+                    from content_crawl_jobs
                     where platform = %s
                       and created_at between %s and %s
                     order by coalesce(started_at, created_at) desc, created_at desc, id desc
@@ -308,7 +308,7 @@ class DatabaseJobStore:
                     """
                     select job_id, platform, status, assigned_worker, target_url, coalesce(extraction_mode, job_type),
                            created_at, result_json, error_message, updated_at
-                    from social_extraction_jobs
+                    from content_crawl_jobs
                     where job_id = %s
                     """,
                     (job_id,),
@@ -334,7 +334,7 @@ class DatabaseJobStore:
             with connection.cursor() as cursor:
                 cursor.execute(
                     """
-                    update social_extraction_jobs
+                    update content_crawl_jobs
                     set status = %s,
                         result_json = %s::jsonb,
                         error_message = %s,
