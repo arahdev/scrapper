@@ -48,12 +48,13 @@ def _run_tracked_step(task: Any, step: IssuePipelineStep, payload: dict[str, obj
         retry_count=int(getattr(task.request, "retries", 0) or 0),
     )
     logger.warning(
-        "Issue detection task started: job_id=%s step=%s platform=%s batch_size=%s force_reprocess=%s retry_count=%s",
+        "Issue detection task started: job_id=%s step=%s platform=%s batch_size=%s force_reprocess=%s backfill_mode=%s retry_count=%s",
         job_id,
         step,
         request.platform,
         request.batch_size,
         request.force_reprocess,
+        request.backfill_mode,
         int(getattr(task.request, "retries", 0) or 0),
     )
     try:

@@ -299,6 +299,7 @@ export type IssueDetectionRunPayload = {
   platform: PlatformName;
   batch_size: number;
   force_reprocess: boolean;
+  backfill_mode: boolean;
 };
 
 export type IssueDetectionRunResponse = {
@@ -307,6 +308,7 @@ export type IssueDetectionRunResponse = {
   step: IssueDetectionStep;
   requested_batch_size: number;
   force_reprocess: boolean;
+  backfill_mode: boolean;
 };
 
 export type IssueDetectionJob = {

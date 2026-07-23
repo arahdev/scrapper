@@ -23,6 +23,7 @@ class IssueDetectionRunRequest(BaseModel):
     platform: PlatformName = "instagram"
     batch_size: int = Field(default=100, ge=1, le=1000)
     force_reprocess: bool = False
+    backfill_mode: bool = False
 
 
 class IssueDetectionRunResponse(BaseModel):
@@ -43,6 +44,7 @@ class IssueDetectionDispatchResponse(BaseModel):
     step: IssuePipelineStep
     requested_batch_size: int
     force_reprocess: bool
+    backfill_mode: bool = False
 
 
 class IssueDetectionJob(BaseModel):

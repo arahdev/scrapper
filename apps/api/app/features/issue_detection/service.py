@@ -4,6 +4,7 @@ import json
 import logging
 import math
 from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -12,9 +13,10 @@ from app.config import settings
 from app.features.issue_detection.schemas import IssueDetectionRunRequest, IssueDetectionRunResponse
 from app.repositories.issue_detection_repository import (
     add_issue_detection_job_tokens,
+    apply_issue_assignment_results,
     assign_content_to_issue,
     claim_embedding_candidates,
-    create_issue_and_assign_cluster,
+    create_issue,
     get_issue_detection_candidate_diagnostics,
     list_active_issues,
     list_assignment_candidates,
@@ -44,6 +46,8 @@ class IssueCluster:
     members: list[dict[str, Any]]
     centroid: list[float]
     cohesion: float
+    window_start: datetime | None = None
+    window_end: datetime | None = None
 
 
 _embedding_model: Any | None = None
@@ -181,9 +185,12 @@ def assign_existing_issues(payload: IssueDetectionRunRequest) -> IssueDetectionR
 
 def cluster_pending_contents(payload: IssueDetectionRunRequest) -> IssueDetectionRunResponse:
     logger.warning(
-        "Issue detection clustering started: platform=%s window_days=%s min_contents=%s cohesion_threshold=%s",
+        "Issue detection clustering started: platform=%s backfill_mode=%s backfill_days=%s cluster_window_days=%s cluster_step_days=%s min_contents=%s cohesion_threshold=%s",
         payload.platform,
+        payload.backfill_mode,
+        settings.issue_detection_backfill_days,
         settings.issue_detection_cluster_window_days,
+        settings.issue_detection_cluster_step_days,
         settings.issue_detection_cluster_min_contents,
         settings.issue_detection_cluster_cohesion_threshold,
     )
@@ -191,7 +198,7 @@ def cluster_pending_contents(payload: IssueDetectionRunRequest) -> IssueDetectio
     for cluster in clusters:
         mark_cluster_members(
             cluster_id=cluster.cluster_id,
-            content_ids=[int(item["id"]) for item in cluster.members],
+            members=cluster.members,
             assignment_version=settings.issue_detection_assignment_version,
         )
     logger.warning(
@@ -243,7 +250,7 @@ def generate_issues(
         for cluster in clusters:
             mark_cluster_members(
                 cluster_id=cluster.cluster_id,
-                content_ids=[int(item["id"]) for item in cluster.members],
+                members=cluster.members,
                 assignment_version=settings.issue_detection_assignment_version,
             )
 
@@ -258,9 +265,12 @@ def generate_issues(
     failed = 0
     for cluster in clusters[: settings.issue_detection_max_clusters_per_run]:
         logger.warning(
-            "Issue detection LLM cluster started: cluster_id=%s topic=%s members=%s cohesion=%s",
+            "Issue detection LLM cluster started: cluster_id=%s topic=%s subtopic=%s window=%s..%s members=%s cohesion=%s",
             cluster.cluster_id,
             cluster.primary_topic,
+            cluster.subtopic,
+            cluster.window_start.isoformat() if cluster.window_start else None,
+            cluster.window_end.isoformat() if cluster.window_end else None,
             len(cluster.members),
             round(cluster.cohesion, 4),
         )
@@ -290,23 +300,55 @@ def generate_issues(
             )
             low_confidence += len(content_ids)
             continue
-        issue_id = create_issue_and_assign_cluster(
+        representatives = _representative_members(cluster.members, cluster.centroid)[:3]
+        issue_representation_embedding = _encode_texts(
+            [_issue_representation_text(result["issue_name"], representatives)]
+        )[0]
+        member_results = _score_cluster_members_against_issue(
+            cluster,
+            issue_representation_embedding,
+        )
+        assigned_members = [item for item in member_results if item["assignment_status"] == "ASSIGNED"]
+        if len(assigned_members) < settings.issue_detection_cluster_min_contents:
+            logger.warning(
+                "Issue detection cluster rejected after issue representation scoring: cluster_id=%s assigned_members=%s min_contents=%s",
+                cluster.cluster_id,
+                len(assigned_members),
+                settings.issue_detection_cluster_min_contents,
+            )
+            persisted = apply_issue_assignment_results(
+                issue_id=None,
+                cluster_id=cluster.cluster_id,
+                assignment_version=settings.issue_detection_assignment_version,
+                results=member_results,
+            )
+            low_confidence += persisted["low_confidence"]
+            continue
+        issue_id = create_issue(
             name=result["issue_name"],
             issue_scope=result["issue_scope"],
             primary_topic=cluster.primary_topic,
             subtopic=cluster.subtopic,
-            centroid_embedding=cluster.centroid,
+            centroid_embedding=issue_representation_embedding,
             prompt_version=settings.issue_detection_prompt_version,
-            content_ids=content_ids,
+            content_count=len(assigned_members),
+        )
+        persisted = apply_issue_assignment_results(
+            issue_id=issue_id,
+            cluster_id=cluster.cluster_id,
             assignment_version=settings.issue_detection_assignment_version,
+            results=member_results,
         )
         if issue_id is not None:
             created += 1
+            low_confidence += persisted["low_confidence"]
             logger.warning(
-                "Issue detection issue created: issue_id=%s cluster_id=%s members=%s name=%s",
+                "Issue detection issue created: issue_id=%s cluster_id=%s assigned=%s low_confidence=%s pending=%s name=%s",
                 issue_id,
                 cluster.cluster_id,
-                len(content_ids),
+                persisted["assigned"],
+                persisted["low_confidence"],
+                persisted["pending"],
                 result["issue_name"],
             )
 
@@ -477,18 +519,20 @@ def _write_faiss_index(*, name: str, vectors: list[list[float]], ids: list[int])
 
 def _cluster_pending(payload: IssueDetectionRunRequest) -> list[IssueCluster]:
     try:
-        from sklearn.cluster import DBSCAN
+        import hdbscan
     except ImportError as exc:
-        raise IssueDetectionError("scikit-learn belum terpasang.") from exc
+        raise IssueDetectionError("hdbscan belum terpasang.") from exc
 
-    grouped = list_cluster_candidates(
+    candidates = list_cluster_candidates(
         platform=payload.platform,
         embedding_model=settings.issue_detection_embedding_model,
         embedding_version=settings.issue_detection_embedding_version,
         assignment_version=settings.issue_detection_assignment_version,
-        window_days=settings.issue_detection_cluster_window_days,
-        limit_per_topic=settings.issue_detection_max_cluster_contents_per_topic,
+        backfill_days=settings.issue_detection_backfill_days if payload.backfill_mode else settings.issue_detection_cluster_window_days,
+        limit=None,
+        force_reprocess=payload.force_reprocess,
     )
+    grouped = _group_cluster_candidates_by_window(candidates, payload=payload)
     logger.warning(
         "Issue detection clustering candidates loaded: platform=%s topics=%s total_contents=%s",
         payload.platform,
@@ -504,88 +548,327 @@ def _cluster_pending(payload: IssueDetectionRunRequest) -> list[IssueCluster]:
     if not grouped:
         _log_candidate_diagnostics(payload.platform)
     clusters: list[IssueCluster] = []
-    for topic, members in grouped.items():
+    clustered_content_ids: set[int] = set()
+    for group_key, members in grouped.items():
+        topic, subtopic, window_start, window_end = _parse_group_key(group_key)
+        members = [member for member in members if int(member["id"]) not in clustered_content_ids]
         if len(members) < settings.issue_detection_cluster_min_contents:
             logger.warning(
-                "Issue detection cluster rejected: topic=%s reason=below_min_contents member_count=%s min_contents=%s",
+                "Issue detection cluster rejected: topic=%s subtopic=%s window=%s..%s reason=below_min_contents member_count=%s min_contents=%s",
                 topic,
+                subtopic,
+                window_start.isoformat(),
+                window_end.isoformat(),
                 len(members),
                 settings.issue_detection_cluster_min_contents,
             )
             continue
-        labels = DBSCAN(
-            eps=settings.issue_detection_cluster_eps,
-            min_samples=settings.issue_detection_cluster_min_contents,
-            metric="cosine",
-        ).fit_predict([member["embedding"] for member in members])
+        clusterer = hdbscan.HDBSCAN(
+            min_cluster_size=settings.issue_detection_cluster_min_contents,
+            min_samples=settings.issue_detection_hdbscan_min_samples,
+            metric="euclidean",
+            prediction_data=False,
+        )
+        labels = clusterer.fit_predict([member["embedding"] for member in members])
+        probabilities = getattr(clusterer, "probabilities_", [None] * len(members))
+        outlier_scores = getattr(clusterer, "outlier_scores_", [None] * len(members))
         logger.warning(
-            "Issue detection clustering labels: topic=%s labels=%s",
+            "Issue detection clustering labels: topic=%s subtopic=%s window=%s..%s candidates=%s labels=%s",
             topic,
+            subtopic,
+            window_start.isoformat(),
+            window_end.isoformat(),
+            len(members),
             _cluster_label_distribution(labels),
         )
         for label in sorted(set(labels)):
             if label == -1:
                 continue
-            cluster_members = [member for member, member_label in zip(members, labels, strict=True) if member_label == label]
-            cluster = _build_valid_cluster(topic, int(label), cluster_members)
+            labeled_members = []
+            for member, member_label, probability, outlier_score in zip(
+                members,
+                labels,
+                probabilities,
+                outlier_scores,
+                strict=True,
+            ):
+                if int(member_label) != int(label):
+                    continue
+                labeled = dict(member)
+                labeled["cluster_probability"] = float(probability) if probability is not None else None
+                labeled["cluster_outlier_score"] = float(outlier_score) if outlier_score is not None else None
+                labeled_members.append(labeled)
+            cluster = _build_valid_cluster(
+                topic,
+                subtopic,
+                int(label),
+                labeled_members,
+                window_start=window_start,
+                window_end=window_end,
+            )
             if cluster is not None:
                 clusters.append(cluster)
+                clustered_content_ids.update(int(item["id"]) for item in cluster.members)
                 if len(clusters) >= settings.issue_detection_max_clusters_per_run:
                     return clusters
     return clusters
 
 
-def _build_valid_cluster(topic: str, label: int, members: list[dict[str, Any]]) -> IssueCluster | None:
+def _build_valid_cluster(
+    topic: str,
+    subtopic: str | None,
+    label: int,
+    members: list[dict[str, Any]],
+    *,
+    window_start: datetime,
+    window_end: datetime,
+) -> IssueCluster | None:
     if len(members) < settings.issue_detection_cluster_min_contents:
         logger.warning(
-            "Issue detection cluster rejected: topic=%s label=%s reason=below_min_contents member_count=%s min_contents=%s",
+            "Issue detection cluster rejected: topic=%s subtopic=%s label=%s window=%s..%s reason=below_min_contents member_count=%s min_contents=%s",
             topic,
+            subtopic,
             label,
+            window_start.isoformat(),
+            window_end.isoformat(),
             len(members),
             settings.issue_detection_cluster_min_contents,
         )
         return None
-    vectors = [member["embedding"] for member in members]
+    valid_members, excluded_members = _exclude_low_membership_members(members)
+    if excluded_members:
+        logger.warning(
+            "Issue detection cluster membership filtered: topic=%s subtopic=%s label=%s window=%s..%s excluded_ids=%s probabilities=%s",
+            topic,
+            subtopic,
+            label,
+            window_start.isoformat(),
+            window_end.isoformat(),
+            [int(item["id"]) for item in excluded_members],
+            {int(item["id"]): item.get("cluster_probability") for item in excluded_members},
+        )
+    if len(valid_members) < settings.issue_detection_cluster_min_contents:
+        logger.warning(
+            "Issue detection cluster rejected: topic=%s subtopic=%s label=%s window=%s..%s reason=low_membership member_count=%s min_contents=%s",
+            topic,
+            subtopic,
+            label,
+            window_start.isoformat(),
+            window_end.isoformat(),
+            len(valid_members),
+            settings.issue_detection_cluster_min_contents,
+        )
+        return None
+    vectors = [member["embedding"] for member in valid_members]
     cohesion = _cohesion(vectors)
     if cohesion < settings.issue_detection_cluster_cohesion_threshold:
         logger.warning(
-            "Issue detection cluster rejected: topic=%s label=%s reason=low_cohesion cohesion=%.4f threshold=%.4f member_count=%s",
+            "Issue detection cluster rejected: topic=%s subtopic=%s label=%s window=%s..%s reason=low_cohesion cohesion=%.4f threshold=%.4f member_count=%s",
             topic,
+            subtopic,
             label,
+            window_start.isoformat(),
+            window_end.isoformat(),
             cohesion,
             settings.issue_detection_cluster_cohesion_threshold,
-            len(members),
+            len(valid_members),
         )
         return None
     duplicate_dominance = _duplicate_dominance(vectors)
     if duplicate_dominance > settings.issue_detection_duplicate_dominance_threshold:
         logger.warning(
-            "Issue detection cluster rejected: topic=%s label=%s reason=duplicate_dominance dominance=%.4f threshold=%.4f member_count=%s",
+            "Issue detection cluster rejected: topic=%s subtopic=%s label=%s window=%s..%s reason=duplicate_dominance dominance=%.4f threshold=%.4f member_count=%s",
             topic,
+            subtopic,
             label,
+            window_start.isoformat(),
+            window_end.isoformat(),
             duplicate_dominance,
             settings.issue_detection_duplicate_dominance_threshold,
-            len(members),
+            len(valid_members),
+        )
+        return None
+    dominant_ratio = _dominant_subtopic_ratio(valid_members, subtopic)
+    if dominant_ratio < settings.issue_detection_cluster_dominant_subtopic_ratio_threshold:
+        logger.warning(
+            "Issue detection cluster rejected: topic=%s subtopic=%s label=%s window=%s..%s reason=dominant_subtopic_ratio ratio=%.4f threshold=%.4f member_count=%s",
+            topic,
+            subtopic,
+            label,
+            window_start.isoformat(),
+            window_end.isoformat(),
+            dominant_ratio,
+            settings.issue_detection_cluster_dominant_subtopic_ratio_threshold,
+            len(valid_members),
         )
         return None
     centroid = _centroid(vectors)
-    subtopic = _dominant_subtopic(members)
     logger.warning(
-        "Issue detection cluster accepted: topic=%s label=%s member_count=%s cohesion=%.4f dominant_subtopic=%s",
+        "Issue detection cluster accepted: topic=%s subtopic=%s label=%s window=%s..%s member_count=%s cohesion=%.4f dominant_subtopic_ratio=%.4f",
         topic,
-        label,
-        len(members),
-        cohesion,
         subtopic,
+        label,
+        window_start.isoformat(),
+        window_end.isoformat(),
+        len(valid_members),
+        cohesion,
+        dominant_ratio,
     )
     return IssueCluster(
-        cluster_id=f"{settings.issue_detection_assignment_version}:{topic}:{label}:{_ids_hash(members)}",
+        cluster_id=f"{settings.issue_detection_assignment_version}:{topic}:{subtopic or 'NONE'}:{window_start:%Y%m%d}:{window_end:%Y%m%d}:{label}:{_ids_hash(valid_members)}",
         primary_topic=topic,
         subtopic=subtopic,
-        members=members,
+        members=valid_members,
         centroid=centroid,
         cohesion=cohesion,
+        window_start=window_start,
+        window_end=window_end,
     )
+
+
+def _group_cluster_candidates_by_window(
+    candidates: list[dict[str, Any]],
+    *,
+    payload: IssueDetectionRunRequest,
+) -> dict[str, list[dict[str, Any]]]:
+    if not candidates:
+        return {}
+    now = datetime.now(UTC)
+    range_days = settings.issue_detection_backfill_days if payload.backfill_mode else settings.issue_detection_cluster_window_days
+    windows = _build_cluster_windows(
+        now=now,
+        range_days=range_days,
+        window_days=settings.issue_detection_cluster_window_days,
+        step_days=settings.issue_detection_cluster_step_days,
+    )
+    grouped: dict[str, list[dict[str, Any]]] = {}
+    for candidate in candidates:
+        seen_at = _coerce_datetime_utc(candidate.get("seen_at"))
+        if seen_at is None:
+            continue
+        topic = str(candidate["primary_topic"])
+        subtopic = candidate.get("subtopic")
+        for window_start, window_end in windows:
+            if window_start <= seen_at < window_end:
+                key = _group_key(topic, subtopic, window_start, window_end)
+                bucket = grouped.setdefault(key, [])
+                if len(bucket) < settings.issue_detection_max_cluster_contents_per_topic:
+                    bucket.append(candidate)
+    return grouped
+
+
+def _build_cluster_windows(
+    *,
+    now: datetime,
+    range_days: int,
+    window_days: int,
+    step_days: int,
+) -> list[tuple[datetime, datetime]]:
+    effective_end = now
+    earliest_start = effective_end - timedelta(days=range_days)
+    cursor = effective_end - timedelta(days=window_days)
+    windows: list[tuple[datetime, datetime]] = []
+    while cursor >= earliest_start:
+        windows.append((cursor, cursor + timedelta(days=window_days)))
+        cursor -= timedelta(days=step_days)
+    if not windows:
+        windows.append((earliest_start, effective_end))
+    return sorted(windows, key=lambda item: item[0])
+
+
+def _coerce_datetime_utc(value: Any) -> datetime | None:
+    if value is None:
+        return None
+    if not isinstance(value, datetime):
+        raise IssueDetectionError(f"Nilai datetime issue detection tidak valid: {value!r}")
+    if value.tzinfo is None:
+        return value.replace(tzinfo=UTC)
+    return value.astimezone(UTC)
+
+
+def _group_key(topic: str, subtopic: str | None, window_start: datetime, window_end: datetime) -> str:
+    return "|".join(
+        [
+            topic,
+            subtopic or "",
+            window_start.isoformat(),
+            window_end.isoformat(),
+        ]
+    )
+
+
+def _parse_group_key(value: str) -> tuple[str, str | None, datetime, datetime]:
+    topic, raw_subtopic, raw_start, raw_end = value.split("|", 3)
+    return (
+        topic,
+        raw_subtopic or None,
+        datetime.fromisoformat(raw_start),
+        datetime.fromisoformat(raw_end),
+    )
+
+
+def _exclude_low_membership_members(
+    members: list[dict[str, Any]],
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    valid: list[dict[str, Any]] = []
+    excluded: list[dict[str, Any]] = []
+    for member in members:
+        probability = member.get("cluster_probability")
+        if probability is not None and float(probability) < settings.issue_detection_membership_probability_threshold:
+            excluded.append(member)
+            continue
+        valid.append(member)
+    return valid, excluded
+
+
+def _dominant_subtopic_ratio(members: list[dict[str, Any]], expected_subtopic: str | None) -> float:
+    if not members:
+        return 0.0
+    if expected_subtopic is None:
+        return 1.0
+    matched = sum(1 for member in members if member.get("subtopic") == expected_subtopic)
+    return matched / len(members)
+
+
+def _issue_representation_text(issue_name: str, representatives: list[dict[str, Any]]) -> str:
+    lines = [issue_name.strip()]
+    for item in representatives[:3]:
+        lines.append(_limit_text_tokens(str(item["caption_clean"]), settings.issue_detection_llm_max_text_tokens_per_caption))
+    return "\n\n".join(line for line in lines if line)
+
+
+def _score_cluster_members_against_issue(
+    cluster: IssueCluster,
+    representation_embedding: list[float],
+) -> list[dict[str, Any]]:
+    results: list[dict[str, Any]] = []
+    for member in cluster.members:
+        similarity = _cosine(member["embedding"], representation_embedding)
+        if similarity >= settings.issue_detection_assignment_threshold:
+            status = "ASSIGNED"
+        elif similarity >= settings.issue_detection_member_borderline_threshold:
+            status = "LOW_CONFIDENCE"
+        else:
+            status = "PENDING"
+        logger.warning(
+            "Issue detection issue member scored: cluster_id=%s content_id=%s similarity=%.4f assignment_status=%s membership_probability=%s outlier_score=%s",
+            cluster.cluster_id,
+            int(member["id"]),
+            similarity,
+            status,
+            member.get("cluster_probability"),
+            member.get("cluster_outlier_score"),
+        )
+        results.append(
+            {
+                "id": int(member["id"]),
+                "assignment_status": status,
+                "similarity": float(similarity),
+                "cluster_probability": member.get("cluster_probability"),
+                "cluster_outlier_score": member.get("cluster_outlier_score"),
+            }
+        )
+    return results
 
 
 def _generate_issue_metadata_with_retries(
@@ -823,13 +1106,30 @@ def _truncate_raw_content(text: str | None, *, limit: int = 500) -> str:
 def _representative_members(members: list[dict[str, Any]], centroid: list[float]) -> list[dict[str, Any]]:
     ranked = sorted(
         members,
-        key=lambda item: _cosine(item["embedding"], centroid),
+        key=lambda item: (
+            _cosine(item["embedding"], centroid),
+            _caption_information_score(str(item.get("caption_clean") or "")),
+        ),
         reverse=True,
     )
     selected: list[dict[str, Any]] = []
+    used_authors: set[str] = set()
     for item in ranked:
+        author = str(item.get("author_username") or "").strip().lower()
+        is_duplicate = any(
+            _cosine(item["embedding"], other["embedding"]) >= settings.issue_detection_duplicate_similarity_threshold
+            for other in selected
+        )
+        if is_duplicate:
+            continue
+        if author and author in used_authors and len(used_authors) < 3:
+            continue
+        if _caption_information_score(str(item.get("caption_clean") or "")) <= 0:
+            continue
         if all(_cosine(item["embedding"], other["embedding"]) < settings.issue_detection_duplicate_similarity_threshold for other in selected):
             selected.append(item)
+            if author:
+                used_authors.add(author)
         if len(selected) == 3:
             break
     return selected or ranked[:3]
@@ -889,6 +1189,14 @@ def _cosine(left: list[float], right: list[float]) -> float:
 
 def _estimate_tokens(text: str) -> int:
     return max(1, (len(text) + 2) // 3)
+
+
+def _caption_information_score(text: str) -> int:
+    stripped = " ".join(text.split())
+    if len(stripped) < 24:
+        return 0
+    unique_words = {word.lower() for word in stripped.split() if len(word) > 2}
+    return len(unique_words)
 
 
 def _limit_text_tokens(text: str, max_tokens: int) -> str:

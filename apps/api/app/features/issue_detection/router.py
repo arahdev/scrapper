@@ -41,6 +41,7 @@ def run_issue_detection_step(step: IssuePipelineStep, payload: IssueDetectionRun
             step=step,
             requested_batch_size=payload.batch_size,
             force_reprocess=payload.force_reprocess,
+            backfill_mode=payload.backfill_mode,
         ),
         message="Issue detection task berhasil masuk queue.",
     )

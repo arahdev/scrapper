@@ -7,10 +7,14 @@ from app.features.issue_detection.schemas import IssueDetectionRunRequest
 from app.features.issue_detection.service import (
     IssueCluster,
     IssueDetectionError,
+    _build_cluster_windows,
+    _coerce_datetime_utc,
     _centroid,
     _cohesion,
+    _group_cluster_candidates_by_window,
     _generate_issue_metadata_with_retries,
     _parse_issue_metadata,
+    _score_cluster_members_against_issue,
     assign_existing_issues,
     generate_issues,
 )
@@ -98,6 +102,88 @@ class IssueDetectionMathTests(unittest.TestCase):
                 "is_valid_issue": False,
             },
         )
+
+    def test_build_cluster_windows_backfill_uses_small_overlapping_windows(self) -> None:
+        now = __import__("datetime").datetime(2026, 7, 23, 0, 0, tzinfo=__import__("datetime").UTC)
+
+        windows = _build_cluster_windows(
+            now=now,
+            range_days=10,
+            window_days=7,
+            step_days=3,
+        )
+
+        self.assertGreaterEqual(len(windows), 2)
+        self.assertEqual((windows[1][0] - windows[0][0]).days, 3)
+
+    def test_group_candidates_separates_cross_date_windows(self) -> None:
+        payload = IssueDetectionRunRequest(batch_size=10, backfill_mode=True)
+        candidates = [
+            {
+                "id": 1,
+                "embedding": [1.0, 0.0],
+                "caption_clean": "Peristiwa lama",
+                "primary_topic": "LAW_CRIME",
+                "subtopic": "GENERAL",
+                "seen_at": __import__("datetime").datetime(2026, 7, 10, tzinfo=__import__("datetime").UTC),
+                "author_username": "a",
+            },
+            {
+                "id": 2,
+                "embedding": [1.0, 0.0],
+                "caption_clean": "Peristiwa baru",
+                "primary_topic": "LAW_CRIME",
+                "subtopic": "GENERAL",
+                "seen_at": __import__("datetime").datetime(2026, 7, 22, tzinfo=__import__("datetime").UTC),
+                "author_username": "b",
+            },
+        ]
+
+        with patch("app.features.issue_detection.service.settings.issue_detection_backfill_days", 20), patch(
+            "app.features.issue_detection.service.settings.issue_detection_cluster_window_days", 7
+        ), patch("app.features.issue_detection.service.settings.issue_detection_cluster_step_days", 3):
+            grouped = _group_cluster_candidates_by_window(candidates, payload=payload)
+
+        windows_for_first = sum(1 for members in grouped.values() if any(item["id"] == 1 for item in members))
+        windows_for_second = sum(1 for members in grouped.values() if any(item["id"] == 2 for item in members))
+        self.assertGreaterEqual(windows_for_first, 1)
+        self.assertGreaterEqual(windows_for_second, 1)
+
+    def test_coerce_datetime_utc_accepts_naive_and_aware(self) -> None:
+        dt_module = __import__("datetime")
+        naive = dt_module.datetime(2026, 7, 23, 10, 0, 0)
+        aware = dt_module.datetime(2026, 7, 23, 10, 0, 0, tzinfo=dt_module.UTC)
+
+        normalized_naive = _coerce_datetime_utc(naive)
+        normalized_aware = _coerce_datetime_utc(aware)
+
+        self.assertIsNotNone(normalized_naive)
+        self.assertIsNotNone(normalized_aware)
+        self.assertEqual(normalized_naive.tzinfo, dt_module.UTC)
+        self.assertEqual(normalized_aware.tzinfo, dt_module.UTC)
+
+    def test_score_cluster_members_only_assigns_relevant_members(self) -> None:
+        cluster = IssueCluster(
+            cluster_id="cluster-1",
+            primary_topic="LAW_CRIME",
+            subtopic="GENERAL",
+            members=[
+                {"id": 1, "embedding": [1.0, 0.0], "cluster_probability": 0.9, "cluster_outlier_score": 0.1},
+                {"id": 2, "embedding": [0.8, 0.2], "cluster_probability": 0.8, "cluster_outlier_score": 0.2},
+                {"id": 3, "embedding": [0.1, 0.9], "cluster_probability": 0.7, "cluster_outlier_score": 0.4},
+            ],
+            centroid=[1.0, 0.0],
+            cohesion=0.8,
+        )
+
+        with patch("app.features.issue_detection.service.settings.issue_detection_assignment_threshold", 0.82), patch(
+            "app.features.issue_detection.service.settings.issue_detection_member_borderline_threshold", 0.6
+        ):
+            results = _score_cluster_members_against_issue(cluster, [1.0, 0.0])
+
+        self.assertEqual(results[0]["assignment_status"], "ASSIGNED")
+        self.assertEqual(results[1]["assignment_status"], "LOW_CONFIDENCE")
+        self.assertEqual(results[2]["assignment_status"], "PENDING")
 
 
 class IssueDetectionRepositoryTests(unittest.TestCase):
@@ -232,7 +318,9 @@ class IssueDetectionServiceTests(unittest.TestCase):
         self.assertEqual(client.chat_completion.call_count, 2)
 
     @patch("app.features.issue_detection.service.mark_cluster_failed")
-    @patch("app.features.issue_detection.service.create_issue_and_assign_cluster", side_effect=[None, 77])
+    @patch("app.features.issue_detection.service.apply_issue_assignment_results", return_value={"assigned": 3, "low_confidence": 0, "pending": 0})
+    @patch("app.features.issue_detection.service.create_issue", side_effect=[77])
+    @patch("app.features.issue_detection.service._encode_texts", return_value=[[1.0, 0.0]])
     @patch("app.features.issue_detection.service._generate_issue_metadata_with_retries")
     @patch(
         "app.features.issue_detection.service.list_pending_clusters",
@@ -267,7 +355,9 @@ class IssueDetectionServiceTests(unittest.TestCase):
         _config,
         _pending_clusters,
         generate_metadata,
+        _encode,
         _create_issue,
+        _apply_results,
         mark_cluster_failed,
     ) -> None:
         generate_metadata.side_effect = [
@@ -299,6 +389,7 @@ class IssueDetectionTaskTests(unittest.TestCase):
                 "platform": "instagram",
                 "batch_size": 8,
                 "force_reprocess": False,
+                "backfill_mode": False,
             },
         )
 

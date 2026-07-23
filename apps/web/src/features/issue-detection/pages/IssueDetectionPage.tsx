@@ -84,6 +84,7 @@ export default function IssueDetectionPage({
   const [activeTab, setActiveTab] = useState("pipeline");
   const [batchSize, setBatchSize] = useState(100);
   const [forceReprocess, setForceReprocess] = useState(false);
+  const [backfillMode, setBackfillMode] = useState(false);
   const [runningStep, setRunningStep] = useState<IssueDetectionStep | null>(null);
   const [lastResponse, setLastResponse] = useState<IssueDetectionRunResponse | null>(null);
   const [status, setStatus] = useState<IssueDetectionStatus | null>(null);
@@ -255,6 +256,7 @@ export default function IssueDetectionPage({
         platform: activePlatform,
         batch_size: batchSize,
         force_reprocess: forceReprocess,
+        backfill_mode: backfillMode,
       });
       setLastResponse(response);
       void refreshStatus();
@@ -401,7 +403,7 @@ export default function IssueDetectionPage({
                     <Alert
                       type="info"
                       showIcon
-                      message="Gunakan Run Pipeline untuk menjalankan issue detection end-to-end."
+                      message="Run rutin memakai cluster window kecil. Aktifkan backfill mode hanya saat ingin memproses histori bertahap dengan window overlap."
                     />
                     <Form layout="inline">
                       <Form.Item label="Batch Size">
@@ -410,6 +412,11 @@ export default function IssueDetectionPage({
                       <Form.Item>
                         <Checkbox checked={forceReprocess} onChange={(event) => setForceReprocess(event.target.checked)}>
                           Force reprocess
+                        </Checkbox>
+                      </Form.Item>
+                      <Form.Item>
+                        <Checkbox checked={backfillMode} onChange={(event) => setBackfillMode(event.target.checked)}>
+                          Backfill mode
                         </Checkbox>
                       </Form.Item>
                       <Form.Item>
@@ -430,6 +437,7 @@ export default function IssueDetectionPage({
                         showIcon
                         icon={<CheckCircleOutlined />}
                         message={`${stepLabel(lastResponse.step)} masuk queue. Task ${lastResponse.task_id}.`}
+                        description={`Mode: ${lastResponse.backfill_mode ? "backfill historis" : "rutin"}${lastResponse.force_reprocess ? " · force reprocess aktif" : ""}`}
                       />
                     ) : null}
                     {error ? (

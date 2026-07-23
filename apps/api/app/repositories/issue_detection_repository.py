@@ -995,20 +995,33 @@ def list_cluster_candidates(
     embedding_model: str,
     embedding_version: str,
     assignment_version: str,
-    window_days: int,
-    limit_per_topic: int,
-) -> dict[str, list[dict[str, Any]]]:
+    backfill_days: int,
+    limit: int | None = None,
+    force_reprocess: bool = False,
+) -> list[dict[str, Any]]:
     _ensure_pending_assignments_for_completed_embeddings(
         platform=platform,
         embedding_model=embedding_model,
         embedding_version=embedding_version,
         assignment_version=assignment_version,
     )
+    assignment_clause = (
+        "true"
+        if force_reprocess
+        else "ass.assignment_status = 'PENDING' and ass.issue_id is null"
+    )
     with db_connection() as connection:
         with connection.cursor() as cursor:
             cursor.execute(
-                """
-                select c.id, emb.embedding, c.caption_clean, e.primary_topic, e.subtopic, coalesce(c.published_at, c.created_at)
+                f"""
+                select
+                    c.id,
+                    emb.embedding,
+                    c.caption_clean,
+                    e.primary_topic,
+                    e.subtopic,
+                    coalesce(c.published_at, c.created_at),
+                    c.author_username
                 from social_contents c
                 join social_content_embeddings emb on emb.social_content_id = c.id
                 join social_content_issue_assignments ass
@@ -1030,50 +1043,63 @@ def list_cluster_candidates(
                   and emb.embedding_version = %s
                   and emb.embedding_status = 'COMPLETED'
                   and emb.embedding is not null
-                  and ass.assignment_status = 'PENDING'
-                  and ass.issue_id is null
+                  and {assignment_clause}
                   and coalesce(c.published_at, c.created_at) >= now() - %s::interval
-                order by e.primary_topic asc, c.id asc
+                order by e.primary_topic asc, e.subtopic asc nulls last, coalesce(c.published_at, c.created_at) asc, c.id asc
                 """,
-                (assignment_version, platform, embedding_model, embedding_version, f"{window_days} days"),
+                (assignment_version, platform, embedding_model, embedding_version, f"{backfill_days} days"),
             )
             rows = cursor.fetchall()
 
-    grouped: dict[str, list[dict[str, Any]]] = {}
-    for row in rows:
-        topic = str(row[3])
-        bucket = grouped.setdefault(topic, [])
-        if len(bucket) >= limit_per_topic:
-            continue
-        bucket.append(
-            {
-                "id": int(row[0]),
-                "embedding": list(row[1]),
-                "caption_clean": row[2],
-                "primary_topic": topic,
-                "subtopic": row[4],
-                "seen_at": row[5],
-            }
-        )
-    return grouped
+    candidates = [
+        {
+            "id": int(row[0]),
+            "embedding": list(row[1]),
+            "caption_clean": row[2],
+            "primary_topic": str(row[3]),
+            "subtopic": row[4],
+            "seen_at": row[5],
+            "author_username": row[6],
+        }
+        for row in rows
+    ]
+    if limit is not None:
+        return candidates[:limit]
+    return candidates
 
 
-def mark_cluster_members(*, cluster_id: str, content_ids: list[int], assignment_version: str) -> None:
-    if not content_ids:
+def mark_cluster_members(
+    *,
+    cluster_id: str,
+    members: list[dict[str, Any]],
+    assignment_version: str,
+) -> None:
+    if not members:
         return
     with db_connection() as connection:
         with connection.cursor() as cursor:
-            cursor.execute(
+            cursor.executemany(
                 """
                 update social_content_issue_assignments
                 set cluster_id = %s,
+                    cluster_probability = %s,
+                    cluster_outlier_score = %s,
                     updated_at = now()
-                where social_content_id = any(%s)
+                where social_content_id = %s
                   and assignment_version = %s
                   and assignment_status = 'PENDING'
                   and issue_id is null
                 """,
-                (cluster_id, content_ids, assignment_version),
+                [
+                    (
+                        cluster_id,
+                        item.get("cluster_probability"),
+                        item.get("cluster_outlier_score"),
+                        int(item["id"]),
+                        assignment_version,
+                    )
+                    for item in members
+                ],
             )
         connection.commit()
 
@@ -1090,7 +1116,16 @@ def list_pending_clusters(
         with connection.cursor() as cursor:
             cursor.execute(
                 """
-                select ass.cluster_id, c.id, emb.embedding, c.caption_clean, e.primary_topic, e.subtopic
+                select
+                    ass.cluster_id,
+                    c.id,
+                    emb.embedding,
+                    c.caption_clean,
+                    e.primary_topic,
+                    e.subtopic,
+                    ass.cluster_probability,
+                    ass.cluster_outlier_score,
+                    c.author_username
                 from social_contents c
                 join social_content_embeddings emb on emb.social_content_id = c.id
                 join social_content_issue_assignments ass
@@ -1138,12 +1173,15 @@ def list_pending_clusters(
                 "caption_clean": row[3],
                 "primary_topic": row[4],
                 "subtopic": row[5],
+                "cluster_probability": float(row[6]) if row[6] is not None else None,
+                "cluster_outlier_score": float(row[7]) if row[7] is not None else None,
+                "author_username": row[8],
             }
         )
     return list(grouped.values())
 
 
-def create_issue_and_assign_cluster(
+def create_issue(
     *,
     name: str,
     issue_scope: str,
@@ -1151,10 +1189,9 @@ def create_issue_and_assign_cluster(
     subtopic: str | None,
     centroid_embedding: list[float],
     prompt_version: str,
-    content_ids: list[int],
-    assignment_version: str,
+    content_count: int,
 ) -> int | None:
-    if not content_ids:
+    if content_count < 1:
         return None
     now = datetime.now(UTC)
     with db_connection() as connection:
@@ -1180,31 +1217,89 @@ def create_issue_and_assign_cluster(
                     centroid_embedding,
                     now,
                     now,
-                    len(content_ids),
+                    content_count,
                     prompt_version,
                     now,
                     now,
                 ),
             )
             row = cursor.fetchone()
-            issue_id = int(row[0])
-            cursor.execute(
-                """
-                update social_content_issue_assignments
-                set issue_id = %s,
-                    assignment_status = 'ASSIGNED',
-                    similarity = null,
-                    assigned_at = %s,
-                    updated_at = %s
-                where social_content_id = any(%s)
-                  and assignment_version = %s
-                  and issue_id is null
-                  and assignment_status = 'PENDING'
-                """,
-                (issue_id, now, now, content_ids, assignment_version),
-            )
+            issue_id = int(row[0]) if row is not None else None
         connection.commit()
     return issue_id
+
+
+def apply_issue_assignment_results(
+    *,
+    issue_id: int | None,
+    cluster_id: str,
+    assignment_version: str,
+    results: list[dict[str, Any]],
+) -> dict[str, int]:
+    if not results:
+        return {"assigned": 0, "low_confidence": 0, "pending": 0}
+    now = datetime.now(UTC)
+    assigned_count = 0
+    low_confidence_count = 0
+    pending_count = 0
+    with db_connection() as connection:
+        with connection.cursor() as cursor:
+            cursor.executemany(
+                """
+                update social_content_issue_assignments
+                set assignment_status = %s,
+                    issue_id = %s,
+                    similarity = %s,
+                    cluster_id = %s,
+                    cluster_probability = %s,
+                    cluster_outlier_score = %s,
+                    assigned_at = %s,
+                    updated_at = %s
+                where social_content_id = %s
+                  and assignment_version = %s
+                """,
+                [
+                    (
+                        item["assignment_status"],
+                        issue_id if item["assignment_status"] == "ASSIGNED" else None,
+                        item.get("similarity"),
+                        cluster_id,
+                        item.get("cluster_probability"),
+                        item.get("cluster_outlier_score"),
+                        now if item["assignment_status"] == "ASSIGNED" else None,
+                        now,
+                        int(item["id"]),
+                        assignment_version,
+                    )
+                    for item in results
+                ],
+            )
+            for item in results:
+                status = str(item["assignment_status"])
+                if status == "ASSIGNED":
+                    assigned_count += 1
+                elif status == "LOW_CONFIDENCE":
+                    low_confidence_count += 1
+                else:
+                    pending_count += 1
+
+            if issue_id is not None and assigned_count > 0:
+                cursor.execute(
+                    """
+                    update social_issues
+                    set content_count = %s,
+                        last_seen_at = %s,
+                        updated_at = %s
+                    where id = %s
+                    """,
+                    (assigned_count, now, now, issue_id),
+                )
+        connection.commit()
+    return {
+        "assigned": assigned_count,
+        "low_confidence": low_confidence_count,
+        "pending": pending_count,
+    }
 
 
 def mark_cluster_low_confidence(*, content_ids: list[int], assignment_version: str) -> None:
