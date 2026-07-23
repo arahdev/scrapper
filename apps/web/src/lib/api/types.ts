@@ -330,6 +330,24 @@ export type IssueDetectionJobsResponse = {
   items: IssueDetectionJob[];
 };
 
+export type IssueDetectionSummary = {
+  eligible_content_count: number;
+  assigned_count: number;
+  pending_count: number;
+  processing_count: number;
+  low_confidence_count: number;
+  failed_count: number;
+  embedding_completed_count: number;
+};
+
+export type IssueDetectionStatus = {
+  platform: PlatformName;
+  embedding_model: string;
+  embedding_version: string;
+  assignment_version: string;
+  summary: IssueDetectionSummary;
+};
+
 export type SocialContentEnrichmentStatus =
   | "PENDING"
   | "PROCESSING"

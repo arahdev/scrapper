@@ -2,19 +2,22 @@ import { useEffect, useMemo, useState } from "react";
 import {
   BranchesOutlined,
   CheckCircleOutlined,
+  ClusterOutlined,
   CloseCircleOutlined,
   NodeIndexOutlined,
   ReloadOutlined,
   ThunderboltOutlined,
 } from "@ant-design/icons";
-import { Alert, Button, Card, Checkbox, Collapse, Flex, Form, InputNumber, Space, Table, Tag, Typography } from "antd";
+import { Alert, Button, Card, Checkbox, Col, Collapse, Flex, Form, InputNumber, Row, Space, Table, Tag, Typography } from "antd";
 import type { ColumnsType } from "antd/es/table";
 
 import {
   getIssueDetectionJobs,
+  getIssueDetectionStatus,
   runIssueDetectionStep,
   type IssueDetectionJob,
   type IssueDetectionRunResponse,
+  type IssueDetectionStatus,
   type IssueDetectionStep,
   type PlatformName,
   type SocialPlatform,
@@ -77,7 +80,9 @@ export default function IssueDetectionPage({
   const [forceReprocess, setForceReprocess] = useState(false);
   const [runningStep, setRunningStep] = useState<IssueDetectionStep | null>(null);
   const [lastResponse, setLastResponse] = useState<IssueDetectionRunResponse | null>(null);
+  const [status, setStatus] = useState<IssueDetectionStatus | null>(null);
   const [jobs, setJobs] = useState<IssueDetectionJob[]>([]);
+  const [statusLoading, setStatusLoading] = useState(false);
   const [jobsLoading, setJobsLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -127,6 +132,8 @@ export default function IssueDetectionPage({
     [],
   );
 
+  const summary = status?.summary;
+
   async function handleRun(step: IssueDetectionStep) {
     setRunningStep(step);
     setError(null);
@@ -138,6 +145,7 @@ export default function IssueDetectionPage({
         force_reprocess: forceReprocess,
       });
       setLastResponse(response);
+      void refreshStatus();
       void refreshJobs();
     } catch (exc) {
       setError(exc instanceof Error ? exc.message : "Issue detection gagal dijalankan.");
@@ -158,7 +166,20 @@ export default function IssueDetectionPage({
     }
   }
 
+  async function refreshStatus() {
+    setStatusLoading(true);
+    try {
+      const response = await getIssueDetectionStatus(activePlatform);
+      setStatus(response);
+    } catch {
+      // Keep controls available even if summary fetch fails.
+    } finally {
+      setStatusLoading(false);
+    }
+  }
+
   useEffect(() => {
+    void refreshStatus();
     void refreshJobs();
   }, [activePlatform]);
 
@@ -179,6 +200,51 @@ export default function IssueDetectionPage({
           <Tag>Celery</Tag>
         </Space>
       </Flex>
+
+      <Row gutter={[16, 16]} style={{ marginTop: 20 }}>
+        <Col xs={24} sm={12} lg={6} xl={3}>
+          <Card className="panel-card" loading={statusLoading}>
+            <Text type="secondary">Eligible</Text>
+            <Title level={3}>{summary?.eligible_content_count ?? 0}</Title>
+          </Card>
+        </Col>
+        <Col xs={24} sm={12} lg={6} xl={3}>
+          <Card className="panel-card" loading={statusLoading}>
+            <Text type="secondary">Sudah Ada Issue</Text>
+            <Title level={3}>{summary?.assigned_count ?? 0}</Title>
+          </Card>
+        </Col>
+        <Col xs={24} sm={12} lg={6} xl={3}>
+          <Card className="panel-card" loading={statusLoading}>
+            <Text type="secondary">Pending</Text>
+            <Title level={3}>{summary?.pending_count ?? 0}</Title>
+          </Card>
+        </Col>
+        <Col xs={24} sm={12} lg={6} xl={3}>
+          <Card className="panel-card" loading={statusLoading}>
+            <Text type="secondary">Processing</Text>
+            <Title level={3}>{summary?.processing_count ?? 0}</Title>
+          </Card>
+        </Col>
+        <Col xs={24} sm={12} lg={6} xl={3}>
+          <Card className="panel-card" loading={statusLoading}>
+            <Text type="secondary">Low Confidence</Text>
+            <Title level={3}>{summary?.low_confidence_count ?? 0}</Title>
+          </Card>
+        </Col>
+        <Col xs={24} sm={12} lg={6} xl={3}>
+          <Card className="panel-card" loading={statusLoading}>
+            <Text type="secondary">Failed</Text>
+            <Title level={3}>{summary?.failed_count ?? 0}</Title>
+          </Card>
+        </Col>
+        <Col xs={24} sm={12} lg={6} xl={3}>
+          <Card className="panel-card" loading={statusLoading}>
+            <Text type="secondary">Embedding Done</Text>
+            <Title level={3}>{summary?.embedding_completed_count ?? 0}</Title>
+          </Card>
+        </Col>
+      </Row>
 
       <Card className="panel-card" title="Pipeline Control" style={{ marginTop: 20 }}>
         <Flex vertical gap={16}>
@@ -264,9 +330,14 @@ export default function IssueDetectionPage({
         className="panel-card"
         title="Recent Jobs"
         extra={
-          <Button icon={<ReloadOutlined />} loading={jobsLoading} onClick={() => void refreshJobs()}>
-            Refresh
-          </Button>
+          <Space>
+            <Button icon={<ClusterOutlined />} loading={statusLoading} onClick={() => void refreshStatus()}>
+              Refresh Summary
+            </Button>
+            <Button icon={<ReloadOutlined />} loading={jobsLoading} onClick={() => void refreshJobs()}>
+              Refresh Jobs
+            </Button>
+          </Space>
         }
         style={{ marginTop: 16 }}
       >

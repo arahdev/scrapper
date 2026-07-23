@@ -1,15 +1,21 @@
 from fastapi import APIRouter
 
+from app.config import settings
 from app.features.issue_detection.schemas import (
     IssueDetectionDispatchResponse,
     IssueDetectionJob,
     IssueDetectionJobsResponse,
     IssueDetectionRunRequest,
+    IssueDetectionStatusResponse,
+    IssueDetectionSummary,
     IssuePipelineStep,
 )
 from app.features.shared.platforms import PlatformName
 from app.features.shared.response import ApiSuccessResponse, STANDARD_ERROR_RESPONSES
-from app.repositories.issue_detection_repository import list_issue_detection_jobs
+from app.repositories.issue_detection_repository import (
+    get_issue_detection_status_summary,
+    list_issue_detection_jobs,
+)
 from app.response import success_response
 from app.tasks.issue_detection import enqueue_issue_detection
 
@@ -43,5 +49,24 @@ def get_issue_detection_jobs(platform: PlatformName = "instagram", limit: int = 
                 IssueDetectionJob(**item)
                 for item in list_issue_detection_jobs(platform=platform, limit=safe_limit)
             ]
+        )
+    )
+
+
+@router.get("/status", response_model=ApiSuccessResponse[IssueDetectionStatusResponse])
+def get_issue_detection_status(platform: PlatformName = "instagram"):
+    summary = get_issue_detection_status_summary(
+        platform=platform,
+        embedding_model=settings.issue_detection_embedding_model,
+        embedding_version=settings.issue_detection_embedding_version,
+        assignment_version=settings.issue_detection_assignment_version,
+    )
+    return success_response(
+        IssueDetectionStatusResponse(
+            platform=platform,
+            embedding_model=settings.issue_detection_embedding_model,
+            embedding_version=settings.issue_detection_embedding_version,
+            assignment_version=settings.issue_detection_assignment_version,
+            summary=IssueDetectionSummary(**summary),
         )
     )

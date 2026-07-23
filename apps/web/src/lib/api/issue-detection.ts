@@ -3,6 +3,7 @@ import type {
   IssueDetectionJobsResponse,
   IssueDetectionRunPayload,
   IssueDetectionRunResponse,
+  IssueDetectionStatus,
   IssueDetectionStep,
   PlatformName,
 } from "./types";
@@ -21,5 +22,11 @@ export function runIssueDetectionStep(
 export function getIssueDetectionJobs(platform: PlatformName, limit = 20) {
   return request<IssueDetectionJobsResponse>(
     `/issue-detection/jobs?platform=${encodeURIComponent(platform)}&limit=${limit}`,
+  );
+}
+
+export function getIssueDetectionStatus(platform: PlatformName) {
+  return request<IssueDetectionStatus>(
+    `/issue-detection/status?platform=${encodeURIComponent(platform)}`,
   );
 }

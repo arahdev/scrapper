@@ -300,6 +300,73 @@ def get_issue_detection_candidate_diagnostics(
     }
 
 
+def get_issue_detection_status_summary(
+    *,
+    platform: str,
+    embedding_model: str,
+    embedding_version: str,
+    assignment_version: str,
+) -> dict[str, int]:
+    with db_connection() as connection:
+        with connection.cursor() as cursor:
+            cursor.execute(
+                """
+                select
+                    count(distinct c.id) filter (
+                        where e.enrichment_status = 'DONE'
+                          and e.should_enrich = true
+                          and e.primary_topic is not null
+                          and e.subtopic is not null
+                    ) as eligible_content_count,
+                    count(distinct c.id) filter (
+                        where ass.assignment_status = 'ASSIGNED'
+                          and ass.issue_id is not null
+                    ) as assigned_count,
+                    count(distinct c.id) filter (
+                        where ass.assignment_status = 'PENDING'
+                          and ass.issue_id is null
+                    ) as pending_count,
+                    count(distinct c.id) filter (
+                        where ass.assignment_status = 'LOW_CONFIDENCE'
+                          and ass.issue_id is null
+                    ) as low_confidence_count,
+                    count(distinct c.id) filter (
+                        where ass.assignment_status = 'FAILED'
+                          and ass.issue_id is null
+                    ) as failed_count,
+                    count(distinct c.id) filter (
+                        where emb.embedding_status = 'COMPLETED'
+                          and emb.embedding is not null
+                    ) as embedding_completed_count
+                    ,
+                    count(distinct c.id) filter (
+                        where emb.embedding_status = 'PROCESSING'
+                    ) as processing_count
+                from social_contents c
+                left join social_content_embeddings emb
+                  on emb.social_content_id = c.id
+                 and emb.embedding_model = %s
+                 and emb.embedding_version = %s
+                left join social_content_issue_assignments ass
+                  on ass.social_content_id = c.id
+                 and ass.assignment_version = %s
+                left join social_content_enrichments e on e.social_content_id = c.id
+                where c.platform = %s
+                """,
+                (embedding_model, embedding_version, assignment_version, platform),
+            )
+            row = cursor.fetchone()
+    return {
+        "eligible_content_count": int(row[0] or 0),
+        "assigned_count": int(row[1] or 0),
+        "pending_count": int(row[2] or 0),
+        "low_confidence_count": int(row[3] or 0),
+        "failed_count": int(row[4] or 0),
+        "embedding_completed_count": int(row[5] or 0),
+        "processing_count": int(row[6] or 0),
+    }
+
+
 def claim_embedding_candidates(
     *,
     platform: str,

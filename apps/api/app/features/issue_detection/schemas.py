@@ -64,3 +64,21 @@ class IssueDetectionJob(BaseModel):
 
 class IssueDetectionJobsResponse(BaseModel):
     items: list[IssueDetectionJob]
+
+
+class IssueDetectionSummary(BaseModel):
+    eligible_content_count: int
+    assigned_count: int
+    pending_count: int
+    processing_count: int
+    low_confidence_count: int
+    failed_count: int
+    embedding_completed_count: int
+
+
+class IssueDetectionStatusResponse(BaseModel):
+    platform: PlatformName
+    embedding_model: str
+    embedding_version: str
+    assignment_version: str
+    summary: IssueDetectionSummary

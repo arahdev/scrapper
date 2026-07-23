@@ -224,7 +224,7 @@ def save_content_enrichment_results(
                     on conflict (social_content_id, assignment_version) do update
                     set updated_at = excluded.updated_at
                     where social_content_issue_assignments.assignment_status <> 'ASSIGNED'
-                      and issue_id is null
+                      and social_content_issue_assignments.issue_id is null
                     """,
                     [
                         (content_id, settings.issue_detection_assignment_version)
