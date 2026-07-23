@@ -49,6 +49,15 @@ docker compose \
   up --build -d
 ```
 
+Run database migration after the API container is up:
+
+```bash
+docker compose \
+  -f deploy/compose/docker-compose.yml \
+  -f deploy/compose/docker-compose.prod.yml \
+  exec api alembic upgrade head
+```
+
 For production-like runs, copy each `*.env.example` into the matching `*.env` file and replace secrets or hostnames before starting the stack.
 
 Database host for app services should point to `infra-postgres`, for example:
