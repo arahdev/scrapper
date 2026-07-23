@@ -3,8 +3,10 @@ from __future__ import annotations
 import json
 import logging
 import math
+import warnings
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
+from hashlib import sha1
 from pathlib import Path
 from typing import Any
 
@@ -569,7 +571,13 @@ def _cluster_pending(payload: IssueDetectionRunRequest) -> list[IssueCluster]:
             metric="euclidean",
             prediction_data=False,
         )
-        labels = clusterer.fit_predict([member["embedding"] for member in members])
+        with warnings.catch_warnings():
+            warnings.filterwarnings(
+                "ignore",
+                message=".*force_all_finite.*ensure_all_finite.*",
+                category=FutureWarning,
+            )
+            labels = clusterer.fit_predict([member["embedding"] for member in members])
         probabilities = getattr(clusterer, "probabilities_", [None] * len(members))
         outlier_scores = getattr(clusterer, "outlier_scores_", [None] * len(members))
         logger.warning(
@@ -715,7 +723,14 @@ def _build_valid_cluster(
         dominant_ratio,
     )
     return IssueCluster(
-        cluster_id=f"{settings.issue_detection_assignment_version}:{topic}:{subtopic or 'NONE'}:{window_start:%Y%m%d}:{window_end:%Y%m%d}:{label}:{_ids_hash(valid_members)}",
+        cluster_id=_build_cluster_id(
+            topic=topic,
+            subtopic=subtopic,
+            window_start=window_start,
+            window_end=window_end,
+            label=label,
+            members=valid_members,
+        ),
         primary_topic=topic,
         subtopic=subtopic,
         members=valid_members,
@@ -774,6 +789,32 @@ def _build_cluster_windows(
     if not windows:
         windows.append((earliest_start, effective_end))
     return sorted(windows, key=lambda item: item[0])
+
+
+def _build_cluster_id(
+    *,
+    topic: str,
+    subtopic: str | None,
+    window_start: datetime,
+    window_end: datetime,
+    label: int,
+    members: list[dict[str, Any]],
+) -> str:
+    raw = "|".join(
+        [
+            settings.issue_detection_assignment_version,
+            topic,
+            subtopic or "NONE",
+            window_start.strftime("%Y%m%d"),
+            window_end.strftime("%Y%m%d"),
+            str(label),
+            _ids_hash(members),
+        ]
+    )
+    digest = sha1(raw.encode("utf-8")).hexdigest()[:12]
+    topic_part = _safe_index_name(topic)[:18] or "TOPIC"
+    subtopic_part = _safe_index_name(subtopic or "NONE")[:18] or "NONE"
+    return f"{settings.issue_detection_assignment_version}:{topic_part}:{subtopic_part}:{label}:{digest}"[:80]
 
 
 def _coerce_datetime_utc(value: Any) -> datetime | None:
