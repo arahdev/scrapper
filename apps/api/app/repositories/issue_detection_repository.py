@@ -5,6 +5,7 @@ from datetime import UTC, datetime
 from typing import Any
 from uuid import UUID, uuid4
 
+from app.config import settings
 from app.db import db_connection
 
 PROCESSING_STALE_INTERVAL = "30 minutes"
@@ -469,12 +470,21 @@ def get_social_issue_detail(*, issue_id: int, platform: str, assignment_version:
                     ass.assigned_at,
                     ass.similarity,
                     ass.cluster_id,
+                    ass.cluster_probability,
+                    ass.cluster_outlier_score,
+                    emb.embedding,
                     e.primary_topic,
                     e.subtopic
                 from social_content_issue_assignments ass
                 join social_contents c
                   on c.id = ass.social_content_id
                  and c.platform = %s
+                join social_content_embeddings emb
+                  on emb.social_content_id = c.id
+                 and emb.embedding_model = %s
+                 and emb.embedding_version = %s
+                 and emb.embedding_status = 'COMPLETED'
+                 and emb.embedding is not null
                 left join lateral (
                     select e.primary_topic, e.subtopic, e.id
                     from social_content_enrichments e
@@ -487,7 +497,13 @@ def get_social_issue_detail(*, issue_id: int, platform: str, assignment_version:
                   and ass.assignment_status = 'ASSIGNED'
                 order by ass.assigned_at desc nulls last, c.published_at desc nulls last, c.id desc
                 """,
-                (platform, issue_id, assignment_version),
+                (
+                    platform,
+                    settings.issue_detection_embedding_model,
+                    settings.issue_detection_embedding_version,
+                    issue_id,
+                    assignment_version,
+                ),
             )
             content_rows = cursor.fetchall()
 
@@ -513,8 +529,11 @@ def get_social_issue_detail(*, issue_id: int, platform: str, assignment_version:
                 "assigned_at": row[6],
                 "similarity": float(row[7]) if row[7] is not None else None,
                 "cluster_id": row[8],
-                "primary_topic": row[9],
-                "subtopic": row[10],
+                "cluster_probability": float(row[9]) if row[9] is not None else None,
+                "cluster_outlier_score": float(row[10]) if row[10] is not None else None,
+                "embedding": list(row[11]),
+                "primary_topic": row[12],
+                "subtopic": row[13],
             }
             for row in content_rows
         ],

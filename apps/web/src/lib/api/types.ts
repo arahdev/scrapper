@@ -379,6 +379,27 @@ export type SocialIssueContentItem = {
   cluster_id: string | null;
   primary_topic: string | null;
   subtopic: string | null;
+  cluster_probability: number | null;
+  cluster_outlier_score: number | null;
+};
+
+export type SocialIssueClusterPoint = {
+  content_id: number;
+  x: number;
+  y: number;
+  issue_assignment_status: string;
+  similarity: number | null;
+  cluster_probability: number | null;
+  cluster_outlier_score: number | null;
+  author_username: string | null;
+  caption: string | null;
+};
+
+export type SocialIssueClusterView = {
+  method: string;
+  centroid_x: number;
+  centroid_y: number;
+  points: SocialIssueClusterPoint[];
 };
 
 export type SocialIssueDetail = {
@@ -393,6 +414,7 @@ export type SocialIssueDetail = {
   last_seen_at: string;
   prompt_version: string;
   contents: SocialIssueContentItem[];
+  cluster_view: SocialIssueClusterView | null;
 };
 
 export type SocialContentEnrichmentStatus =

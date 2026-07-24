@@ -19,6 +19,7 @@ from app.repositories.issue_detection_repository import (
     assign_content_to_issue,
     claim_embedding_candidates,
     create_issue,
+    get_social_issue_detail,
     get_issue_detection_candidate_diagnostics,
     list_active_issues,
     list_assignment_candidates,
@@ -416,6 +417,18 @@ def run_issue_detection_pipeline(
     )
 
 
+def get_issue_detail_with_cluster_view(*, issue_id: int, platform: str, assignment_version: str) -> dict[str, Any]:
+    detail = get_social_issue_detail(
+        issue_id=issue_id,
+        platform=platform,
+        assignment_version=assignment_version,
+    )
+    detail["cluster_view"] = _build_issue_cluster_view(detail.get("contents", []))
+    for item in detail.get("contents", []):
+        item.pop("embedding", None)
+    return detail
+
+
 def update_issue_lifecycle(payload: IssueDetectionRunRequest | None = None) -> IssueDetectionRunResponse:
     del payload
     logger.warning(
@@ -469,6 +482,69 @@ def _encode_texts(texts: list[str]) -> list[list[float]]:
     )
     logger.warning("Issue detection embedding encode finished: text_count=%s", len(texts))
     return [[float(value) for value in vector] for vector in vectors.tolist()]
+
+
+def _build_issue_cluster_view(contents: list[dict[str, Any]]) -> dict[str, Any] | None:
+    if not contents:
+        return None
+    embeddings = [list(map(float, item["embedding"])) for item in contents if item.get("embedding")]
+    if not embeddings:
+        return None
+    projected_points, centroid = _project_embeddings_2d(embeddings)
+    points = []
+    for item, (x, y) in zip(contents, projected_points, strict=True):
+        points.append(
+            {
+                "content_id": int(item["content_id"]),
+                "x": float(x),
+                "y": float(y),
+                "issue_assignment_status": item["issue_assignment_status"],
+                "similarity": item.get("similarity"),
+                "cluster_probability": item.get("cluster_probability"),
+                "cluster_outlier_score": item.get("cluster_outlier_score"),
+                "author_username": item.get("author_username"),
+                "caption": item.get("caption"),
+            }
+        )
+    return {
+        "method": "pca",
+        "centroid_x": float(centroid[0]),
+        "centroid_y": float(centroid[1]),
+        "points": points,
+    }
+
+
+def _project_embeddings_2d(embeddings: list[list[float]]) -> tuple[list[tuple[float, float]], tuple[float, float]]:
+    if not embeddings:
+        return [], (0.0, 0.0)
+    try:
+        import numpy as np
+    except ImportError:
+        return _project_embeddings_2d_fallback(embeddings)
+
+    matrix = np.array(embeddings, dtype="float64")
+    if matrix.shape[0] == 1:
+        return [(0.0, 0.0)], (0.0, 0.0)
+    centered = matrix - matrix.mean(axis=0, keepdims=True)
+    _, _, vh = np.linalg.svd(centered, full_matrices=False)
+    components = vh[:2]
+    if components.shape[0] == 1:
+        components = np.vstack([components, np.zeros_like(components[0])])
+    projected = centered @ components.T
+    points = [(float(row[0]), float(row[1])) for row in projected]
+    centroid = projected.mean(axis=0)
+    return points, (float(centroid[0]), float(centroid[1]))
+
+
+def _project_embeddings_2d_fallback(embeddings: list[list[float]]) -> tuple[list[tuple[float, float]], tuple[float, float]]:
+    points = []
+    for embedding in embeddings:
+        x = float(embedding[0]) if len(embedding) >= 1 else 0.0
+        y = float(embedding[1]) if len(embedding) >= 2 else 0.0
+        points.append((x, y))
+    centroid_x = sum(point[0] for point in points) / len(points)
+    centroid_y = sum(point[1] for point in points) / len(points)
+    return points, (centroid_x, centroid_y)
 
 
 def _best_issue_match(

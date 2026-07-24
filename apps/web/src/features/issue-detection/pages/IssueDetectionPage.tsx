@@ -11,6 +11,7 @@ import {
 } from "@ant-design/icons";
 import { Alert, Button, Card, Checkbox, Col, Collapse, Descriptions, Drawer, Flex, Form, InputNumber, Row, Space, Table, Tabs, Tag, Typography } from "antd";
 import type { ColumnsType } from "antd/es/table";
+import ReactECharts from "echarts-for-react";
 
 import {
   getSocialIssueDetail,
@@ -23,6 +24,7 @@ import {
   type IssueDetectionStatus,
   type IssueDetectionStep,
   type PlatformName,
+  type SocialIssueClusterPoint,
   type SocialIssueDetail,
   type SocialIssueListItem,
   type SocialPlatform,
@@ -75,6 +77,19 @@ function stepLabel(step: IssueDetectionStep) {
     return "Run Pipeline";
   }
   return STEP_CONFIGS.find((item) => item.step === step)?.label || step;
+}
+
+function assignmentColor(status: string) {
+  if (status === "ASSIGNED") {
+    return "#22c55e";
+  }
+  if (status === "LOW_CONFIDENCE") {
+    return "#f59e0b";
+  }
+  if (status === "PENDING") {
+    return "#64748b";
+  }
+  return "#ef4444";
 }
 
 export default function IssueDetectionPage({
@@ -232,6 +247,18 @@ export default function IssueDetectionPage({
         render: (value: number | null) => (value === null ? "-" : value.toFixed(4)),
       },
       {
+        title: "Prob.",
+        dataIndex: "cluster_probability",
+        width: 90,
+        render: (value: number | null) => (value === null ? "-" : value.toFixed(3)),
+      },
+      {
+        title: "Outlier",
+        dataIndex: "cluster_outlier_score",
+        width: 90,
+        render: (value: number | null) => (value === null ? "-" : value.toFixed(3)),
+      },
+      {
         title: "Link",
         dataIndex: "content_url",
         width: 100,
@@ -244,6 +271,90 @@ export default function IssueDetectionPage({
     ],
     [],
   );
+
+  const clusterChartOption = useMemo(() => {
+    const clusterView = selectedIssue?.cluster_view;
+    if (!clusterView) {
+      return null;
+    }
+    const groups = ["ASSIGNED", "LOW_CONFIDENCE", "PENDING", "FAILED"].map((status) => ({
+      name: status,
+      type: "scatter",
+      symbolSize: 14,
+      itemStyle: { color: assignmentColor(status) },
+      data: clusterView.points
+        .filter((point) => point.issue_assignment_status === status)
+        .map((point: SocialIssueClusterPoint) => ({
+          value: [point.x, point.y],
+          contentId: point.content_id,
+          author: point.author_username,
+          similarity: point.similarity,
+          probability: point.cluster_probability,
+          outlier: point.cluster_outlier_score,
+          caption: point.caption,
+        })),
+    }));
+
+    return {
+      animation: false,
+      tooltip: {
+        trigger: "item",
+        formatter: (params: {
+          seriesName: string;
+          data?: {
+            contentId: number;
+            author?: string | null;
+            similarity?: number | null;
+            probability?: number | null;
+            outlier?: number | null;
+            caption?: string | null;
+          };
+        }) => {
+          const data = params.data;
+          if (!data) {
+            return params.seriesName;
+          }
+          return [
+            `<strong>${params.seriesName}</strong>`,
+            `Content ID: ${data.contentId}`,
+            `Author: ${data.author || "-"}`,
+            `Similarity: ${data.similarity == null ? "-" : data.similarity.toFixed(4)}`,
+            `Probability: ${data.probability == null ? "-" : data.probability.toFixed(3)}`,
+            `Outlier: ${data.outlier == null ? "-" : data.outlier.toFixed(3)}`,
+            `Caption: ${(data.caption || "-").slice(0, 180)}`,
+          ].join("<br/>");
+        },
+      },
+      legend: {
+        top: 0,
+      },
+      grid: {
+        left: 48,
+        right: 24,
+        top: 48,
+        bottom: 40,
+      },
+      xAxis: {
+        name: "PC1",
+        scale: true,
+      },
+      yAxis: {
+        name: "PC2",
+        scale: true,
+      },
+      series: [
+        ...groups,
+        {
+          name: "Issue Centroid",
+          type: "scatter",
+          symbol: "diamond",
+          symbolSize: 18,
+          itemStyle: { color: "#2563eb" },
+          data: [{ value: [clusterView.centroid_x, clusterView.centroid_y] }],
+        },
+      ],
+    };
+  }, [selectedIssue]);
 
   const summary = status?.summary;
 
@@ -566,17 +677,40 @@ export default function IssueDetectionPage({
               <Descriptions.Item label="Prompt Version">{selectedIssue.prompt_version}</Descriptions.Item>
             </Descriptions>
 
-            <Card className="panel-card" size="small" title="Assigned Contents">
-              <Table
-                rowKey="content_id"
-                size="small"
-                loading={issueDetailLoading}
-                dataSource={selectedIssue.contents}
-                columns={issueContentColumns}
-                pagination={{ pageSize: 8 }}
-                scroll={{ x: 1080 }}
-              />
-            </Card>
+            <Tabs
+              items={[
+                {
+                  key: "contents",
+                  label: "Contents",
+                  children: (
+                    <Card className="panel-card" size="small" title="Assigned Contents">
+                      <Table
+                        rowKey="content_id"
+                        size="small"
+                        loading={issueDetailLoading}
+                        dataSource={selectedIssue.contents}
+                        columns={issueContentColumns}
+                        pagination={{ pageSize: 8 }}
+                        scroll={{ x: 1180 }}
+                      />
+                    </Card>
+                  ),
+                },
+                {
+                  key: "cluster-view",
+                  label: "Cluster View",
+                  children: (
+                    <Card className="panel-card" size="small" title="Cluster Projection">
+                      {clusterChartOption ? (
+                        <ReactECharts option={clusterChartOption} style={{ height: 420, width: "100%" }} notMerge lazyUpdate />
+                      ) : (
+                        <Text type="secondary">Visualisasi cluster belum tersedia untuk issue ini.</Text>
+                      )}
+                    </Card>
+                  ),
+                },
+              ]}
+            />
           </Flex>
         ) : null}
       </Drawer>

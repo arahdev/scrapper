@@ -13,11 +13,11 @@ from app.features.issue_detection.schemas import (
     SocialIssueListItem,
     SocialIssueListResponse,
 )
+from app.features.issue_detection.service import get_issue_detail_with_cluster_view
 from app.features.shared.platforms import PlatformName
 from app.features.shared.response import ApiSuccessResponse, STANDARD_ERROR_RESPONSES
 from app.repositories.issue_detection_repository import (
     get_issue_detection_status_summary,
-    get_social_issue_detail,
     list_issue_detection_jobs,
     list_social_issues,
     SocialIssueNotFoundError,
@@ -101,7 +101,7 @@ def get_issue_detection_issue_detail(issue_id: int, platform: PlatformName = "in
     try:
         return success_response(
             SocialIssueDetailResponse(
-                **get_social_issue_detail(
+                **get_issue_detail_with_cluster_view(
                     issue_id=issue_id,
                     platform=platform,
                     assignment_version=settings.issue_detection_assignment_version,

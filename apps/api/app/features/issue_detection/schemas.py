@@ -115,6 +115,27 @@ class SocialIssueContentItem(BaseModel):
     cluster_id: str | None = None
     primary_topic: str | None = None
     subtopic: str | None = None
+    cluster_probability: float | None = None
+    cluster_outlier_score: float | None = None
+
+
+class SocialIssueClusterPoint(BaseModel):
+    content_id: int
+    x: float
+    y: float
+    issue_assignment_status: str
+    similarity: float | None = None
+    cluster_probability: float | None = None
+    cluster_outlier_score: float | None = None
+    author_username: str | None = None
+    caption: str | None = None
+
+
+class SocialIssueClusterView(BaseModel):
+    method: str = "pca"
+    centroid_x: float
+    centroid_y: float
+    points: list[SocialIssueClusterPoint]
 
 
 class SocialIssueDetailResponse(BaseModel):
@@ -129,3 +150,4 @@ class SocialIssueDetailResponse(BaseModel):
     last_seen_at: datetime
     prompt_version: str
     contents: list[SocialIssueContentItem]
+    cluster_view: SocialIssueClusterView | None = None
