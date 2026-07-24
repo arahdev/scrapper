@@ -92,6 +92,18 @@ function assignmentColor(status: string) {
   return "#ef4444";
 }
 
+function formatTooltipCaption(value: string | null | undefined) {
+  const text = (value || "-").trim();
+  if (text === "-") {
+    return text;
+  }
+  const compact = text.replace(/\s+/g, " ");
+  if (compact.length <= 220) {
+    return compact;
+  }
+  return `${compact.slice(0, 220)}...`;
+}
+
 export default function IssueDetectionPage({
   activePlatform,
   platforms,
@@ -314,15 +326,19 @@ export default function IssueDetectionPage({
           if (!data) {
             return params.seriesName;
           }
+          const caption = formatTooltipCaption(data.caption);
           return [
-            `<strong>${params.seriesName}</strong>`,
-            `Content ID: ${data.contentId}`,
-            `Author: ${data.author || "-"}`,
-            `Similarity: ${data.similarity == null ? "-" : data.similarity.toFixed(4)}`,
-            `Probability: ${data.probability == null ? "-" : data.probability.toFixed(3)}`,
-            `Outlier: ${data.outlier == null ? "-" : data.outlier.toFixed(3)}`,
-            `Caption: ${(data.caption || "-").slice(0, 180)}`,
-          ].join("<br/>");
+            '<div style="max-width: 360px; white-space: normal; line-height: 1.45;">',
+            `<div style="font-weight: 600; margin-bottom: 6px;">${params.seriesName}</div>`,
+            `<div><strong>Content ID:</strong> ${data.contentId}</div>`,
+            `<div><strong>Author:</strong> ${data.author || "-"}</div>`,
+            `<div><strong>Similarity:</strong> ${data.similarity == null ? "-" : data.similarity.toFixed(4)}</div>`,
+            `<div><strong>Probability:</strong> ${data.probability == null ? "-" : data.probability.toFixed(3)}</div>`,
+            `<div><strong>Outlier:</strong> ${data.outlier == null ? "-" : data.outlier.toFixed(3)}</div>`,
+            `<div style="margin-top: 8px;"><strong>Caption</strong></div>`,
+            `<div style="margin-top: 4px; color: #475569;">${caption}</div>`,
+            "</div>",
+          ].join("");
         },
       },
       legend: {
