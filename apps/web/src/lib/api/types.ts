@@ -361,6 +361,11 @@ export type SocialIssueListItem = {
   first_seen_at: string;
   last_seen_at: string;
   prompt_version: string;
+  event_type: string | null;
+  main_entity: string | null;
+  location: string | null;
+  event_date: string | null;
+  canonical_event_summary: string | null;
 };
 
 export type SocialIssueListResponse = {
@@ -376,6 +381,9 @@ export type SocialIssueContentItem = {
   issue_assignment_status: string;
   assigned_at: string | null;
   similarity: number | null;
+  similarity_source: string | null;
+  event_consistency_status: string | null;
+  event_consistency_reasons: string[];
   cluster_id: string | null;
   primary_topic: string | null;
   subtopic: string | null;
@@ -389,6 +397,8 @@ export type SocialIssueClusterPoint = {
   y: number;
   issue_assignment_status: string;
   similarity: number | null;
+  similarity_source: string | null;
+  event_consistency_status: string | null;
   cluster_probability: number | null;
   cluster_outlier_score: number | null;
   author_username: string | null;
@@ -402,6 +412,21 @@ export type SocialIssueClusterView = {
   points: SocialIssueClusterPoint[];
 };
 
+export type SocialIssueClusterDiagnostics = {
+  assigned_count: number;
+  low_confidence_count: number;
+  pending_count: number;
+  failed_count: number;
+  mean_similarity: number | null;
+  min_similarity: number | null;
+  p10_similarity: number | null;
+  max_similarity: number | null;
+  mean_cluster_probability: number | null;
+  max_cluster_outlier_score: number | null;
+  consistency_counts: Record<string, number>;
+  similarity_source_counts: Record<string, number>;
+};
+
 export type SocialIssueDetail = {
   id: number;
   issue_name: string;
@@ -413,8 +438,14 @@ export type SocialIssueDetail = {
   first_seen_at: string;
   last_seen_at: string;
   prompt_version: string;
+  event_type: string | null;
+  main_entity: string | null;
+  location: string | null;
+  event_date: string | null;
+  canonical_event_summary: string | null;
   contents: SocialIssueContentItem[];
   cluster_view: SocialIssueClusterView | null;
+  cluster_diagnostics: SocialIssueClusterDiagnostics | null;
 };
 
 export type SocialContentEnrichmentStatus =

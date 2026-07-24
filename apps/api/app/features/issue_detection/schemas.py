@@ -133,6 +133,8 @@ class SocialIssueClusterPoint(BaseModel):
     y: float
     issue_assignment_status: str
     similarity: float | None = None
+    similarity_source: str | None = None
+    event_consistency_status: str | None = None
     cluster_probability: float | None = None
     cluster_outlier_score: float | None = None
     author_username: str | None = None
@@ -144,6 +146,21 @@ class SocialIssueClusterView(BaseModel):
     centroid_x: float
     centroid_y: float
     points: list[SocialIssueClusterPoint]
+
+
+class SocialIssueClusterDiagnostics(BaseModel):
+    assigned_count: int
+    low_confidence_count: int
+    pending_count: int
+    failed_count: int
+    mean_similarity: float | None = None
+    min_similarity: float | None = None
+    p10_similarity: float | None = None
+    max_similarity: float | None = None
+    mean_cluster_probability: float | None = None
+    max_cluster_outlier_score: float | None = None
+    consistency_counts: dict[str, int] = Field(default_factory=dict)
+    similarity_source_counts: dict[str, int] = Field(default_factory=dict)
 
 
 class SocialIssueDetailResponse(BaseModel):
@@ -164,3 +181,4 @@ class SocialIssueDetailResponse(BaseModel):
     canonical_event_summary: str | None = None
     contents: list[SocialIssueContentItem]
     cluster_view: SocialIssueClusterView | None = None
+    cluster_diagnostics: SocialIssueClusterDiagnostics | None = None

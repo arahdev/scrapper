@@ -92,6 +92,23 @@ function assignmentColor(status: string) {
   return "#ef4444";
 }
 
+function consistencyColor(status: string | null | undefined) {
+  if (status === "CONSISTENT") {
+    return "success";
+  }
+  if (status === "PARTIAL") {
+    return "warning";
+  }
+  if (status === "INCONSISTENT") {
+    return "error";
+  }
+  return "default";
+}
+
+function formatMetric(value: number | null | undefined, digits = 4) {
+  return value == null ? "-" : value.toFixed(digits);
+}
+
 function formatTooltipCaption(value: string | null | undefined) {
   const text = (value || "-").trim();
   if (text === "-") {
@@ -178,10 +195,16 @@ export default function IssueDetectionPage({
         render: (_value, issue) => (
           <Flex vertical gap={2}>
             <Text strong>{issue.issue_name}</Text>
+            {issue.canonical_event_summary ? (
+              <Text type="secondary" style={{ fontSize: 12 }}>
+                {issue.canonical_event_summary}
+              </Text>
+            ) : null}
             <Space size={4} wrap>
               <Tag color="purple">{issue.issue_scope}</Tag>
               <Tag color="blue">{issue.primary_topic}</Tag>
               {issue.subtopic ? <Tag>{issue.subtopic}</Tag> : null}
+              {issue.location ? <Tag color="geekblue">{issue.location}</Tag> : null}
             </Space>
           </Flex>
         ),
@@ -259,6 +282,18 @@ export default function IssueDetectionPage({
         render: (value: number | null) => (value === null ? "-" : value.toFixed(4)),
       },
       {
+        title: "Source",
+        dataIndex: "similarity_source",
+        width: 220,
+        render: (value: string | null) => value || "-",
+      },
+      {
+        title: "Consistency",
+        dataIndex: "event_consistency_status",
+        width: 140,
+        render: (value: string | null) => <Tag color={consistencyColor(value)}>{value || "UNKNOWN"}</Tag>,
+      },
+      {
         title: "Prob.",
         dataIndex: "cluster_probability",
         width: 90,
@@ -279,6 +314,21 @@ export default function IssueDetectionPage({
             Open
           </Button>
         ),
+      },
+      {
+        title: "Reasons",
+        dataIndex: "event_consistency_reasons",
+        width: 220,
+        render: (value: string[] | null | undefined) =>
+          value && value.length ? (
+            <Space size={[4, 4]} wrap>
+              {value.map((item) => (
+                <Tag key={item}>{item}</Tag>
+              ))}
+            </Space>
+          ) : (
+            "-"
+          ),
       },
     ],
     [],
@@ -301,6 +351,8 @@ export default function IssueDetectionPage({
           contentId: point.content_id,
           author: point.author_username,
           similarity: point.similarity,
+          similaritySource: point.similarity_source,
+          eventConsistencyStatus: point.event_consistency_status,
           probability: point.cluster_probability,
           outlier: point.cluster_outlier_score,
           caption: point.caption,
@@ -317,6 +369,8 @@ export default function IssueDetectionPage({
             contentId: number;
             author?: string | null;
             similarity?: number | null;
+            similaritySource?: string | null;
+            eventConsistencyStatus?: string | null;
             probability?: number | null;
             outlier?: number | null;
             caption?: string | null;
@@ -333,6 +387,8 @@ export default function IssueDetectionPage({
             `<div><strong>Content ID:</strong> ${data.contentId}</div>`,
             `<div><strong>Author:</strong> ${data.author || "-"}</div>`,
             `<div><strong>Similarity:</strong> ${data.similarity == null ? "-" : data.similarity.toFixed(4)}</div>`,
+            `<div><strong>Source:</strong> ${data.similaritySource || "-"}</div>`,
+            `<div><strong>Consistency:</strong> ${data.eventConsistencyStatus || "UNKNOWN"}</div>`,
             `<div><strong>Probability:</strong> ${data.probability == null ? "-" : data.probability.toFixed(3)}</div>`,
             `<div><strong>Outlier:</strong> ${data.outlier == null ? "-" : data.outlier.toFixed(3)}</div>`,
             `<div style="margin-top: 8px;"><strong>Caption</strong></div>`,
@@ -675,6 +731,9 @@ export default function IssueDetectionPage({
         {selectedIssue ? (
           <Flex vertical gap={16}>
             <Descriptions bordered column={1} size="small">
+              <Descriptions.Item label="Canonical Event Summary">
+                {selectedIssue.canonical_event_summary || "-"}
+              </Descriptions.Item>
               <Descriptions.Item label="Scope">
                 <Tag color="purple">{selectedIssue.issue_scope}</Tag>
               </Descriptions.Item>
@@ -687,11 +746,88 @@ export default function IssueDetectionPage({
                   {selectedIssue.subtopic ? <Tag>{selectedIssue.subtopic}</Tag> : null}
                 </Space>
               </Descriptions.Item>
+              <Descriptions.Item label="Event Type">{selectedIssue.event_type || "-"}</Descriptions.Item>
+              <Descriptions.Item label="Main Entity">{selectedIssue.main_entity || "-"}</Descriptions.Item>
+              <Descriptions.Item label="Location">{selectedIssue.location || "-"}</Descriptions.Item>
+              <Descriptions.Item label="Event Date">
+                {selectedIssue.event_date ? new Date(selectedIssue.event_date).toLocaleDateString() : "-"}
+              </Descriptions.Item>
               <Descriptions.Item label="Content Count">{selectedIssue.content_count}</Descriptions.Item>
               <Descriptions.Item label="First Seen">{new Date(selectedIssue.first_seen_at).toLocaleString()}</Descriptions.Item>
               <Descriptions.Item label="Last Seen">{new Date(selectedIssue.last_seen_at).toLocaleString()}</Descriptions.Item>
               <Descriptions.Item label="Prompt Version">{selectedIssue.prompt_version}</Descriptions.Item>
             </Descriptions>
+
+            {selectedIssue.cluster_diagnostics ? (
+              <Row gutter={[12, 12]}>
+                <Col xs={12} md={6}>
+                  <Card className="panel-card" size="small">
+                    <Text type="secondary">Mean Similarity</Text>
+                    <Title level={4} style={{ margin: 0 }}>
+                      {formatMetric(selectedIssue.cluster_diagnostics.mean_similarity)}
+                    </Title>
+                  </Card>
+                </Col>
+                <Col xs={12} md={6}>
+                  <Card className="panel-card" size="small">
+                    <Text type="secondary">P10 Similarity</Text>
+                    <Title level={4} style={{ margin: 0 }}>
+                      {formatMetric(selectedIssue.cluster_diagnostics.p10_similarity)}
+                    </Title>
+                  </Card>
+                </Col>
+                <Col xs={12} md={6}>
+                  <Card className="panel-card" size="small">
+                    <Text type="secondary">Mean Prob.</Text>
+                    <Title level={4} style={{ margin: 0 }}>
+                      {formatMetric(selectedIssue.cluster_diagnostics.mean_cluster_probability, 3)}
+                    </Title>
+                  </Card>
+                </Col>
+                <Col xs={12} md={6}>
+                  <Card className="panel-card" size="small">
+                    <Text type="secondary">Max Outlier</Text>
+                    <Title level={4} style={{ margin: 0 }}>
+                      {formatMetric(selectedIssue.cluster_diagnostics.max_cluster_outlier_score, 3)}
+                    </Title>
+                  </Card>
+                </Col>
+                <Col span={24}>
+                  <Card className="panel-card" size="small" title="Assignment Diagnostics">
+                    <Flex vertical gap={12}>
+                      <Space size={[8, 8]} wrap>
+                        <Tag color="green">ASSIGNED {selectedIssue.cluster_diagnostics.assigned_count}</Tag>
+                        <Tag color="gold">LOW_CONFIDENCE {selectedIssue.cluster_diagnostics.low_confidence_count}</Tag>
+                        <Tag>PENDING {selectedIssue.cluster_diagnostics.pending_count}</Tag>
+                        <Tag color="red">FAILED {selectedIssue.cluster_diagnostics.failed_count}</Tag>
+                      </Space>
+                      <div>
+                        <Text strong>Event Consistency</Text>
+                        <div style={{ marginTop: 8 }}>
+                          <Space size={[8, 8]} wrap>
+                            {Object.entries(selectedIssue.cluster_diagnostics.consistency_counts).map(([key, value]) => (
+                              <Tag key={key} color={consistencyColor(key)}>
+                                {key} {value}
+                              </Tag>
+                            ))}
+                          </Space>
+                        </div>
+                      </div>
+                      <div>
+                        <Text strong>Similarity Source</Text>
+                        <div style={{ marginTop: 8 }}>
+                          <Space size={[8, 8]} wrap>
+                            {Object.entries(selectedIssue.cluster_diagnostics.similarity_source_counts).map(([key, value]) => (
+                              <Tag key={key}>{key} {value}</Tag>
+                            ))}
+                          </Space>
+                        </div>
+                      </div>
+                    </Flex>
+                  </Card>
+                </Col>
+              </Row>
+            ) : null}
 
             <Tabs
               items={[
