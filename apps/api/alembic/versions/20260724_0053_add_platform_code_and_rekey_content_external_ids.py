@@ -149,11 +149,33 @@ def upgrade() -> None:
         )
         select
             dm.canonical_id,
-            e.should_enrich,
-            e.skip_reason,
-            e.primary_topic,
-            e.subtopic,
-            e.enrichment_status,
+            case
+                when e.enrichment_status = 'SKIPPED' then false
+                when e.enrichment_status = 'DONE' then true
+                else e.should_enrich
+            end as normalized_should_enrich,
+            case
+                when e.enrichment_status = 'DONE' then null
+                when e.enrichment_status = 'SKIPPED' then coalesce(e.skip_reason, 'OTHER')
+                else e.skip_reason
+            end as normalized_skip_reason,
+            case
+                when e.enrichment_status = 'SKIPPED' then null
+                else e.primary_topic
+            end as normalized_primary_topic,
+            case
+                when e.enrichment_status = 'SKIPPED' then null
+                else e.subtopic
+            end as normalized_subtopic,
+            case
+                when e.enrichment_status = 'DONE'
+                     and e.primary_topic is not null
+                     and e.subtopic is not null
+                then 'DONE'
+                when e.enrichment_status = 'SKIPPED'
+                then 'SKIPPED'
+                else e.enrichment_status
+            end as normalized_enrichment_status,
             e.input_text_hash,
             e.input_token_count,
             e.output_token_count,
