@@ -1,6 +1,7 @@
 import { request } from "./client";
 import type {
   IssueDetectionJobsResponse,
+  PendingClusterPreviewDetail,
   PendingClusterPreview,
   IssueDetectionRunPayload,
   IssueDetectionRunResponse,
@@ -49,5 +50,11 @@ export function getSocialIssueDetail(issueId: number, platform: PlatformName) {
 export function getPendingClusterPreview(platform: PlatformName, limit = 20) {
   return request<PendingClusterPreview>(
     `/issue-detection/clusters/preview?platform=${encodeURIComponent(platform)}&limit=${limit}`,
+  );
+}
+
+export function getPendingClusterPreviewDetail(clusterId: string, platform: PlatformName) {
+  return request<PendingClusterPreviewDetail>(
+    `/issue-detection/clusters/preview/${encodeURIComponent(clusterId)}?platform=${encodeURIComponent(platform)}`,
   );
 }

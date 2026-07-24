@@ -427,6 +427,21 @@ export type PendingClusterPreviewItem = {
   cluster_view: SocialIssueClusterView | null;
 };
 
+export type PendingClusterPreviewMember = {
+  content_id: number;
+  author_username: string | null;
+  caption: string | null;
+  published_at: string | null;
+  cluster_probability: number | null;
+  cluster_outlier_score: number | null;
+  primary_topic: string | null;
+  subtopic: string | null;
+};
+
+export type PendingClusterPreviewDetail = PendingClusterPreviewItem & {
+  members: PendingClusterPreviewMember[];
+};
+
 export type PendingClusterPreview = {
   cluster_count: number;
   content_count: number;

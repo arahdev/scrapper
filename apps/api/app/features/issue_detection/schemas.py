@@ -163,6 +163,21 @@ class PendingClusterPreviewItem(BaseModel):
     cluster_view: SocialIssueClusterView | None = None
 
 
+class PendingClusterPreviewMember(BaseModel):
+    content_id: int
+    author_username: str | None = None
+    caption: str | None = None
+    published_at: datetime | None = None
+    cluster_probability: float | None = None
+    cluster_outlier_score: float | None = None
+    primary_topic: str | None = None
+    subtopic: str | None = None
+
+
+class PendingClusterPreviewDetailResponse(PendingClusterPreviewItem):
+    members: list[PendingClusterPreviewMember]
+
+
 class PendingClusterPreviewResponse(BaseModel):
     cluster_count: int
     content_count: int

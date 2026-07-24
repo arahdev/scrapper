@@ -556,6 +556,75 @@ def get_pending_cluster_preview(*, platform: str, limit: int) -> dict[str, Any]:
     }
 
 
+def get_pending_cluster_preview_detail(*, platform: str, cluster_id: str) -> dict[str, Any]:
+    stored_clusters = list_pending_clusters(
+        platform=platform,
+        embedding_model=settings.issue_detection_embedding_model,
+        embedding_version=settings.issue_detection_embedding_version,
+        assignment_version=settings.issue_detection_assignment_version,
+        limit=100,
+    )
+    for item in stored_clusters:
+        if str(item["cluster_id"]) != cluster_id:
+            continue
+        cluster = _cluster_from_stored(item)
+        cluster_contents = [
+            {
+                "content_id": int(member["id"]),
+                "author_username": member.get("author_username"),
+                "caption": member.get("caption_clean"),
+                "published_at": member.get("published_at"),
+                "cluster_probability": member.get("cluster_probability"),
+                "cluster_outlier_score": member.get("cluster_outlier_score"),
+                "primary_topic": member.get("primary_topic"),
+                "subtopic": member.get("subtopic"),
+                "issue_assignment_status": "PENDING",
+                "similarity": None,
+                "similarity_source": member.get("similarity_source"),
+                "event_consistency_status": member.get("event_consistency_status"),
+                "embedding": member.get("embedding"),
+                "cluster_id": cluster.cluster_id,
+            }
+            for member in cluster.members
+        ]
+        representative_captions = [
+            str(member.get("caption_clean") or "")
+            for member in _representative_members(cluster.members, cluster.centroid)[:3]
+            if str(member.get("caption_clean") or "").strip()
+        ]
+        return {
+            "cluster_id": cluster.cluster_id,
+            "primary_topic": cluster.primary_topic,
+            "subtopic": cluster.subtopic,
+            "member_count": len(cluster.members),
+            "mean_similarity": cluster.mean_pairwise_similarity,
+            "min_similarity": cluster.min_pairwise_similarity,
+            "p10_similarity": cluster.p10_pairwise_similarity,
+            "mean_cluster_probability": _mean_or_none(
+                [member.get("cluster_probability") for member in cluster.members]
+            ),
+            "max_cluster_outlier_score": _max_or_none(
+                [member.get("cluster_outlier_score") for member in cluster.members]
+            ),
+            "representative_captions": representative_captions,
+            "cluster_view": _build_issue_cluster_view(cluster_contents),
+            "members": [
+                {
+                    "content_id": item["content_id"],
+                    "author_username": item.get("author_username"),
+                    "caption": item.get("caption"),
+                    "published_at": item.get("published_at"),
+                    "cluster_probability": item.get("cluster_probability"),
+                    "cluster_outlier_score": item.get("cluster_outlier_score"),
+                    "primary_topic": item.get("primary_topic"),
+                    "subtopic": item.get("subtopic"),
+                }
+                for item in cluster_contents
+            ],
+        }
+    raise SocialIssueNotFoundError("Cluster preview tidak ditemukan untuk platform ini.")
+
+
 def update_issue_lifecycle(payload: IssueDetectionRunRequest | None = None) -> IssueDetectionRunResponse:
     del payload
     logger.warning(

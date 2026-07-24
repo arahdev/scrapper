@@ -14,12 +14,14 @@ import type { ColumnsType } from "antd/es/table";
 import ReactECharts from "echarts-for-react";
 
 import {
+  getPendingClusterPreviewDetail,
   getPendingClusterPreview,
   getSocialIssueDetail,
   getIssueDetectionJobs,
   getIssueDetectionStatus,
   listSocialIssues,
   runIssueDetectionStep,
+  type PendingClusterPreviewDetail,
   type PendingClusterPreview,
   type PendingClusterPreviewItem,
   type IssueDetectionJob,
@@ -145,6 +147,8 @@ export default function IssueDetectionPage({
   const [issuesLoading, setIssuesLoading] = useState(false);
   const [clusterPreview, setClusterPreview] = useState<PendingClusterPreview | null>(null);
   const [clusterPreviewLoading, setClusterPreviewLoading] = useState(false);
+  const [selectedPreviewCluster, setSelectedPreviewCluster] = useState<PendingClusterPreviewDetail | null>(null);
+  const [previewClusterDetailLoading, setPreviewClusterDetailLoading] = useState(false);
   const [selectedIssue, setSelectedIssue] = useState<SocialIssueDetail | null>(null);
   const [issueDetailLoading, setIssueDetailLoading] = useState(false);
   const [statusLoading, setStatusLoading] = useState(false);
@@ -305,6 +309,61 @@ export default function IssueDetectionPage({
             ))}
           </Flex>
         ),
+      },
+      {
+        title: "",
+        key: "action",
+        width: 72,
+        render: (_value, item) => (
+          <Button
+            type="text"
+            icon={<EyeOutlined />}
+            aria-label="Lihat detail cluster"
+            onClick={() => void openPreviewCluster(item.cluster_id)}
+          />
+        ),
+      },
+    ],
+    [],
+  );
+
+  const previewClusterMemberColumns = useMemo<ColumnsType<NonNullable<PendingClusterPreviewDetail>["members"][number]>>(
+    () => [
+      {
+        title: "Author",
+        dataIndex: "author_username",
+        width: 160,
+        render: (value: string | null) => value || "-",
+      },
+      {
+        title: "Caption",
+        dataIndex: "caption",
+        ellipsis: true,
+        render: (value: string | null) => value || "-",
+      },
+      {
+        title: "Published",
+        dataIndex: "published_at",
+        width: 180,
+        render: (value: string | null) => (value ? new Date(value).toLocaleString() : "-"),
+      },
+      {
+        title: "Prob.",
+        dataIndex: "cluster_probability",
+        width: 90,
+        render: (value: number | null) => formatMetric(value, 3),
+      },
+      {
+        title: "Outlier",
+        dataIndex: "cluster_outlier_score",
+        width: 90,
+        render: (value: number | null) => formatMetric(value, 3),
+      },
+      {
+        title: "Subtopic",
+        dataIndex: "subtopic",
+        width: 160,
+        render: (value: string | null) => value || "-",
       },
     ],
     [],
@@ -524,6 +583,40 @@ export default function IssueDetectionPage({
     };
   }, [clusterPreview]);
 
+  const previewClusterDetailChartOption = useMemo(() => {
+    const clusterView = selectedPreviewCluster?.cluster_view;
+    if (!clusterView) {
+      return null;
+    }
+    return {
+      animation: false,
+      tooltip: { trigger: "item" },
+      grid: { left: 48, right: 24, top: 24, bottom: 40 },
+      xAxis: { name: "PC1", scale: true },
+      yAxis: { name: "PC2", scale: true },
+      series: [
+        {
+          name: selectedPreviewCluster?.cluster_id || "Cluster",
+          type: "scatter",
+          symbolSize: 14,
+          data: clusterView.points.map((point) => ({
+            value: [point.x, point.y],
+            contentId: point.content_id,
+            caption: point.caption,
+          })),
+        },
+        {
+          name: "Cluster Centroid",
+          type: "scatter",
+          symbol: "diamond",
+          symbolSize: 18,
+          itemStyle: { color: "#2563eb" },
+          data: [{ value: [clusterView.centroid_x, clusterView.centroid_y] }],
+        },
+      ],
+    };
+  }, [selectedPreviewCluster]);
+
   const summary = status?.summary;
 
   async function handleRun(step: IssueDetectionStep) {
@@ -582,6 +675,19 @@ export default function IssueDetectionPage({
       // Keep controls usable if preview is unavailable.
     } finally {
       setClusterPreviewLoading(false);
+    }
+  }
+
+  async function openPreviewCluster(clusterId: string) {
+    setPreviewClusterDetailLoading(true);
+    setSelectedPreviewCluster(null);
+    try {
+      const response = await getPendingClusterPreviewDetail(clusterId, activePlatform);
+      setSelectedPreviewCluster(response);
+    } catch (exc) {
+      setError(exc instanceof Error ? exc.message : "Gagal mengambil detail cluster preview.");
+    } finally {
+      setPreviewClusterDetailLoading(false);
     }
   }
 
@@ -872,6 +978,59 @@ export default function IssueDetectionPage({
           },
         ]}
       />
+
+      <Drawer
+        open={Boolean(selectedPreviewCluster) || previewClusterDetailLoading}
+        title={selectedPreviewCluster?.cluster_id || "Detail Cluster Preview"}
+        width="min(1100px, 100vw)"
+        onClose={() => setSelectedPreviewCluster(null)}
+      >
+        {selectedPreviewCluster ? (
+          <Flex vertical gap={16}>
+            <Descriptions bordered column={1} size="small">
+              <Descriptions.Item label="Topic">
+                <Space size={4} wrap>
+                  <Tag color="blue">{selectedPreviewCluster.primary_topic}</Tag>
+                  {selectedPreviewCluster.subtopic ? <Tag>{selectedPreviewCluster.subtopic}</Tag> : null}
+                </Space>
+              </Descriptions.Item>
+              <Descriptions.Item label="Members">{selectedPreviewCluster.member_count}</Descriptions.Item>
+              <Descriptions.Item label="Mean Similarity">{formatMetric(selectedPreviewCluster.mean_similarity)}</Descriptions.Item>
+              <Descriptions.Item label="P10 Similarity">{formatMetric(selectedPreviewCluster.p10_similarity)}</Descriptions.Item>
+              <Descriptions.Item label="Mean Probability">{formatMetric(selectedPreviewCluster.mean_cluster_probability, 3)}</Descriptions.Item>
+              <Descriptions.Item label="Max Outlier">{formatMetric(selectedPreviewCluster.max_cluster_outlier_score, 3)}</Descriptions.Item>
+            </Descriptions>
+
+            <Card className="panel-card" size="small" title="Representative Captions">
+              <Flex vertical gap={8}>
+                {selectedPreviewCluster.representative_captions.map((caption, index) => (
+                  <Text key={`${index}-${caption.slice(0, 16)}`}>{caption}</Text>
+                ))}
+              </Flex>
+            </Card>
+
+            <Card className="panel-card" size="small" title="Cluster Scatter">
+              {previewClusterDetailChartOption ? (
+                <ReactECharts option={previewClusterDetailChartOption} style={{ height: 420, width: "100%" }} notMerge lazyUpdate />
+              ) : (
+                <Text type="secondary">Visualisasi cluster belum tersedia.</Text>
+              )}
+            </Card>
+
+            <Card className="panel-card" size="small" title="Cluster Members">
+              <Table
+                rowKey="content_id"
+                size="small"
+                loading={previewClusterDetailLoading}
+                dataSource={selectedPreviewCluster.members}
+                columns={previewClusterMemberColumns}
+                pagination={{ pageSize: 8 }}
+                scroll={{ x: 1100 }}
+              />
+            </Card>
+          </Flex>
+        ) : null}
+      </Drawer>
 
       <Drawer
         open={Boolean(selectedIssue) || issueDetailLoading}
