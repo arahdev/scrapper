@@ -53,6 +53,12 @@ def upgrade() -> None:
     )
     op.execute(
         """
+        alter table if exists social_contents
+            drop constraint if exists social_contents_platform_external_id_key
+        """
+    )
+    op.execute(
+        """
         update social_contents c
         set external_id = concat(sp.platform_code, '-', c.shortcode)
         from social_platforms sp
@@ -299,6 +305,12 @@ def upgrade() -> None:
         """
         delete from social_contents
         where id in (select duplicate_id from social_content_dedup_map)
+        """
+    )
+    op.execute(
+        """
+        alter table social_contents
+            add constraint social_contents_platform_external_id_key unique (platform, external_id)
         """
     )
 
