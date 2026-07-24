@@ -253,39 +253,9 @@ def upgrade() -> None:
         """
     )
 
-    # Map every old comment ID to the retained comment ID, then repair reply
-    # references before duplicate comments are deleted.
-    op.execute(
-        """
-        create temporary table social_comment_rekey_map on commit drop as
-        select
-            old_comment.id as old_comment_id,
-            retained_comment.id as retained_comment_id
-        from social_comments old_comment
-        join social_content_member_map mm
-          on mm.member_id = old_comment.content_id
-        join social_comments retained_comment
-          on retained_comment.content_id = mm.canonical_id
-         and retained_comment.comment_external_id
-             is not distinct from old_comment.comment_external_id
-        where old_comment.id <> retained_comment.id
-        """
-    )
-
-    op.execute(
-        """
-        create index on social_comment_rekey_map (old_comment_id)
-        """
-    )
-
-    op.execute(
-        """
-        update social_comments child
-        set parent_comment_id = crm.retained_comment_id
-        from social_comment_rekey_map crm
-        where child.parent_comment_id = crm.old_comment_id
-        """
-    )
+    # parent_comment_id is a VARCHAR external comment identifier, not a
+    # foreign key to social_comments.id. It must remain unchanged when the
+    # owning content is rekeyed to the canonical content.
 
     # Consolidate enrichment records. Since canonical and duplicate records
     # are ranked together, the selected row can safely replace the target row.
