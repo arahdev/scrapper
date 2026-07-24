@@ -10,11 +10,12 @@ def _row_to_platform(row: tuple[Any, ...]) -> SocialPlatformResponse:
     return SocialPlatformResponse(
         name=row[0],
         display_name=row[1],
-        base_url=row[2],
-        worker_url=row[3],
-        is_active=row[4],
-        created_at=row[5],
-        updated_at=row[6],
+        platform_code=row[2],
+        base_url=row[3],
+        worker_url=row[4],
+        is_active=row[5],
+        created_at=row[6],
+        updated_at=row[7],
     )
 
 
@@ -23,7 +24,7 @@ def list_social_platforms(*, active_only: bool = True) -> list[SocialPlatformRes
         with connection.cursor() as cursor:
             cursor.execute(
                 """
-                select name, display_name, base_url, worker_url, is_active, created_at, updated_at
+                select name, display_name, platform_code, base_url, worker_url, is_active, created_at, updated_at
                 from social_platforms
                 where (%s = false or is_active = true)
                 order by display_name asc, name asc
@@ -38,7 +39,7 @@ def get_social_platform(platform: str) -> SocialPlatformResponse | None:
         with connection.cursor() as cursor:
             cursor.execute(
                 """
-                select name, display_name, base_url, worker_url, is_active, created_at, updated_at
+                select name, display_name, platform_code, base_url, worker_url, is_active, created_at, updated_at
                 from social_platforms
                 where name = %s
                 """,

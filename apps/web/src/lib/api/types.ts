@@ -46,6 +46,7 @@ export type UserListResponse = {
 export type SocialPlatform = {
   name: string;
   display_name: string;
+  platform_code: string;
   base_url: string;
   worker_url: string;
   is_active: boolean;

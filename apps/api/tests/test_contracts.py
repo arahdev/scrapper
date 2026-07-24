@@ -867,14 +867,15 @@ class CommentCrawlFinalizationTests(unittest.TestCase):
 
 
 class CommentPersistenceTests(unittest.TestCase):
+    @patch("app.repositories.content_repository.require_social_platform")
     @patch("app.repositories.content_repository.db_connection")
-    def test_upsert_comments_links_social_user(self, db_connection) -> None:
+    def test_upsert_comments_links_social_user(self, db_connection, require_social_platform) -> None:
         connection = MagicMock()
         cursor = MagicMock()
         db_connection.return_value.__enter__.return_value = connection
         connection.cursor.return_value.__enter__.return_value = cursor
+        require_social_platform.return_value = MagicMock(platform_code="IG")
         cursor.fetchone.side_effect = [
-            (77,),
             (501,),
             (1,),
         ]
@@ -896,27 +897,29 @@ class CommentPersistenceTests(unittest.TestCase):
         self.assertEqual(metrics["processed"], 1)
         self.assertEqual(metrics["collected_comments"], 1)
         self.assertEqual(metrics["failed"], 0)
-        social_user_sql, social_user_args = cursor.execute.call_args_list[1][0]
+        social_user_sql, social_user_args = cursor.execute.call_args_list[0][0]
         self.assertIn("insert into social_user", social_user_sql.lower())
         self.assertEqual(social_user_args[0], "instagram")
         self.assertEqual(social_user_args[1], "alice")
 
-        comment_sql, comment_args = cursor.execute.call_args_list[2][0]
+        comment_sql, comment_args = cursor.execute.call_args_list[1][0]
         self.assertIn("insert into social_comments", comment_sql.lower())
         self.assertEqual(comment_args[2], 501)
-        self.assertEqual(comment_args[3], "77-comment-1")
+        self.assertEqual(comment_args[3], "IG-comment-1")
         self.assertEqual(comment_args[5], "alice")
         self.assertEqual(comment_args[6], "https://cdn.example.com/alice.jpg")
         connection.commit.assert_called_once()
 
 
 class PostDetailPersistenceTests(unittest.TestCase):
+    @patch("app.repositories.content_repository.require_social_platform")
     @patch("app.repositories.content_repository.db_connection")
-    def test_upsert_post_details_persists_clean_caption(self, db_connection) -> None:
+    def test_upsert_post_details_persists_clean_caption(self, db_connection, require_social_platform) -> None:
         connection = MagicMock()
         cursor = MagicMock()
         db_connection.return_value.__enter__.return_value = connection
         connection.cursor.return_value.__enter__.return_value = cursor
+        require_social_platform.return_value = MagicMock(platform_code="IG")
         cursor.fetchone.return_value = None
 
         metrics = upsert_post_details(
@@ -939,6 +942,7 @@ class PostDetailPersistenceTests(unittest.TestCase):
         self.assertEqual(metrics["succeeded"], 1)
         insert_sql, insert_args = cursor.execute.call_args_list[1][0]
         self.assertIn("caption_clean", insert_sql)
+        self.assertEqual(insert_args[2], "IG-abc123")
         self.assertEqual(insert_args[7], "Halo dunia @alice #tag https://example.com\n\nLink di bio")
         self.assertEqual(insert_args[8], "Halo dunia alice")
         connection.commit.assert_called_once()
