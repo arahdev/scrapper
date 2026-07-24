@@ -374,8 +374,8 @@ export default function IssueDetectionPage({
       {
         title: "Caption",
         dataIndex: "caption",
-        ellipsis: true,
-        render: (value: string | null) => value || "-",
+        width: 320,
+        render: (value: string | null) => <span className="table-cell-wrap">{value || "-"}</span>,
       },
       {
         title: "Published",
