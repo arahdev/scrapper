@@ -4,6 +4,7 @@ import json
 import logging
 import math
 import re
+import time
 import warnings
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
@@ -36,6 +37,11 @@ from app.repositories.issue_detection_repository import (
 
 PROMPT_PATH = Path(__file__).resolve().with_name("prompt.txt")
 logger = logging.getLogger(__name__)
+ISSUE_METADATA_REPAIR_SYSTEM_PROMPT = (
+    "Perbaiki output menjadi satu JSON object valid, minified, tanpa markdown. "
+    "Jangan menambah narasi. reason maksimal 150 karakter. "
+    "canonical_event_summary maksimal 300 karakter."
+)
 
 
 class IssueDetectionError(Exception):
@@ -1227,43 +1233,54 @@ def _generate_issue_metadata_with_retries(
     client: LlmClient,
     job_id: Any | None = None,
 ) -> dict[str, Any] | None:
+    base_max_tokens = max(500, settings.issue_generation_max_tokens)
     attempts = [
-        {"label": "default", "max_tokens": settings.issue_generation_max_tokens},
-        {"label": "fallback", "max_tokens": 1024},
+        {"label": "default", "max_tokens": base_max_tokens, "mode": "generate"},
+        {"label": "repair-1", "max_tokens": max(500, base_max_tokens), "mode": "repair"},
+        {"label": "repair-2", "max_tokens": max(700, base_max_tokens), "mode": "repair"},
     ]
-    last_empty_length_failure = False
+    last_raw_content: str | None = None
     for attempt_index, attempt in enumerate(attempts, start=1):
         try:
-            return _generate_issue_metadata(
+            if attempt["mode"] == "generate":
+                return _generate_issue_metadata(
+                    cluster,
+                    client=client,
+                    job_id=job_id,
+                    attempt=attempt_index,
+                    max_tokens=int(attempt["max_tokens"]),
+                )
+            return _repair_issue_metadata(
                 cluster,
                 client=client,
                 job_id=job_id,
                 attempt=attempt_index,
                 max_tokens=int(attempt["max_tokens"]),
+                raw_content=last_raw_content or "",
             )
         except (IssueDetectionError, LlmClientError) as exc:
             finish_reason = getattr(exc, "finish_reason", None)
             content_is_empty = bool(getattr(exc, "content_is_empty", False))
             reasoning_only = bool(getattr(exc, "reasoning_only", False))
-            last_empty_length_failure = finish_reason == "length" and (content_is_empty or reasoning_only)
+            last_raw_content = getattr(exc, "raw_content", None) or getattr(exc, "content", None) or last_raw_content
             logger.warning(
-                "Issue detection LLM cluster attempt failed: cluster_id=%s attempt=%s max_attempts=%s max_tokens=%s finish_reason=%s content_empty=%s reasoning_only=%s error=%s",
+                "Issue detection LLM cluster attempt failed: cluster_id=%s attempt=%s mode=%s max_attempts=%s max_tokens=%s finish_reason=%s content_empty=%s reasoning_only=%s error=%s raw=%r",
                 cluster.cluster_id,
                 attempt_index,
+                attempt["mode"],
                 len(attempts),
                 attempt["max_tokens"],
                 finish_reason,
                 content_is_empty,
                 reasoning_only,
                 exc,
+                _truncate_raw_content(last_raw_content),
                 exc_info=True,
             )
-            should_retry = (
-                attempt_index < len(attempts)
-                and last_empty_length_failure
-            )
+            should_retry = attempt_index < len(attempts) and _should_retry_issue_metadata_attempt(exc)
             if not should_retry:
                 return None
+            time.sleep(0.25 * (2 ** (attempt_index - 1)))
     return None
 
 
@@ -1293,10 +1310,74 @@ def _generate_issue_metadata(
             for item in _representative_members(cluster.members, cluster.centroid)[:3]
         ],
     }
-    result = client.chat_completion(
-        [
+    return _request_issue_metadata(
+        cluster=cluster,
+        client=client,
+        job_id=job_id,
+        attempt=attempt,
+        max_tokens=max_tokens,
+        messages=[
             ChatMessage(role="system", content=PROMPT_PATH.read_text(encoding="utf-8").strip()),
             ChatMessage(role="user", content=json.dumps(payload, ensure_ascii=False)),
+        ],
+    )
+
+
+def _repair_issue_metadata(
+    cluster: IssueCluster,
+    *,
+    client: LlmClient,
+    job_id: Any | None = None,
+    attempt: int,
+    max_tokens: int,
+    raw_content: str,
+) -> dict[str, Any]:
+    return _request_issue_metadata(
+        cluster=cluster,
+        client=client,
+        job_id=job_id,
+        attempt=attempt,
+        max_tokens=max_tokens,
+        messages=[
+            ChatMessage(role="system", content=ISSUE_METADATA_REPAIR_SYSTEM_PROMPT),
+            ChatMessage(
+                role="user",
+                content=json.dumps(
+                    {
+                        "task": "repair_issue_metadata_json",
+                        "raw_output": raw_content,
+                        "required_keys": [
+                            "issue_name",
+                            "issue_scope",
+                            "is_valid_issue",
+                            "is_single_event",
+                            "event_type",
+                            "main_entity",
+                            "location",
+                            "event_date",
+                            "canonical_event_summary",
+                            "reason",
+                        ],
+                    },
+                    ensure_ascii=False,
+                ),
+            ),
+        ],
+    )
+
+
+def _request_issue_metadata(
+    *,
+    cluster: IssueCluster,
+    client: LlmClient,
+    job_id: Any | None,
+    attempt: int,
+    max_tokens: int,
+    messages: list[ChatMessage],
+) -> dict[str, Any]:
+    result = client.chat_completion(
+        [
+            *messages,
         ],
         max_tokens=max_tokens,
         temperature=0,
@@ -1323,11 +1404,20 @@ def _generate_issue_metadata(
         _truncate_raw_content(result.content),
     )
     try:
-        return _parse_issue_metadata(result.content)
+        parsed = _parse_issue_metadata(result.content)
+        if finish_reason == "length":
+            error = IssueDetectionError("Output LLM issue detection terpotong karena finish_reason=length.")
+            setattr(error, "finish_reason", finish_reason)
+            setattr(error, "content_is_empty", content_is_empty)
+            setattr(error, "reasoning_only", False)
+            setattr(error, "raw_content", result.content)
+            raise error
+        return parsed
     except IssueDetectionError as exc:
         setattr(exc, "finish_reason", finish_reason)
         setattr(exc, "content_is_empty", content_is_empty)
         setattr(exc, "reasoning_only", False)
+        setattr(exc, "raw_content", result.content)
         raise
 
 
@@ -1366,7 +1456,7 @@ def _parse_issue_metadata(text: str | None) -> dict[str, Any]:
     event_type = str(data.get("event_type") or "").strip()[:80]
     main_entity = str(data.get("main_entity") or "").strip()[:180]
     location = str(data.get("location") or "").strip()[:180]
-    canonical_event_summary = str(data.get("canonical_event_summary") or "").strip()[:1000]
+    canonical_event_summary = str(data.get("canonical_event_summary") or "").strip()[:300]
     event_date = _normalize_event_date(data.get("event_date"))
     if is_valid:
         if not issue_name:
@@ -1393,8 +1483,18 @@ def _parse_issue_metadata(text: str | None) -> dict[str, Any]:
         "location": location,
         "event_date": event_date,
         "canonical_event_summary": canonical_event_summary,
-        "reason": str(data.get("reason") or "").strip()[:500],
+        "reason": str(data.get("reason") or "").strip()[:150],
     }
+
+
+def _should_retry_issue_metadata_attempt(exc: Exception) -> bool:
+    if getattr(exc, "finish_reason", None) == "length":
+        return True
+    if isinstance(exc, IssueDetectionError):
+        message = str(exc)
+        if "bukan JSON valid" in message or "harus JSON object" in message or "tidak lengkap" in message:
+            return True
+    return False
 
 
 def _normalize_issue_metadata_json(text: str | None) -> str:

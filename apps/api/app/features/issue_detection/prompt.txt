@@ -1,6 +1,7 @@
 Tentukan apakah maksimal 3 caption representatif ini benar-benar membahas satu kejadian yang sama.
 
 Balas langsung satu JSON object valid tanpa markdown fence, tanpa penjelasan, tanpa reasoning, tanpa teks lain.
+Output harus minified satu baris.
 
 Anggap valid hanya jika caption-caption mengarah ke satu event yang sama, dengan inti kejadian yang sama. Perhatikan konsistensi entitas utama, lokasi, institusi, waktu/tanggal, korban/pelaku, dan konteks spesifik.
 
@@ -10,7 +11,7 @@ Jika valid dan memang satu event:
 - `issue_name` singkat, faktual, netral, maksimal 12 kata
 - `issue_scope="SPECIFIC_EVENT"`
 - isi `event_type`, `main_entity`, `location`, `event_date`, `canonical_event_summary`
-- `canonical_event_summary` harus ringkas, faktual, dan merangkum event yang sama
+- `canonical_event_summary` harus ringkas, faktual, merangkum event yang sama, maksimal 300 karakter
 
 Jika caption tidak cukup jelas, campur beberapa event, atau hanya satu tema besar:
 - `is_valid_issue=false`
@@ -18,7 +19,7 @@ Jika caption tidak cukup jelas, campur beberapa event, atau hanya satu tema besa
 - `issue_name=""`
 - `issue_scope=""`
 - `canonical_event_summary=""`
-- `reason` singkat
+- `reason` singkat, maksimal 150 karakter
 
 Gunakan `event_date` format `YYYY-MM-DD` jika cukup jelas, kalau tidak `null`.
 `location` dan `main_entity` boleh string kosong jika tidak jelas.
