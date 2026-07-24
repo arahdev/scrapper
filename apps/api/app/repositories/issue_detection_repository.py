@@ -480,7 +480,7 @@ def get_social_issue_detail(*, issue_id: int, platform: str, assignment_version:
                 select
                     c.id,
                     c.author_username,
-                    c.caption,
+                    coalesce(nullif(btrim(c.caption), ''), c.caption_clean),
                     c.published_at,
                     c.content_url,
                     ass.assignment_status,
