@@ -64,13 +64,18 @@ class Settings(BaseSettings):
     issue_detection_cluster_window_days: int = 7
     issue_detection_cluster_step_days: int = 3
     issue_detection_assignment_threshold: float = 0.82
+    issue_detection_existing_issue_threshold: float = 0.88
+    issue_detection_new_issue_member_threshold: float = 0.88
     issue_detection_member_borderline_threshold: float = 0.72
     issue_detection_centroid_update_threshold: float = 0.88
     issue_detection_cluster_min_contents: int = 3
     issue_detection_hdbscan_min_samples: int = 2
     issue_detection_membership_probability_threshold: float = 0.45
     issue_detection_cluster_cohesion_threshold: float = 0.78
+    issue_detection_cluster_p10_similarity_threshold: float = 0.78
     issue_detection_cluster_dominant_subtopic_ratio_threshold: float = 0.6
+    issue_detection_subcluster_distance_threshold: float = 0.16
+    issue_detection_subcluster_min_contents: int = 2
     issue_detection_duplicate_similarity_threshold: float = 0.96
     issue_detection_duplicate_dominance_threshold: float = 0.6
     issue_detection_llm_max_text_tokens_per_caption: int = 220
@@ -203,10 +208,14 @@ class Settings(BaseSettings):
             raise ValueError("ISSUE_DETECTION_CLUSTER_STEP_DAYS harus <= ISSUE_DETECTION_CLUSTER_WINDOW_DAYS.")
         if not 0 <= self.issue_detection_assignment_threshold <= 1:
             raise ValueError("ISSUE_DETECTION_ASSIGNMENT_THRESHOLD harus berada di rentang 0 sampai 1.")
+        if not 0 <= self.issue_detection_existing_issue_threshold <= 1:
+            raise ValueError("ISSUE_DETECTION_EXISTING_ISSUE_THRESHOLD harus berada di rentang 0 sampai 1.")
+        if not 0 <= self.issue_detection_new_issue_member_threshold <= 1:
+            raise ValueError("ISSUE_DETECTION_NEW_ISSUE_MEMBER_THRESHOLD harus berada di rentang 0 sampai 1.")
         if not 0 <= self.issue_detection_member_borderline_threshold <= 1:
             raise ValueError("ISSUE_DETECTION_MEMBER_BORDERLINE_THRESHOLD harus berada di rentang 0 sampai 1.")
-        if self.issue_detection_member_borderline_threshold > self.issue_detection_assignment_threshold:
-            raise ValueError("ISSUE_DETECTION_MEMBER_BORDERLINE_THRESHOLD harus <= ISSUE_DETECTION_ASSIGNMENT_THRESHOLD.")
+        if self.issue_detection_member_borderline_threshold > self.issue_detection_new_issue_member_threshold:
+            raise ValueError("ISSUE_DETECTION_MEMBER_BORDERLINE_THRESHOLD harus <= ISSUE_DETECTION_NEW_ISSUE_MEMBER_THRESHOLD.")
         if not 0 <= self.issue_detection_centroid_update_threshold <= 1:
             raise ValueError("ISSUE_DETECTION_CENTROID_UPDATE_THRESHOLD harus berada di rentang 0 sampai 1.")
         if self.issue_detection_cluster_min_contents < 3:
@@ -217,8 +226,14 @@ class Settings(BaseSettings):
             raise ValueError("ISSUE_DETECTION_MEMBERSHIP_PROBABILITY_THRESHOLD harus berada di rentang 0 sampai 1.")
         if not 0 <= self.issue_detection_cluster_cohesion_threshold <= 1:
             raise ValueError("ISSUE_DETECTION_CLUSTER_COHESION_THRESHOLD harus berada di rentang 0 sampai 1.")
+        if not 0 <= self.issue_detection_cluster_p10_similarity_threshold <= 1:
+            raise ValueError("ISSUE_DETECTION_CLUSTER_P10_SIMILARITY_THRESHOLD harus berada di rentang 0 sampai 1.")
         if not 0 <= self.issue_detection_cluster_dominant_subtopic_ratio_threshold <= 1:
             raise ValueError("ISSUE_DETECTION_CLUSTER_DOMINANT_SUBTOPIC_RATIO_THRESHOLD harus berada di rentang 0 sampai 1.")
+        if not 0 <= self.issue_detection_subcluster_distance_threshold <= 2:
+            raise ValueError("ISSUE_DETECTION_SUBCLUSTER_DISTANCE_THRESHOLD harus berada di rentang 0 sampai 2.")
+        if self.issue_detection_subcluster_min_contents < 2:
+            raise ValueError("ISSUE_DETECTION_SUBCLUSTER_MIN_CONTENTS minimal 2.")
         if not 0 <= self.issue_detection_duplicate_similarity_threshold <= 1:
             raise ValueError("ISSUE_DETECTION_DUPLICATE_SIMILARITY_THRESHOLD harus berada di rentang 0 sampai 1.")
         if not 0 <= self.issue_detection_duplicate_dominance_threshold <= 1:

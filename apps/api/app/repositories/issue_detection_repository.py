@@ -388,7 +388,12 @@ def list_social_issues(*, platform: str, assignment_version: str, limit: int = 1
                     count(distinct ass.social_content_id) as content_count,
                     si.first_seen_at,
                     si.last_seen_at,
-                    si.prompt_version
+                    si.prompt_version,
+                    si.event_type,
+                    si.main_entity,
+                    si.location,
+                    si.event_date,
+                    si.canonical_event_summary
                 from social_issues si
                 join social_content_issue_assignments ass
                   on ass.issue_id = si.id
@@ -399,7 +404,8 @@ def list_social_issues(*, platform: str, assignment_version: str, limit: int = 1
                  and c.platform = %s
                 group by
                     si.id, si.name, si.issue_scope, si.primary_topic, si.subtopic,
-                    si.status, si.first_seen_at, si.last_seen_at, si.prompt_version
+                    si.status, si.first_seen_at, si.last_seen_at, si.prompt_version,
+                    si.event_type, si.main_entity, si.location, si.event_date, si.canonical_event_summary
                 order by si.last_seen_at desc, si.id desc
                 limit %s
                 """,
@@ -418,6 +424,11 @@ def list_social_issues(*, platform: str, assignment_version: str, limit: int = 1
             "first_seen_at": row[7],
             "last_seen_at": row[8],
             "prompt_version": row[9],
+            "event_type": row[10],
+            "main_entity": row[11],
+            "location": row[12],
+            "event_date": row[13],
+            "canonical_event_summary": row[14],
         }
         for row in rows
     ]
@@ -438,7 +449,12 @@ def get_social_issue_detail(*, issue_id: int, platform: str, assignment_version:
                     count(distinct ass.social_content_id) as content_count,
                     si.first_seen_at,
                     si.last_seen_at,
-                    si.prompt_version
+                    si.prompt_version,
+                    si.event_type,
+                    si.main_entity,
+                    si.location,
+                    si.event_date,
+                    si.canonical_event_summary
                 from social_issues si
                 join social_content_issue_assignments ass
                   on ass.issue_id = si.id
@@ -450,7 +466,8 @@ def get_social_issue_detail(*, issue_id: int, platform: str, assignment_version:
                 where si.id = %s
                 group by
                     si.id, si.name, si.issue_scope, si.primary_topic, si.subtopic,
-                    si.status, si.first_seen_at, si.last_seen_at, si.prompt_version
+                    si.status, si.first_seen_at, si.last_seen_at, si.prompt_version,
+                    si.event_type, si.main_entity, si.location, si.event_date, si.canonical_event_summary
                 """,
                 (assignment_version, platform, issue_id),
             )
@@ -469,6 +486,9 @@ def get_social_issue_detail(*, issue_id: int, platform: str, assignment_version:
                     ass.assignment_status,
                     ass.assigned_at,
                     ass.similarity,
+                    ass.similarity_source,
+                    ass.event_consistency_status,
+                    ass.event_consistency_reasons,
                     ass.cluster_id,
                     ass.cluster_probability,
                     ass.cluster_outlier_score,
@@ -518,6 +538,11 @@ def get_social_issue_detail(*, issue_id: int, platform: str, assignment_version:
         "first_seen_at": issue_row[7],
         "last_seen_at": issue_row[8],
         "prompt_version": issue_row[9],
+        "event_type": issue_row[10],
+        "main_entity": issue_row[11],
+        "location": issue_row[12],
+        "event_date": issue_row[13],
+        "canonical_event_summary": issue_row[14],
         "contents": [
             {
                 "content_id": int(row[0]),
@@ -528,12 +553,15 @@ def get_social_issue_detail(*, issue_id: int, platform: str, assignment_version:
                 "issue_assignment_status": row[5],
                 "assigned_at": row[6],
                 "similarity": float(row[7]) if row[7] is not None else None,
-                "cluster_id": row[8],
-                "cluster_probability": float(row[9]) if row[9] is not None else None,
-                "cluster_outlier_score": float(row[10]) if row[10] is not None else None,
-                "embedding": list(row[11]),
-                "primary_topic": row[12],
-                "subtopic": row[13],
+                "similarity_source": row[8],
+                "event_consistency_status": row[9],
+                "event_consistency_reasons": row[10] or [],
+                "cluster_id": row[11],
+                "cluster_probability": float(row[12]) if row[12] is not None else None,
+                "cluster_outlier_score": float(row[13]) if row[13] is not None else None,
+                "embedding": list(row[14]),
+                "primary_topic": row[15],
+                "subtopic": row[16],
             }
             for row in content_rows
         ],
@@ -816,7 +844,7 @@ def list_assignment_candidates(
         with connection.cursor() as cursor:
             cursor.execute(
                 f"""
-                select c.id, emb.embedding, e.primary_topic, e.subtopic, c.published_at
+                select c.id, emb.embedding, e.primary_topic, e.subtopic, c.published_at, c.caption_clean
                 from social_contents c
                 join social_content_embeddings emb on emb.social_content_id = c.id
                 join social_content_issue_assignments ass
@@ -854,6 +882,7 @@ def list_assignment_candidates(
             "primary_topic": row[2],
             "subtopic": row[3],
             "published_at": row[4],
+            "caption_clean": row[5],
         }
         for row in rows
     ]
@@ -864,7 +893,17 @@ def list_active_issues(*, primary_topic: str, window_days: int) -> list[dict[str
         with connection.cursor() as cursor:
             cursor.execute(
                 """
-                select id, centroid_embedding, content_count
+                select
+                    id,
+                    centroid_embedding,
+                    content_count,
+                    name,
+                    issue_scope,
+                    event_type,
+                    main_entity,
+                    location,
+                    event_date,
+                    canonical_event_summary
                 from social_issues
                 where primary_topic = %s
                   and status in ('ACTIVE', 'COOLING_DOWN')
@@ -880,6 +919,13 @@ def list_active_issues(*, primary_topic: str, window_days: int) -> list[dict[str
             "id": int(row[0]),
             "centroid_embedding": list(row[1]),
             "content_count": int(row[2] or 0),
+            "issue_name": row[3],
+            "issue_scope": row[4],
+            "event_type": row[5],
+            "main_entity": row[6],
+            "location": row[7],
+            "event_date": row[8],
+            "canonical_event_summary": row[9],
         }
         for row in rows
     ]
@@ -950,6 +996,9 @@ def assign_content_to_issue(
     assignment_version: str,
     update_centroid: bool,
     content_embedding: list[float],
+    similarity_source: str | None = None,
+    event_consistency_status: str | None = None,
+    event_consistency_reasons: list[str] | None = None,
 ) -> None:
     now = datetime.now(UTC)
     with db_connection() as connection:
@@ -958,15 +1007,20 @@ def assign_content_to_issue(
                 """
                 insert into social_content_issue_assignments (
                     social_content_id, assignment_version, assignment_status,
-                    issue_id, similarity, cluster_id, assigned_at, created_at, updated_at
+                    issue_id, similarity, similarity_source, event_consistency_status,
+                    event_consistency_reasons, cluster_id, assigned_at, created_at, updated_at
                 ) values (
                     %s, %s, 'ASSIGNED',
-                    %s, %s, null, %s, %s, %s
+                    %s, %s, %s, %s,
+                    %s::jsonb, null, %s, %s, %s
                 )
                 on conflict (social_content_id, assignment_version) do update
                 set assignment_status = 'ASSIGNED',
                     issue_id = excluded.issue_id,
                     similarity = excluded.similarity,
+                    similarity_source = excluded.similarity_source,
+                    event_consistency_status = excluded.event_consistency_status,
+                    event_consistency_reasons = excluded.event_consistency_reasons,
                     cluster_id = null,
                     assigned_at = excluded.assigned_at,
                     updated_at = excluded.updated_at
@@ -974,7 +1028,18 @@ def assign_content_to_issue(
                    or social_content_issue_assignments.issue_id = excluded.issue_id
                 returning id
                 """,
-                (content_id, assignment_version, issue_id, similarity, now, now, now),
+                (
+                    content_id,
+                    assignment_version,
+                    issue_id,
+                    similarity,
+                    similarity_source,
+                    event_consistency_status,
+                    json.dumps(event_consistency_reasons or []),
+                    now,
+                    now,
+                    now,
+                ),
             )
             if cursor.fetchone() is not None:
                 if update_centroid:
@@ -982,7 +1047,7 @@ def assign_content_to_issue(
                         """
                         update social_issues
                         set centroid_embedding = (
-                                select array_agg(((old.value * content_count) + new.value) / (content_count + 1) order by old.idx)
+                                select array_agg(((old.value * 0.90) + (new.value * 0.10)) order by old.idx)
                                 from unnest(centroid_embedding) with ordinality old(value, idx)
                                 join unnest(%s::double precision[]) with ordinality new(value, idx)
                                   on old.idx = new.idx
@@ -1144,7 +1209,11 @@ def list_pending_clusters(
                     e.subtopic,
                     ass.cluster_probability,
                     ass.cluster_outlier_score,
-                    c.author_username
+                    c.author_username,
+                    c.published_at,
+                    ass.similarity_source,
+                    ass.event_consistency_status,
+                    ass.event_consistency_reasons
                 from social_contents c
                 join social_content_embeddings emb on emb.social_content_id = c.id
                 join social_content_issue_assignments ass
@@ -1195,6 +1264,10 @@ def list_pending_clusters(
                 "cluster_probability": float(row[6]) if row[6] is not None else None,
                 "cluster_outlier_score": float(row[7]) if row[7] is not None else None,
                 "author_username": row[8],
+                "published_at": row[9],
+                "similarity_source": row[10],
+                "event_consistency_status": row[11],
+                "event_consistency_reasons": row[12] or [],
             }
         )
     return list(grouped.values())
@@ -1209,6 +1282,11 @@ def create_issue(
     centroid_embedding: list[float],
     prompt_version: str,
     content_count: int,
+    event_type: str | None = None,
+    main_entity: str | None = None,
+    location: str | None = None,
+    event_date: str | None = None,
+    canonical_event_summary: str | None = None,
 ) -> int | None:
     if content_count < 1:
         return None
@@ -1220,10 +1298,12 @@ def create_issue(
                 insert into social_issues (
                     name, issue_scope, primary_topic, subtopic, centroid_embedding,
                     status, first_seen_at, last_seen_at, content_count, prompt_version,
+                    event_type, main_entity, location, event_date, canonical_event_summary,
                     created_at, updated_at
                 ) values (
                     %s, %s, %s, %s, %s,
                     'ACTIVE', %s, %s, %s, %s,
+                    %s, %s, %s, %s::date, %s,
                     %s, %s
                 )
                 returning id
@@ -1238,6 +1318,11 @@ def create_issue(
                     now,
                     content_count,
                     prompt_version,
+                    event_type,
+                    main_entity,
+                    location,
+                    event_date,
+                    canonical_event_summary,
                     now,
                     now,
                 ),
@@ -1269,6 +1354,9 @@ def apply_issue_assignment_results(
                 set assignment_status = %s,
                     issue_id = %s,
                     similarity = %s,
+                    similarity_source = %s,
+                    event_consistency_status = %s,
+                    event_consistency_reasons = %s::jsonb,
                     cluster_id = %s,
                     cluster_probability = %s,
                     cluster_outlier_score = %s,
@@ -1282,6 +1370,9 @@ def apply_issue_assignment_results(
                         item["assignment_status"],
                         issue_id if item["assignment_status"] == "ASSIGNED" else None,
                         item.get("similarity"),
+                        item.get("similarity_source"),
+                        item.get("event_consistency_status"),
+                        json.dumps(item.get("event_consistency_reasons") or []),
                         cluster_id,
                         item.get("cluster_probability"),
                         item.get("cluster_outlier_score"),

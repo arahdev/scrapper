@@ -9,9 +9,9 @@ Feature ini mengelompokkan `social_contents` yang sudah lolos `content_enrichmen
 Tujuan utamanya:
 
 - mencoba memasukkan content baru ke issue existing lebih dulu
-- membuat issue baru hanya untuk content yang belum cocok
+- membuat issue baru hanya untuk content yang memang merepresentasikan satu event yang sama
 - menjaga assignment tetap selektif, bukan assign borongan seluruh cluster
-- tetap memungkinkan issue berkembang menjadi issue baru bila angle/kejadian memang berbeda
+- mencegah false merge saat narasi mirip tetapi lokasinya, entitasnya, atau kejadiannya berbeda
 
 ## Kandidat Masuk
 
@@ -49,6 +49,9 @@ Field penting:
 - `assignment_status`
 - `issue_id`
 - `similarity`
+- `similarity_source`
+- `event_consistency_status`
+- `event_consistency_reasons`
 - `cluster_id`
 - `cluster_probability`
 - `cluster_outlier_score`
@@ -67,6 +70,11 @@ Menyimpan issue yang sudah terbentuk:
 - `primary_topic`
 - `subtopic`
 - `centroid_embedding`
+- `event_type`
+- `main_entity`
+- `location`
+- `event_date`
+- `canonical_event_summary`
 - `status`
 - `first_seen_at`
 - `last_seen_at`
@@ -181,7 +189,19 @@ Output:
 
 ### Embedding content
 
-Setiap caption `caption_clean` di-encode menjadi embedding menggunakan:
+Setiap `caption_clean` tidak langsung di-encode mentah. Backend lebih dulu membentuk `event_embedding_text`, yaitu caption yang:
+
+- tetap mempertahankan fakta event utama
+- menghapus boilerplate seperti warning, ajakan follow/like/share, disclaimer, hashtag/mention yang tidak informatif
+- tidak mengubah `caption_clean` asli di database
+
+Input ke model E5 memakai format:
+
+```text
+passage: <event_embedding_text>
+```
+
+Setelah itu teks di-encode menggunakan:
 
 - `intfloat/multilingual-e5-small`
 - `sentence-transformers`
@@ -210,6 +230,12 @@ Field `social_content_issue_assignments.similarity` bisa diisi dari dua jalur:
 
 Artinya `similarity` tidak selalu berarti kemiripan terhadap cluster centroid. Nilai itu selalu merepresentasikan kemiripan terhadap issue target pada jalur assignment yang dipakai.
 
+Field `similarity_source` menjelaskan asal skor:
+
+- `EXISTING_ISSUE_CENTROID`
+- `NEW_ISSUE_CANONICAL_REPRESENTATION`
+- `CLUSTER_CENTROID`
+
 ## Cara Kerja `assign_existing_issues`
 
 Step ini berjalan sebelum clustering agar issue lama bisa dipakai ulang bila masih relevan.
@@ -224,11 +250,32 @@ Algoritme:
 
 1. ambil seluruh centroid issue existing untuk topic terkait
 2. bangun `faiss.IndexFlatIP`
-3. lakukan nearest-neighbor search
-4. ambil skor tertinggi
-5. jika skor melewati `ISSUE_DETECTION_ASSIGNMENT_THRESHOLD`, content langsung `ASSIGNED`
+3. lakukan nearest-neighbor search untuk kandidat teratas
+4. untuk tiap kandidat, jalankan event consistency guard berbasis fakta ringan dari caption dan metadata issue
+5. hanya kandidat yang tidak `INCONSISTENT` yang boleh di-assign
+6. jika skor melewati `ISSUE_DETECTION_EXISTING_ISSUE_THRESHOLD`, content langsung `ASSIGNED`
 
-Jika similarity juga melewati `ISSUE_DETECTION_CENTROID_UPDATE_THRESHOLD`, centroid issue lama bisa ikut diperbarui dengan embedding content baru.
+Event consistency guard memeriksa beberapa sinyal ringan:
+
+- lokasi
+- entitas utama
+- tanggal event
+- overlap token event penting
+
+Status yang bisa dihasilkan:
+
+- `CONSISTENT`
+- `PARTIAL`
+- `UNKNOWN`
+- `INCONSISTENT`
+
+Jika similarity juga melewati `ISSUE_DETECTION_CENTROID_UPDATE_THRESHOLD`, centroid issue lama bisa ikut diperbarui dengan rumus weighted update:
+
+```text
+new_centroid = normalize(0.90 * old_centroid + 0.10 * content_embedding)
+```
+
+Content `LOW_CONFIDENCE`, `PENDING`, atau `INCONSISTENT` tidak boleh menggeser centroid.
 
 ## Clustering: Window, HDBSCAN, dan Validasi Cluster
 
@@ -257,6 +304,129 @@ Kandidat dikelompokkan per:
 - `primary_topic`
 - `subtopic`
 - `time window`
+
+Jadi content beda subtopic atau beda window tidak masuk proses cluster yang sama, walaupun masih satu `primary_topic`.
+
+### HDBSCAN dan validasi cluster
+
+Cluster awal dibentuk dengan HDBSCAN pada embedding yang sudah dinormalisasi.
+
+Parameter utama:
+
+- `ISSUE_DETECTION_CLUSTER_MIN_CONTENTS`
+- `ISSUE_DETECTION_HDBSCAN_MIN_SAMPLES`
+- `ISSUE_DETECTION_MEMBERSHIP_PROBABILITY_THRESHOLD`
+
+Member dengan `probabilities_` rendah dikeluarkan lebih dulu sebelum cluster dianggap valid.
+
+### Metrik kualitas cluster
+
+Cluster tidak cukup hanya “punya label HDBSCAN”. Cluster masih harus lolos beberapa guard:
+
+- `mean_pairwise_similarity >= ISSUE_DETECTION_CLUSTER_COHESION_THRESHOLD`
+- `p10_pairwise_similarity >= ISSUE_DETECTION_CLUSTER_P10_SIMILARITY_THRESHOLD`
+- dominant subtopic ratio memenuhi threshold
+- duplicate dominance tidak berlebihan
+
+Diagnostik yang dicatat/log:
+
+- `mean_pairwise_similarity`
+- `min_pairwise_similarity`
+- `p10_pairwise_similarity`
+- `cluster_diameter`
+- `detected_subcluster_count`
+- `representative_content_ids`
+
+`cluster_diameter` saat ini dihitung sebagai:
+
+```text
+cluster_diameter = 1 - min_pairwise_similarity
+```
+
+Semakin kecil diameter, semakin rapat cluster-nya.
+
+### Secondary subcluster validation
+
+Setelah HDBSCAN memberi cluster awal, backend masih menjalankan validasi kedua memakai `AgglomerativeClustering` dengan:
+
+- cosine distance precomputed
+- average linkage
+- `ISSUE_DETECTION_SUBCLUSTER_DISTANCE_THRESHOLD`
+- `ISSUE_DETECTION_SUBCLUSTER_MIN_CONTENTS`
+
+Jika satu cluster besar ternyata terbagi menjadi beberapa subcluster kuat, cluster itu dipecah dulu. Tujuannya mencegah dua kejadian berbeda yang sama-sama “mirip topik” tetap lolos sebagai satu issue.
+
+Kalau subcluster hasil pecahan tidak memenuhi minimum member atau kualitas cluster, subcluster tersebut tidak dibuat menjadi issue dan member-nya tetap `PENDING`.
+
+## Representative Caption
+
+LLM tidak menerima semua caption dalam cluster. Untuk hemat token, backend memilih maksimal 3 caption representatif.
+
+Pemilihannya diversity-aware:
+
+1. pilih medoid atau caption paling sentral
+2. pilih caption yang paling berbeda dari medoid tapi masih informatif
+3. pilih caption berikutnya yang paling berbeda dari caption yang sudah dipilih
+
+Guard tambahan:
+
+- hindari caption duplikat
+- usahakan sumber/author berbeda
+- tiap caption dipotong supaya tetap padat
+
+## LLM Contract
+
+Prompt issue generation sekarang diarahkan untuk menjawab satu hal: apakah caption-caption representatif ini benar-benar membahas satu event yang sama.
+
+Schema JSON:
+
+```json
+{
+  "issue_name": "",
+  "issue_scope": "SPECIFIC_EVENT",
+  "is_valid_issue": true,
+  "is_single_event": true,
+  "event_type": "",
+  "main_entity": "",
+  "location": "",
+  "event_date": null,
+  "canonical_event_summary": "",
+  "reason": ""
+}
+```
+
+Catatan implementasi:
+
+- jika `is_valid_issue=false`, output itu bukan error
+- jika `is_valid_issue=true` tetapi `is_single_event=false`, cluster tidak dibuat menjadi issue
+- `issue_scope` dari provider bisa `SPECIFIC_EVENT`, lalu dinormalisasi ke `SPECIFIC` di storage saat issue memang valid
+
+## Assignment Setelah Issue Baru Dibuat
+
+Issue baru tidak langsung diberikan ke semua member cluster.
+
+Langkahnya:
+
+1. backend membuat canonical issue representation text dari:
+   - `issue_name`
+   - `canonical_event_summary`
+   - ringkasan field event (`event_type`, `main_entity`, `location`, `event_date`)
+2. canonical representation ini di-embed lagi
+3. setiap member cluster di-score ulang terhadap canonical representation
+4. event consistency guard dijalankan lagi per member
+
+Threshold yang dipakai:
+
+- `ISSUE_DETECTION_NEW_ISSUE_MEMBER_THRESHOLD`
+- `ISSUE_DETECTION_MEMBER_BORDERLINE_THRESHOLD`
+
+Hasil per member:
+
+- `ASSIGNED` jika similarity tinggi dan tidak kontradiktif
+- `LOW_CONFIDENCE` jika similarity borderline
+- `PENDING` jika tidak relevan atau bertentangan dengan fakta event
+
+Jadi cluster valid bisa tetap menghasilkan hanya sebagian anggota yang masuk issue.
 
 Jadi content dengan topic sama tetapi subtopic berbeda atau tanggal jauh berbeda tidak langsung dilempar ke cluster yang sama.
 

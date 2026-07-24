@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import date, datetime
 from typing import Literal
 from uuid import UUID
 
@@ -97,6 +97,11 @@ class SocialIssueListItem(BaseModel):
     first_seen_at: datetime
     last_seen_at: datetime
     prompt_version: str
+    event_type: str | None = None
+    main_entity: str | None = None
+    location: str | None = None
+    event_date: date | None = None
+    canonical_event_summary: str | None = None
 
 
 class SocialIssueListResponse(BaseModel):
@@ -112,6 +117,9 @@ class SocialIssueContentItem(BaseModel):
     issue_assignment_status: str
     assigned_at: datetime | None = None
     similarity: float | None = None
+    similarity_source: str | None = None
+    event_consistency_status: str | None = None
+    event_consistency_reasons: list[str] = Field(default_factory=list)
     cluster_id: str | None = None
     primary_topic: str | None = None
     subtopic: str | None = None
@@ -149,5 +157,10 @@ class SocialIssueDetailResponse(BaseModel):
     first_seen_at: datetime
     last_seen_at: datetime
     prompt_version: str
+    event_type: str | None = None
+    main_entity: str | None = None
+    location: str | None = None
+    event_date: date | None = None
+    canonical_event_summary: str | None = None
     contents: list[SocialIssueContentItem]
     cluster_view: SocialIssueClusterView | None = None

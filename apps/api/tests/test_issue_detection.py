@@ -7,14 +7,18 @@ from app.features.issue_detection.schemas import IssueDetectionRunRequest
 from app.features.issue_detection.service import (
     IssueCluster,
     IssueDetectionError,
+    _build_event_embedding_text,
     _build_cluster_windows,
+    _check_event_consistency,
     _coerce_datetime_utc,
     _centroid,
+    _cluster_quality_metrics,
     _cohesion,
     _group_cluster_candidates_by_window,
     _generate_issue_metadata_with_retries,
     _parse_issue_metadata,
     _score_cluster_members_against_issue,
+    _split_cluster_with_agglomerative,
     assign_existing_issues,
     generate_issues,
 )
@@ -40,8 +44,15 @@ class IssueDetectionMathTests(unittest.TestCase):
             ```json
             {
               "issue_name": "Gangguan layanan publik",
-              "issue_scope": "SPECIFIC",
-              "is_valid_issue": true
+              "issue_scope": "SPECIFIC_EVENT",
+              "is_valid_issue": true,
+              "is_single_event": true,
+              "event_type": "service disruption",
+              "main_entity": "PLN",
+              "location": "Jakarta",
+              "event_date": "2026-07-23",
+              "canonical_event_summary": "Gangguan layanan PLN di Jakarta",
+              "reason": ""
             }
             ```
             """
@@ -77,31 +88,52 @@ class IssueDetectionMathTests(unittest.TestCase):
 
     def test_parse_issue_metadata_accepts_valid_json(self) -> None:
         parsed = _parse_issue_metadata(
-            '{"issue_name":"Gangguan layanan publik","issue_scope":"GENERAL","is_valid_issue":true}'
+            '{"issue_name":"Gangguan layanan publik","issue_scope":"GENERAL","is_valid_issue":true,"is_single_event":true,"event_type":"service disruption","main_entity":"PLN","location":"Jakarta","event_date":"2026-07-23","canonical_event_summary":"Gangguan layanan PLN di Jakarta","reason":""}'
         )
 
-        self.assertEqual(
-            parsed,
-            {
-                "issue_name": "Gangguan layanan publik",
-                "issue_scope": "GENERAL",
-                "is_valid_issue": True,
-            },
-        )
+        self.assertEqual(parsed["issue_name"], "Gangguan layanan publik")
+        self.assertEqual(parsed["canonical_event_summary"], "Gangguan layanan PLN di Jakarta")
+        self.assertTrue(parsed["is_single_event"])
 
     def test_parse_issue_metadata_accepts_invalid_issue_with_empty_scope(self) -> None:
         parsed = _parse_issue_metadata(
-            '{"issue_name":"","issue_scope":"","is_valid_issue":false}'
+            '{"issue_name":"","issue_scope":"","is_valid_issue":false,"is_single_event":false,"event_type":"","main_entity":"","location":"","event_date":null,"canonical_event_summary":"","reason":"multi event"}'
         )
 
-        self.assertEqual(
-            parsed,
+        self.assertEqual(parsed["issue_scope"], "")
+        self.assertFalse(parsed["is_valid_issue"])
+
+    def test_build_event_embedding_text_removes_boilerplate(self) -> None:
+        cleaned = _build_event_embedding_text(
+            "Banjir merendam Mampang pagi ini. WARNING: jangan lupa follow akun kami untuk update."
+        )
+
+        self.assertIn("Banjir merendam Mampang", cleaned)
+        self.assertNotIn("follow akun", cleaned.lower())
+
+    def test_check_event_consistency_detects_different_locations(self) -> None:
+        result = _check_event_consistency(
             {
-                "issue_name": "",
-                "issue_scope": "",
-                "is_valid_issue": False,
+                "location": "siak",
+                "main_entity": "warga",
+                "event_date": "2026-07-23",
+                "event_tokens": ["banjir", "warga", "siak"],
+            },
+            {
+                "location": "mampang",
+                "main_entity": "warga",
+                "event_date": "2026-07-23",
+                "event_tokens": ["banjir", "warga", "mampang"],
             },
         )
+
+        self.assertEqual(result["status"], "INCONSISTENT")
+
+    def test_cluster_quality_metrics_include_p10(self) -> None:
+        metrics = _cluster_quality_metrics([[1.0, 0.0], [0.98, 0.02], [0.95, 0.05]])
+
+        self.assertIn("p10_pairwise_similarity", metrics)
+        self.assertGreater(metrics["mean_pairwise_similarity"], 0.9)
 
     def test_build_cluster_windows_backfill_uses_small_overlapping_windows(self) -> None:
         now = __import__("datetime").datetime(2026, 7, 23, 0, 0, tzinfo=__import__("datetime").UTC)
@@ -168,22 +200,59 @@ class IssueDetectionMathTests(unittest.TestCase):
             primary_topic="LAW_CRIME",
             subtopic="GENERAL",
             members=[
-                {"id": 1, "embedding": [1.0, 0.0], "cluster_probability": 0.9, "cluster_outlier_score": 0.1},
-                {"id": 2, "embedding": [0.8, 0.2], "cluster_probability": 0.8, "cluster_outlier_score": 0.2},
-                {"id": 3, "embedding": [0.1, 0.9], "cluster_probability": 0.7, "cluster_outlier_score": 0.4},
+                {"id": 1, "embedding": [1.0, 0.0], "cluster_probability": 0.9, "cluster_outlier_score": 0.1, "caption_clean": "Banjir Mampang 23 Juli 2026", "published_at": None},
+                {"id": 2, "embedding": [0.8, 0.2], "cluster_probability": 0.8, "cluster_outlier_score": 0.2, "caption_clean": "Banjir Mampang 23 Juli 2026 meluas", "published_at": None},
+                {"id": 3, "embedding": [0.1, 0.9], "cluster_probability": 0.7, "cluster_outlier_score": 0.4, "caption_clean": "Kecelakaan Siak 23 Juli 2026", "published_at": None},
             ],
             centroid=[1.0, 0.0],
             cohesion=0.8,
         )
 
-        with patch("app.features.issue_detection.service.settings.issue_detection_assignment_threshold", 0.82), patch(
+        with patch("app.features.issue_detection.service.settings.issue_detection_new_issue_member_threshold", 0.82), patch(
             "app.features.issue_detection.service.settings.issue_detection_member_borderline_threshold", 0.6
         ):
-            results = _score_cluster_members_against_issue(cluster, [1.0, 0.0])
+            results = _score_cluster_members_against_issue(
+                cluster,
+                [1.0, 0.0],
+                issue_metadata={
+                    "issue_name": "Banjir Mampang",
+                    "issue_scope": "SPECIFIC",
+                    "is_valid_issue": True,
+                    "is_single_event": True,
+                    "event_type": "banjir",
+                    "main_entity": "Mampang",
+                    "location": "Mampang",
+                    "event_date": "2026-07-23",
+                    "canonical_event_summary": "Banjir Mampang pada 23 Juli 2026",
+                },
+            )
 
         self.assertEqual(results[0]["assignment_status"], "ASSIGNED")
         self.assertEqual(results[1]["assignment_status"], "LOW_CONFIDENCE")
         self.assertEqual(results[2]["assignment_status"], "PENDING")
+        self.assertEqual(results[2]["event_consistency_status"], "INCONSISTENT")
+
+    def test_split_cluster_with_agglomerative_separates_bimodal_members(self) -> None:
+        members = [
+            {"id": 1, "embedding": [1.0, 0.0], "caption_clean": "Banjir Siak", "author_username": "a"},
+            {"id": 2, "embedding": [0.99, 0.01], "caption_clean": "Banjir Siak meluas", "author_username": "b"},
+            {"id": 3, "embedding": [0.0, 1.0], "caption_clean": "Kecelakaan Mampang", "author_username": "c"},
+            {"id": 4, "embedding": [0.01, 0.99], "caption_clean": "Kecelakaan Mampang terbaru", "author_username": "d"},
+        ]
+
+        with patch("app.features.issue_detection.service.settings.issue_detection_subcluster_distance_threshold", 0.05), patch(
+            "app.features.issue_detection.service.settings.issue_detection_subcluster_min_contents", 2
+        ):
+            subclusters = _split_cluster_with_agglomerative(
+                topic="LAW_CRIME",
+                subtopic="GENERAL",
+                label=0,
+                members=members,
+                window_start=__import__("datetime").datetime(2026, 7, 20, tzinfo=__import__("datetime").UTC),
+                window_end=__import__("datetime").datetime(2026, 7, 24, tzinfo=__import__("datetime").UTC),
+            )
+
+        self.assertEqual(sorted(len(group) for group in subclusters), [2, 2])
 
 
 class IssueDetectionRepositoryTests(unittest.TestCase):
@@ -275,7 +344,7 @@ class IssueDetectionServiceTests(unittest.TestCase):
         client.chat_completion.side_effect = [
             exc,
             LlmChatResult(
-                content='{"issue_name":"Gangguan layanan publik","issue_scope":"GENERAL","is_valid_issue":true}',
+                content='{"issue_name":"Gangguan layanan publik","issue_scope":"GENERAL","is_valid_issue":true,"is_single_event":true,"event_type":"service disruption","main_entity":"PLN","location":"Jakarta","event_date":"2026-07-23","canonical_event_summary":"Gangguan layanan PLN di Jakarta","reason":""}',
                 model="MiniMax-M2.7-highspeed",
                 provider="sumopod",
                 raw=SimpleNamespace(
@@ -362,7 +431,17 @@ class IssueDetectionServiceTests(unittest.TestCase):
     ) -> None:
         generate_metadata.side_effect = [
             None,
-            {"issue_name": "Layanan publik terganggu", "issue_scope": "GENERAL", "is_valid_issue": True},
+            {
+                "issue_name": "Layanan publik terganggu",
+                "issue_scope": "GENERAL",
+                "is_valid_issue": True,
+                "is_single_event": True,
+                "event_type": "service disruption",
+                "main_entity": "Dinas",
+                "location": "Jakarta",
+                "event_date": "2026-07-23",
+                "canonical_event_summary": "Gangguan layanan publik di Jakarta",
+            },
         ]
 
         result = generate_issues(IssueDetectionRunRequest(batch_size=10))

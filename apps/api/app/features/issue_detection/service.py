@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import logging
 import math
+import re
 import warnings
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
@@ -49,11 +50,26 @@ class IssueCluster:
     members: list[dict[str, Any]]
     centroid: list[float]
     cohesion: float
+    mean_pairwise_similarity: float = 0.0
+    min_pairwise_similarity: float = 0.0
+    p10_pairwise_similarity: float = 0.0
+    cluster_diameter: float = 0.0
+    detected_subcluster_count: int = 1
+    representative_content_ids: list[int] | None = None
     window_start: datetime | None = None
     window_end: datetime | None = None
 
 
 _embedding_model: Any | None = None
+_BOILERPLATE_PATTERNS = [
+    r"warning[:\-\s].*$",
+    r"perhatian[:\-\s].*$",
+    r"disclaimer[:\-\s].*$",
+    r"konten ini hanya.*$",
+    r"untuk informasi lebih lanjut.*$",
+    r"follow akun.*$",
+    r"jangan lupa (?:like|share|comment|subscribe).*$",
+]
 
 
 def generate_pending_embeddings(payload: IssueDetectionRunRequest) -> IssueDetectionRunResponse:
@@ -85,7 +101,9 @@ def generate_pending_embeddings(payload: IssueDetectionRunRequest) -> IssueDetec
             len(candidates),
             [int(item["id"]) for item in candidates],
         )
-        vectors = _encode_texts([str(item["caption_clean"]) for item in candidates])
+        vectors = _encode_texts(
+            [_build_embedding_input(_build_event_embedding_text(str(item["caption_clean"]))) for item in candidates]
+        )
     except Exception:
         mark_embedding_failed(
             content_ids=[int(item["id"]) for item in candidates],
@@ -129,7 +147,7 @@ def assign_existing_issues(payload: IssueDetectionRunRequest) -> IssueDetectionR
         payload.platform,
         payload.batch_size,
         payload.force_reprocess,
-        settings.issue_detection_assignment_threshold,
+        settings.issue_detection_existing_issue_threshold,
     )
     candidates = list_assignment_candidates(
         platform=payload.platform,
@@ -156,8 +174,8 @@ def assign_existing_issues(payload: IssueDetectionRunRequest) -> IssueDetectionR
                 window_days=settings.issue_detection_candidate_window_days,
             ),
         )
-        match = _best_issue_match(item["embedding"], issues, topic=topic)
-        if match is None or match["similarity"] < settings.issue_detection_assignment_threshold:
+        match = _best_issue_match(item, issues, topic=topic)
+        if match is None or match["similarity"] < settings.issue_detection_existing_issue_threshold:
             continue
 
         assign_content_to_issue(
@@ -165,8 +183,14 @@ def assign_existing_issues(payload: IssueDetectionRunRequest) -> IssueDetectionR
             issue_id=int(match["issue_id"]),
             similarity=float(match["similarity"]),
             assignment_version=settings.issue_detection_assignment_version,
-            update_centroid=float(match["similarity"]) >= settings.issue_detection_centroid_update_threshold,
+            update_centroid=(
+                float(match["similarity"]) >= settings.issue_detection_centroid_update_threshold
+                and match["event_consistency_status"] != "INCONSISTENT"
+            ),
             content_embedding=item["embedding"],
+            similarity_source="EXISTING_ISSUE_CENTROID",
+            event_consistency_status=str(match["event_consistency_status"]),
+            event_consistency_reasons=list(match["event_consistency_reasons"]),
         )
         assigned += 1
 
@@ -237,14 +261,7 @@ def generate_issues(
         limit=settings.issue_detection_max_clusters_per_run,
     )
     clusters = [
-        IssueCluster(
-            cluster_id=str(item["cluster_id"]),
-            primary_topic=str(item["primary_topic"]),
-            subtopic=item.get("subtopic"),
-            members=list(item["members"]),
-            centroid=_centroid([member["embedding"] for member in item["members"]]),
-            cohesion=_cohesion([member["embedding"] for member in item["members"]]),
-        )
+        _cluster_from_stored(item)
         for item in stored_clusters
         if len(item["members"]) >= settings.issue_detection_cluster_min_contents
     ]
@@ -291,11 +308,13 @@ def generate_issues(
             )
             failed += len(content_ids)
             continue
-        if not result["is_valid_issue"]:
+        if not result["is_valid_issue"] or not result["is_single_event"]:
             logger.warning(
-                "Issue detection LLM cluster low confidence: cluster_id=%s members=%s",
+                "Issue detection LLM cluster low confidence: cluster_id=%s members=%s is_valid_issue=%s is_single_event=%s",
                 cluster.cluster_id,
                 len(content_ids),
+                result.get("is_valid_issue"),
+                result.get("is_single_event"),
             )
             mark_cluster_low_confidence(
                 content_ids=content_ids,
@@ -305,11 +324,12 @@ def generate_issues(
             continue
         representatives = _representative_members(cluster.members, cluster.centroid)[:3]
         issue_representation_embedding = _encode_texts(
-            [_issue_representation_text(result["issue_name"], representatives)]
+            [_build_embedding_input(_canonical_issue_representation_text(result))]
         )[0]
         member_results = _score_cluster_members_against_issue(
             cluster,
             issue_representation_embedding,
+            issue_metadata=result,
         )
         assigned_members = [item for item in member_results if item["assignment_status"] == "ASSIGNED"]
         if len(assigned_members) < settings.issue_detection_cluster_min_contents:
@@ -335,6 +355,11 @@ def generate_issues(
             centroid_embedding=issue_representation_embedding,
             prompt_version=settings.issue_detection_prompt_version,
             content_count=len(assigned_members),
+            event_type=result.get("event_type"),
+            main_entity=result.get("main_entity"),
+            location=result.get("location"),
+            event_date=result.get("event_date"),
+            canonical_event_summary=result.get("canonical_event_summary"),
         )
         persisted = apply_issue_assignment_results(
             issue_id=issue_id,
@@ -548,11 +573,11 @@ def _project_embeddings_2d_fallback(embeddings: list[list[float]]) -> tuple[list
 
 
 def _best_issue_match(
-    embedding: list[float],
+    content: dict[str, Any],
     issues: list[dict[str, Any]],
     *,
     topic: str,
-) -> dict[str, float | int] | None:
+) -> dict[str, Any] | None:
     if not issues:
         return None
     try:
@@ -562,7 +587,7 @@ def _best_issue_match(
         raise IssueDetectionError("faiss-cpu dan numpy belum terpasang.") from exc
 
     vectors = np.array([item["centroid_embedding"] for item in issues], dtype="float32")
-    query = np.array([embedding], dtype="float32")
+    query = np.array([content["embedding"]], dtype="float32")
     index = faiss.IndexFlatIP(vectors.shape[1])
     index.add(vectors)
     _write_faiss_index(
@@ -570,11 +595,29 @@ def _best_issue_match(
         vectors=[list(map(float, row)) for row in vectors.tolist()],
         ids=[int(item["id"]) for item in issues],
     )
-    scores, indices = index.search(query, 1)
-    if int(indices[0][0]) < 0:
-        return None
-    issue = issues[int(indices[0][0])]
-    return {"issue_id": int(issue["id"]), "similarity": float(scores[0][0])}
+    candidate_facts = _extract_event_facts(
+        caption=str(content.get("caption_clean") or ""),
+        published_at=content.get("published_at"),
+    )
+    search_k = min(3, len(issues))
+    scores, indices = index.search(query, search_k)
+    best_match: dict[str, Any] | None = None
+    for raw_score, raw_index in zip(scores[0], indices[0], strict=True):
+        if int(raw_index) < 0:
+            continue
+        issue = issues[int(raw_index)]
+        consistency = _check_event_consistency(candidate_facts, _issue_facts(issue))
+        candidate_match = {
+            "issue_id": int(issue["id"]),
+            "similarity": float(raw_score),
+            "event_consistency_status": consistency["status"],
+            "event_consistency_reasons": consistency["reasons"],
+        }
+        if consistency["status"] != "INCONSISTENT":
+            return candidate_match
+        if best_match is None:
+            best_match = candidate_match
+    return best_match
 
 
 def _write_faiss_index(*, name: str, vectors: list[list[float]], ids: list[int]) -> None:
@@ -682,19 +725,30 @@ def _cluster_pending(payload: IssueDetectionRunRequest) -> list[IssueCluster]:
                 labeled["cluster_probability"] = float(probability) if probability is not None else None
                 labeled["cluster_outlier_score"] = float(outlier_score) if outlier_score is not None else None
                 labeled_members.append(labeled)
-            cluster = _build_valid_cluster(
-                topic,
-                subtopic,
-                int(label),
-                labeled_members,
+            subclusters = _split_cluster_with_agglomerative(
+                topic=topic,
+                subtopic=subtopic,
+                label=int(label),
+                members=labeled_members,
                 window_start=window_start,
                 window_end=window_end,
             )
-            if cluster is not None:
-                clusters.append(cluster)
-                clustered_content_ids.update(int(item["id"]) for item in cluster.members)
-                if len(clusters) >= settings.issue_detection_max_clusters_per_run:
-                    return clusters
+            for subcluster_index, subcluster_members in enumerate(subclusters, start=1):
+                cluster = _build_valid_cluster(
+                    topic,
+                    subtopic,
+                    int(label),
+                    subcluster_members,
+                    subcluster_index=subcluster_index,
+                    detected_subcluster_count=len(subclusters),
+                    window_start=window_start,
+                    window_end=window_end,
+                )
+                if cluster is not None:
+                    clusters.append(cluster)
+                    clustered_content_ids.update(int(item["id"]) for item in cluster.members)
+                    if len(clusters) >= settings.issue_detection_max_clusters_per_run:
+                        return clusters
     return clusters
 
 
@@ -704,6 +758,8 @@ def _build_valid_cluster(
     label: int,
     members: list[dict[str, Any]],
     *,
+    subcluster_index: int,
+    detected_subcluster_count: int,
     window_start: datetime,
     window_end: datetime,
 ) -> IssueCluster | None:
@@ -744,7 +800,8 @@ def _build_valid_cluster(
         )
         return None
     vectors = [member["embedding"] for member in valid_members]
-    cohesion = _cohesion(vectors)
+    metrics = _cluster_quality_metrics(vectors)
+    cohesion = metrics["mean_pairwise_similarity"]
     if cohesion < settings.issue_detection_cluster_cohesion_threshold:
         logger.warning(
             "Issue detection cluster rejected: topic=%s subtopic=%s label=%s window=%s..%s reason=low_cohesion cohesion=%.4f threshold=%.4f member_count=%s",
@@ -755,6 +812,20 @@ def _build_valid_cluster(
             window_end.isoformat(),
             cohesion,
             settings.issue_detection_cluster_cohesion_threshold,
+            len(valid_members),
+        )
+        return None
+    if metrics["p10_pairwise_similarity"] < settings.issue_detection_cluster_p10_similarity_threshold:
+        logger.warning(
+            "Issue detection cluster rejected: topic=%s subtopic=%s label=%s subcluster=%s window=%s..%s reason=low_p10_similarity p10=%.4f threshold=%.4f member_count=%s",
+            topic,
+            subtopic,
+            label,
+            subcluster_index,
+            window_start.isoformat(),
+            window_end.isoformat(),
+            metrics["p10_pairwise_similarity"],
+            settings.issue_detection_cluster_p10_similarity_threshold,
             len(valid_members),
         )
         return None
@@ -787,16 +858,23 @@ def _build_valid_cluster(
         )
         return None
     centroid = _centroid(vectors)
+    representatives = _representative_members(valid_members, centroid)
     logger.warning(
-        "Issue detection cluster accepted: topic=%s subtopic=%s label=%s window=%s..%s member_count=%s cohesion=%.4f dominant_subtopic_ratio=%.4f",
+        "Issue detection cluster accepted: topic=%s subtopic=%s label=%s subcluster=%s/%s window=%s..%s member_count=%s mean_pairwise_similarity=%.4f min_pairwise_similarity=%.4f p10_pairwise_similarity=%.4f cluster_diameter=%.4f dominant_subtopic_ratio=%.4f representative_content_ids=%s",
         topic,
         subtopic,
         label,
+        subcluster_index,
+        detected_subcluster_count,
         window_start.isoformat(),
         window_end.isoformat(),
         len(valid_members),
-        cohesion,
+        metrics["mean_pairwise_similarity"],
+        metrics["min_pairwise_similarity"],
+        metrics["p10_pairwise_similarity"],
+        metrics["cluster_diameter"],
         dominant_ratio,
+        [int(item["id"]) for item in representatives],
     )
     return IssueCluster(
         cluster_id=_build_cluster_id(
@@ -804,7 +882,7 @@ def _build_valid_cluster(
             subtopic=subtopic,
             window_start=window_start,
             window_end=window_end,
-            label=label,
+            label=(label * 100) + subcluster_index,
             members=valid_members,
         ),
         primary_topic=topic,
@@ -812,6 +890,12 @@ def _build_valid_cluster(
         members=valid_members,
         centroid=centroid,
         cohesion=cohesion,
+        mean_pairwise_similarity=metrics["mean_pairwise_similarity"],
+        min_pairwise_similarity=metrics["min_pairwise_similarity"],
+        p10_pairwise_similarity=metrics["p10_pairwise_similarity"],
+        cluster_diameter=metrics["cluster_diameter"],
+        detected_subcluster_count=detected_subcluster_count,
+        representative_content_ids=[int(item["id"]) for item in representatives],
         window_start=window_start,
         window_end=window_end,
     )
@@ -846,6 +930,85 @@ def _group_cluster_candidates_by_window(
                 if len(bucket) < settings.issue_detection_max_cluster_contents_per_topic:
                     bucket.append(candidate)
     return grouped
+
+
+def _cluster_from_stored(item: dict[str, Any]) -> IssueCluster:
+    members = list(item["members"])
+    vectors = [member["embedding"] for member in members]
+    centroid = _centroid(vectors)
+    metrics = _cluster_quality_metrics(vectors)
+    representatives = _representative_members(members, centroid)
+    return IssueCluster(
+        cluster_id=str(item["cluster_id"]),
+        primary_topic=str(item["primary_topic"]),
+        subtopic=item.get("subtopic"),
+        members=members,
+        centroid=centroid,
+        cohesion=metrics["mean_pairwise_similarity"],
+        mean_pairwise_similarity=metrics["mean_pairwise_similarity"],
+        min_pairwise_similarity=metrics["min_pairwise_similarity"],
+        p10_pairwise_similarity=metrics["p10_pairwise_similarity"],
+        cluster_diameter=metrics["cluster_diameter"],
+        detected_subcluster_count=int(item.get("detected_subcluster_count") or 1),
+        representative_content_ids=[int(member["id"]) for member in representatives],
+    )
+
+
+def _split_cluster_with_agglomerative(
+    *,
+    topic: str,
+    subtopic: str | None,
+    label: int,
+    members: list[dict[str, Any]],
+    window_start: datetime,
+    window_end: datetime,
+) -> list[list[dict[str, Any]]]:
+    if len(members) < settings.issue_detection_cluster_min_contents:
+        return [members]
+    try:
+        import numpy as np
+        from sklearn.cluster import AgglomerativeClustering
+    except ImportError:
+        return [members]
+
+    matrix = np.array([member["embedding"] for member in members], dtype="float64")
+    similarity = matrix @ matrix.T
+    distance = 1.0 - similarity
+    try:
+        clusterer = AgglomerativeClustering(
+            n_clusters=None,
+            metric="precomputed",
+            linkage="average",
+            distance_threshold=settings.issue_detection_subcluster_distance_threshold,
+        )
+    except TypeError:
+        clusterer = AgglomerativeClustering(
+            n_clusters=None,
+            affinity="precomputed",
+            linkage="average",
+            distance_threshold=settings.issue_detection_subcluster_distance_threshold,
+        )
+    labels = clusterer.fit_predict(distance)
+    grouped: dict[int, list[dict[str, Any]]] = {}
+    for member, sublabel in zip(members, labels, strict=True):
+        grouped.setdefault(int(sublabel), []).append(member)
+    strong = [
+        group
+        for group in grouped.values()
+        if len(group) >= settings.issue_detection_subcluster_min_contents
+    ]
+    logger.warning(
+        "Issue detection subcluster validation: topic=%s subtopic=%s label=%s window=%s..%s candidates=%s detected_subclusters=%s strong_subclusters=%s",
+        topic,
+        subtopic,
+        label,
+        window_start.isoformat(),
+        window_end.isoformat(),
+        len(members),
+        len(grouped),
+        [len(group) for group in strong],
+    )
+    return strong if len(strong) > 1 else [members]
 
 
 def _build_cluster_windows(
@@ -947,31 +1110,53 @@ def _dominant_subtopic_ratio(members: list[dict[str, Any]], expected_subtopic: s
     return matched / len(members)
 
 
-def _issue_representation_text(issue_name: str, representatives: list[dict[str, Any]]) -> str:
-    lines = [issue_name.strip()]
-    for item in representatives[:3]:
-        lines.append(_limit_text_tokens(str(item["caption_clean"]), settings.issue_detection_llm_max_text_tokens_per_caption))
-    return "\n\n".join(line for line in lines if line)
+def _canonical_issue_representation_text(issue_metadata: dict[str, Any]) -> str:
+    lines = [
+        str(issue_metadata.get("issue_name") or "").strip(),
+        str(issue_metadata.get("canonical_event_summary") or "").strip(),
+    ]
+    event_type = str(issue_metadata.get("event_type") or "").strip()
+    main_entity = str(issue_metadata.get("main_entity") or "").strip()
+    location = str(issue_metadata.get("location") or "").strip()
+    event_date = str(issue_metadata.get("event_date") or "").strip()
+    compact = ", ".join(value for value in [event_type, main_entity, location, event_date] if value)
+    if compact:
+        lines.append(compact)
+    return "\n".join(line for line in lines if line)
 
 
 def _score_cluster_members_against_issue(
     cluster: IssueCluster,
     representation_embedding: list[float],
+    *,
+    issue_metadata: dict[str, Any],
 ) -> list[dict[str, Any]]:
     results: list[dict[str, Any]] = []
+    issue_facts = _issue_facts(issue_metadata)
     for member in cluster.members:
-        similarity = _cosine(member["embedding"], representation_embedding)
-        if similarity >= settings.issue_detection_assignment_threshold:
+        semantic_similarity = _cosine(member["embedding"], representation_embedding)
+        consistency = _check_event_consistency(
+            _extract_event_facts(
+                caption=str(member.get("caption_clean") or ""),
+                published_at=member.get("published_at"),
+            ),
+            issue_facts,
+        )
+        if consistency["status"] == "INCONSISTENT":
+            status = "PENDING"
+        elif semantic_similarity >= settings.issue_detection_new_issue_member_threshold:
             status = "ASSIGNED"
-        elif similarity >= settings.issue_detection_member_borderline_threshold:
+        elif semantic_similarity >= settings.issue_detection_member_borderline_threshold:
             status = "LOW_CONFIDENCE"
         else:
             status = "PENDING"
         logger.warning(
-            "Issue detection issue member scored: cluster_id=%s content_id=%s similarity=%.4f assignment_status=%s membership_probability=%s outlier_score=%s",
+            "Issue detection issue member scored: cluster_id=%s content_id=%s similarity=%.4f similarity_source=%s event_consistency_status=%s assignment_status=%s membership_probability=%s outlier_score=%s",
             cluster.cluster_id,
             int(member["id"]),
-            similarity,
+            semantic_similarity,
+            "NEW_ISSUE_CANONICAL_REPRESENTATION",
+            consistency["status"],
             status,
             member.get("cluster_probability"),
             member.get("cluster_outlier_score"),
@@ -980,7 +1165,10 @@ def _score_cluster_members_against_issue(
             {
                 "id": int(member["id"]),
                 "assignment_status": status,
-                "similarity": float(similarity),
+                "similarity": float(semantic_similarity),
+                "similarity_source": "NEW_ISSUE_CANONICAL_REPRESENTATION",
+                "event_consistency_status": consistency["status"],
+                "event_consistency_reasons": consistency["reasons"],
                 "cluster_probability": member.get("cluster_probability"),
                 "cluster_outlier_score": member.get("cluster_outlier_score"),
             }
@@ -1046,12 +1234,15 @@ def _generate_issue_metadata(
         "primary_topic": cluster.primary_topic,
         "subtopic": cluster.subtopic,
         "cohesion": round(cluster.cohesion, 4),
+        "mean_pairwise_similarity": round(cluster.mean_pairwise_similarity, 4),
+        "p10_pairwise_similarity": round(cluster.p10_pairwise_similarity, 4),
+        "cluster_diameter": round(cluster.cluster_diameter, 4),
         "captions": [
             {
                 "id": item["id"],
                 "caption": _limit_text_tokens(
                     str(item["caption_clean"]),
-                    settings.issue_detection_llm_max_text_tokens_per_caption,
+                    max(170, settings.issue_detection_llm_max_text_tokens_per_caption),
                 ),
             }
             for item in _representative_members(cluster.members, cluster.centroid)[:3]
@@ -1105,7 +1296,17 @@ def _parse_issue_metadata(text: str | None) -> dict[str, Any]:
         raise IssueDetectionError(
             f"Output LLM issue detection bukan JSON valid. raw={_raw_output_snippet(text)}"
         ) from exc
-    required = {"issue_name", "issue_scope", "is_valid_issue"}
+    required = {
+        "issue_name",
+        "issue_scope",
+        "is_valid_issue",
+        "is_single_event",
+        "event_type",
+        "main_entity",
+        "location",
+        "event_date",
+        "canonical_event_summary",
+    }
     if not isinstance(data, dict):
         raise IssueDetectionError(
             f"Output LLM issue detection harus JSON object. raw={_raw_output_snippet(text)}"
@@ -1113,20 +1314,41 @@ def _parse_issue_metadata(text: str | None) -> dict[str, Any]:
     if not required.issubset(data):
         raise IssueDetectionError("Output LLM issue detection tidak lengkap.")
     is_valid = bool(data["is_valid_issue"])
+    is_single_event = bool(data.get("is_single_event"))
     issue_name = str(data.get("issue_name") or "").strip()[:180]
     raw_scope = data.get("issue_scope")
     issue_scope = str(raw_scope or "").strip().upper() if raw_scope is not None else ""
+    event_type = str(data.get("event_type") or "").strip()[:80]
+    main_entity = str(data.get("main_entity") or "").strip()[:180]
+    location = str(data.get("location") or "").strip()[:180]
+    canonical_event_summary = str(data.get("canonical_event_summary") or "").strip()[:1000]
+    event_date = _normalize_event_date(data.get("event_date"))
     if is_valid:
         if not issue_name:
             raise IssueDetectionError("issue_name output LLM kosong.")
-        if issue_scope not in {"SPECIFIC", "GENERAL"}:
+        if issue_scope not in {"SPECIFIC_EVENT", "GENERAL", "SPECIFIC"}:
             raise IssueDetectionError("issue_scope output LLM tidak valid.")
+        if not canonical_event_summary:
+            raise IssueDetectionError("canonical_event_summary output LLM kosong.")
     else:
-        issue_scope = issue_scope if issue_scope in {"SPECIFIC", "GENERAL"} else ""
+        issue_name = ""
+        canonical_event_summary = ""
+        event_type = ""
+        main_entity = ""
+        location = ""
+        event_date = None
+        issue_scope = issue_scope if issue_scope in {"SPECIFIC_EVENT", "GENERAL", "SPECIFIC"} else ""
     return {
         "issue_name": issue_name,
-        "issue_scope": issue_scope,
+        "issue_scope": "SPECIFIC" if issue_scope == "SPECIFIC_EVENT" else issue_scope,
         "is_valid_issue": is_valid,
+        "is_single_event": is_single_event,
+        "event_type": event_type,
+        "main_entity": main_entity,
+        "location": location,
+        "event_date": event_date,
+        "canonical_event_summary": canonical_event_summary,
+        "reason": str(data.get("reason") or "").strip()[:500],
     }
 
 
@@ -1221,35 +1443,176 @@ def _truncate_raw_content(text: str | None, *, limit: int = 500) -> str:
 
 
 def _representative_members(members: list[dict[str, Any]], centroid: list[float]) -> list[dict[str, Any]]:
+    if not members:
+        return []
+    informative = [
+        item for item in members if _caption_information_score(str(item.get("caption_clean") or "")) > 0
+    ] or list(members)
     ranked = sorted(
-        members,
+        informative,
         key=lambda item: (
             _cosine(item["embedding"], centroid),
             _caption_information_score(str(item.get("caption_clean") or "")),
         ),
         reverse=True,
     )
-    selected: list[dict[str, Any]] = []
-    used_authors: set[str] = set()
-    for item in ranked:
-        author = str(item.get("author_username") or "").strip().lower()
-        is_duplicate = any(
-            _cosine(item["embedding"], other["embedding"]) >= settings.issue_detection_duplicate_similarity_threshold
-            for other in selected
-        )
-        if is_duplicate:
-            continue
-        if author and author in used_authors and len(used_authors) < 3:
-            continue
-        if _caption_information_score(str(item.get("caption_clean") or "")) <= 0:
-            continue
-        if all(_cosine(item["embedding"], other["embedding"]) < settings.issue_detection_duplicate_similarity_threshold for other in selected):
-            selected.append(item)
-            if author:
-                used_authors.add(author)
-        if len(selected) == 3:
+    medoid = ranked[0]
+    selected = [medoid]
+    while len(selected) < min(3, len(ranked)):
+        best_item = None
+        best_score = None
+        for item in ranked:
+            if item in selected:
+                continue
+            if any(
+                _cosine(item["embedding"], other["embedding"]) >= settings.issue_detection_duplicate_similarity_threshold
+                for other in selected
+            ):
+                continue
+            diversity = min(1 - _cosine(item["embedding"], other["embedding"]) for other in selected)
+            author_bonus = 0.05 if _author_is_new(item, selected) else 0.0
+            score = diversity + author_bonus + (_caption_information_score(str(item.get("caption_clean") or "")) / 1000)
+            if best_score is None or score > best_score:
+                best_item = item
+                best_score = score
+        if best_item is None:
             break
+        selected.append(best_item)
     return selected or ranked[:3]
+
+
+def _author_is_new(item: dict[str, Any], selected: list[dict[str, Any]]) -> bool:
+    author = str(item.get("author_username") or "").strip().lower()
+    if not author:
+        return False
+    existing = {str(other.get("author_username") or "").strip().lower() for other in selected}
+    return author not in existing
+
+
+def _cluster_quality_metrics(vectors: list[list[float]]) -> dict[str, float]:
+    similarities: list[float] = []
+    for index, left in enumerate(vectors):
+        for right in vectors[index + 1 :]:
+            similarities.append(_cosine(left, right))
+    if not similarities:
+        return {
+            "mean_pairwise_similarity": 1.0,
+            "min_pairwise_similarity": 1.0,
+            "p10_pairwise_similarity": 1.0,
+            "cluster_diameter": 0.0,
+        }
+    ordered = sorted(similarities)
+    p10_index = max(0, math.ceil(0.1 * len(ordered)) - 1)
+    min_similarity = ordered[0]
+    return {
+        "mean_pairwise_similarity": sum(ordered) / len(ordered),
+        "min_pairwise_similarity": min_similarity,
+        "p10_pairwise_similarity": ordered[p10_index],
+        "cluster_diameter": 1.0 - min_similarity,
+    }
+
+
+def _build_event_embedding_text(caption: str) -> str:
+    cleaned = " ".join(caption.split())
+    for pattern in _BOILERPLATE_PATTERNS:
+        cleaned = re.sub(pattern, "", cleaned, flags=re.IGNORECASE)
+    cleaned = re.sub(r"(?:#|@)\S+", " ", cleaned)
+    cleaned = re.sub(r"\s{2,}", " ", cleaned).strip()
+    return cleaned or "konten sosial"
+
+
+def _build_embedding_input(text: str) -> str:
+    return f"passage: {text.strip()}"
+
+
+def _normalize_event_date(value: Any) -> str | None:
+    if value in {None, ""}:
+        return None
+    if isinstance(value, datetime):
+        return value.date().isoformat()
+    raw = str(value).strip()
+    if not raw:
+        return None
+    try:
+        return datetime.fromisoformat(raw).date().isoformat()
+    except ValueError:
+        return raw if re.fullmatch(r"\d{4}-\d{2}-\d{2}", raw) else None
+
+
+def _extract_event_facts(*, caption: str, published_at: datetime | None = None) -> dict[str, Any]:
+    text = " ".join(caption.split())
+    normalized = text.casefold()
+    location_match = re.search(r"\bdi\s+([A-Z][A-Za-z0-9\-]+(?:\s+[A-Z][A-Za-z0-9\-]+){0,3})", text)
+    date_match = re.search(r"\b(20\d{2}-\d{2}-\d{2})\b", text)
+    entity_match = re.search(r"\b([A-Z][a-z]+(?:\s+[A-Z][a-z]+){0,3})\b", text)
+    event_tokens = sorted(
+        {
+            token.lower()
+            for token in re.findall(r"[A-Za-z]{4,}", text)
+            if token.lower()
+            not in {"dengan", "untuk", "karena", "dalam", "pada", "yang", "dari", "setelah"}
+        }
+    )[:8]
+    return {
+        "normalized_text": normalized,
+        "location": location_match.group(1).strip().casefold() if location_match else "",
+        "event_date": _normalize_event_date(date_match.group(1) if date_match else published_at),
+        "main_entity": entity_match.group(1).strip().casefold() if entity_match else "",
+        "event_tokens": event_tokens,
+    }
+
+
+def _issue_facts(issue: dict[str, Any]) -> dict[str, Any]:
+    summary = str(issue.get("canonical_event_summary") or issue.get("issue_name") or "").strip()
+    location = str(issue.get("location") or "").strip().casefold()
+    main_entity = str(issue.get("main_entity") or "").strip().casefold()
+    event_date = _normalize_event_date(issue.get("event_date"))
+    return {
+        "normalized_text": summary.casefold(),
+        "location": location,
+        "event_date": event_date,
+        "main_entity": main_entity,
+        "event_tokens": sorted(
+            {
+                token.lower()
+                for token in re.findall(r"[A-Za-z]{4,}", summary)
+            }
+        )[:8],
+    }
+
+
+def _check_event_consistency(content_facts: dict[str, Any], issue_facts: dict[str, Any]) -> dict[str, Any]:
+    reasons: list[str] = []
+    matched = 0
+    compared = 0
+    for field in ("location", "main_entity", "event_date"):
+        left = str(content_facts.get(field) or "").strip()
+        right = str(issue_facts.get(field) or "").strip()
+        if not left or not right:
+            continue
+        compared += 1
+        if left == right:
+            matched += 1
+        else:
+            reasons.append(f"{field}_mismatch")
+    left_tokens = set(content_facts.get("event_tokens") or [])
+    right_tokens = set(issue_facts.get("event_tokens") or [])
+    if left_tokens and right_tokens:
+        overlap = len(left_tokens & right_tokens) / max(1, min(len(left_tokens), len(right_tokens)))
+        compared += 1
+        if overlap >= 0.5:
+            matched += 1
+        elif overlap < 0.2:
+            reasons.append("event_tokens_mismatch")
+    if compared == 0:
+        status = "UNKNOWN"
+    elif reasons and matched == 0:
+        status = "INCONSISTENT"
+    elif reasons:
+        status = "PARTIAL"
+    else:
+        status = "CONSISTENT"
+    return {"status": status, "reasons": reasons}
 
 
 def _cohesion(vectors: list[list[float]]) -> float:

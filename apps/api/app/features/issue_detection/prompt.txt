@@ -1,22 +1,27 @@
-Tentukan apakah caption-caption ini membentuk satu isu publik yang koheren.
+Tentukan apakah maksimal 3 caption representatif ini benar-benar membahas satu kejadian yang sama.
 
-Jika valid:
-- isi `issue_name` dengan nama isu yang singkat, faktual, netral, maksimal 12 kata
-- isi `issue_scope` dengan `SPECIFIC` atau `GENERAL`
+Balas langsung satu JSON object valid tanpa markdown fence, tanpa penjelasan, tanpa reasoning, tanpa teks lain.
 
-Jika tidak valid:
-- set `is_valid_issue=false`
-- isi `issue_name` dengan string kosong
-- isi `issue_scope` dengan string kosong
+Anggap valid hanya jika caption-caption mengarah ke satu event yang sama, dengan inti kejadian yang sama. Perhatikan konsistensi entitas utama, lokasi, institusi, waktu/tanggal, korban/pelaku, dan konteks spesifik.
 
-Aturan:
-- `SPECIFIC` untuk kejadian, kasus, kebijakan, tokoh, tempat, organisasi, produk, atau perkembangan yang sama
-- `GENERAL` untuk beberapa perkembangan berbeda tetapi masih satu tema publik yang jelas
-- jangan tambahkan penjelasan
-- jangan tambahkan reasoning
-- jangan pakai markdown fence
-- balas langsung satu object JSON valid saja
-- jangan tambahkan field lain
+Jika valid dan memang satu event:
+- `is_valid_issue=true`
+- `is_single_event=true`
+- `issue_name` singkat, faktual, netral, maksimal 12 kata
+- `issue_scope="SPECIFIC_EVENT"`
+- isi `event_type`, `main_entity`, `location`, `event_date`, `canonical_event_summary`
+- `canonical_event_summary` harus ringkas, faktual, dan merangkum event yang sama
+
+Jika caption tidak cukup jelas, campur beberapa event, atau hanya satu tema besar:
+- `is_valid_issue=false`
+- `is_single_event=false`
+- `issue_name=""`
+- `issue_scope=""`
+- `canonical_event_summary=""`
+- `reason` singkat
+
+Gunakan `event_date` format `YYYY-MM-DD` jika cukup jelas, kalau tidak `null`.
+`location` dan `main_entity` boleh string kosong jika tidak jelas.
 
 Schema:
-{"issue_name":"","issue_scope":"","is_valid_issue":false}
+{"issue_name":"","issue_scope":"","is_valid_issue":false,"is_single_event":false,"event_type":"","main_entity":"","location":"","event_date":null,"canonical_event_summary":"","reason":""}
