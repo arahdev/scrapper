@@ -187,11 +187,34 @@ def upgrade() -> None:
         from social_content_enrichments e
         join social_content_dedup_map dm on dm.duplicate_id = e.social_content_id
         on conflict (social_content_id, config_id) do update
-        set should_enrich = coalesce(excluded.should_enrich, social_content_enrichments.should_enrich),
-            skip_reason = coalesce(excluded.skip_reason, social_content_enrichments.skip_reason),
-            primary_topic = coalesce(excluded.primary_topic, social_content_enrichments.primary_topic),
-            subtopic = coalesce(excluded.subtopic, social_content_enrichments.subtopic),
-            enrichment_status = excluded.enrichment_status,
+        set should_enrich = case
+                when excluded.enrichment_status = 'SKIPPED' then false
+                when excluded.enrichment_status = 'DONE' then true
+                else coalesce(excluded.should_enrich, social_content_enrichments.should_enrich)
+            end,
+            skip_reason = case
+                when excluded.enrichment_status = 'DONE' then null
+                when excluded.enrichment_status = 'SKIPPED'
+                then coalesce(excluded.skip_reason, social_content_enrichments.skip_reason, 'OTHER')
+                else coalesce(excluded.skip_reason, social_content_enrichments.skip_reason)
+            end,
+            primary_topic = case
+                when excluded.enrichment_status = 'SKIPPED' then null
+                else coalesce(excluded.primary_topic, social_content_enrichments.primary_topic)
+            end,
+            subtopic = case
+                when excluded.enrichment_status = 'SKIPPED' then null
+                else coalesce(excluded.subtopic, social_content_enrichments.subtopic)
+            end,
+            enrichment_status = case
+                when excluded.enrichment_status = 'DONE'
+                     and coalesce(excluded.primary_topic, social_content_enrichments.primary_topic) is not null
+                     and coalesce(excluded.subtopic, social_content_enrichments.subtopic) is not null
+                then 'DONE'
+                when excluded.enrichment_status = 'SKIPPED'
+                then 'SKIPPED'
+                else excluded.enrichment_status
+            end,
             input_text_hash = coalesce(excluded.input_text_hash, social_content_enrichments.input_text_hash),
             input_token_count = coalesce(excluded.input_token_count, social_content_enrichments.input_token_count),
             output_token_count = coalesce(excluded.output_token_count, social_content_enrichments.output_token_count),
