@@ -131,6 +131,10 @@ function formatTooltipCaption(value: string | null | undefined) {
   return `${compact.slice(0, 220)}...`;
 }
 
+function formatClusterBadge(index: number) {
+  return `Cluster ${String(index + 1).padStart(2, "0")}`;
+}
+
 export default function IssueDetectionPage({
   activePlatform,
   platforms,
@@ -155,6 +159,34 @@ export default function IssueDetectionPage({
   const [statusLoading, setStatusLoading] = useState(false);
   const [jobsLoading, setJobsLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  const previewClusterMeta = useMemo(() => {
+    const items = clusterPreview?.items ?? [];
+    const colorPalette = [
+      "#5b8ff9",
+      "#61dDAA",
+      "#65789b",
+      "#f6bd16",
+      "#7262fd",
+      "#78d3f8",
+      "#9661bc",
+      "#f6903d",
+      "#008685",
+      "#f08bb4",
+      "#c2c8d5",
+      "#6dc8ec",
+    ];
+    return new Map(
+      items.map((item, index) => [
+        item.cluster_id,
+        {
+          shortLabel: formatClusterBadge(index),
+          color: colorPalette[index % colorPalette.length],
+          index,
+        },
+      ]),
+    );
+  }, [clusterPreview]);
 
   const selectedPlatformLabel = useMemo(
     () => platformLabel(activePlatform, platforms),
@@ -271,7 +303,10 @@ export default function IssueDetectionPage({
         key: "cluster",
         render: (_value, item) => (
           <Flex vertical gap={2}>
-            <Text strong>{item.cluster_id}</Text>
+            <Text strong>{previewClusterMeta.get(item.cluster_id)?.shortLabel || item.cluster_id}</Text>
+            <Text type="secondary" style={{ fontSize: 12 }}>
+              {item.cluster_id}
+            </Text>
             <Space size={4} wrap>
               <Tag color="blue">{item.primary_topic}</Tag>
               {item.subtopic ? <Tag>{item.subtopic}</Tag> : null}
@@ -325,7 +360,7 @@ export default function IssueDetectionPage({
         ),
       },
     ],
-    [],
+    [previewClusterMeta],
   );
 
   const previewClusterMemberColumns = useMemo<ColumnsType<NonNullable<PendingClusterPreviewDetail>["members"][number]>>(
@@ -554,35 +589,67 @@ export default function IssueDetectionPage({
     if (!overallView) {
       return null;
     }
-    const grouped = new Map<string, SocialIssueClusterPoint[]>();
-    for (const point of overallView.points) {
-      const key = point.issue_assignment_status || "UNCLUSTERED";
-      const bucket = grouped.get(key) || [];
-      bucket.push(point);
-      grouped.set(key, bucket);
-    }
     return {
       animation: false,
       tooltip: {
         trigger: "item",
+        formatter: (params: {
+          data?: {
+            clusterId: string;
+            clusterLabel: string;
+            contentId: number;
+            caption?: string | null;
+            topic?: string | null;
+            subtopic?: string | null;
+          };
+        }) => {
+          const data = params.data;
+          if (!data) {
+            return "Cluster point";
+          }
+          return [
+            '<div style="max-width: 360px; white-space: normal; line-height: 1.45;">',
+            `<div style="font-weight: 600; margin-bottom: 6px;">${data.clusterLabel}</div>`,
+            `<div><strong>Cluster ID:</strong> ${data.clusterId}</div>`,
+            `<div><strong>Content ID:</strong> ${data.contentId}</div>`,
+            `<div><strong>Topic:</strong> ${data.topic || "-"}</div>`,
+            `<div><strong>Subtopic:</strong> ${data.subtopic || "-"}</div>`,
+            `<div style="margin-top: 8px;"><strong>Caption</strong></div>`,
+            `<div style="margin-top: 4px; color: #475569;">${formatTooltipCaption(data.caption)}</div>`,
+            "</div>",
+          ].join("");
+        },
       },
-      legend: { top: 0 },
+      legend: { show: false },
       grid: { left: 48, right: 24, top: 48, bottom: 40 },
       xAxis: { name: "PC1", scale: true },
       yAxis: { name: "PC2", scale: true },
-      series: Array.from(grouped.entries()).map(([clusterId, points], index) => ({
-        name: clusterId,
-        type: "scatter",
-        symbolSize: 12,
-        data: points.map((point) => ({
-          value: [point.x, point.y],
-          name: clusterId,
-          contentId: point.content_id,
-          caption: point.caption,
-        })),
-      })),
+      series: [
+        {
+          name: "Pending clusters",
+          type: "scatter",
+          symbolSize: 12,
+          data: overallView.points.map((point) => {
+            const clusterId = point.issue_assignment_status || "UNCLUSTERED";
+            const meta = previewClusterMeta.get(clusterId);
+            const item = clusterPreview?.items.find((entry) => entry.cluster_id === clusterId);
+            return {
+              value: [point.x, point.y],
+              clusterId,
+              clusterLabel: meta?.shortLabel || "Cluster",
+              topic: item?.primary_topic || null,
+              subtopic: item?.subtopic || null,
+              contentId: point.content_id,
+              caption: point.caption,
+              itemStyle: {
+                color: meta?.color || "#94a3b8",
+              },
+            };
+          }),
+        },
+      ],
     };
-  }, [clusterPreview]);
+  }, [clusterPreview, previewClusterMeta]);
 
   const previewClusterDetailChartOption = useMemo(() => {
     const clusterView = selectedPreviewCluster?.cluster_view;
@@ -751,6 +818,9 @@ export default function IssueDetectionPage({
         void refreshStatus();
         void refreshIssues();
         void refreshClusterPreview();
+        if (trackedJob.step === "run_cluster_preview_pipeline") {
+          setActiveTab("cluster-preview");
+        }
       } catch {
         // Keep polling lightweight and silent; manual refresh remains available.
       }
@@ -883,7 +953,7 @@ export default function IssueDetectionPage({
                         showIcon
                         icon={<CheckCircleOutlined />}
                         message={`${stepLabel(lastResponse.step)} masuk queue. Task ${lastResponse.task_id}.`}
-                        description={`Mode: ${lastResponse.backfill_mode ? "backfill historis" : "rutin"}${lastResponse.force_reprocess ? " · force reprocess aktif" : ""}`}
+                        description={`${lastResponse.step === "run_cluster_preview_pipeline" ? "Preview akan terisi otomatis setelah job selesai, lalu halaman berpindah ke tab Cluster Preview. " : ""}Mode: ${lastResponse.backfill_mode ? "backfill historis" : "rutin"}${lastResponse.force_reprocess ? " · force reprocess aktif" : ""}`}
                       />
                     ) : null}
                     {error ? (
@@ -954,39 +1024,92 @@ export default function IssueDetectionPage({
                     columns={jobColumns}
                   />
                 </Card>
+              </>
+            ),
+          },
+          {
+            key: "cluster-preview",
+            label: "Cluster Preview",
+            children: (
+              <Flex vertical gap={16}>
+                <Card className="panel-card">
+                  <Alert
+                    type="info"
+                    showIcon
+                    message="Tab ini dipakai untuk review hasil clustering sebelum lanjut ke generate issues."
+                    description="Preview akan terisi setelah step Run Until Cluster Preview atau Cluster Pending selesai. Fokus utamanya: cek apakah cluster sudah rapih per kejadian, bukan membaca semua caption di chart."
+                  />
+                </Card>
+
+                <Row gutter={[16, 16]}>
+                  <Col xs={24} md={8}>
+                    <Card className="panel-card" loading={clusterPreviewLoading}>
+                      <Text type="secondary">Pending Clusters</Text>
+                      <Title level={3}>{clusterPreview?.cluster_count ?? 0}</Title>
+                    </Card>
+                  </Col>
+                  <Col xs={24} md={8}>
+                    <Card className="panel-card" loading={clusterPreviewLoading}>
+                      <Text type="secondary">Clustered Contents</Text>
+                      <Title level={3}>{clusterPreview?.content_count ?? 0}</Title>
+                    </Card>
+                  </Col>
+                  <Col xs={24} md={8}>
+                    <Card className="panel-card" loading={clusterPreviewLoading}>
+                      <Text type="secondary">View Mode</Text>
+                      <Title level={4} style={{ marginBottom: 0 }}>
+                        Overview + Detail
+                      </Title>
+                    </Card>
+                  </Col>
+                </Row>
 
                 <Card
                   className="panel-card"
-                  title="Pending Cluster Preview"
+                  title="Cluster Landscape"
                   extra={
                     <Button icon={<ReloadOutlined />} loading={clusterPreviewLoading} onClick={() => void refreshClusterPreview()}>
                       Refresh Preview
                     </Button>
                   }
-                  style={{ marginTop: 16 }}
                 >
                   <Flex vertical gap={16}>
-                    <Space size={[8, 8]} wrap>
-                      <Tag color="blue">Clusters {clusterPreview?.cluster_count ?? 0}</Tag>
-                      <Tag>Contents {clusterPreview?.content_count ?? 0}</Tag>
-                    </Space>
+                    {clusterPreview?.items?.length ? (
+                      <Space size={[8, 8]} wrap>
+                        {clusterPreview.items.slice(0, 10).map((item) => {
+                          const meta = previewClusterMeta.get(item.cluster_id);
+                          return (
+                            <Tag key={item.cluster_id} color={meta ? undefined : "default"} style={meta ? { borderColor: meta.color, color: meta.color } : undefined}>
+                              {meta?.shortLabel || "Cluster"} · {item.primary_topic}
+                            </Tag>
+                          );
+                        })}
+                        {clusterPreview.items.length > 10 ? <Tag>+{clusterPreview.items.length - 10} cluster lain</Tag> : null}
+                      </Space>
+                    ) : null}
                     {previewChartOption ? (
                       <ReactECharts option={previewChartOption} style={{ height: 420, width: "100%" }} notMerge lazyUpdate />
                     ) : (
                       <Text type="secondary">Belum ada cluster preview. Jalankan sampai tahap clustering untuk melihat bentuk cluster sebelum generate issues.</Text>
                     )}
-                    <Table
-                      rowKey="cluster_id"
-                      size="small"
-                      loading={clusterPreviewLoading}
-                      dataSource={clusterPreview?.items ?? []}
-                      columns={previewClusterColumns}
-                      pagination={{ pageSize: 5 }}
-                      scroll={{ x: 980 }}
-                    />
+                    <Text type="secondary">
+                      Setiap titik mewakili satu content. Warna hanya untuk membedakan cluster secara cepat; detail lengkap ada di tabel bawah.
+                    </Text>
                   </Flex>
                 </Card>
-              </>
+
+                <Card className="panel-card" title="Pending Cluster List">
+                  <Table
+                    rowKey="cluster_id"
+                    size="small"
+                    loading={clusterPreviewLoading}
+                    dataSource={clusterPreview?.items ?? []}
+                    columns={previewClusterColumns}
+                    pagination={{ pageSize: 8 }}
+                    scroll={{ x: 980 }}
+                  />
+                </Card>
+              </Flex>
             ),
           },
           {
@@ -1033,6 +1156,9 @@ export default function IssueDetectionPage({
                 </Space>
               </Descriptions.Item>
               <Descriptions.Item label="Members">{selectedPreviewCluster.member_count}</Descriptions.Item>
+              <Descriptions.Item label="Preview Label">
+                {previewClusterMeta.get(selectedPreviewCluster.cluster_id)?.shortLabel || selectedPreviewCluster.cluster_id}
+              </Descriptions.Item>
               <Descriptions.Item label="Mean Similarity">{formatMetric(selectedPreviewCluster.mean_similarity)}</Descriptions.Item>
               <Descriptions.Item label="P10 Similarity">{formatMetric(selectedPreviewCluster.p10_similarity)}</Descriptions.Item>
               <Descriptions.Item label="Mean Probability">{formatMetric(selectedPreviewCluster.mean_cluster_probability, 3)}</Descriptions.Item>
