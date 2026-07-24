@@ -14,6 +14,7 @@ IssuePipelineStep = Literal[
     "assign_existing_issues",
     "cluster_pending_contents",
     "generate_issues",
+    "run_cluster_preview_pipeline",
     "run_issue_detection_pipeline",
     "update_issue_lifecycle",
 ]
@@ -146,6 +147,27 @@ class SocialIssueClusterView(BaseModel):
     centroid_x: float
     centroid_y: float
     points: list[SocialIssueClusterPoint]
+
+
+class PendingClusterPreviewItem(BaseModel):
+    cluster_id: str
+    primary_topic: str
+    subtopic: str | None = None
+    member_count: int
+    mean_similarity: float | None = None
+    min_similarity: float | None = None
+    p10_similarity: float | None = None
+    mean_cluster_probability: float | None = None
+    max_cluster_outlier_score: float | None = None
+    representative_captions: list[str] = Field(default_factory=list)
+    cluster_view: SocialIssueClusterView | None = None
+
+
+class PendingClusterPreviewResponse(BaseModel):
+    cluster_count: int
+    content_count: int
+    overall_view: SocialIssueClusterView | None = None
+    items: list[PendingClusterPreviewItem]
 
 
 class SocialIssueClusterDiagnostics(BaseModel):

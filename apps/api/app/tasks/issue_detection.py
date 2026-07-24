@@ -12,6 +12,7 @@ from app.features.issue_detection.service import (
     cluster_pending_contents,
     generate_issues,
     generate_pending_embeddings,
+    run_cluster_preview_pipeline,
     run_issue_detection_pipeline,
     update_issue_lifecycle,
 )
@@ -68,6 +69,8 @@ def _run_tracked_step(task: Any, step: IssuePipelineStep, payload: dict[str, obj
             result = generate_issues(request, job_id=job_id)
         elif step == "run_issue_detection_pipeline":
             result = run_issue_detection_pipeline(request, job_id=job_id)
+        elif step == "run_cluster_preview_pipeline":
+            result = run_cluster_preview_pipeline(request)
         elif step == "update_issue_lifecycle":
             result = update_issue_lifecycle(request)
         else:

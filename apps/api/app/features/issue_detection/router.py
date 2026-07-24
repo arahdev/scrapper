@@ -5,6 +5,7 @@ from app.features.issue_detection.schemas import (
     IssueDetectionDispatchResponse,
     IssueDetectionJob,
     IssueDetectionJobsResponse,
+    PendingClusterPreviewResponse,
     IssueDetectionRunRequest,
     IssueDetectionStatusResponse,
     IssueDetectionSummary,
@@ -13,7 +14,10 @@ from app.features.issue_detection.schemas import (
     SocialIssueListItem,
     SocialIssueListResponse,
 )
-from app.features.issue_detection.service import get_issue_detail_with_cluster_view
+from app.features.issue_detection.service import (
+    get_issue_detail_with_cluster_view,
+    get_pending_cluster_preview,
+)
 from app.features.shared.platforms import PlatformName
 from app.features.shared.response import ApiSuccessResponse, STANDARD_ERROR_RESPONSES
 from app.repositories.issue_detection_repository import (
@@ -110,3 +114,16 @@ def get_issue_detection_issue_detail(issue_id: int, platform: PlatformName = "in
         )
     except SocialIssueNotFoundError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
+@router.get("/clusters/preview", response_model=ApiSuccessResponse[PendingClusterPreviewResponse])
+def get_issue_detection_cluster_preview(platform: PlatformName = "instagram", limit: int = 20):
+    safe_limit = max(1, min(limit, 100))
+    return success_response(
+        PendingClusterPreviewResponse(
+            **get_pending_cluster_preview(
+                platform=platform,
+                limit=safe_limit,
+            )
+        )
+    )

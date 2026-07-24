@@ -292,6 +292,7 @@ export type IssueDetectionStep =
   | "assign_existing_issues"
   | "cluster_pending_contents"
   | "generate_issues"
+  | "run_cluster_preview_pipeline"
   | "run_issue_detection_pipeline"
   | "update_issue_lifecycle";
 
@@ -410,6 +411,27 @@ export type SocialIssueClusterView = {
   centroid_x: number;
   centroid_y: number;
   points: SocialIssueClusterPoint[];
+};
+
+export type PendingClusterPreviewItem = {
+  cluster_id: string;
+  primary_topic: string;
+  subtopic: string | null;
+  member_count: number;
+  mean_similarity: number | null;
+  min_similarity: number | null;
+  p10_similarity: number | null;
+  mean_cluster_probability: number | null;
+  max_cluster_outlier_score: number | null;
+  representative_captions: string[];
+  cluster_view: SocialIssueClusterView | null;
+};
+
+export type PendingClusterPreview = {
+  cluster_count: number;
+  content_count: number;
+  overall_view: SocialIssueClusterView | null;
+  items: PendingClusterPreviewItem[];
 };
 
 export type SocialIssueClusterDiagnostics = {

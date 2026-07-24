@@ -14,7 +14,10 @@ from typing import Any
 
 from app.clients.llm import ChatMessage, LlmClient, LlmClientError, build_llm_provider_config
 from app.config import settings
-from app.features.issue_detection.schemas import IssueDetectionRunRequest, IssueDetectionRunResponse
+from app.features.issue_detection.schemas import (
+    IssueDetectionRunRequest,
+    IssueDetectionRunResponse,
+)
 from app.repositories.issue_detection_repository import (
     add_issue_detection_job_tokens,
     apply_issue_assignment_results,
@@ -451,6 +454,33 @@ def run_issue_detection_pipeline(
     )
 
 
+def run_cluster_preview_pipeline(payload: IssueDetectionRunRequest) -> IssueDetectionRunResponse:
+    logger.warning(
+        "Issue detection preview pipeline started: platform=%s batch_size=%s force_reprocess=%s",
+        payload.platform,
+        payload.batch_size,
+        payload.force_reprocess,
+    )
+    embeddings = generate_pending_embeddings(payload)
+    assignments = assign_existing_issues(payload)
+    clustering = cluster_pending_contents(payload)
+    logger.warning(
+        "Issue detection preview pipeline finished: platform=%s processed=%s pending=%s clusters=%s",
+        payload.platform,
+        embeddings.processed + assignments.processed + clustering.processed,
+        assignments.pending,
+        clustering.clusters,
+    )
+    return IssueDetectionRunResponse(
+        step="run_cluster_preview_pipeline",
+        processed=embeddings.processed + assignments.processed + clustering.processed,
+        assigned=assignments.assigned,
+        pending=assignments.pending,
+        failed=embeddings.failed + assignments.failed + clustering.failed,
+        clusters=clustering.clusters,
+    )
+
+
 def get_issue_detail_with_cluster_view(*, issue_id: int, platform: str, assignment_version: str) -> dict[str, Any]:
     detail = get_social_issue_detail(
         issue_id=issue_id,
@@ -462,6 +492,68 @@ def get_issue_detail_with_cluster_view(*, issue_id: int, platform: str, assignme
     for item in detail.get("contents", []):
         item.pop("embedding", None)
     return detail
+
+
+def get_pending_cluster_preview(*, platform: str, limit: int) -> dict[str, Any]:
+    stored_clusters = list_pending_clusters(
+        platform=platform,
+        embedding_model=settings.issue_detection_embedding_model,
+        embedding_version=settings.issue_detection_embedding_version,
+        assignment_version=settings.issue_detection_assignment_version,
+        limit=limit,
+    )
+    clusters = [_cluster_from_stored(item) for item in stored_clusters]
+    overall_contents: list[dict[str, Any]] = []
+    items: list[dict[str, Any]] = []
+    for cluster in clusters:
+        cluster_contents = [
+            {
+                "content_id": int(member["id"]),
+                "author_username": member.get("author_username"),
+                "caption": member.get("caption_clean"),
+                "issue_assignment_status": "PENDING",
+                "similarity": None,
+                "similarity_source": member.get("similarity_source"),
+                "event_consistency_status": member.get("event_consistency_status"),
+                "cluster_probability": member.get("cluster_probability"),
+                "cluster_outlier_score": member.get("cluster_outlier_score"),
+                "embedding": member.get("embedding"),
+                "cluster_id": cluster.cluster_id,
+            }
+            for member in cluster.members
+        ]
+        overall_contents.extend(cluster_contents)
+        cluster_view = _build_issue_cluster_view(cluster_contents)
+        representative_captions = [
+            str(member.get("caption_clean") or "")
+            for member in _representative_members(cluster.members, cluster.centroid)[:3]
+            if str(member.get("caption_clean") or "").strip()
+        ]
+        items.append(
+            {
+                "cluster_id": cluster.cluster_id,
+                "primary_topic": cluster.primary_topic,
+                "subtopic": cluster.subtopic,
+                "member_count": len(cluster.members),
+                "mean_similarity": cluster.mean_pairwise_similarity,
+                "min_similarity": cluster.min_pairwise_similarity,
+                "p10_similarity": cluster.p10_pairwise_similarity,
+                "mean_cluster_probability": _mean_or_none(
+                    [member.get("cluster_probability") for member in cluster.members]
+                ),
+                "max_cluster_outlier_score": _max_or_none(
+                    [member.get("cluster_outlier_score") for member in cluster.members]
+                ),
+                "representative_captions": representative_captions,
+                "cluster_view": cluster_view,
+            }
+        )
+    return {
+        "cluster_count": len(items),
+        "content_count": len(overall_contents),
+        "overall_view": _build_pending_cluster_overall_view(overall_contents),
+        "items": items,
+    }
 
 
 def update_issue_lifecycle(payload: IssueDetectionRunRequest | None = None) -> IssueDetectionRunResponse:
@@ -591,6 +683,52 @@ def _build_issue_cluster_diagnostics(contents: list[dict[str, Any]]) -> dict[str
         "consistency_counts": consistency_counts,
         "similarity_source_counts": similarity_source_counts,
     }
+
+
+def _build_pending_cluster_overall_view(contents: list[dict[str, Any]]) -> dict[str, Any] | None:
+    if not contents:
+        return None
+    embeddings = [list(map(float, item["embedding"])) for item in contents if item.get("embedding")]
+    if not embeddings:
+        return None
+    projected_points, centroid = _project_embeddings_2d(embeddings)
+    points = []
+    for item, (x, y) in zip(contents, projected_points, strict=True):
+        points.append(
+            {
+                "content_id": int(item["content_id"]),
+                "x": float(x),
+                "y": float(y),
+                "issue_assignment_status": item.get("cluster_id") or item["issue_assignment_status"],
+                "similarity": item.get("similarity"),
+                "similarity_source": item.get("similarity_source"),
+                "event_consistency_status": item.get("event_consistency_status"),
+                "cluster_probability": item.get("cluster_probability"),
+                "cluster_outlier_score": item.get("cluster_outlier_score"),
+                "author_username": item.get("author_username"),
+                "caption": item.get("caption"),
+            }
+        )
+    return {
+        "method": "pca",
+        "centroid_x": float(centroid[0]),
+        "centroid_y": float(centroid[1]),
+        "points": points,
+    }
+
+
+def _mean_or_none(values: list[Any]) -> float | None:
+    numeric = [float(value) for value in values if value is not None]
+    if not numeric:
+        return None
+    return sum(numeric) / len(numeric)
+
+
+def _max_or_none(values: list[Any]) -> float | None:
+    numeric = [float(value) for value in values if value is not None]
+    if not numeric:
+        return None
+    return max(numeric)
 
 
 def _project_embeddings_2d(embeddings: list[list[float]]) -> tuple[list[tuple[float, float]], tuple[float, float]]:

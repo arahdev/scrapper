@@ -14,11 +14,14 @@ import type { ColumnsType } from "antd/es/table";
 import ReactECharts from "echarts-for-react";
 
 import {
+  getPendingClusterPreview,
   getSocialIssueDetail,
   getIssueDetectionJobs,
   getIssueDetectionStatus,
   listSocialIssues,
   runIssueDetectionStep,
+  type PendingClusterPreview,
+  type PendingClusterPreviewItem,
   type IssueDetectionJob,
   type IssueDetectionRunResponse,
   type IssueDetectionStatus,
@@ -45,6 +48,11 @@ type StepConfig = {
 };
 
 const STEP_CONFIGS: StepConfig[] = [
+  {
+    step: "run_cluster_preview_pipeline",
+    label: "Run Until Cluster Preview",
+    description: "Jalankan embedding, assign existing, lalu berhenti setelah clustering untuk review cluster.",
+  },
   {
     step: "generate_pending_embeddings",
     label: "Generate Embeddings",
@@ -135,6 +143,8 @@ export default function IssueDetectionPage({
   const [jobs, setJobs] = useState<IssueDetectionJob[]>([]);
   const [issues, setIssues] = useState<SocialIssueListItem[]>([]);
   const [issuesLoading, setIssuesLoading] = useState(false);
+  const [clusterPreview, setClusterPreview] = useState<PendingClusterPreview | null>(null);
+  const [clusterPreviewLoading, setClusterPreviewLoading] = useState(false);
   const [selectedIssue, setSelectedIssue] = useState<SocialIssueDetail | null>(null);
   const [issueDetailLoading, setIssueDetailLoading] = useState(false);
   const [statusLoading, setStatusLoading] = useState(false);
@@ -243,6 +253,57 @@ export default function IssueDetectionPage({
             aria-label="Lihat detail issue"
             onClick={() => void openIssue(issue.id)}
           />
+        ),
+      },
+    ],
+    [],
+  );
+
+  const previewClusterColumns = useMemo<ColumnsType<PendingClusterPreviewItem>>(
+    () => [
+      {
+        title: "Cluster",
+        key: "cluster",
+        render: (_value, item) => (
+          <Flex vertical gap={2}>
+            <Text strong>{item.cluster_id}</Text>
+            <Space size={4} wrap>
+              <Tag color="blue">{item.primary_topic}</Tag>
+              {item.subtopic ? <Tag>{item.subtopic}</Tag> : null}
+            </Space>
+          </Flex>
+        ),
+      },
+      { title: "Members", dataIndex: "member_count", width: 90 },
+      {
+        title: "Mean",
+        dataIndex: "mean_similarity",
+        width: 90,
+        render: (value: number | null) => formatMetric(value, 3),
+      },
+      {
+        title: "P10",
+        dataIndex: "p10_similarity",
+        width: 90,
+        render: (value: number | null) => formatMetric(value, 3),
+      },
+      {
+        title: "Prob.",
+        dataIndex: "mean_cluster_probability",
+        width: 90,
+        render: (value: number | null) => formatMetric(value, 3),
+      },
+      {
+        title: "Representatives",
+        dataIndex: "representative_captions",
+        render: (value: string[]) => (
+          <Flex vertical gap={4}>
+            {value.slice(0, 3).map((caption, index) => (
+              <Text key={`${index}-${caption.slice(0, 16)}`} style={{ fontSize: 12 }}>
+                {caption}
+              </Text>
+            ))}
+          </Flex>
         ),
       },
     ],
@@ -428,6 +489,41 @@ export default function IssueDetectionPage({
     };
   }, [selectedIssue]);
 
+  const previewChartOption = useMemo(() => {
+    const overallView = clusterPreview?.overall_view;
+    if (!overallView) {
+      return null;
+    }
+    const grouped = new Map<string, SocialIssueClusterPoint[]>();
+    for (const point of overallView.points) {
+      const key = point.issue_assignment_status || "UNCLUSTERED";
+      const bucket = grouped.get(key) || [];
+      bucket.push(point);
+      grouped.set(key, bucket);
+    }
+    return {
+      animation: false,
+      tooltip: {
+        trigger: "item",
+      },
+      legend: { top: 0 },
+      grid: { left: 48, right: 24, top: 48, bottom: 40 },
+      xAxis: { name: "PC1", scale: true },
+      yAxis: { name: "PC2", scale: true },
+      series: Array.from(grouped.entries()).map(([clusterId, points], index) => ({
+        name: clusterId,
+        type: "scatter",
+        symbolSize: 12,
+        data: points.map((point) => ({
+          value: [point.x, point.y],
+          name: clusterId,
+          contentId: point.content_id,
+          caption: point.caption,
+        })),
+      })),
+    };
+  }, [clusterPreview]);
+
   const summary = status?.summary;
 
   async function handleRun(step: IssueDetectionStep) {
@@ -445,6 +541,7 @@ export default function IssueDetectionPage({
       void refreshStatus();
       void refreshJobs();
       void refreshIssues();
+      void refreshClusterPreview();
     } catch (exc) {
       setError(exc instanceof Error ? exc.message : "Issue detection gagal dijalankan.");
     } finally {
@@ -473,6 +570,18 @@ export default function IssueDetectionPage({
       // Keep pipeline controls usable if issue list is unavailable.
     } finally {
       setIssuesLoading(false);
+    }
+  }
+
+  async function refreshClusterPreview() {
+    setClusterPreviewLoading(true);
+    try {
+      const response = await getPendingClusterPreview(activePlatform, 20);
+      setClusterPreview(response);
+    } catch {
+      // Keep controls usable if preview is unavailable.
+    } finally {
+      setClusterPreviewLoading(false);
     }
   }
 
@@ -505,6 +614,7 @@ export default function IssueDetectionPage({
     void refreshStatus();
     void refreshJobs();
     void refreshIssues();
+    void refreshClusterPreview();
     setSelectedIssue(null);
   }, [activePlatform]);
 
@@ -604,6 +714,15 @@ export default function IssueDetectionPage({
                       </Form.Item>
                       <Form.Item>
                         <Button
+                          icon={<BranchesOutlined />}
+                          loading={runningStep === "run_cluster_preview_pipeline"}
+                          onClick={() => void handleRun("run_cluster_preview_pipeline")}
+                        >
+                          Run Until Cluster Preview
+                        </Button>
+                      </Form.Item>
+                      <Form.Item>
+                        <Button
                           type="primary"
                           icon={<ThunderboltOutlined />}
                           loading={runningStep === "run_issue_detection_pipeline"}
@@ -690,6 +809,38 @@ export default function IssueDetectionPage({
                     pagination={false}
                     columns={jobColumns}
                   />
+                </Card>
+
+                <Card
+                  className="panel-card"
+                  title="Pending Cluster Preview"
+                  extra={
+                    <Button icon={<ReloadOutlined />} loading={clusterPreviewLoading} onClick={() => void refreshClusterPreview()}>
+                      Refresh Preview
+                    </Button>
+                  }
+                  style={{ marginTop: 16 }}
+                >
+                  <Flex vertical gap={16}>
+                    <Space size={[8, 8]} wrap>
+                      <Tag color="blue">Clusters {clusterPreview?.cluster_count ?? 0}</Tag>
+                      <Tag>Contents {clusterPreview?.content_count ?? 0}</Tag>
+                    </Space>
+                    {previewChartOption ? (
+                      <ReactECharts option={previewChartOption} style={{ height: 420, width: "100%" }} notMerge lazyUpdate />
+                    ) : (
+                      <Text type="secondary">Belum ada cluster preview. Jalankan sampai tahap clustering untuk melihat bentuk cluster sebelum generate issues.</Text>
+                    )}
+                    <Table
+                      rowKey="cluster_id"
+                      size="small"
+                      loading={clusterPreviewLoading}
+                      dataSource={clusterPreview?.items ?? []}
+                      columns={previewClusterColumns}
+                      pagination={{ pageSize: 5 }}
+                      scroll={{ x: 980 }}
+                    />
+                  </Flex>
                 </Card>
               </>
             ),
