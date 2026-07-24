@@ -361,7 +361,7 @@ class IssueDetectionServiceTests(unittest.TestCase):
         self.assertIsNotNone(result)
         self.assertEqual(result["issue_scope"], "GENERAL")
         self.assertEqual(client.chat_completion.call_args_list[0].kwargs["max_tokens"], 512)
-        self.assertEqual(client.chat_completion.call_args_list[1].kwargs["max_tokens"], 512)
+        self.assertEqual(client.chat_completion.call_args_list[1].kwargs["max_tokens"], 600)
 
     @patch("app.features.issue_detection.service.time.sleep")
     def test_generate_issue_metadata_returns_none_after_empty_retry_exhausted(self, _sleep) -> None:
@@ -380,14 +380,13 @@ class IssueDetectionServiceTests(unittest.TestCase):
         client = MagicMock()
         client.chat_completion.side_effect = [
             LlmClientError("empty", finish_reason="length", content="\n", content_is_empty=True, reasoning_only=True),
-            LlmClientError("still empty", finish_reason="length", content='{"issue_name":"A"', content_is_empty=False, reasoning_only=False),
-            LlmClientError("still broken", finish_reason="stop", content='{"issue_name":"A"', content_is_empty=False, reasoning_only=False),
+            LlmClientError("still empty", finish_reason="length", content="\n", content_is_empty=True, reasoning_only=True),
         ]
 
         result = _generate_issue_metadata_with_retries(cluster, client=client)
 
         self.assertIsNone(result)
-        self.assertEqual(client.chat_completion.call_count, 3)
+        self.assertEqual(client.chat_completion.call_count, 2)
 
     def test_parse_issue_metadata_rejects_truncated_json(self) -> None:
         with self.assertRaises(IssueDetectionError) as context:
@@ -436,7 +435,8 @@ class IssueDetectionServiceTests(unittest.TestCase):
 
         self.assertIsNotNone(result)
         self.assertEqual(result["canonical_event_summary"], "Gangguan layanan PLN di Jakarta")
-        self.assertEqual(client.chat_completion.call_count, 2)
+        self.assertEqual(client.chat_completion.call_count, 3)
+        self.assertEqual(client.chat_completion.call_args_list[1].kwargs["max_tokens"], 700)
 
     @patch("app.features.issue_detection.service.time.sleep")
     def test_generate_issue_metadata_retry_exhausted_has_clear_error_logging_state(self, _sleep) -> None:
@@ -482,6 +482,15 @@ class IssueDetectionServiceTests(unittest.TestCase):
                     usage=SimpleNamespace(prompt_tokens=60, completion_tokens=40),
                 ),
             ),
+            LlmChatResult(
+                content=broken,
+                model="MiniMax-M2.7-highspeed",
+                provider="sumopod",
+                raw=SimpleNamespace(
+                    choices=[SimpleNamespace(finish_reason="stop")],
+                    usage=SimpleNamespace(prompt_tokens=50, completion_tokens=40),
+                ),
+            ),
         ]
 
         with patch("app.features.issue_detection.service.add_issue_detection_job_tokens"), patch(
@@ -490,7 +499,8 @@ class IssueDetectionServiceTests(unittest.TestCase):
             result = _generate_issue_metadata_with_retries(cluster, client=client)
 
         self.assertIsNone(result)
-        self.assertEqual(client.chat_completion.call_count, 3)
+        self.assertEqual(client.chat_completion.call_count, 4)
+        self.assertTrue(any("error_kind=" in str(call) for call in logger.warning.call_args_list))
         self.assertTrue(any("raw=" in str(call) for call in logger.warning.call_args_list))
 
     @patch("app.features.issue_detection.service.mark_cluster_failed")

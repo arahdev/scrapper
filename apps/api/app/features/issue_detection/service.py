@@ -42,6 +42,9 @@ ISSUE_METADATA_REPAIR_SYSTEM_PROMPT = (
     "Jangan menambah narasi. reason maksimal 150 karakter. "
     "canonical_event_summary maksimal 300 karakter."
 )
+ISSUE_METADATA_RETRY_SAME_REQUEST_PROMPT = (
+    "Balas ulang satu JSON object valid, minified, tanpa markdown, tanpa teks lain."
+)
 
 
 class IssueDetectionError(Exception):
@@ -1235,11 +1238,13 @@ def _generate_issue_metadata_with_retries(
 ) -> dict[str, Any] | None:
     base_max_tokens = max(500, settings.issue_generation_max_tokens)
     attempts = [
-        {"label": "default", "max_tokens": base_max_tokens, "mode": "generate"},
-        {"label": "repair-1", "max_tokens": max(500, base_max_tokens), "mode": "repair"},
-        {"label": "repair-2", "max_tokens": max(700, base_max_tokens), "mode": "repair"},
+        {"label": "generate-1", "max_tokens": base_max_tokens, "mode": "generate"},
+        {"label": "generate-blank-retry", "max_tokens": max(600, base_max_tokens), "mode": "generate_retry"},
+        {"label": "repair-1", "max_tokens": max(700, base_max_tokens), "mode": "repair"},
+        {"label": "repair-2", "max_tokens": max(900, base_max_tokens), "mode": "repair"},
     ]
     last_raw_content: str | None = None
+    last_error_kind: str | None = None
     for attempt_index, attempt in enumerate(attempts, start=1):
         try:
             if attempt["mode"] == "generate":
@@ -1250,6 +1255,15 @@ def _generate_issue_metadata_with_retries(
                     attempt=attempt_index,
                     max_tokens=int(attempt["max_tokens"]),
                 )
+            if attempt["mode"] == "generate_retry":
+                return _generate_issue_metadata(
+                    cluster,
+                    client=client,
+                    job_id=job_id,
+                    attempt=attempt_index,
+                    max_tokens=int(attempt["max_tokens"]),
+                    retry_prompt=ISSUE_METADATA_RETRY_SAME_REQUEST_PROMPT,
+                )
             return _repair_issue_metadata(
                 cluster,
                 client=client,
@@ -1257,27 +1271,34 @@ def _generate_issue_metadata_with_retries(
                 attempt=attempt_index,
                 max_tokens=int(attempt["max_tokens"]),
                 raw_content=last_raw_content or "",
+                error_kind=last_error_kind or "unknown",
             )
         except (IssueDetectionError, LlmClientError) as exc:
             finish_reason = getattr(exc, "finish_reason", None)
             content_is_empty = bool(getattr(exc, "content_is_empty", False))
             reasoning_only = bool(getattr(exc, "reasoning_only", False))
             last_raw_content = getattr(exc, "raw_content", None) or getattr(exc, "content", None) or last_raw_content
+            last_error_kind = _issue_metadata_error_kind(exc)
+            should_retry = attempt_index < len(attempts) and _should_retry_issue_metadata_attempt(
+                exc,
+                attempt_mode=str(attempt["mode"]),
+            )
             logger.warning(
-                "Issue detection LLM cluster attempt failed: cluster_id=%s attempt=%s mode=%s max_attempts=%s max_tokens=%s finish_reason=%s content_empty=%s reasoning_only=%s error=%s raw=%r",
+                "Issue detection LLM cluster attempt failed: cluster_id=%s attempt=%s mode=%s error_kind=%s max_attempts=%s max_tokens=%s finish_reason=%s content_empty=%s reasoning_only=%s will_retry=%s error=%s raw=%r",
                 cluster.cluster_id,
                 attempt_index,
                 attempt["mode"],
+                last_error_kind,
                 len(attempts),
                 attempt["max_tokens"],
                 finish_reason,
                 content_is_empty,
                 reasoning_only,
+                should_retry,
                 exc,
                 _truncate_raw_content(last_raw_content),
-                exc_info=True,
+                exc_info=not should_retry,
             )
-            should_retry = attempt_index < len(attempts) and _should_retry_issue_metadata_attempt(exc)
             if not should_retry:
                 return None
             time.sleep(0.25 * (2 ** (attempt_index - 1)))
@@ -1291,6 +1312,7 @@ def _generate_issue_metadata(
     job_id: Any | None = None,
     attempt: int,
     max_tokens: int,
+    retry_prompt: str | None = None,
 ) -> dict[str, Any]:
     payload = {
         "primary_topic": cluster.primary_topic,
@@ -1317,7 +1339,14 @@ def _generate_issue_metadata(
         attempt=attempt,
         max_tokens=max_tokens,
         messages=[
-            ChatMessage(role="system", content=PROMPT_PATH.read_text(encoding="utf-8").strip()),
+            ChatMessage(
+                role="system",
+                content=(
+                    f"{PROMPT_PATH.read_text(encoding='utf-8').strip()}\n{retry_prompt}"
+                    if retry_prompt
+                    else PROMPT_PATH.read_text(encoding="utf-8").strip()
+                ),
+            ),
             ChatMessage(role="user", content=json.dumps(payload, ensure_ascii=False)),
         ],
     )
@@ -1331,6 +1360,7 @@ def _repair_issue_metadata(
     attempt: int,
     max_tokens: int,
     raw_content: str,
+    error_kind: str,
 ) -> dict[str, Any]:
     return _request_issue_metadata(
         cluster=cluster,
@@ -1345,19 +1375,9 @@ def _repair_issue_metadata(
                 content=json.dumps(
                     {
                         "task": "repair_issue_metadata_json",
-                        "raw_output": raw_content,
-                        "required_keys": [
-                            "issue_name",
-                            "issue_scope",
-                            "is_valid_issue",
-                            "is_single_event",
-                            "event_type",
-                            "main_entity",
-                            "location",
-                            "event_date",
-                            "canonical_event_summary",
-                            "reason",
-                        ],
+                        "error_kind": error_kind,
+                        "raw_output_excerpt": _compact_repair_raw_content(raw_content),
+                        "required_keys": "issue_name,issue_scope,is_valid_issue,is_single_event,event_type,main_entity,location,event_date,canonical_event_summary,reason",
                     },
                     ensure_ascii=False,
                 ),
@@ -1486,15 +1506,47 @@ def _parse_issue_metadata(text: str | None) -> dict[str, Any]:
         "reason": str(data.get("reason") or "").strip()[:150],
     }
 
+def _should_retry_issue_metadata_attempt(exc: Exception, *, attempt_mode: str) -> bool:
+    error_kind = _issue_metadata_error_kind(exc)
+    if error_kind == "non_retryable":
+        return False
+    if attempt_mode == "generate":
+        return error_kind in {"provider_empty_response", "truncated_json", "invalid_json", "schema_invalid"}
+    if attempt_mode == "generate_retry":
+        return error_kind in {"truncated_json", "invalid_json", "schema_invalid"}
+    if attempt_mode == "repair":
+        return error_kind in {"provider_empty_response", "truncated_json", "invalid_json", "schema_invalid"}
+    return False
 
-def _should_retry_issue_metadata_attempt(exc: Exception) -> bool:
-    if getattr(exc, "finish_reason", None) == "length":
-        return True
+
+def _issue_metadata_error_kind(exc: Exception) -> str:
+    finish_reason = getattr(exc, "finish_reason", None)
+    content_is_empty = bool(getattr(exc, "content_is_empty", False))
+    if isinstance(exc, LlmClientError):
+        if content_is_empty:
+            return "provider_empty_response"
+        if finish_reason == "length":
+            return "provider_length_response"
     if isinstance(exc, IssueDetectionError):
         message = str(exc)
-        if "bukan JSON valid" in message or "harus JSON object" in message or "tidak lengkap" in message:
-            return True
-    return False
+        if finish_reason == "length" or "terpotong" in message:
+            return "truncated_json"
+        if "bukan JSON valid" in message or "harus JSON object" in message:
+            return "invalid_json"
+        if "tidak lengkap" in message:
+            return "schema_invalid"
+    return "non_retryable"
+
+
+def _compact_repair_raw_content(text: str | None, *, limit: int = 240) -> str:
+    if not text:
+        return ""
+    raw = text.strip()
+    if len(raw) <= limit:
+        return raw
+    head = raw[: min(140, limit // 2)].rstrip()
+    tail = raw[-min(80, max(40, limit // 3)) :].lstrip()
+    return f"{head} ... {tail}"
 
 
 def _normalize_issue_metadata_json(text: str | None) -> str:
