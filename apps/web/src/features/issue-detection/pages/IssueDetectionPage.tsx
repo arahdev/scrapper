@@ -141,6 +141,7 @@ export default function IssueDetectionPage({
   const [backfillMode, setBackfillMode] = useState(false);
   const [runningStep, setRunningStep] = useState<IssueDetectionStep | null>(null);
   const [lastResponse, setLastResponse] = useState<IssueDetectionRunResponse | null>(null);
+  const [trackedTaskId, setTrackedTaskId] = useState<string | null>(null);
   const [status, setStatus] = useState<IssueDetectionStatus | null>(null);
   const [jobs, setJobs] = useState<IssueDetectionJob[]>([]);
   const [issues, setIssues] = useState<SocialIssueListItem[]>([]);
@@ -631,6 +632,7 @@ export default function IssueDetectionPage({
         backfill_mode: backfillMode,
       });
       setLastResponse(response);
+      setTrackedTaskId(response.task_id);
       void refreshStatus();
       void refreshJobs();
       void refreshIssues();
@@ -723,6 +725,42 @@ export default function IssueDetectionPage({
     void refreshClusterPreview();
     setSelectedIssue(null);
   }, [activePlatform]);
+
+  useEffect(() => {
+    if (!trackedTaskId) {
+      return undefined;
+    }
+
+    let cancelled = false;
+    const interval = window.setInterval(async () => {
+      try {
+        const nextJobs = await getIssueDetectionJobs(activePlatform, 20);
+        if (cancelled) {
+          return;
+        }
+        setJobs(nextJobs.items);
+        const trackedJob = nextJobs.items.find((item) => item.celery_task_id === trackedTaskId);
+        if (!trackedJob) {
+          return;
+        }
+        if (trackedJob.status === "RUNNING" || trackedJob.status === "RETRYING") {
+          return;
+        }
+        window.clearInterval(interval);
+        setTrackedTaskId(null);
+        void refreshStatus();
+        void refreshIssues();
+        void refreshClusterPreview();
+      } catch {
+        // Keep polling lightweight and silent; manual refresh remains available.
+      }
+    }, 4000);
+
+    return () => {
+      cancelled = true;
+      window.clearInterval(interval);
+    };
+  }, [trackedTaskId, activePlatform]);
 
   return (
     <div className="page-section">
