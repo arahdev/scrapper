@@ -416,8 +416,8 @@ export default function IssueDetectionPage({
       {
         title: "Caption",
         dataIndex: "caption",
-        ellipsis: true,
-        render: (value: string | null) => value || "-",
+        width: 320,
+        render: (value: string | null) => <span className="table-cell-wrap">{value || "-"}</span>,
       },
       {
         title: "Published",
@@ -1307,7 +1307,7 @@ export default function IssueDetectionPage({
               items={[
                 {
                   key: "contents",
-                  label: "Contents",
+                  label: "Issue",
                   children: (
                     <Card className="panel-card" size="small" title="Assigned Contents">
                       <Table
