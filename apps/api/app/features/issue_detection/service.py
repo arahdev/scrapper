@@ -83,6 +83,8 @@ class IssueCluster:
     representative_content_ids: list[int] | None = None
     window_start: datetime | None = None
     window_end: datetime | None = None
+    subtopic_distribution: dict[str, int] | None = None
+    subtopic_consistency_ratio: float = 1.0
 
 
 _embedding_model: Any | None = None
@@ -1491,6 +1493,9 @@ def _cluster_snapshot_payload(cluster: IssueCluster) -> dict[str, Any]:
         "cluster_id": cluster.cluster_id,
         "primary_topic": cluster.primary_topic,
         "subtopic": cluster.subtopic,
+        "dominant_subtopic": cluster.subtopic,
+        "subtopic_distribution": cluster.subtopic_distribution or {},
+        "subtopic_consistency_ratio": cluster.subtopic_consistency_ratio,
         "mean_pairwise_similarity": cluster.mean_pairwise_similarity,
         "min_pairwise_similarity": cluster.min_pairwise_similarity,
         "p10_pairwise_similarity": cluster.p10_pairwise_similarity,
@@ -1536,25 +1541,26 @@ def _cluster_pending(payload: IssueDetectionRunRequest) -> list[IssueCluster]:
     clusters: list[IssueCluster] = []
     clustered_content_ids: set[int] = set()
     for group_key, members in grouped.items():
-        topic, subtopic, window_start, window_end = _parse_group_key(group_key)
+        topic, window_start, window_end = _parse_group_key(group_key)
+        subtopic_distribution = _subtopic_distribution(members)
         logger.warning(
-            "Issue detection clustering group candidates: topic=%s subtopic=%s window=%s..%s candidate_count=%s",
+            "Issue detection clustering group candidates: topic=%s window=%s..%s candidate_count=%s subtopic_distribution=%s",
             topic,
-            subtopic,
             window_start.isoformat(),
             window_end.isoformat(),
             len(members),
+            subtopic_distribution,
         )
         members = [member for member in members if int(member["id"]) not in clustered_content_ids]
         if len(members) < settings.issue_detection_cluster_min_contents:
             logger.warning(
-                "Issue detection cluster rejected: topic=%s subtopic=%s window=%s..%s reason=below_min_contents member_count=%s min_contents=%s",
+                "Issue detection cluster rejected: topic=%s window=%s..%s reason=below_min_contents member_count=%s min_contents=%s subtopic_distribution=%s",
                 topic,
-                subtopic,
                 window_start.isoformat(),
                 window_end.isoformat(),
                 len(members),
                 settings.issue_detection_cluster_min_contents,
+                _subtopic_distribution(members),
             )
             continue
         clusterer = hdbscan.HDBSCAN(
@@ -1573,13 +1579,15 @@ def _cluster_pending(payload: IssueDetectionRunRequest) -> list[IssueCluster]:
         probabilities = getattr(clusterer, "probabilities_", [None] * len(members))
         outlier_scores = getattr(clusterer, "outlier_scores_", [None] * len(members))
         logger.warning(
-            "Issue detection clustering labels: topic=%s subtopic=%s window=%s..%s candidates=%s labels=%s",
+            "Issue detection clustering labels: topic=%s window=%s..%s candidates=%s subtopic_distribution=%s labels=%s noise_count=%s cluster_count=%s",
             topic,
-            subtopic,
             window_start.isoformat(),
             window_end.isoformat(),
             len(members),
+            _subtopic_distribution(members),
             _cluster_label_distribution(labels),
+            _cluster_label_distribution(labels).get(-1, 0),
+            len([label for label in set(labels) if int(label) != -1]),
         )
         for label in sorted(set(labels)):
             if label == -1:
@@ -1600,7 +1608,7 @@ def _cluster_pending(payload: IssueDetectionRunRequest) -> list[IssueCluster]:
                 labeled_members.append(labeled)
             subclusters = _split_cluster_with_agglomerative(
                 topic=topic,
-                subtopic=subtopic,
+                subtopic=_dominant_subtopic(labeled_members),
                 label=int(label),
                 members=labeled_members,
                 window_start=window_start,
@@ -1609,7 +1617,7 @@ def _cluster_pending(payload: IssueDetectionRunRequest) -> list[IssueCluster]:
             for subcluster_index, subcluster_members in enumerate(subclusters, start=1):
                 cluster = _build_valid_cluster(
                     topic,
-                    subtopic,
+                    _dominant_subtopic(subcluster_members),
                     int(label),
                     subcluster_members,
                     subcluster_index=subcluster_index,
@@ -1728,26 +1736,28 @@ def _build_valid_cluster(
             len(valid_members),
         )
         return None
-    dominant_ratio = _dominant_subtopic_ratio(valid_members, subtopic)
+    subtopic_distribution = _subtopic_distribution(valid_members)
+    dominant_subtopic = _dominant_subtopic(valid_members)
+    dominant_ratio = _subtopic_consistency_ratio(valid_members)
     if dominant_ratio < settings.issue_detection_cluster_dominant_subtopic_ratio_threshold:
         logger.warning(
-            "Issue detection cluster rejected: topic=%s subtopic=%s label=%s window=%s..%s reason=dominant_subtopic_ratio ratio=%.4f threshold=%.4f member_count=%s",
+            "Issue detection cluster subtopic diagnostic: topic=%s dominant_subtopic=%s label=%s window=%s..%s subtopic_consistency_ratio=%.4f threshold=%s member_count=%s subtopic_distribution=%s",
             topic,
-            subtopic,
+            dominant_subtopic,
             label,
             window_start.isoformat(),
             window_end.isoformat(),
             dominant_ratio,
             settings.issue_detection_cluster_dominant_subtopic_ratio_threshold,
             len(valid_members),
+            subtopic_distribution,
         )
-        return None
     centroid = _centroid(vectors)
     representatives = _representative_members(valid_members, centroid)
     logger.warning(
-        "Issue detection cluster accepted: topic=%s subtopic=%s label=%s subcluster=%s/%s window=%s..%s member_count=%s mean_pairwise_similarity=%.4f min_pairwise_similarity=%.4f p10_pairwise_similarity=%.4f cluster_diameter=%.4f dominant_subtopic_ratio=%.4f representative_content_ids=%s",
+        "Issue detection cluster accepted: topic=%s dominant_subtopic=%s label=%s subcluster=%s/%s window=%s..%s member_count=%s mean_pairwise_similarity=%.4f min_pairwise_similarity=%.4f p10_pairwise_similarity=%.4f cluster_diameter=%.4f subtopic_consistency_ratio=%.4f subtopic_distribution=%s representative_content_ids=%s",
         topic,
-        subtopic,
+        dominant_subtopic,
         label,
         subcluster_index,
         detected_subcluster_count,
@@ -1759,6 +1769,7 @@ def _build_valid_cluster(
         metrics["p10_pairwise_similarity"],
         metrics["cluster_diameter"],
         dominant_ratio,
+        subtopic_distribution,
         [int(item["id"]) for item in representatives],
     )
     return IssueCluster(
@@ -1771,7 +1782,7 @@ def _build_valid_cluster(
             members=valid_members,
         ),
         primary_topic=topic,
-        subtopic=subtopic,
+        subtopic=dominant_subtopic,
         members=valid_members,
         centroid=centroid,
         cohesion=cohesion,
@@ -1783,6 +1794,8 @@ def _build_valid_cluster(
         representative_content_ids=[int(item["id"]) for item in representatives],
         window_start=window_start,
         window_end=window_end,
+        subtopic_distribution=subtopic_distribution,
+        subtopic_consistency_ratio=dominant_ratio,
     )
 
 
@@ -1808,10 +1821,9 @@ def _group_cluster_candidates_by_window(
         if seen_at is None:
             continue
         topic = str(candidate["primary_topic"])
-        subtopic = candidate.get("subtopic")
         for window_start, window_end in windows:
             if window_start <= seen_at < window_end:
-                key = _group_key(topic, subtopic, window_start, window_end)
+                key = _group_key(topic, window_start, window_end)
                 bucket = grouped.setdefault(key, [])
                 if len(bucket) < settings.issue_detection_max_cluster_contents_per_topic:
                     bucket.append(candidate)
@@ -1827,7 +1839,7 @@ def _cluster_from_stored(item: dict[str, Any]) -> IssueCluster:
     return IssueCluster(
         cluster_id=str(item["cluster_id"]),
         primary_topic=str(item["primary_topic"]),
-        subtopic=item.get("subtopic"),
+        subtopic=item.get("subtopic") or _dominant_subtopic(members),
         members=members,
         centroid=centroid,
         cohesion=metrics["mean_pairwise_similarity"],
@@ -1837,6 +1849,8 @@ def _cluster_from_stored(item: dict[str, Any]) -> IssueCluster:
         cluster_diameter=metrics["cluster_diameter"],
         detected_subcluster_count=int(item.get("detected_subcluster_count") or 1),
         representative_content_ids=[int(member["id"]) for member in representatives],
+        subtopic_distribution=_subtopic_distribution(members),
+        subtopic_consistency_ratio=_subtopic_consistency_ratio(members),
     )
 
 
@@ -1952,22 +1966,20 @@ def _coerce_datetime_utc(value: Any) -> datetime | None:
     return value.astimezone(UTC)
 
 
-def _group_key(topic: str, subtopic: str | None, window_start: datetime, window_end: datetime) -> str:
+def _group_key(topic: str, window_start: datetime, window_end: datetime) -> str:
     return "|".join(
         [
             topic,
-            subtopic or "",
             window_start.isoformat(),
             window_end.isoformat(),
         ]
     )
 
 
-def _parse_group_key(value: str) -> tuple[str, str | None, datetime, datetime]:
-    topic, raw_subtopic, raw_start, raw_end = value.split("|", 3)
+def _parse_group_key(value: str) -> tuple[str, datetime, datetime]:
+    topic, raw_start, raw_end = value.split("|", 2)
     return (
         topic,
-        raw_subtopic or None,
         datetime.fromisoformat(raw_start),
         datetime.fromisoformat(raw_end),
     )
@@ -2025,15 +2037,6 @@ def _refine_cluster_members_by_event_metadata(
     if len(valid) < settings.issue_detection_cluster_min_contents:
         return members, []
     return valid, excluded
-
-
-def _dominant_subtopic_ratio(members: list[dict[str, Any]], expected_subtopic: str | None) -> float:
-    if not members:
-        return 0.0
-    if expected_subtopic is None:
-        return 1.0
-    matched = sum(1 for member in members if member.get("subtopic") == expected_subtopic)
-    return matched / len(members)
 
 
 def _canonical_issue_representation_text(issue_metadata: dict[str, Any]) -> str:
@@ -3187,14 +3190,25 @@ def _limit_text_tokens(text: str, max_tokens: int) -> str:
 
 
 def _dominant_subtopic(members: list[dict[str, Any]]) -> str | None:
-    counts: dict[str, int] = {}
-    for member in members:
-        subtopic = member.get("subtopic")
-        if subtopic:
-            counts[str(subtopic)] = counts.get(str(subtopic), 0) + 1
+    counts = _subtopic_distribution(members)
     if not counts:
         return None
     return max(counts.items(), key=lambda item: item[1])[0]
+
+
+def _subtopic_distribution(members: list[dict[str, Any]]) -> dict[str, int]:
+    counts: dict[str, int] = {}
+    for member in members:
+        subtopic = str(member.get("subtopic") or "UNKNOWN")
+        counts[subtopic] = counts.get(subtopic, 0) + 1
+    return dict(sorted(counts.items(), key=lambda item: (-item[1], item[0])))
+
+
+def _subtopic_consistency_ratio(members: list[dict[str, Any]]) -> float:
+    distribution = _subtopic_distribution(members)
+    if not members or not distribution:
+        return 0.0
+    return max(distribution.values()) / len(members)
 
 
 def _ids_hash(members: list[dict[str, Any]]) -> str:

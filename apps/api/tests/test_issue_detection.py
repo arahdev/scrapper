@@ -9,6 +9,7 @@ from app.features.issue_detection.schemas import IssueDetectionRunRequest
 from app.features.issue_detection.service import (
     IssueCluster,
     IssueDetectionError,
+    _build_valid_cluster,
     _build_event_embedding_text,
     _build_cluster_windows,
     _check_event_consistency,
@@ -19,6 +20,7 @@ from app.features.issue_detection.service import (
     _cohesion,
     _extract_event_facts,
     _group_cluster_candidates_by_window,
+    _group_key,
     _generate_issue_metadata_with_retries,
     _parse_issue_metadata,
     _refine_cluster_members_by_event_metadata,
@@ -272,6 +274,89 @@ class IssueDetectionMathTests(unittest.TestCase):
         windows_for_second = sum(1 for members in grouped.values() if any(item["id"] == 2 for item in members))
         self.assertGreaterEqual(windows_for_first, 1)
         self.assertGreaterEqual(windows_for_second, 1)
+
+    def test_group_candidates_joins_same_topic_different_subtopics(self) -> None:
+        dt_module = __import__("datetime")
+        payload = IssueDetectionRunRequest(batch_size=10, backfill_mode=False)
+        seen_at = dt_module.datetime.now(dt_module.UTC) - dt_module.timedelta(days=1)
+        candidates = [
+            {
+                "id": 1,
+                "embedding": [1.0, 0.0],
+                "caption_clean": "Kasus utama",
+                "primary_topic": "LAW_CRIME",
+                "subtopic": "CORRUPTION",
+                "seen_at": seen_at,
+                "author_username": "a",
+            },
+            {
+                "id": 2,
+                "embedding": [1.0, 0.0],
+                "caption_clean": "Update penyelidikan",
+                "primary_topic": "LAW_CRIME",
+                "subtopic": "INVESTIGATION",
+                "seen_at": seen_at,
+                "author_username": "b",
+            },
+        ]
+
+        with patch("app.features.issue_detection.service.settings.issue_detection_cluster_window_days", 7):
+            grouped = _group_cluster_candidates_by_window(candidates, payload=payload)
+
+        self.assertEqual(len(grouped), 1)
+        members = next(iter(grouped.values()))
+        self.assertEqual({item["subtopic"] for item in members}, {"CORRUPTION", "INVESTIGATION"})
+
+    def test_group_candidates_keeps_different_topics_separate(self) -> None:
+        dt_module = __import__("datetime")
+        payload = IssueDetectionRunRequest(batch_size=10, backfill_mode=False)
+        seen_at = dt_module.datetime.now(dt_module.UTC) - dt_module.timedelta(days=1)
+        candidates = [
+            {"id": 1, "embedding": [1.0, 0.0], "caption_clean": "A", "primary_topic": "LAW_CRIME", "subtopic": "GENERAL", "seen_at": seen_at},
+            {"id": 2, "embedding": [1.0, 0.0], "caption_clean": "B", "primary_topic": "DISASTER", "subtopic": "GENERAL", "seen_at": seen_at},
+        ]
+
+        with patch("app.features.issue_detection.service.settings.issue_detection_cluster_window_days", 7):
+            grouped = _group_cluster_candidates_by_window(candidates, payload=payload)
+
+        self.assertEqual(len(grouped), 2)
+        self.assertEqual({key.split("|")[0] for key in grouped}, {"LAW_CRIME", "DISASTER"})
+
+    def test_group_key_does_not_include_subtopic(self) -> None:
+        dt_module = __import__("datetime")
+        start = dt_module.datetime(2026, 7, 1, tzinfo=dt_module.UTC)
+        end = dt_module.datetime(2026, 7, 8, tzinfo=dt_module.UTC)
+
+        key = _group_key("LAW_CRIME", start, end)
+
+        self.assertEqual(len(key.split("|")), 3)
+        self.assertNotIn("CORRUPTION", key)
+
+    def test_cluster_keeps_member_subtopics_and_sets_dominant_subtopic(self) -> None:
+        dt_module = __import__("datetime")
+        members = [
+            {"id": 1, "embedding": [1.0, 0.0], "caption_clean": "A", "subtopic": "CORRUPTION"},
+            {"id": 2, "embedding": [1.0, 0.0], "caption_clean": "B", "subtopic": "CORRUPTION"},
+            {"id": 3, "embedding": [1.0, 0.0], "caption_clean": "C", "subtopic": "INVESTIGATION"},
+        ]
+
+        with patch("app.features.issue_detection.service.settings.issue_detection_duplicate_dominance_threshold", 1.1):
+            cluster = _build_valid_cluster(
+                "LAW_CRIME",
+                None,
+                0,
+                members,
+                subcluster_index=1,
+                detected_subcluster_count=1,
+                window_start=dt_module.datetime(2026, 7, 1, tzinfo=dt_module.UTC),
+                window_end=dt_module.datetime(2026, 7, 8, tzinfo=dt_module.UTC),
+            )
+
+        self.assertIsNotNone(cluster)
+        assert cluster is not None
+        self.assertEqual(cluster.subtopic, "CORRUPTION")
+        self.assertEqual(cluster.subtopic_distribution, {"CORRUPTION": 2, "INVESTIGATION": 1})
+        self.assertEqual([member["subtopic"] for member in cluster.members], ["CORRUPTION", "CORRUPTION", "INVESTIGATION"])
 
     def test_coerce_datetime_utc_accepts_naive_and_aware(self) -> None:
         dt_module = __import__("datetime")
