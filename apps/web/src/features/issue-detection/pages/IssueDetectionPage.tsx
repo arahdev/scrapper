@@ -374,7 +374,7 @@ export default function IssueDetectionPage({
       {
         title: "Caption",
         dataIndex: "caption",
-        width: 320,
+        width: 520,
         render: (value: string | null) => <span className="table-cell-wrap">{value || "-"}</span>,
       },
       {
@@ -1307,7 +1307,7 @@ export default function IssueDetectionPage({
               items={[
                 {
                   key: "contents",
-                  label: "Issue",
+                  label: "Contents",
                   children: (
                     <Card className="panel-card" size="small" title="Assigned Contents">
                       <Table
@@ -1317,7 +1317,7 @@ export default function IssueDetectionPage({
                         dataSource={selectedIssue.contents}
                         columns={issueContentColumns}
                         pagination={{ pageSize: 8 }}
-                        scroll={{ x: 1180 }}
+                        scroll={{ x: 1720 }}
                       />
                     </Card>
                   ),
