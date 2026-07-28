@@ -529,7 +529,10 @@ def get_social_issue_detail(*, issue_id: int, platform: str, assignment_version:
                     ass.cluster_outlier_score,
                     emb.embedding,
                     e.primary_topic,
-                    e.subtopic
+                    e.subtopic,
+                    e.main_entity,
+                    e.location,
+                    e.event_date
                 from social_content_issue_assignments ass
                 join social_contents c
                   on c.id = ass.social_content_id
@@ -541,7 +544,7 @@ def get_social_issue_detail(*, issue_id: int, platform: str, assignment_version:
                  and emb.embedding_status = 'COMPLETED'
                  and emb.embedding is not null
                 left join lateral (
-                    select e.primary_topic, e.subtopic, e.id
+                    select e.primary_topic, e.subtopic, e.main_entity, e.location, e.event_date, e.id
                     from social_content_enrichments e
                     where e.social_content_id = c.id
                     order by e.processed_at desc nulls last, e.id desc
@@ -604,6 +607,9 @@ def get_social_issue_detail(*, issue_id: int, platform: str, assignment_version:
                 "embedding": list(row[14]),
                 "primary_topic": row[15],
                 "subtopic": row[16],
+                "main_entity": row[17],
+                "location": row[18],
+                "event_date": row[19],
             }
             for row in content_rows
         ],

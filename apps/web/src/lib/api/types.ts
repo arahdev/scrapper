@@ -406,6 +406,9 @@ export type SocialIssueContentItem = {
   subtopic: string | null;
   cluster_probability: number | null;
   cluster_outlier_score: number | null;
+  main_entity: string | null;
+  location: string | null;
+  event_date: string | null;
 };
 
 export type SocialIssueClusterPoint = {

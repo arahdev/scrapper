@@ -145,6 +145,9 @@ class SocialIssueContentItem(BaseModel):
     subtopic: str | None = None
     cluster_probability: float | None = None
     cluster_outlier_score: float | None = None
+    main_entity: str | None = None
+    location: str | None = None
+    event_date: date | None = None
 
 
 class SocialIssueClusterPoint(BaseModel):
