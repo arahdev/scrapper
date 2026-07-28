@@ -9,7 +9,7 @@ Feature ini mengelompokkan `social_contents` yang sudah lolos `content_enrichmen
 Tujuan utamanya:
 
 - mencoba memasukkan content baru ke issue existing lebih dulu
-- membuat issue baru hanya untuk content yang memang merepresentasikan satu event yang sama
+- membuat issue baru untuk content yang merepresentasikan event, kasus berjalan, seri event, atau isu umum yang punya anchor yang sama
 - menjaga assignment tetap selektif, bukan assign borongan seluruh cluster
 - mencegah false merge saat narasi mirip tetapi lokasinya, entitasnya, atau kejadiannya berbeda
 
@@ -174,7 +174,8 @@ Belum ada `issue_id` di tahap ini. Clustering hanya membentuk kandidat cluster.
 Input:
 
 - cluster valid hasil tahap sebelumnya
-- top 3 representative captions
+- representative captions dinamis
+- profil ringkas seluruh cluster
 - output JSON dari LLM
 
 Output:
@@ -360,36 +361,60 @@ Kalau subcluster hasil pecahan tidak memenuhi minimum member atau kualitas clust
 
 ## Representative Caption
 
-LLM tidak menerima semua caption dalam cluster. Untuk hemat token, backend memilih maksimal 3 caption representatif.
+LLM tidak menerima semua caption mentah dalam cluster. Untuk hemat token, backend memilih caption representatif secara dinamis:
 
-Pemilihannya diversity-aware:
+- cluster `<= 5` member: semua caption dipakai
+- cluster `6-15` member: maksimal 5 caption
+- cluster `> 15` member: maksimal `ISSUE_DETECTION_REPRESENTATIVE_MAX`, default 7
 
-1. pilih medoid atau caption paling sentral
-2. pilih caption yang paling berbeda dari medoid tapi masih informatif
-3. pilih caption berikutnya yang paling berbeda dari caption yang sudah dipilih
+Pemilihan caption tetap berbasis cluster embedding yang sudah terbentuk. Metadata event hanya menjadi sinyal tambahan untuk membuat input LLM lebih representatif.
+
+Kriteria pemilihan:
+
+- caption paling dekat centroid
+- caption paling informatif
+- caption yang mewakili entitas utama dominan
+- caption yang memuat update atau perkembangan kasus
+- anggota dekat batas cluster, misalnya probability lebih rendah
 
 Guard tambahan:
 
 - hindari caption duplikat
 - usahakan sumber/author berbeda
-- tiap caption dipotong supaya tetap padat
+- tiap caption maksimal `ISSUE_DETECTION_CAPTION_MAX_CHARS`, default 800 karakter
+- total caption maksimal sekitar `ISSUE_DETECTION_TOTAL_CAPTION_MAX_TOKENS`, default 1200 token
+- pemotongan caption dilakukan berbasis kalimat
+- kalimat yang memuat `main_entity`, `location`, `event_date`, institusi, pelaku/korban, dan tindakan utama diprioritaskan
+
+Selain caption representatif, backend juga mengirim `cluster_profile` ringkas dari seluruh anggota cluster:
+
+- maksimal 10 `main_entities`
+- maksimal 5 `locations`
+- rentang `event_date`
+- `topic`
+- `subtopic`
+- `cluster_size`
 
 ## LLM Contract
 
-Prompt issue generation sekarang diarahkan untuk menjawab satu hal: apakah caption-caption representatif ini benar-benar membahas satu event yang sama.
+Prompt issue generation sekarang diarahkan untuk menjawab apakah caption representatif dan profil cluster membahas anchor issue/kasus yang sama. Valid issue tidak harus selalu satu event tunggal.
+
+Scope yang valid:
+
+- `SPECIFIC_EVENT`: satu kejadian spesifik
+- `ONGOING_CASE`: satu kasus berjalan dengan update berbeda, seperti penggeledahan, bantahan, konferensi pers, penyelidikan, penetapan tersangka, evakuasi, atau perkembangan korban
+- `EVENT_SERIES`: rangkaian event yang masih satu seri/operasi/kampanye/program
+- `GENERAL_ISSUE`: isu umum yang jelas sama tetapi tidak terikat satu event/kasus
 
 Schema JSON:
 
 ```json
 {
   "issue_name": "",
-  "issue_scope": "SPECIFIC_EVENT",
+  "issue_scope": "ONGOING_CASE",
   "is_valid_issue": true,
-  "is_single_event": true,
+  "is_single_event": false,
   "event_type": "",
-  "main_entity": "",
-  "location": "",
-  "event_date": null,
   "canonical_event_summary": "",
   "reason": ""
 }
@@ -398,8 +423,11 @@ Schema JSON:
 Catatan implementasi:
 
 - jika `is_valid_issue=false`, output itu bukan error
-- jika `is_valid_issue=true` tetapi `is_single_event=false`, cluster tidak dibuat menjadi issue
-- `issue_scope` dari provider bisa `SPECIFIC_EVENT`, lalu dinormalisasi ke `SPECIFIC` di storage saat issue memang valid
+- jika `issue_scope=SPECIFIC_EVENT`, `is_single_event` umumnya `true`
+- jika `issue_scope=ONGOING_CASE`, `EVENT_SERIES`, atau `GENERAL_ISSUE`, `is_single_event` boleh `false`
+- `main_entity`, `location`, dan `event_date` tidak lagi diminta sebagai output LLM issue generation; field itu diambil dari hasil content enrichment di database
+- storage menerima scope baru lewat constraint `social_issues_scope_check`
+- jika respons LLM terpotong atau JSON invalid, retry mengirim ulang prompt dan payload caption asli, bukan hanya mencoba melengkapi JSON yang terpotong
 
 ## Assignment Setelah Issue Baru Dibuat
 
@@ -417,16 +445,34 @@ Langkahnya:
 
 Threshold yang dipakai:
 
-- `ISSUE_DETECTION_NEW_ISSUE_MEMBER_THRESHOLD`
+- `ISSUE_DETECTION_ASSIGNMENT_THRESHOLD`
 - `ISSUE_DETECTION_MEMBER_BORDERLINE_THRESHOLD`
 
-Hasil per member:
+Relation per member:
 
-- `ASSIGNED` jika similarity tinggi dan tidak kontradiktif
-- `LOW_CONFIDENCE` jika similarity borderline
-- `PENDING` jika tidak relevan atau bertentangan dengan fakta event
+- `CORE_EVENT`: similarity melewati assignment threshold dan tidak ada konflik eksplisit
+- `RELATED_UPDATE`: similarity sedikit lebih rendah tetapi masih melewati borderline threshold dan punya case anchor yang sama
+- `LOW_CONFIDENCE`: similarity borderline tanpa anchor kasus yang cukup kuat
+- `REJECTED`: similarity rendah atau konflik kuat
 
-Jadi cluster valid bisa tetap menghasilkan hanya sebagian anggota yang masuk issue.
+Status assignment yang disimpan:
+
+- `CORE_EVENT` dan `RELATED_UPDATE` disimpan sebagai `ASSIGNED`
+- `LOW_CONFIDENCE` disimpan sebagai `LOW_CONFIDENCE`
+- `REJECTED` tetap `PENDING`
+
+`event_tokens_mismatch` tidak otomatis membuat member `LOW_CONFIDENCE`. Tanggal dan lokasi juga tidak strict, karena perkembangan kasus dapat terjadi pada hari dan tempat berbeda.
+
+Log per member mencatat:
+
+- `content_id`
+- `similarity`
+- `relation_type`
+- `shared_case_anchors`
+- `assignment_status`
+- `assignment_reason`
+
+Counter hasil `assigned` dihitung dari jumlah row yang benar-benar tersimpan sebagai `ASSIGNED` oleh repository.
 
 Jadi content dengan topic sama tetapi subtopic berbeda atau tanggal jauh berbeda tidak langsung dilempar ke cluster yang sama.
 
@@ -492,14 +538,21 @@ Dipakai untuk menolak cluster yang terlalu didominasi caption yang nyaris sama. 
 
 ## Pemilihan Representative Captions
 
-LLM hanya menerima maksimal 3 caption agar token tetap hemat.
+LLM hanya menerima caption representatif dan profil cluster ringkas agar token tetap hemat.
 
-Urutan pemilihan:
+Jumlah caption:
 
-1. ranking member berdasarkan kedekatan ke centroid
-2. beri bobot tambahan pada caption yang lebih informatif
-3. buang candidate yang terlalu mirip dengan caption yang sudah terpilih
-4. usahakan sumber/author berbeda bila memungkinkan
+- cluster `<= 5`: semua caption
+- cluster `6-15`: maksimal 5 caption
+- cluster `> 15`: maksimal `ISSUE_DETECTION_REPRESENTATIVE_MAX`
+
+Sinyal pemilihan:
+
+- kedekatan ke centroid
+- skor informasi caption
+- keterwakilan `main_entity`
+- konteks update/perkembangan kasus
+- anggota dekat batas cluster
 
 Prinsipnya:
 
@@ -514,8 +567,12 @@ LLM tidak diminta membuat issue lengkap dengan assignment member. LLM hanya memb
 ```json
 {
   "issue_name": "",
-  "issue_scope": "",
-  "is_valid_issue": true
+  "issue_scope": "ONGOING_CASE",
+  "is_valid_issue": true,
+  "is_single_event": false,
+  "event_type": "",
+  "canonical_event_summary": "",
+  "reason": ""
 }
 ```
 
@@ -528,9 +585,11 @@ Jika `is_valid_issue = true`:
 
 1. backend membuat `issue representation text` dari:
    - `issue_name`
-   - top 3 representative captions
+   - `canonical_event_summary`
+   - ringkasan event metadata dari database
 2. text itu di-encode menjadi `issue_representation_embedding`
 3. setiap member cluster dihitung ulang similarity-nya terhadap representation ini
+4. setiap member diberi relation type: `CORE_EVENT`, `RELATED_UPDATE`, `LOW_CONFIDENCE`, atau `REJECTED`
 
 ## Re-scoring Member Setelah LLM
 
@@ -538,14 +597,16 @@ Ini lapisan penting agar seluruh cluster tidak otomatis dapat issue yang sama.
 
 Aturan:
 
-- `similarity >= ISSUE_DETECTION_ASSIGNMENT_THRESHOLD` -> `ASSIGNED`
-- `ISSUE_DETECTION_MEMBER_BORDERLINE_THRESHOLD <= similarity < ISSUE_DETECTION_ASSIGNMENT_THRESHOLD` -> `LOW_CONFIDENCE`
+- `similarity >= ISSUE_DETECTION_ASSIGNMENT_THRESHOLD` dan tidak ada konflik eksplisit -> `CORE_EVENT`, disimpan sebagai `ASSIGNED`
+- `ISSUE_DETECTION_MEMBER_BORDERLINE_THRESHOLD <= similarity < ISSUE_DETECTION_ASSIGNMENT_THRESHOLD` dan punya shared case anchor -> `RELATED_UPDATE`, disimpan sebagai `ASSIGNED`
+- similarity borderline tanpa shared case anchor -> `LOW_CONFIDENCE`
 - `similarity < ISSUE_DETECTION_MEMBER_BORDERLINE_THRESHOLD` -> tetap `PENDING`
 
 Akibatnya:
 
 - satu cluster valid belum tentu membuat semua anggotanya assigned
-- hanya member yang masih konsisten terhadap issue hasil LLM yang benar-benar masuk issue
+- member update kasus tetap bisa assigned walau bukan core event yang sama persis
+- member yang punya konflik eksplisit tetap tertahan
 
 Issue baru hanya dibuat jika jumlah member `ASSIGNED` setelah rescoring tetap memenuhi minimum cluster size.
 
@@ -567,6 +628,16 @@ Ringkasan arti threshold utama:
   - acuan mendeteksi member yang terlalu mirip
 - `ISSUE_DETECTION_DUPLICATE_DOMINANCE_THRESHOLD`
   - batas seberapa besar cluster boleh didominasi near-duplicate
+- `ISSUE_DETECTION_REPRESENTATIVE_MAX`
+  - batas maksimal caption representatif untuk cluster besar
+- `ISSUE_DETECTION_CAPTION_MAX_CHARS`
+  - batas karakter per caption yang dikirim ke LLM issue generation
+- `ISSUE_DETECTION_TOTAL_CAPTION_MAX_TOKENS`
+  - estimasi batas total token caption dalam payload LLM
+- `ISSUE_DETECTION_CLUSTER_PROFILE_MAX_TOKENS`
+  - estimasi batas token profil cluster ringkas
+- `ISSUE_DETECTION_LLM_MAX_OUTPUT_TOKENS`
+  - batas output token LLM issue generation
 
 Nilai-nilai ini bukan angka universal. Mereka perlu dituning berdasarkan data nyata platform dan domain isu yang kamu monitor.
 
@@ -646,31 +717,53 @@ Cluster valid harus lolos:
 
 ### 4. Generate Issues
 
-Untuk cluster valid, backend memilih maksimal 3 representative caption:
+Untuk cluster valid, backend memilih caption representatif secara dinamis:
 
-- dekat ke centroid
-- cukup informatif
-- tidak duplikat
-- sebisa mungkin dari source berbeda
+- cluster `<= 5`: semua caption
+- cluster `6-15`: maksimal 5 caption
+- cluster `> 15`: maksimal `ISSUE_DETECTION_REPRESENTATIVE_MAX`, default 7
+
+Caption dipilih agar beragam:
+
+- dekat centroid
+- paling informatif
+- mewakili `main_entity`
+- memuat update/perkembangan kasus
+- dekat batas cluster
+
+Payload LLM juga menyertakan profil seluruh cluster: top entities, top locations, rentang tanggal, topic/subtopic, dan cluster size.
 
 Caption itu dikirim ke LLM untuk menghasilkan JSON:
 
 - `issue_name`
 - `issue_scope`
 - `is_valid_issue`
+- `is_single_event`
+- `event_type`
+- `canonical_event_summary`
+
+Scope yang valid adalah:
+
+- `SPECIFIC_EVENT`
+- `ONGOING_CASE`
+- `EVENT_SERIES`
+- `GENERAL_ISSUE`
 
 Jika LLM menyatakan cluster valid, backend belum langsung assign semua member.
 
 Backend membentuk issue representation embedding dari:
 
 - `issue_name`
-- top 3 representative captions
+- `canonical_event_summary`
+- `event_type`
+- metadata event dari database
 
 Lalu tiap member cluster dihitung similarity-nya ke representation ini:
 
-- di atas `ISSUE_DETECTION_ASSIGNMENT_THRESHOLD` -> `ASSIGNED`
-- di atas borderline threshold -> `LOW_CONFIDENCE`
-- di bawah itu -> tetap `PENDING`
+- `CORE_EVENT` -> `ASSIGNED`
+- `RELATED_UPDATE` -> `ASSIGNED`
+- `LOW_CONFIDENCE` -> `LOW_CONFIDENCE`
+- `REJECTED` -> `PENDING`
 
 Issue baru hanya dibuat jika jumlah member valid yang `ASSIGNED` tetap memenuhi minimal cluster size.
 
@@ -690,16 +783,18 @@ Flow sederhananya:
 4. HDBSCAN membentuk 1 cluster label `2` dengan 5 member
 5. 1 member punya probability rendah dan dikeluarkan
 6. tersisa 4 member, cohesion dan subtopic ratio lolos
-7. top 3 caption dipilih
+7. 4 caption dipilih karena cluster `<= 5`, dan profil cluster ikut dikirim ke LLM
 8. LLM memberi:
-   - `issue_name = "Penundaan diri Febrie Adriansson dari Jampidsus"`
-   - `issue_scope = "SPECIFIC"`
+   - `issue_name = "Kasus Febrie Adriansson di Jampidsus"`
+   - `issue_scope = "ONGOING_CASE"`
    - `is_valid_issue = true`
-9. issue representation dibuat dari nama issue + 3 caption
+   - `is_single_event = false`
+9. issue representation dibuat dari nama issue + canonical summary + metadata event
 10. similarity tiap member terhadap representation dihitung:
-    - 3 member >= threshold -> `ASSIGNED`
-    - 1 member di area borderline -> `LOW_CONFIDENCE`
-11. karena masih ada minimal 3 member assigned, issue baru dibuat
+    - 2 member menjadi `CORE_EVENT` -> `ASSIGNED`
+    - 1 member menjadi `RELATED_UPDATE` -> `ASSIGNED`
+    - 1 member menjadi `LOW_CONFIDENCE`
+11. karena ada minimal 3 member `ASSIGNED`, issue baru dibuat
 
 Output akhirnya:
 
@@ -780,6 +875,11 @@ ISSUE_DETECTION_HDBSCAN_MIN_SAMPLES=2
 ISSUE_DETECTION_MEMBERSHIP_PROBABILITY_THRESHOLD=0.45
 ISSUE_DETECTION_CLUSTER_COHESION_THRESHOLD=0.78
 ISSUE_DETECTION_CLUSTER_DOMINANT_SUBTOPIC_RATIO_THRESHOLD=0.6
+ISSUE_DETECTION_REPRESENTATIVE_MAX=7
+ISSUE_DETECTION_CAPTION_MAX_CHARS=800
+ISSUE_DETECTION_TOTAL_CAPTION_MAX_TOKENS=1200
+ISSUE_DETECTION_CLUSTER_PROFILE_MAX_TOKENS=250
+ISSUE_DETECTION_LLM_MAX_OUTPUT_TOKENS=1000
 ```
 
 ## Operasional
