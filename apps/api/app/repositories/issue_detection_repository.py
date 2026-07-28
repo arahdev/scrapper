@@ -1755,6 +1755,87 @@ def list_cluster_member_fingerprint_statuses(
     return statuses
 
 
+def find_reusable_cluster_preview_run(
+    *,
+    platform: str,
+    embedding_model: str,
+    embedding_version: str,
+    assignment_version: str,
+    backfill_mode: bool,
+    range_start: datetime | None,
+    range_end: datetime | None,
+    source_job_id: UUID | None,
+    payload: dict[str, Any],
+    clusters: list[dict[str, Any]],
+) -> UUID | None:
+    if not clusters:
+        return None
+    target_fingerprints = sorted(
+        _cluster_member_fingerprint([int(member["id"]) for member in cluster["members"]])
+        for cluster in clusters
+    )
+    reusable_statuses = {"PREVIEW", "ALREADY_PREVIEWED", "PREVIOUSLY_REJECTED", "ALREADY_PROCESSED"}
+    preview_match: UUID | None = None
+    diagnostic_match: UUID | None = None
+    with db_connection() as connection:
+        with connection.cursor() as cursor:
+            cursor.execute(
+                """
+                select
+                    r.id,
+                    s.status,
+                    array_agg(m.social_content_id order by m.social_content_id)
+                from social_issue_cluster_runs r
+                join social_issue_cluster_snapshots s on s.cluster_run_id = r.id
+                join social_issue_cluster_snapshot_members m on m.cluster_snapshot_id = s.id
+                where r.platform = %s
+                  and r.embedding_model = %s
+                  and r.embedding_version = %s
+                  and r.assignment_version = %s
+                  and r.backfill_mode = %s
+                  and r.status <> 'COMMITTED'
+                group by r.id, s.id, s.status, r.updated_at, r.created_at
+                order by r.updated_at desc, r.created_at desc
+                """,
+                (platform, embedding_model, embedding_version, assignment_version, backfill_mode),
+            )
+            rows = cursor.fetchall()
+
+            grouped: dict[UUID, list[tuple[str, str]]] = {}
+            for run_id, status, content_ids in rows:
+                fingerprint = _cluster_member_fingerprint(list(content_ids or []))
+                grouped.setdefault(run_id, []).append((fingerprint, str(status)))
+
+            for run_id, snapshots in grouped.items():
+                fingerprints = sorted(fingerprint for fingerprint, _status in snapshots)
+                statuses = {status for _fingerprint, status in snapshots}
+                if fingerprints != target_fingerprints or not statuses.issubset(reusable_statuses):
+                    continue
+                if statuses == {"PREVIEW"}:
+                    preview_match = run_id
+                    break
+                if diagnostic_match is None:
+                    diagnostic_match = run_id
+
+            reusable_run_id = preview_match or diagnostic_match
+            if reusable_run_id is None:
+                return None
+            cursor.execute(
+                """
+                update social_issue_cluster_runs
+                set range_start = %s,
+                    range_end = %s,
+                    source_job_id = %s,
+                    payload_json = %s::jsonb,
+                    updated_at = now()
+                where id = %s
+                """,
+                (range_start, range_end, source_job_id, json.dumps(payload), reusable_run_id),
+            )
+        connection.commit()
+    return reusable_run_id
+
+
 def create_cluster_preview_run(
     *,
     platform: str,
@@ -1890,7 +1971,7 @@ def get_latest_cluster_preview_run(
                   and embedding_model = %s
                   and embedding_version = %s
                   and assignment_version = %s
-                order by created_at desc
+                order by updated_at desc, created_at desc
                 limit 1
                 """,
                 (platform, embedding_model, embedding_version, assignment_version),

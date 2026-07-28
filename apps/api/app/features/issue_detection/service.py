@@ -26,6 +26,7 @@ from app.repositories.issue_detection_repository import (
     claim_embedding_candidates,
     create_cluster_preview_run,
     create_issue,
+    find_reusable_cluster_preview_run,
     get_cluster_preview_run,
     get_latest_cluster_preview_run,
     get_social_issue_detail,
@@ -696,20 +697,44 @@ def run_cluster_preview_pipeline(
     )
     embeddings = generate_pending_embeddings(payload)
     clusters = _cluster_pending(payload)
-    clusters = _annotate_duplicate_preview_clusters(clusters, payload)
     range_start, range_end = _cluster_range(payload)
-    cluster_run_id = create_cluster_preview_run(
-        platform=payload.platform,
-        embedding_model=settings.issue_detection_embedding_model,
-        embedding_version=settings.issue_detection_embedding_version,
-        assignment_version=settings.issue_detection_assignment_version,
-        backfill_mode=payload.backfill_mode,
-        range_start=range_start,
-        range_end=range_end,
-        source_job_id=job_id,
-        payload=payload.model_dump(mode="json"),
-        clusters=[_cluster_snapshot_payload(cluster) for cluster in clusters],
-    )
+    cluster_payloads = [_cluster_snapshot_payload(cluster) for cluster in clusters]
+    cluster_run_id = None
+    if not payload.force_reprocess:
+        cluster_run_id = find_reusable_cluster_preview_run(
+            platform=payload.platform,
+            embedding_model=settings.issue_detection_embedding_model,
+            embedding_version=settings.issue_detection_embedding_version,
+            assignment_version=settings.issue_detection_assignment_version,
+            backfill_mode=payload.backfill_mode,
+            range_start=range_start,
+            range_end=range_end,
+            source_job_id=job_id,
+            payload=payload.model_dump(mode="json"),
+            clusters=cluster_payloads,
+        )
+    if cluster_run_id is None:
+        clusters = _annotate_duplicate_preview_clusters(clusters, payload)
+        cluster_payloads = [_cluster_snapshot_payload(cluster) for cluster in clusters]
+        cluster_run_id = create_cluster_preview_run(
+            platform=payload.platform,
+            embedding_model=settings.issue_detection_embedding_model,
+            embedding_version=settings.issue_detection_embedding_version,
+            assignment_version=settings.issue_detection_assignment_version,
+            backfill_mode=payload.backfill_mode,
+            range_start=range_start,
+            range_end=range_end,
+            source_job_id=job_id,
+            payload=payload.model_dump(mode="json"),
+            clusters=cluster_payloads,
+        )
+    else:
+        logger.warning(
+            "Issue detection preview pipeline reused existing run: platform=%s cluster_run_id=%s clusters=%s",
+            payload.platform,
+            cluster_run_id,
+            len(clusters),
+        )
     logger.warning(
         "Issue detection preview pipeline finished: platform=%s processed=%s pending=%s clusters=%s cluster_run_id=%s",
         payload.platform,
@@ -760,6 +785,8 @@ def _annotate_duplicate_preview_clusters(
 
 
 def _duplicate_preview_status(previous_status: str) -> str:
+    if previous_status in {"PREVIEW", "GENERATING", "FAILED"}:
+        return "PREVIEW"
     if previous_status in {"GENERATED", "ALREADY_PROCESSED"}:
         return "ALREADY_PROCESSED"
     if previous_status in {"REJECTED", "PREVIOUSLY_REJECTED"}:

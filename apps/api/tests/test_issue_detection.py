@@ -38,6 +38,7 @@ from app.features.issue_detection.service import (
     generate_cluster_preview_issues,
     generate_issues,
     get_pending_cluster_preview,
+    run_cluster_preview_pipeline,
 )
 from app.repositories.issue_detection_repository import (
     PROCESSING_STALE_INTERVAL,
@@ -808,7 +809,7 @@ class IssueDetectionServiceTests(unittest.TestCase):
 
         self.assertEqual(len(annotated), 1)
         self.assertEqual(annotated[0].cluster_id, "cluster-1")
-        self.assertEqual(annotated[0].preview_status, "ALREADY_PREVIEWED")
+        self.assertEqual(annotated[0].preview_status, "PREVIEW")
 
     def test_annotate_duplicate_preview_clusters_allows_force_reprocess(self) -> None:
         cluster = IssueCluster(
@@ -885,6 +886,40 @@ class IssueDetectionServiceTests(unittest.TestCase):
             snapshots.call_args.kwargs["statuses"],
             ["PREVIEW", "ALREADY_PREVIEWED", "PREVIOUSLY_REJECTED", "ALREADY_PROCESSED"],
         )
+
+    def test_run_cluster_preview_pipeline_reuses_identical_preview_run(self) -> None:
+        cluster_run_id = uuid4()
+        cluster = IssueCluster(
+            cluster_id="cluster-1",
+            primary_topic="ENTERTAINMENT_LIFEART_CULTURE",
+            subtopic="ART_CULTURE",
+            members=[
+                {"id": 1, "embedding": [1.0, 0.0]},
+                {"id": 2, "embedding": [1.0, 0.0]},
+                {"id": 3, "embedding": [1.0, 0.0]},
+            ],
+            centroid=[1.0, 0.0],
+            cohesion=1.0,
+        )
+        payload = IssueDetectionRunRequest(batch_size=10)
+
+        with patch(
+            "app.features.issue_detection.service.generate_pending_embeddings",
+            return_value=SimpleNamespace(processed=0, failed=0),
+        ), patch(
+            "app.features.issue_detection.service._cluster_pending",
+            return_value=[cluster],
+        ), patch(
+            "app.features.issue_detection.service.find_reusable_cluster_preview_run",
+            return_value=cluster_run_id,
+        ) as reusable, patch(
+            "app.features.issue_detection.service.create_cluster_preview_run"
+        ) as create:
+            result = run_cluster_preview_pipeline(payload)
+
+        self.assertEqual(result.clusters, 1)
+        reusable.assert_called_once()
+        create.assert_not_called()
 
     @patch("app.features.issue_detection.service.assign_content_to_issue")
     @patch(
