@@ -10,7 +10,7 @@ Jika valid dan memang satu event:
 - `is_single_event=true`
 - `issue_name` singkat, faktual, netral, maksimal 12 kata
 - `issue_scope="SPECIFIC_EVENT"`
-- isi `event_type`, `main_entity`, `location`, `event_date`, `canonical_event_summary`
+- isi `event_type` dan `canonical_event_summary`
 - `canonical_event_summary` harus ringkas, faktual, merangkum event yang sama, maksimal 300 karakter
 
 Jika caption tidak cukup jelas, campur beberapa event, atau hanya satu tema besar:
@@ -21,8 +21,7 @@ Jika caption tidak cukup jelas, campur beberapa event, atau hanya satu tema besa
 - `canonical_event_summary=""`
 - `reason` singkat, maksimal 150 karakter
 
-Gunakan `event_date` format `YYYY-MM-DD` jika cukup jelas, kalau tidak `null`.
-`location` dan `main_entity` boleh string kosong jika tidak jelas.
+Metadata `main_entity`, `location`, dan `event_date` sudah tersedia pada input caption dari database. Gunakan hanya sebagai konteks validasi, jangan hasilkan ulang field tersebut.
 
 Schema:
-{"issue_name":"","issue_scope":"","is_valid_issue":false,"is_single_event":false,"event_type":"","main_entity":"","location":"","event_date":null,"canonical_event_summary":"","reason":""}
+{"issue_name":"","issue_scope":"","is_valid_issue":false,"is_single_event":false,"event_type":"","canonical_event_summary":"","reason":""}

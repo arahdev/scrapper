@@ -14,6 +14,7 @@ from app.features.issue_detection.service import (
     _centroid,
     _cluster_quality_metrics,
     _cohesion,
+    _extract_event_facts,
     _group_cluster_candidates_by_window,
     _generate_issue_metadata_with_retries,
     _parse_issue_metadata,
@@ -111,7 +112,7 @@ class IssueDetectionMathTests(unittest.TestCase):
         self.assertIn("Banjir merendam Mampang", cleaned)
         self.assertNotIn("follow akun", cleaned.lower())
 
-    def test_check_event_consistency_detects_different_locations(self) -> None:
+    def test_check_event_consistency_treats_single_location_mismatch_as_partial(self) -> None:
         result = _check_event_consistency(
             {
                 "location": "siak",
@@ -124,6 +125,63 @@ class IssueDetectionMathTests(unittest.TestCase):
                 "main_entity": "warga",
                 "event_date": "2026-07-23",
                 "event_tokens": ["banjir", "warga", "mampang"],
+            },
+        )
+
+        self.assertEqual(result["status"], "PARTIAL")
+
+    def test_check_event_consistency_marks_empty_metadata_unknown(self) -> None:
+        result = _check_event_consistency(
+            _extract_event_facts(caption="Evakuasi korban masih berlangsung."),
+            {
+                "location": "",
+                "main_entity": "",
+                "event_date": None,
+                "event_type": "",
+                "event_tokens": [],
+                "normalized_text": "",
+            },
+        )
+
+        self.assertEqual(result["status"], "UNKNOWN")
+
+    def test_check_event_consistency_allows_fuzzy_location_and_follow_up_date(self) -> None:
+        result = _check_event_consistency(
+            {
+                "location": "jakarta selatan",
+                "main_entity": "OpenAI Indonesia",
+                "event_date": "2026-07-28",
+                "event_tokens": ["evakuasi", "korban", "gangguan"],
+                "normalized_text": "update evakuasi korban gangguan layanan",
+            },
+            {
+                "location": "Jakarta",
+                "main_entity": "OpenAI",
+                "event_date": "2026-07-10",
+                "event_type": "gangguan layanan",
+                "event_tokens": ["gangguan", "layanan"],
+                "normalized_text": "gangguan layanan openai di jakarta",
+            },
+        )
+
+        self.assertEqual(result["status"], "CONSISTENT")
+
+    def test_check_event_consistency_requires_combined_conflict_for_inconsistent(self) -> None:
+        result = _check_event_consistency(
+            {
+                "location": "siak",
+                "main_entity": "warga",
+                "event_date": "2026-07-23",
+                "event_tokens": ["banjir", "warga", "siak"],
+                "normalized_text": "banjir warga siak",
+            },
+            {
+                "location": "mampang",
+                "main_entity": "pln",
+                "event_date": "2026-04-01",
+                "event_type": "kecelakaan",
+                "event_tokens": ["kecelakaan", "mampang"],
+                "normalized_text": "kecelakaan pln mampang",
             },
         )
 
@@ -230,7 +288,49 @@ class IssueDetectionMathTests(unittest.TestCase):
         self.assertEqual(results[0]["assignment_status"], "ASSIGNED")
         self.assertEqual(results[1]["assignment_status"], "LOW_CONFIDENCE")
         self.assertEqual(results[2]["assignment_status"], "PENDING")
-        self.assertEqual(results[2]["event_consistency_status"], "INCONSISTENT")
+        self.assertEqual(results[2]["event_consistency_status"], "PARTIAL")
+
+    def test_score_cluster_members_assigns_unknown_consistency_when_similarity_passes_assignment_threshold(self) -> None:
+        cluster = IssueCluster(
+            cluster_id="cluster-unknown",
+            primary_topic="TECHNOLOGY",
+            subtopic="GENERAL",
+            members=[
+                {
+                    "id": 1,
+                    "embedding": [1.0, 0.0],
+                    "cluster_probability": 0.9,
+                    "cluster_outlier_score": 0.1,
+                    "caption_clean": "",
+                    "published_at": None,
+                    "main_entity": None,
+                    "location": None,
+                    "event_date": None,
+                },
+            ],
+            centroid=[1.0, 0.0],
+            cohesion=0.9,
+        )
+
+        with patch("app.features.issue_detection.service.settings.issue_detection_assignment_threshold", 0.82):
+            results = _score_cluster_members_against_issue(
+                cluster,
+                [1.0, 0.0],
+                issue_metadata={
+                    "issue_name": "Pembaruan produk OpenAI",
+                    "issue_scope": "SPECIFIC",
+                    "is_valid_issue": True,
+                    "is_single_event": True,
+                    "event_type": "rilis produk",
+                    "main_entity": None,
+                    "location": None,
+                    "event_date": None,
+                    "canonical_event_summary": "OpenAI merilis pembaruan produk.",
+                },
+            )
+
+        self.assertEqual(results[0]["event_consistency_status"], "UNKNOWN")
+        self.assertEqual(results[0]["assignment_status"], "ASSIGNED")
 
     def test_split_cluster_with_agglomerative_separates_bimodal_members(self) -> None:
         members = [

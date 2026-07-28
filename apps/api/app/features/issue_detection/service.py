@@ -418,6 +418,7 @@ def _generate_issues_from_clusters(
                 )
             low_confidence += len(content_ids)
             continue
+        result = {**result, **_cluster_event_metadata(cluster)}
         representatives = _representative_members(cluster.members, cluster.centroid)[:3]
         issue_representation_embedding = _encode_texts(
             [_build_embedding_input(_canonical_issue_representation_text(result))]
@@ -1047,6 +1048,9 @@ def _best_issue_match(
     candidate_facts = _extract_event_facts(
         caption=str(content.get("caption_clean") or ""),
         published_at=content.get("published_at"),
+        main_entity=content.get("main_entity"),
+        location=content.get("location"),
+        event_date=content.get("event_date"),
     )
     search_k = min(3, len(issues))
     scores, indices = index.search(query, search_k)
@@ -1608,27 +1612,30 @@ def _score_cluster_members_against_issue(
             _extract_event_facts(
                 caption=str(member.get("caption_clean") or ""),
                 published_at=member.get("published_at"),
+                main_entity=member.get("main_entity"),
+                location=member.get("location"),
+                event_date=member.get("event_date"),
             ),
             issue_facts,
         )
-        if consistency["status"] == "INCONSISTENT":
-            status = "PENDING"
-        elif semantic_similarity >= settings.issue_detection_new_issue_member_threshold:
+        if (
+            semantic_similarity >= settings.issue_detection_assignment_threshold
+            and consistency["status"] in {"CONSISTENT", "UNKNOWN"}
+        ):
             status = "ASSIGNED"
         elif semantic_similarity >= settings.issue_detection_member_borderline_threshold:
             status = "LOW_CONFIDENCE"
         else:
             status = "PENDING"
+        consistency_reason = ",".join(consistency["reasons"]) if consistency["reasons"] else ""
         logger.warning(
-            "Issue detection issue member scored: cluster_id=%s content_id=%s similarity=%.4f similarity_source=%s event_consistency_status=%s assignment_status=%s membership_probability=%s outlier_score=%s",
+            "Issue detection issue member scored: cluster_id=%s content_id=%s similarity=%.4f event_consistency_status=%s consistency_reason=%s assignment_status=%s",
             cluster.cluster_id,
             int(member["id"]),
             semantic_similarity,
-            "NEW_ISSUE_CANONICAL_REPRESENTATION",
             consistency["status"],
+            consistency_reason,
             status,
-            member.get("cluster_probability"),
-            member.get("cluster_outlier_score"),
         )
         results.append(
             {
@@ -1743,6 +1750,9 @@ def _generate_issue_metadata(
                     str(item["caption_clean"]),
                     max(170, settings.issue_detection_llm_max_text_tokens_per_caption),
                 ),
+                "main_entity": item.get("main_entity"),
+                "location": item.get("location"),
+                "event_date": _normalize_event_date(item.get("event_date")),
             }
             for item in _representative_members(cluster.members, cluster.centroid)[:3]
         ],
@@ -1792,7 +1802,7 @@ def _repair_issue_metadata(
                         "task": "repair_issue_metadata_json",
                         "error_kind": error_kind,
                         "raw_output_excerpt": _compact_repair_raw_content(raw_content),
-                        "required_keys": "issue_name,issue_scope,is_valid_issue,is_single_event,event_type,main_entity,location,event_date,canonical_event_summary,reason",
+                        "required_keys": "issue_name,issue_scope,is_valid_issue,is_single_event,event_type,canonical_event_summary,reason",
                     },
                     ensure_ascii=False,
                 ),
@@ -1872,9 +1882,6 @@ def _parse_issue_metadata(text: str | None) -> dict[str, Any]:
         "is_valid_issue",
         "is_single_event",
         "event_type",
-        "main_entity",
-        "location",
-        "event_date",
         "canonical_event_summary",
     }
     if not isinstance(data, dict):
@@ -1920,6 +1927,31 @@ def _parse_issue_metadata(text: str | None) -> dict[str, Any]:
         "canonical_event_summary": canonical_event_summary,
         "reason": str(data.get("reason") or "").strip()[:150],
     }
+
+
+def _cluster_event_metadata(cluster: IssueCluster) -> dict[str, Any]:
+    return {
+        "main_entity": _dominant_member_fact(cluster.members, "main_entity"),
+        "location": _dominant_member_fact(cluster.members, "location"),
+        "event_date": _dominant_member_fact(cluster.members, "event_date", normalize_date=True),
+    }
+
+
+def _dominant_member_fact(members: list[dict[str, Any]], field: str, *, normalize_date: bool = False) -> str | None:
+    counts: dict[str, dict[str, Any]] = {}
+    for member in members:
+        value = _normalize_event_date(member.get(field)) if normalize_date else _normalize_fact_text(member.get(field))
+        if not value:
+            continue
+        label = value if normalize_date else str(member.get(field) or "").strip()
+        if not label:
+            label = value
+        entry = counts.setdefault(value, {"label": label, "count": 0})
+        entry["count"] += 1
+    if not counts:
+        return None
+    winner = max(counts.values(), key=lambda item: int(item["count"]))
+    return str(winner["label"])[:180]
 
 def _should_retry_issue_metadata_attempt(exc: Exception, *, attempt_mode: str) -> bool:
     error_kind = _issue_metadata_error_kind(exc)
@@ -2151,12 +2183,16 @@ def _normalize_event_date(value: Any) -> str | None:
         return raw if re.fullmatch(r"\d{4}-\d{2}-\d{2}", raw) else None
 
 
-def _extract_event_facts(*, caption: str, published_at: datetime | None = None) -> dict[str, Any]:
+def _extract_event_facts(
+    *,
+    caption: str,
+    published_at: datetime | None = None,
+    main_entity: Any | None = None,
+    location: Any | None = None,
+    event_date: Any | None = None,
+) -> dict[str, Any]:
     text = " ".join(caption.split())
     normalized = text.casefold()
-    location_match = re.search(r"\bdi\s+([A-Z][A-Za-z0-9\-]+(?:\s+[A-Z][A-Za-z0-9\-]+){0,3})", text)
-    date_match = re.search(r"\b(20\d{2}-\d{2}-\d{2})\b", text)
-    entity_match = re.search(r"\b([A-Z][a-z]+(?:\s+[A-Z][a-z]+){0,3})\b", text)
     event_tokens = sorted(
         {
             token.lower()
@@ -2167,23 +2203,24 @@ def _extract_event_facts(*, caption: str, published_at: datetime | None = None) 
     )[:8]
     return {
         "normalized_text": normalized,
-        "location": location_match.group(1).strip().casefold() if location_match else "",
-        "event_date": _normalize_event_date(date_match.group(1) if date_match else published_at),
-        "main_entity": entity_match.group(1).strip().casefold() if entity_match else "",
+        "location": _normalize_fact_text(location),
+        "event_date": _normalize_event_date(event_date),
+        "main_entity": _normalize_fact_text(main_entity),
         "event_tokens": event_tokens,
     }
 
 
 def _issue_facts(issue: dict[str, Any]) -> dict[str, Any]:
     summary = str(issue.get("canonical_event_summary") or issue.get("issue_name") or "").strip()
-    location = str(issue.get("location") or "").strip().casefold()
-    main_entity = str(issue.get("main_entity") or "").strip().casefold()
+    location = _normalize_fact_text(issue.get("location"))
+    main_entity = _normalize_fact_text(issue.get("main_entity"))
     event_date = _normalize_event_date(issue.get("event_date"))
     return {
         "normalized_text": summary.casefold(),
         "location": location,
         "event_date": event_date,
         "main_entity": main_entity,
+        "event_type": _normalize_fact_text(issue.get("event_type")),
         "event_tokens": sorted(
             {
                 token.lower()
@@ -2195,18 +2232,28 @@ def _issue_facts(issue: dict[str, Any]) -> dict[str, Any]:
 
 def _check_event_consistency(content_facts: dict[str, Any], issue_facts: dict[str, Any]) -> dict[str, Any]:
     reasons: list[str] = []
+    structured_conflicts = 0
+    context_conflict = False
     matched = 0
     compared = 0
-    for field in ("location", "main_entity", "event_date"):
+    for field in ("location", "main_entity"):
         left = str(content_facts.get(field) or "").strip()
         right = str(issue_facts.get(field) or "").strip()
         if not left or not right:
             continue
         compared += 1
-        if left == right:
+        if _facts_similar(left, right):
             matched += 1
         else:
+            structured_conflicts += 1
             reasons.append(f"{field}_mismatch")
+    date_relation = _event_date_relation(content_facts.get("event_date"), issue_facts.get("event_date"))
+    if date_relation != "UNKNOWN":
+        compared += 1
+        if date_relation == "CONSISTENT":
+            matched += 1
+        elif date_relation == "FAR":
+            reasons.append("event_date_far")
     left_tokens = set(content_facts.get("event_tokens") or [])
     right_tokens = set(issue_facts.get("event_tokens") or [])
     if left_tokens and right_tokens:
@@ -2215,16 +2262,100 @@ def _check_event_consistency(content_facts: dict[str, Any], issue_facts: dict[st
         if overlap >= 0.5:
             matched += 1
         elif overlap < 0.2:
+            context_conflict = True
             reasons.append("event_tokens_mismatch")
+    event_type_tokens = set(_fact_tokens(issue_facts.get("event_type")))
+    if event_type_tokens and left_tokens:
+        compared += 1
+        if event_type_tokens & left_tokens:
+            matched += 1
+    continuation_context = _has_continuation_context(
+        str(content_facts.get("normalized_text") or ""),
+        str(issue_facts.get("normalized_text") or ""),
+    )
     if compared == 0:
         status = "UNKNOWN"
-    elif reasons and matched == 0:
+    elif structured_conflicts >= 2 and not continuation_context:
         status = "INCONSISTENT"
+    elif (
+        structured_conflicts >= 1
+        and context_conflict
+        and "event_date_far" in reasons
+        and not continuation_context
+    ):
+        status = "INCONSISTENT"
+    elif structured_conflicts == 0:
+        status = "CONSISTENT" if matched > 0 else "UNKNOWN"
     elif reasons:
         status = "PARTIAL"
     else:
         status = "CONSISTENT"
     return {"status": status, "reasons": reasons}
+
+
+def _normalize_fact_text(value: Any) -> str:
+    raw = str(value or "").strip().casefold()
+    if raw in {"", "none", "null", "-"}:
+        return ""
+    return " ".join(raw.split())
+
+
+def _fact_tokens(value: Any) -> list[str]:
+    text = _normalize_fact_text(value)
+    return [
+        token
+        for token in re.findall(r"[a-z0-9]+", text)
+        if token not in {"dan", "atau", "the", "di", "ke", "dari", "kab", "kota", "provinsi"}
+    ]
+
+
+def _facts_similar(left: str, right: str) -> bool:
+    left_tokens = set(_fact_tokens(left))
+    right_tokens = set(_fact_tokens(right))
+    if not left_tokens or not right_tokens:
+        return False
+    if left_tokens & right_tokens:
+        return True
+    left_compact = "".join(left_tokens)
+    right_compact = "".join(right_tokens)
+    return left_compact in right_compact or right_compact in left_compact
+
+
+def _event_date_relation(left: Any, right: Any) -> str:
+    left_date = _normalize_event_date(left)
+    right_date = _normalize_event_date(right)
+    if not left_date or not right_date:
+        return "UNKNOWN"
+    try:
+        left_dt = datetime.fromisoformat(left_date).date()
+        right_dt = datetime.fromisoformat(right_date).date()
+    except ValueError:
+        return "UNKNOWN"
+    delta_days = abs((left_dt - right_dt).days)
+    if delta_days <= 14:
+        return "CONSISTENT"
+    if delta_days > 45:
+        return "FAR"
+    return "LOOSE"
+
+
+def _has_continuation_context(*texts: str) -> bool:
+    continuation_terms = {
+        "lanjutan",
+        "update",
+        "perkembangan",
+        "evakuasi",
+        "penyelidikan",
+        "investigasi",
+        "korban",
+        "terbaru",
+        "susulan",
+        "penanganan",
+    }
+    tokens: set[str] = set()
+    for text in texts:
+        tokens.update(_fact_tokens(text))
+    return bool(tokens & continuation_terms)
 
 
 def _cohesion(vectors: list[list[float]]) -> float:

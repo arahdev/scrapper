@@ -844,14 +844,23 @@ def list_assignment_candidates(
         with connection.cursor() as cursor:
             cursor.execute(
                 f"""
-                select c.id, emb.embedding, e.primary_topic, e.subtopic, c.published_at, c.caption_clean
+                select
+                    c.id,
+                    emb.embedding,
+                    e.primary_topic,
+                    e.subtopic,
+                    c.published_at,
+                    c.caption_clean,
+                    e.main_entity,
+                    e.location,
+                    e.event_date
                 from social_contents c
                 join social_content_embeddings emb on emb.social_content_id = c.id
                 join social_content_issue_assignments ass
                   on ass.social_content_id = c.id
                  and ass.assignment_version = %s
                 join lateral (
-                    select e.primary_topic, e.subtopic
+                    select e.primary_topic, e.subtopic, e.main_entity, e.location, e.event_date
                     from social_content_enrichments e
                     where e.social_content_id = c.id
                       and e.enrichment_status = 'DONE'
@@ -883,6 +892,9 @@ def list_assignment_candidates(
             "subtopic": row[3],
             "published_at": row[4],
             "caption_clean": row[5],
+            "main_entity": row[6],
+            "location": row[7],
+            "event_date": row[8],
         }
         for row in rows
     ]
@@ -1104,6 +1116,9 @@ def list_cluster_candidates(
                     c.caption_clean,
                     e.primary_topic,
                     e.subtopic,
+                    e.main_entity,
+                    e.location,
+                    e.event_date,
                     coalesce(c.published_at, c.created_at),
                     c.author_username
                 from social_contents c
@@ -1112,7 +1127,7 @@ def list_cluster_candidates(
                   on ass.social_content_id = c.id
                  and ass.assignment_version = %s
                 join lateral (
-                    select e.primary_topic, e.subtopic
+                    select e.primary_topic, e.subtopic, e.main_entity, e.location, e.event_date
                     from social_content_enrichments e
                     where e.social_content_id = c.id
                       and e.enrichment_status = 'DONE'
@@ -1142,8 +1157,11 @@ def list_cluster_candidates(
             "caption_clean": row[2],
             "primary_topic": str(row[3]),
             "subtopic": row[4],
-            "seen_at": row[5],
-            "author_username": row[6],
+            "main_entity": row[5],
+            "location": row[6],
+            "event_date": row[7],
+            "seen_at": row[8],
+            "author_username": row[9],
         }
         for row in rows
     ]
@@ -1483,6 +1501,9 @@ def list_pending_clusters(
                     ass.cluster_outlier_score,
                     c.author_username,
                     c.published_at,
+                    e.main_entity,
+                    e.location,
+                    e.event_date,
                     ass.similarity_source,
                     ass.event_consistency_status,
                     ass.event_consistency_reasons
@@ -1492,7 +1513,7 @@ def list_pending_clusters(
                   on ass.social_content_id = c.id
                  and ass.assignment_version = %s
                 join lateral (
-                    select e.primary_topic, e.subtopic
+                    select e.primary_topic, e.subtopic, e.main_entity, e.location, e.event_date
                     from social_content_enrichments e
                     where e.social_content_id = c.id
                       and e.enrichment_status = 'DONE'
@@ -1537,9 +1558,12 @@ def list_pending_clusters(
                 "cluster_outlier_score": float(row[7]) if row[7] is not None else None,
                 "author_username": row[8],
                 "published_at": row[9],
-                "similarity_source": row[10],
-                "event_consistency_status": row[11],
-                "event_consistency_reasons": row[12] or [],
+                "main_entity": row[10],
+                "location": row[11],
+                "event_date": row[12],
+                "similarity_source": row[13],
+                "event_consistency_status": row[14],
+                "event_consistency_reasons": row[15] or [],
             }
         )
     return list(grouped.values())
