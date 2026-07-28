@@ -3,6 +3,7 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
+import re
 from dataclasses import dataclass
 from datetime import date
 from pathlib import Path
@@ -837,10 +838,14 @@ def _normalize_event_date(value: Any) -> str | None:
     raw = str(value).strip()
     if not raw:
         return None
+    if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", raw):
+        logger.warning("Content enrichment event_date ignored: value=%r reason=invalid_or_incomplete_format", value)
+        return None
     try:
         return date.fromisoformat(raw).isoformat()
-    except ValueError as exc:
-        raise ContentEnrichmentError("Field event_date harus berformat YYYY-MM-DD atau null.") from exc
+    except ValueError:
+        logger.warning("Content enrichment event_date ignored: value=%r reason=invalid_date", value)
+        return None
 
 
 def _parse_llm_results(content: str, *, expected_ids: list[int]) -> list[dict[str, Any]]:

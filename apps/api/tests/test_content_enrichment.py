@@ -16,6 +16,7 @@ from app.features.content_enrichment.service import (
     _build_llm_batch,
     _estimate_item_token_counts,
     _limit_text_tokens,
+    _normalize_event_date,
     _parse_llm_results,
     _process_llm_batch,
     _request_and_parse_llm_batch,
@@ -99,6 +100,53 @@ class ContentEnrichmentParserTests(unittest.TestCase):
                 """,
                 expected_ids=[101],
             )
+
+    def test_normalize_event_date_accepts_valid_full_date(self) -> None:
+        self.assertEqual(_normalize_event_date("2025-12-31"), "2025-12-31")
+
+    def test_normalize_event_date_converts_year_month_to_null(self) -> None:
+        with self.assertLogs("app.features.content_enrichment.service", level="WARNING") as logs:
+            self.assertIsNone(_normalize_event_date("2025-12"))
+
+        self.assertIn("invalid_or_incomplete_format", "\n".join(logs.output))
+
+    def test_normalize_event_date_converts_year_to_null(self) -> None:
+        with self.assertLogs("app.features.content_enrichment.service", level="WARNING") as logs:
+            self.assertIsNone(_normalize_event_date("2025"))
+
+        self.assertIn("invalid_or_incomplete_format", "\n".join(logs.output))
+
+    def test_normalize_event_date_converts_empty_string_to_null_without_warning(self) -> None:
+        self.assertIsNone(_normalize_event_date(""))
+
+    def test_normalize_event_date_converts_null_to_null_without_warning(self) -> None:
+        self.assertIsNone(_normalize_event_date(None))
+
+    def test_parse_llm_results_keeps_other_fields_when_event_date_is_incomplete(self) -> None:
+        with self.assertLogs("app.features.content_enrichment.service", level="WARNING"):
+            results = _parse_llm_results(
+                """
+                {
+                  "results": [
+                    {
+                      "id": "101",
+                      "should_enrich": true,
+                      "skip_reason": null,
+                      "primary_topic": "TECHNOLOGY_CYBER",
+                      "subtopic": "GENERAL",
+                      "main_entity": "OpenAI",
+                      "location": "Jakarta",
+                      "event_date": "2025-12"
+                    }
+                  ]
+                }
+                """,
+                expected_ids=[101],
+            )
+
+        self.assertEqual(results[0]["main_entity"], "OpenAI")
+        self.assertEqual(results[0]["location"], "Jakarta")
+        self.assertIsNone(results[0]["event_date"])
 
 
 class FakeLlmClient:
