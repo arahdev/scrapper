@@ -1512,10 +1512,10 @@ def list_cluster_candidates(
              )
         """
     )
-    params: list[Any] = [assignment_version]
+    params: list[Any] = [assignment_version, platform, embedding_model, embedding_version]
     if not force_reprocess:
         params.append(settings.issue_detection_low_confidence_cluster_retry_limit)
-    params.extend([platform, embedding_model, embedding_version, f"{backfill_days} days"])
+    params.append(f"{backfill_days} days")
     with db_connection() as connection:
         with connection.cursor() as cursor:
             cursor.execute(
