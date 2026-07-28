@@ -15,6 +15,7 @@ from typing import Any
 from app.clients.llm import ChatMessage, LlmClient, LlmClientError, build_llm_provider_config
 from app.config import settings
 from app.features.issue_detection.schemas import (
+    IssueClusterGenerateRequest,
     IssueDetectionRunRequest,
     IssueDetectionRunResponse,
 )
@@ -23,18 +24,23 @@ from app.repositories.issue_detection_repository import (
     apply_issue_assignment_results,
     assign_content_to_issue,
     claim_embedding_candidates,
+    create_cluster_preview_run,
     create_issue,
+    get_latest_cluster_preview_run,
     get_social_issue_detail,
     get_issue_detection_candidate_diagnostics,
     list_active_issues,
     list_assignment_candidates,
     list_cluster_candidates,
+    list_cluster_preview_snapshots,
     list_pending_clusters,
     mark_cluster_low_confidence,
     mark_cluster_failed,
     mark_cluster_members,
     mark_embedding_failed,
     save_content_embeddings,
+    SocialIssueNotFoundError,
+    update_cluster_preview_snapshot_status,
     update_issue_lifecycle_statuses,
 )
 
@@ -290,6 +296,72 @@ def generate_issues(
         logger.warning("Issue detection issue generation no clusters: platform=%s", payload.platform)
         return IssueDetectionRunResponse(step="generate_issues")
 
+    return _generate_issues_from_clusters(
+        payload=payload,
+        clusters=clusters,
+        response_step="generate_issues",
+        llm_client=llm_client,
+        job_id=job_id,
+    )
+
+
+def generate_cluster_preview_issues(
+    payload: IssueClusterGenerateRequest,
+    *,
+    llm_client: LlmClient | None = None,
+    job_id: Any | None = None,
+) -> IssueDetectionRunResponse:
+    run = (
+        get_latest_cluster_preview_run(
+            platform=payload.platform,
+            embedding_model=settings.issue_detection_embedding_model,
+            embedding_version=settings.issue_detection_embedding_version,
+            assignment_version=settings.issue_detection_assignment_version,
+        )
+        if payload.cluster_run_id is None
+        else {"id": payload.cluster_run_id}
+    )
+    if run is None:
+        raise IssueDetectionError("Cluster preview run belum tersedia.")
+    cluster_run_id = run["id"]
+    snapshots = list_cluster_preview_snapshots(
+        cluster_run_id=cluster_run_id,
+        limit=settings.issue_detection_max_clusters_per_run,
+        statuses=["PREVIEW"],
+        cluster_ids=payload.cluster_ids,
+    )
+    if not snapshots:
+        logger.warning(
+            "Issue detection preview issue generation no clusters: platform=%s cluster_run_id=%s cluster_ids=%s",
+            payload.platform,
+            cluster_run_id,
+            payload.cluster_ids,
+        )
+        return IssueDetectionRunResponse(step="generate_cluster_preview_issues")
+    clusters = [
+        _cluster_from_stored(item)
+        for item in snapshots
+        if len(item["members"]) >= settings.issue_detection_cluster_min_contents
+    ]
+    return _generate_issues_from_clusters(
+        payload=payload,
+        clusters=clusters,
+        response_step="generate_cluster_preview_issues",
+        llm_client=llm_client,
+        job_id=job_id,
+        cluster_run_id=cluster_run_id,
+    )
+
+
+def _generate_issues_from_clusters(
+    *,
+    payload: IssueDetectionRunRequest,
+    clusters: list[IssueCluster],
+    response_step: str,
+    llm_client: LlmClient | None,
+    job_id: Any | None,
+    cluster_run_id: Any | None = None,
+) -> IssueDetectionRunResponse:
     config = build_llm_provider_config(settings)
     client = llm_client or LlmClient(config)
     created = 0
@@ -318,6 +390,12 @@ def generate_issues(
                 content_ids=content_ids,
                 assignment_version=settings.issue_detection_assignment_version,
             )
+            if cluster_run_id is not None:
+                update_cluster_preview_snapshot_status(
+                    cluster_run_id=cluster_run_id,
+                    cluster_id=cluster.cluster_id,
+                    status="FAILED",
+                )
             failed += len(content_ids)
             continue
         if not result["is_valid_issue"] or not result["is_single_event"]:
@@ -332,6 +410,12 @@ def generate_issues(
                 content_ids=content_ids,
                 assignment_version=settings.issue_detection_assignment_version,
             )
+            if cluster_run_id is not None:
+                update_cluster_preview_snapshot_status(
+                    cluster_run_id=cluster_run_id,
+                    cluster_id=cluster.cluster_id,
+                    status="REJECTED",
+                )
             low_confidence += len(content_ids)
             continue
         representatives = _representative_members(cluster.members, cluster.centroid)[:3]
@@ -357,6 +441,12 @@ def generate_issues(
                 assignment_version=settings.issue_detection_assignment_version,
                 results=member_results,
             )
+            if cluster_run_id is not None:
+                update_cluster_preview_snapshot_status(
+                    cluster_run_id=cluster_run_id,
+                    cluster_id=cluster.cluster_id,
+                    status="REJECTED",
+                )
             low_confidence += persisted["low_confidence"]
             continue
         issue_id = create_issue(
@@ -382,6 +472,13 @@ def generate_issues(
         if issue_id is not None:
             created += 1
             low_confidence += persisted["low_confidence"]
+            if cluster_run_id is not None:
+                update_cluster_preview_snapshot_status(
+                    cluster_run_id=cluster_run_id,
+                    cluster_id=cluster.cluster_id,
+                    status="GENERATED",
+                    generated_issue_id=issue_id,
+                )
             logger.warning(
                 "Issue detection issue created: issue_id=%s cluster_id=%s assigned=%s low_confidence=%s pending=%s name=%s",
                 issue_id,
@@ -401,7 +498,7 @@ def generate_issues(
         failed,
     )
     return IssueDetectionRunResponse(
-        step="generate_issues",
+        step=response_step,  # type: ignore[arg-type]
         processed=sum(len(cluster.members) for cluster in clusters),
         clusters=len(clusters),
         issues_created=created,
@@ -454,7 +551,11 @@ def run_issue_detection_pipeline(
     )
 
 
-def run_cluster_preview_pipeline(payload: IssueDetectionRunRequest) -> IssueDetectionRunResponse:
+def run_cluster_preview_pipeline(
+    payload: IssueDetectionRunRequest,
+    *,
+    job_id: Any | None = None,
+) -> IssueDetectionRunResponse:
     logger.warning(
         "Issue detection preview pipeline started: platform=%s batch_size=%s force_reprocess=%s",
         payload.platform,
@@ -463,21 +564,41 @@ def run_cluster_preview_pipeline(payload: IssueDetectionRunRequest) -> IssueDete
     )
     embeddings = generate_pending_embeddings(payload)
     assignments = assign_existing_issues(payload)
-    clustering = cluster_pending_contents(payload)
+    clusters = _cluster_pending(payload)
+    for cluster in clusters:
+        mark_cluster_members(
+            cluster_id=cluster.cluster_id,
+            members=cluster.members,
+            assignment_version=settings.issue_detection_assignment_version,
+        )
+    range_start, range_end = _cluster_range(payload)
+    cluster_run_id = create_cluster_preview_run(
+        platform=payload.platform,
+        embedding_model=settings.issue_detection_embedding_model,
+        embedding_version=settings.issue_detection_embedding_version,
+        assignment_version=settings.issue_detection_assignment_version,
+        backfill_mode=payload.backfill_mode,
+        range_start=range_start,
+        range_end=range_end,
+        source_job_id=job_id,
+        payload=payload.model_dump(mode="json"),
+        clusters=[_cluster_snapshot_payload(cluster) for cluster in clusters],
+    )
     logger.warning(
-        "Issue detection preview pipeline finished: platform=%s processed=%s pending=%s clusters=%s",
+        "Issue detection preview pipeline finished: platform=%s processed=%s pending=%s clusters=%s cluster_run_id=%s",
         payload.platform,
-        embeddings.processed + assignments.processed + clustering.processed,
+        embeddings.processed + assignments.processed + sum(len(cluster.members) for cluster in clusters),
         assignments.pending,
-        clustering.clusters,
+        len(clusters),
+        cluster_run_id,
     )
     return IssueDetectionRunResponse(
         step="run_cluster_preview_pipeline",
-        processed=embeddings.processed + assignments.processed + clustering.processed,
+        processed=embeddings.processed + assignments.processed + sum(len(cluster.members) for cluster in clusters),
         assigned=assignments.assigned,
         pending=assignments.pending,
-        failed=embeddings.failed + assignments.failed + clustering.failed,
-        clusters=clustering.clusters,
+        failed=embeddings.failed + assignments.failed,
+        clusters=len(clusters),
     )
 
 
@@ -495,6 +616,85 @@ def get_issue_detail_with_cluster_view(*, issue_id: int, platform: str, assignme
 
 
 def get_pending_cluster_preview(*, platform: str, limit: int) -> dict[str, Any]:
+    run = get_latest_cluster_preview_run(
+        platform=platform,
+        embedding_model=settings.issue_detection_embedding_model,
+        embedding_version=settings.issue_detection_embedding_version,
+        assignment_version=settings.issue_detection_assignment_version,
+    )
+    if run is None:
+        return _legacy_pending_cluster_preview(platform=platform, limit=limit)
+
+    stored_clusters = list_cluster_preview_snapshots(
+        cluster_run_id=run["id"],
+        limit=limit,
+        statuses=["PREVIEW"],
+    )
+    clusters = [_cluster_from_stored(item) for item in stored_clusters]
+    overall_contents: list[dict[str, Any]] = []
+    items: list[dict[str, Any]] = []
+    for cluster, stored in zip(clusters, stored_clusters, strict=True):
+        cluster_contents = _cluster_contents_for_view(cluster)
+        overall_contents.extend(cluster_contents)
+        item = _preview_item_from_cluster(cluster, cluster_contents=cluster_contents)
+        item["cluster_run_id"] = str(run["id"])
+        item["status"] = stored.get("status") or "PREVIEW"
+        item["generated_issue_id"] = stored.get("generated_issue_id")
+        items.append(item)
+    return {
+        "cluster_run_id": run["id"],
+        "created_at": run["created_at"],
+        "range_start": run["range_start"],
+        "range_end": run["range_end"],
+        "backfill_mode": run["backfill_mode"],
+        "cluster_count": len(items),
+        "content_count": len(overall_contents),
+        "overall_view": _build_pending_cluster_overall_view(overall_contents),
+        "items": items,
+    }
+
+
+def get_pending_cluster_preview_detail(*, platform: str, cluster_id: str) -> dict[str, Any]:
+    run = get_latest_cluster_preview_run(
+        platform=platform,
+        embedding_model=settings.issue_detection_embedding_model,
+        embedding_version=settings.issue_detection_embedding_version,
+        assignment_version=settings.issue_detection_assignment_version,
+    )
+    if run is None:
+        return _legacy_pending_cluster_preview_detail(platform=platform, cluster_id=cluster_id)
+
+    stored_clusters = list_cluster_preview_snapshots(
+        cluster_run_id=run["id"],
+        limit=1,
+        cluster_ids=[cluster_id],
+    )
+    if stored_clusters:
+        stored = stored_clusters[0]
+        cluster = _cluster_from_stored(stored)
+        cluster_contents = _cluster_contents_for_view(cluster, include_published_at=True)
+        item = _preview_item_from_cluster(cluster, cluster_contents=cluster_contents)
+        item["cluster_run_id"] = str(run["id"])
+        item["status"] = stored.get("status") or "PREVIEW"
+        item["generated_issue_id"] = stored.get("generated_issue_id")
+        item["members"] = [
+            {
+                "content_id": content["content_id"],
+                "author_username": content.get("author_username"),
+                "caption": content.get("caption"),
+                "published_at": content.get("published_at"),
+                "cluster_probability": content.get("cluster_probability"),
+                "cluster_outlier_score": content.get("cluster_outlier_score"),
+                "primary_topic": content.get("primary_topic"),
+                "subtopic": content.get("subtopic"),
+            }
+            for content in cluster_contents
+        ]
+        return item
+    raise SocialIssueNotFoundError("Cluster preview tidak ditemukan untuk platform ini.")
+
+
+def _legacy_pending_cluster_preview(*, platform: str, limit: int) -> dict[str, Any]:
     stored_clusters = list_pending_clusters(
         platform=platform,
         embedding_model=settings.issue_detection_embedding_model,
@@ -506,49 +706,15 @@ def get_pending_cluster_preview(*, platform: str, limit: int) -> dict[str, Any]:
     overall_contents: list[dict[str, Any]] = []
     items: list[dict[str, Any]] = []
     for cluster in clusters:
-        cluster_contents = [
-            {
-                "content_id": int(member["id"]),
-                "author_username": member.get("author_username"),
-                "caption": member.get("caption_clean"),
-                "issue_assignment_status": "PENDING",
-                "similarity": None,
-                "similarity_source": member.get("similarity_source"),
-                "event_consistency_status": member.get("event_consistency_status"),
-                "cluster_probability": member.get("cluster_probability"),
-                "cluster_outlier_score": member.get("cluster_outlier_score"),
-                "embedding": member.get("embedding"),
-                "cluster_id": cluster.cluster_id,
-            }
-            for member in cluster.members
-        ]
+        cluster_contents = _cluster_contents_for_view(cluster)
         overall_contents.extend(cluster_contents)
-        cluster_view = _build_issue_cluster_view(cluster_contents)
-        representative_captions = [
-            str(member.get("caption_clean") or "")
-            for member in _representative_members(cluster.members, cluster.centroid)[:3]
-            if str(member.get("caption_clean") or "").strip()
-        ]
-        items.append(
-            {
-                "cluster_id": cluster.cluster_id,
-                "primary_topic": cluster.primary_topic,
-                "subtopic": cluster.subtopic,
-                "member_count": len(cluster.members),
-                "mean_similarity": cluster.mean_pairwise_similarity,
-                "min_similarity": cluster.min_pairwise_similarity,
-                "p10_similarity": cluster.p10_pairwise_similarity,
-                "mean_cluster_probability": _mean_or_none(
-                    [member.get("cluster_probability") for member in cluster.members]
-                ),
-                "max_cluster_outlier_score": _max_or_none(
-                    [member.get("cluster_outlier_score") for member in cluster.members]
-                ),
-                "representative_captions": representative_captions,
-                "cluster_view": cluster_view,
-            }
-        )
+        items.append(_preview_item_from_cluster(cluster, cluster_contents=cluster_contents))
     return {
+        "cluster_run_id": None,
+        "created_at": None,
+        "range_start": None,
+        "range_end": None,
+        "backfill_mode": None,
         "cluster_count": len(items),
         "content_count": len(overall_contents),
         "overall_view": _build_pending_cluster_overall_view(overall_contents),
@@ -556,7 +722,7 @@ def get_pending_cluster_preview(*, platform: str, limit: int) -> dict[str, Any]:
     }
 
 
-def get_pending_cluster_preview_detail(*, platform: str, cluster_id: str) -> dict[str, Any]:
+def _legacy_pending_cluster_preview_detail(*, platform: str, cluster_id: str) -> dict[str, Any]:
     stored_clusters = list_pending_clusters(
         platform=platform,
         embedding_model=settings.issue_detection_embedding_model,
@@ -568,61 +734,83 @@ def get_pending_cluster_preview_detail(*, platform: str, cluster_id: str) -> dic
         if str(item["cluster_id"]) != cluster_id:
             continue
         cluster = _cluster_from_stored(item)
-        cluster_contents = [
+        cluster_contents = _cluster_contents_for_view(cluster, include_published_at=True)
+        preview = _preview_item_from_cluster(cluster, cluster_contents=cluster_contents)
+        preview["members"] = [
             {
-                "content_id": int(member["id"]),
-                "author_username": member.get("author_username"),
-                "caption": member.get("caption_clean"),
-                "published_at": member.get("published_at"),
-                "cluster_probability": member.get("cluster_probability"),
-                "cluster_outlier_score": member.get("cluster_outlier_score"),
-                "primary_topic": member.get("primary_topic"),
-                "subtopic": member.get("subtopic"),
-                "issue_assignment_status": "PENDING",
-                "similarity": None,
-                "similarity_source": member.get("similarity_source"),
-                "event_consistency_status": member.get("event_consistency_status"),
-                "embedding": member.get("embedding"),
-                "cluster_id": cluster.cluster_id,
+                "content_id": content["content_id"],
+                "author_username": content.get("author_username"),
+                "caption": content.get("caption"),
+                "published_at": content.get("published_at"),
+                "cluster_probability": content.get("cluster_probability"),
+                "cluster_outlier_score": content.get("cluster_outlier_score"),
+                "primary_topic": content.get("primary_topic"),
+                "subtopic": content.get("subtopic"),
             }
-            for member in cluster.members
+            for content in cluster_contents
         ]
-        representative_captions = [
-            str(member.get("caption_clean") or "")
-            for member in _representative_members(cluster.members, cluster.centroid)[:3]
-            if str(member.get("caption_clean") or "").strip()
-        ]
-        return {
-            "cluster_id": cluster.cluster_id,
-            "primary_topic": cluster.primary_topic,
-            "subtopic": cluster.subtopic,
-            "member_count": len(cluster.members),
-            "mean_similarity": cluster.mean_pairwise_similarity,
-            "min_similarity": cluster.min_pairwise_similarity,
-            "p10_similarity": cluster.p10_pairwise_similarity,
-            "mean_cluster_probability": _mean_or_none(
-                [member.get("cluster_probability") for member in cluster.members]
-            ),
-            "max_cluster_outlier_score": _max_or_none(
-                [member.get("cluster_outlier_score") for member in cluster.members]
-            ),
-            "representative_captions": representative_captions,
-            "cluster_view": _build_issue_cluster_view(cluster_contents),
-            "members": [
-                {
-                    "content_id": item["content_id"],
-                    "author_username": item.get("author_username"),
-                    "caption": item.get("caption"),
-                    "published_at": item.get("published_at"),
-                    "cluster_probability": item.get("cluster_probability"),
-                    "cluster_outlier_score": item.get("cluster_outlier_score"),
-                    "primary_topic": item.get("primary_topic"),
-                    "subtopic": item.get("subtopic"),
-                }
-                for item in cluster_contents
-            ],
-        }
+        return preview
     raise SocialIssueNotFoundError("Cluster preview tidak ditemukan untuk platform ini.")
+
+
+def _cluster_contents_for_view(
+    cluster: IssueCluster,
+    *,
+    include_published_at: bool = False,
+) -> list[dict[str, Any]]:
+    contents: list[dict[str, Any]] = []
+    for member in cluster.members:
+        content = {
+            "content_id": int(member["id"]),
+            "author_username": member.get("author_username"),
+            "caption": member.get("caption_clean"),
+            "issue_assignment_status": "PENDING",
+            "similarity": None,
+            "similarity_source": member.get("similarity_source"),
+            "event_consistency_status": member.get("event_consistency_status"),
+            "cluster_probability": member.get("cluster_probability"),
+            "cluster_outlier_score": member.get("cluster_outlier_score"),
+            "embedding": member.get("embedding"),
+            "primary_topic": member.get("primary_topic") or cluster.primary_topic,
+            "subtopic": member.get("subtopic") or cluster.subtopic,
+            "cluster_id": cluster.cluster_id,
+        }
+        if include_published_at:
+            content["published_at"] = member.get("published_at")
+        contents.append(content)
+    return contents
+
+
+def _preview_item_from_cluster(
+    cluster: IssueCluster,
+    *,
+    cluster_contents: list[dict[str, Any]],
+) -> dict[str, Any]:
+    representative_captions = [
+        str(member.get("caption_clean") or "")
+        for member in _representative_members(cluster.members, cluster.centroid)[:3]
+        if str(member.get("caption_clean") or "").strip()
+    ]
+    return {
+        "cluster_run_id": None,
+        "cluster_id": cluster.cluster_id,
+        "primary_topic": cluster.primary_topic,
+        "subtopic": cluster.subtopic,
+        "status": "PREVIEW",
+        "generated_issue_id": None,
+        "member_count": len(cluster.members),
+        "mean_similarity": cluster.mean_pairwise_similarity,
+        "min_similarity": cluster.min_pairwise_similarity,
+        "p10_similarity": cluster.p10_pairwise_similarity,
+        "mean_cluster_probability": _mean_or_none(
+            [member.get("cluster_probability") for member in cluster.members]
+        ),
+        "max_cluster_outlier_score": _max_or_none(
+            [member.get("cluster_outlier_score") for member in cluster.members]
+        ),
+        "representative_captions": representative_captions,
+        "cluster_view": _build_issue_cluster_view(cluster_contents),
+    }
 
 
 def update_issue_lifecycle(payload: IssueDetectionRunRequest | None = None) -> IssueDetectionRunResponse:
@@ -897,6 +1085,26 @@ def _write_faiss_index(*, name: str, vectors: list[list[float]], ids: list[int])
     index.add(matrix)
     faiss.write_index(index, str(base_path / f"{name}.index"))
     (base_path / f"{name}.ids.json").write_text(json.dumps(ids), encoding="utf-8")
+
+
+def _cluster_range(payload: IssueDetectionRunRequest) -> tuple[datetime, datetime]:
+    range_days = settings.issue_detection_backfill_days if payload.backfill_mode else settings.issue_detection_cluster_window_days
+    range_end = datetime.now(UTC)
+    return range_end - timedelta(days=range_days), range_end
+
+
+def _cluster_snapshot_payload(cluster: IssueCluster) -> dict[str, Any]:
+    return {
+        "cluster_id": cluster.cluster_id,
+        "primary_topic": cluster.primary_topic,
+        "subtopic": cluster.subtopic,
+        "mean_pairwise_similarity": cluster.mean_pairwise_similarity,
+        "min_pairwise_similarity": cluster.min_pairwise_similarity,
+        "p10_pairwise_similarity": cluster.p10_pairwise_similarity,
+        "cluster_diameter": cluster.cluster_diameter,
+        "detected_subcluster_count": cluster.detected_subcluster_count,
+        "members": cluster.members,
+    }
 
 
 def _cluster_pending(payload: IssueDetectionRunRequest) -> list[IssueCluster]:

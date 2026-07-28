@@ -293,6 +293,7 @@ export type IssueDetectionStep =
   | "assign_existing_issues"
   | "cluster_pending_contents"
   | "generate_issues"
+  | "generate_cluster_preview_issues"
   | "run_cluster_preview_pipeline"
   | "run_issue_detection_pipeline"
   | "update_issue_lifecycle";
@@ -302,6 +303,11 @@ export type IssueDetectionRunPayload = {
   batch_size: number;
   force_reprocess: boolean;
   backfill_mode: boolean;
+};
+
+export type IssueClusterGeneratePayload = IssueDetectionRunPayload & {
+  cluster_run_id?: string | null;
+  cluster_ids?: string[] | null;
 };
 
 export type IssueDetectionRunResponse = {
@@ -415,9 +421,12 @@ export type SocialIssueClusterView = {
 };
 
 export type PendingClusterPreviewItem = {
+  cluster_run_id: string | null;
   cluster_id: string;
   primary_topic: string;
   subtopic: string | null;
+  status: string;
+  generated_issue_id: number | null;
   member_count: number;
   mean_similarity: number | null;
   min_similarity: number | null;
@@ -444,6 +453,11 @@ export type PendingClusterPreviewDetail = PendingClusterPreviewItem & {
 };
 
 export type PendingClusterPreview = {
+  cluster_run_id: string | null;
+  created_at: string | null;
+  range_start: string | null;
+  range_end: string | null;
+  backfill_mode: boolean | null;
   cluster_count: number;
   content_count: number;
   overall_view: SocialIssueClusterView | null;

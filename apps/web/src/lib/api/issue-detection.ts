@@ -1,5 +1,6 @@
 import { request } from "./client";
 import type {
+  IssueClusterGeneratePayload,
   IssueDetectionJobsResponse,
   PendingClusterPreviewDetail,
   PendingClusterPreview,
@@ -57,4 +58,12 @@ export function getPendingClusterPreviewDetail(clusterId: string, platform: Plat
   return request<PendingClusterPreviewDetail>(
     `/issue-detection/clusters/preview/${encodeURIComponent(clusterId)}?platform=${encodeURIComponent(platform)}`,
   );
+}
+
+export function generatePreviewClusterIssues(payload: IssueClusterGeneratePayload) {
+  return request<IssueDetectionRunResponse>("/issue-detection/clusters/preview/generate", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
 }

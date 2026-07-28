@@ -2,6 +2,7 @@ from fastapi import APIRouter, HTTPException
 
 from app.config import settings
 from app.features.issue_detection.schemas import (
+    IssueClusterGenerateRequest,
     IssueDetectionDispatchResponse,
     IssueDetectionJob,
     IssueDetectionJobsResponse,
@@ -128,6 +129,21 @@ def get_issue_detection_cluster_preview(platform: PlatformName = "instagram", li
                 limit=safe_limit,
             )
         )
+    )
+
+
+@router.post("/clusters/preview/generate", response_model=ApiSuccessResponse[IssueDetectionDispatchResponse])
+def generate_issue_detection_cluster_preview_issues(payload: IssueClusterGenerateRequest):
+    task_id = enqueue_issue_detection("generate_cluster_preview_issues", payload)
+    return success_response(
+        IssueDetectionDispatchResponse(
+            task_id=task_id,
+            step="generate_cluster_preview_issues",
+            requested_batch_size=payload.batch_size,
+            force_reprocess=payload.force_reprocess,
+            backfill_mode=payload.backfill_mode,
+        ),
+        message="Generate issue dari cluster preview berhasil masuk queue.",
     )
 
 

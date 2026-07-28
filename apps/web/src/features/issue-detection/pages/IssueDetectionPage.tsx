@@ -7,13 +7,13 @@ import {
   NodeIndexOutlined,
   EyeOutlined,
   ReloadOutlined,
-  ThunderboltOutlined,
 } from "@ant-design/icons";
 import { Alert, Button, Card, Checkbox, Col, Collapse, Descriptions, Drawer, Flex, Form, InputNumber, Row, Space, Table, Tabs, Tag, Typography } from "antd";
 import type { ColumnsType } from "antd/es/table";
 import ReactECharts from "echarts-for-react";
 
 import {
+  generatePreviewClusterIssues,
   getPendingClusterPreviewDetail,
   getPendingClusterPreview,
   getSocialIssueDetail,
@@ -71,11 +71,6 @@ const STEP_CONFIGS: StepConfig[] = [
     description: "Cluster content pending per primary topic dengan DBSCAN cosine.",
   },
   {
-    step: "generate_issues",
-    label: "Generate Issues",
-    description: "Kirim cluster valid ke LLM dan assign anggota cluster.",
-  },
-  {
     step: "update_issue_lifecycle",
     label: "Update Lifecycle",
     description: "Pindahkan status issue berdasarkan last seen window.",
@@ -85,6 +80,9 @@ const STEP_CONFIGS: StepConfig[] = [
 function stepLabel(step: IssueDetectionStep) {
   if (step === "run_issue_detection_pipeline") {
     return "Run Pipeline";
+  }
+  if (step === "generate_cluster_preview_issues") {
+    return "Generate Preview Cluster Issues";
   }
   return STEP_CONFIGS.find((item) => item.step === step)?.label || step;
 }
@@ -152,6 +150,7 @@ export default function IssueDetectionPage({
   const [issuesLoading, setIssuesLoading] = useState(false);
   const [clusterPreview, setClusterPreview] = useState<PendingClusterPreview | null>(null);
   const [clusterPreviewLoading, setClusterPreviewLoading] = useState(false);
+  const [selectedPreviewClusterIds, setSelectedPreviewClusterIds] = useState<string[]>([]);
   const [selectedPreviewCluster, setSelectedPreviewCluster] = useState<PendingClusterPreviewDetail | null>(null);
   const [previewClusterDetailLoading, setPreviewClusterDetailLoading] = useState(false);
   const [selectedIssue, setSelectedIssue] = useState<SocialIssueDetail | null>(null);
@@ -310,6 +309,9 @@ export default function IssueDetectionPage({
             <Space size={4} wrap>
               <Tag color="blue">{item.primary_topic}</Tag>
               {item.subtopic ? <Tag>{item.subtopic}</Tag> : null}
+              <Tag color={item.status === "PREVIEW" ? "processing" : item.status === "GENERATED" ? "success" : "default"}>
+                {item.status}
+              </Tag>
             </Space>
           </Flex>
         ),
@@ -740,6 +742,10 @@ export default function IssueDetectionPage({
     try {
       const response = await getPendingClusterPreview(activePlatform, 20);
       setClusterPreview(response);
+      setSelectedPreviewClusterIds((current) => {
+        const available = new Set(response.items.map((item) => item.cluster_id));
+        return current.filter((clusterId) => available.has(clusterId));
+      });
     } catch {
       // Keep controls usable if preview is unavailable.
     } finally {
@@ -757,6 +763,30 @@ export default function IssueDetectionPage({
       setError(exc instanceof Error ? exc.message : "Gagal mengambil detail cluster preview.");
     } finally {
       setPreviewClusterDetailLoading(false);
+    }
+  }
+
+  async function handleGeneratePreviewClusters(clusterIds: string[] | null) {
+    const step: IssueDetectionStep = "generate_cluster_preview_issues";
+    setRunningStep(step);
+    setError(null);
+    setLastResponse(null);
+    try {
+      const response = await generatePreviewClusterIssues({
+        platform: activePlatform,
+        batch_size: batchSize,
+        force_reprocess: forceReprocess,
+        backfill_mode: backfillMode,
+        cluster_run_id: clusterPreview?.cluster_run_id ?? null,
+        cluster_ids: clusterIds,
+      });
+      setLastResponse(response);
+      setTrackedTaskId(response.task_id);
+      void refreshJobs();
+    } catch (exc) {
+      setError(exc instanceof Error ? exc.message : "Generate issue dari cluster preview gagal dijalankan.");
+    } finally {
+      setRunningStep(null);
     }
   }
 
@@ -910,7 +940,8 @@ export default function IssueDetectionPage({
                     <Alert
                       type="info"
                       showIcon
-                      message="Run rutin memakai cluster window kecil. Aktifkan backfill mode hanya saat ingin memproses histori bertahap dengan window overlap."
+                      message="Flow manual sekarang berhenti di Cluster Preview agar cluster bisa direview sebelum generate issue."
+                      description="Setelah preview terbentuk, buka tab Cluster Preview untuk generate issue dari cluster terpilih atau semua cluster."
                     />
                     <Form layout="inline">
                       <Form.Item label="Batch Size">
@@ -933,16 +964,6 @@ export default function IssueDetectionPage({
                           onClick={() => void handleRun("run_cluster_preview_pipeline")}
                         >
                           Run Until Cluster Preview
-                        </Button>
-                      </Form.Item>
-                      <Form.Item>
-                        <Button
-                          type="primary"
-                          icon={<ThunderboltOutlined />}
-                          loading={runningStep === "run_issue_detection_pipeline"}
-                          onClick={() => void handleRun("run_issue_detection_pipeline")}
-                        >
-                          Run Pipeline
                         </Button>
                       </Form.Item>
                     </Form>
@@ -1036,8 +1057,8 @@ export default function IssueDetectionPage({
                   <Alert
                     type="info"
                     showIcon
-                    message="Tab ini dipakai untuk review hasil clustering sebelum lanjut ke generate issues."
-                    description="Preview akan terisi setelah step Run Until Cluster Preview atau Cluster Pending selesai. Fokus utamanya: cek apakah cluster sudah rapih per kejadian, bukan membaca semua caption di chart."
+                    message="Review cluster hasil run terakhir, lalu generate issue dari cluster yang sudah layak."
+                    description="Generate Selected memakai cluster yang dicentang. Generate All memakai semua cluster status PREVIEW dari snapshot terbaru."
                   />
                 </Card>
 
@@ -1068,9 +1089,28 @@ export default function IssueDetectionPage({
                   className="panel-card"
                   title="Cluster Landscape"
                   extra={
-                    <Button icon={<ReloadOutlined />} loading={clusterPreviewLoading} onClick={() => void refreshClusterPreview()}>
-                      Refresh Preview
-                    </Button>
+                    <Space>
+                      <Button icon={<ReloadOutlined />} loading={clusterPreviewLoading} onClick={() => void refreshClusterPreview()}>
+                        Refresh Preview
+                      </Button>
+                      <Button
+                        icon={<BranchesOutlined />}
+                        disabled={!selectedPreviewClusterIds.length || !clusterPreview?.cluster_run_id}
+                        loading={runningStep === "generate_cluster_preview_issues"}
+                        onClick={() => void handleGeneratePreviewClusters(selectedPreviewClusterIds)}
+                      >
+                        Generate Selected
+                      </Button>
+                      <Button
+                        type="primary"
+                        icon={<ClusterOutlined />}
+                        disabled={!clusterPreview?.items?.length || !clusterPreview?.cluster_run_id}
+                        loading={runningStep === "generate_cluster_preview_issues"}
+                        onClick={() => void handleGeneratePreviewClusters(null)}
+                      >
+                        Generate All
+                      </Button>
+                    </Space>
                   }
                 >
                   <Flex vertical gap={16}>
@@ -1104,6 +1144,13 @@ export default function IssueDetectionPage({
                     size="small"
                     loading={clusterPreviewLoading}
                     dataSource={clusterPreview?.items ?? []}
+                    rowSelection={{
+                      selectedRowKeys: selectedPreviewClusterIds,
+                      onChange: (keys) => setSelectedPreviewClusterIds(keys.map(String)),
+                      getCheckboxProps: (item) => ({
+                        disabled: item.status !== "PREVIEW",
+                      }),
+                    }}
                     columns={previewClusterColumns}
                     pagination={{ pageSize: 8 }}
                     scroll={{ x: 980 }}
@@ -1145,6 +1192,19 @@ export default function IssueDetectionPage({
         title={selectedPreviewCluster?.cluster_id || "Detail Cluster Preview"}
         width="min(1100px, 100vw)"
         onClose={() => setSelectedPreviewCluster(null)}
+        extra={
+          selectedPreviewCluster ? (
+            <Button
+              type="primary"
+              icon={<BranchesOutlined />}
+              disabled={selectedPreviewCluster.status !== "PREVIEW" || !selectedPreviewCluster.cluster_run_id}
+              loading={runningStep === "generate_cluster_preview_issues"}
+              onClick={() => void handleGeneratePreviewClusters([selectedPreviewCluster.cluster_id])}
+            >
+              Generate This Cluster
+            </Button>
+          ) : null
+        }
       >
         {selectedPreviewCluster ? (
           <Flex vertical gap={16}>

@@ -1188,6 +1188,278 @@ def mark_cluster_members(
         connection.commit()
 
 
+def create_cluster_preview_run(
+    *,
+    platform: str,
+    embedding_model: str,
+    embedding_version: str,
+    assignment_version: str,
+    backfill_mode: bool,
+    range_start: datetime | None,
+    range_end: datetime | None,
+    source_job_id: UUID | None,
+    payload: dict[str, Any],
+    clusters: list[dict[str, Any]],
+) -> UUID:
+    run_id = uuid4()
+    now = datetime.now(UTC)
+    content_count = sum(len(cluster["members"]) for cluster in clusters)
+    with db_connection() as connection:
+        with connection.cursor() as cursor:
+            cursor.execute(
+                """
+                insert into social_issue_cluster_runs (
+                    id, platform, embedding_model, embedding_version, assignment_version,
+                    backfill_mode, range_start, range_end, status, cluster_count,
+                    content_count, source_job_id, payload_json, created_at, updated_at
+                ) values (
+                    %s, %s, %s, %s, %s,
+                    %s, %s, %s, 'READY', %s,
+                    %s, %s, %s::jsonb, %s, %s
+                )
+                """,
+                (
+                    run_id,
+                    platform,
+                    embedding_model,
+                    embedding_version,
+                    assignment_version,
+                    backfill_mode,
+                    range_start,
+                    range_end,
+                    len(clusters),
+                    content_count,
+                    source_job_id,
+                    json.dumps(payload),
+                    now,
+                    now,
+                ),
+            )
+            for cluster in clusters:
+                cursor.execute(
+                    """
+                    insert into social_issue_cluster_snapshots (
+                        cluster_run_id, cluster_id, primary_topic, subtopic, status,
+                        mean_pairwise_similarity, min_pairwise_similarity,
+                        p10_pairwise_similarity, cluster_diameter,
+                        detected_subcluster_count, created_at, updated_at
+                    ) values (
+                        %s, %s, %s, %s, 'PREVIEW',
+                        %s, %s,
+                        %s, %s,
+                        %s, %s, %s
+                    )
+                    returning id
+                    """,
+                    (
+                        run_id,
+                        cluster["cluster_id"],
+                        cluster["primary_topic"],
+                        cluster.get("subtopic"),
+                        cluster.get("mean_pairwise_similarity"),
+                        cluster.get("min_pairwise_similarity"),
+                        cluster.get("p10_pairwise_similarity"),
+                        cluster.get("cluster_diameter"),
+                        cluster.get("detected_subcluster_count") or 1,
+                        now,
+                        now,
+                    ),
+                )
+                row = cursor.fetchone()
+                if row is None:
+                    continue
+                snapshot_id = int(row[0])
+                cursor.executemany(
+                    """
+                    insert into social_issue_cluster_snapshot_members (
+                        cluster_snapshot_id, social_content_id, embedding, caption_clean,
+                        author_username, published_at, primary_topic, subtopic,
+                        cluster_probability, cluster_outlier_score, created_at
+                    ) values (
+                        %s, %s, %s, %s,
+                        %s, %s, %s, %s,
+                        %s, %s, %s
+                    )
+                    on conflict (cluster_snapshot_id, social_content_id) do nothing
+                    """,
+                    [
+                        (
+                            snapshot_id,
+                            int(member["id"]),
+                            member["embedding"],
+                            member.get("caption_clean"),
+                            member.get("author_username"),
+                            member.get("published_at") or member.get("seen_at"),
+                            member.get("primary_topic") or cluster["primary_topic"],
+                            member.get("subtopic") or cluster.get("subtopic"),
+                            member.get("cluster_probability"),
+                            member.get("cluster_outlier_score"),
+                            now,
+                        )
+                        for member in cluster["members"]
+                    ],
+                )
+        connection.commit()
+    return run_id
+
+
+def get_latest_cluster_preview_run(
+    *,
+    platform: str,
+    embedding_model: str,
+    embedding_version: str,
+    assignment_version: str,
+) -> dict[str, Any] | None:
+    with db_connection() as connection:
+        with connection.cursor() as cursor:
+            cursor.execute(
+                """
+                select id, platform, embedding_model, embedding_version, assignment_version,
+                       backfill_mode, range_start, range_end, status, cluster_count,
+                       content_count, source_job_id, payload_json, created_at, updated_at
+                from social_issue_cluster_runs
+                where platform = %s
+                  and embedding_model = %s
+                  and embedding_version = %s
+                  and assignment_version = %s
+                order by created_at desc
+                limit 1
+                """,
+                (platform, embedding_model, embedding_version, assignment_version),
+            )
+            row = cursor.fetchone()
+    if row is None:
+        return None
+    return {
+        "id": row[0],
+        "platform": row[1],
+        "embedding_model": row[2],
+        "embedding_version": row[3],
+        "assignment_version": row[4],
+        "backfill_mode": bool(row[5]),
+        "range_start": row[6],
+        "range_end": row[7],
+        "status": row[8],
+        "cluster_count": int(row[9]),
+        "content_count": int(row[10]),
+        "source_job_id": row[11],
+        "payload": row[12] or {},
+        "created_at": row[13],
+        "updated_at": row[14],
+    }
+
+
+def list_cluster_preview_snapshots(
+    *,
+    cluster_run_id: UUID,
+    limit: int,
+    statuses: list[str] | None = None,
+    cluster_ids: list[str] | None = None,
+) -> list[dict[str, Any]]:
+    params: list[Any] = [cluster_run_id]
+    filters = ["s.cluster_run_id = %s"]
+    if statuses:
+        filters.append("s.status = any(%s)")
+        params.append(statuses)
+    if cluster_ids:
+        filters.append("s.cluster_id = any(%s)")
+        params.append(cluster_ids)
+    where_clause = " and ".join(filters)
+    with db_connection() as connection:
+        with connection.cursor() as cursor:
+            cursor.execute(
+                f"""
+                select
+                    s.id,
+                    s.cluster_id,
+                    s.primary_topic,
+                    s.subtopic,
+                    s.status,
+                    s.generated_issue_id,
+                    s.mean_pairwise_similarity,
+                    s.min_pairwise_similarity,
+                    s.p10_pairwise_similarity,
+                    s.cluster_diameter,
+                    s.detected_subcluster_count,
+                    m.social_content_id,
+                    m.embedding,
+                    m.caption_clean,
+                    m.primary_topic,
+                    m.subtopic,
+                    m.cluster_probability,
+                    m.cluster_outlier_score,
+                    m.author_username,
+                    m.published_at
+                from social_issue_cluster_snapshots s
+                join social_issue_cluster_snapshot_members m
+                  on m.cluster_snapshot_id = s.id
+                where {where_clause}
+                order by s.created_at asc, s.cluster_id asc, m.social_content_id asc
+                """,
+                params,
+            )
+            rows = cursor.fetchall()
+
+    grouped: dict[str, dict[str, Any]] = {}
+    for row in rows:
+        cluster_id = str(row[1])
+        if cluster_id not in grouped:
+            if len(grouped) >= limit:
+                continue
+            grouped[cluster_id] = {
+                "snapshot_id": int(row[0]),
+                "cluster_run_id": cluster_run_id,
+                "cluster_id": cluster_id,
+                "primary_topic": row[2],
+                "subtopic": row[3],
+                "status": row[4],
+                "generated_issue_id": int(row[5]) if row[5] is not None else None,
+                "mean_pairwise_similarity": float(row[6]) if row[6] is not None else None,
+                "min_pairwise_similarity": float(row[7]) if row[7] is not None else None,
+                "p10_pairwise_similarity": float(row[8]) if row[8] is not None else None,
+                "cluster_diameter": float(row[9]) if row[9] is not None else None,
+                "detected_subcluster_count": int(row[10] or 1),
+                "members": [],
+            }
+        grouped[cluster_id]["members"].append(
+            {
+                "id": int(row[11]),
+                "embedding": list(row[12]),
+                "caption_clean": row[13],
+                "primary_topic": row[14],
+                "subtopic": row[15],
+                "cluster_probability": float(row[16]) if row[16] is not None else None,
+                "cluster_outlier_score": float(row[17]) if row[17] is not None else None,
+                "author_username": row[18],
+                "published_at": row[19],
+            }
+        )
+    return list(grouped.values())
+
+
+def update_cluster_preview_snapshot_status(
+    *,
+    cluster_run_id: UUID,
+    cluster_id: str,
+    status: str,
+    generated_issue_id: int | None = None,
+) -> None:
+    with db_connection() as connection:
+        with connection.cursor() as cursor:
+            cursor.execute(
+                """
+                update social_issue_cluster_snapshots
+                set status = %s,
+                    generated_issue_id = coalesce(%s, generated_issue_id),
+                    updated_at = now()
+                where cluster_run_id = %s
+                  and cluster_id = %s
+                """,
+                (status, generated_issue_id, cluster_run_id, cluster_id),
+            )
+        connection.commit()
+
+
 def list_pending_clusters(
     *,
     platform: str,

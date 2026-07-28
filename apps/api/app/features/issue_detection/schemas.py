@@ -14,6 +14,7 @@ IssuePipelineStep = Literal[
     "assign_existing_issues",
     "cluster_pending_contents",
     "generate_issues",
+    "generate_cluster_preview_issues",
     "run_cluster_preview_pipeline",
     "run_issue_detection_pipeline",
     "update_issue_lifecycle",
@@ -25,6 +26,11 @@ class IssueDetectionRunRequest(BaseModel):
     batch_size: int = Field(default=100, ge=1, le=1000)
     force_reprocess: bool = False
     backfill_mode: bool = False
+
+
+class IssueClusterGenerateRequest(IssueDetectionRunRequest):
+    cluster_run_id: UUID | None = None
+    cluster_ids: list[str] | None = None
 
 
 class IssueDetectionRunResponse(BaseModel):
@@ -150,9 +156,12 @@ class SocialIssueClusterView(BaseModel):
 
 
 class PendingClusterPreviewItem(BaseModel):
+    cluster_run_id: UUID | None = None
     cluster_id: str
     primary_topic: str
     subtopic: str | None = None
+    status: str = "PREVIEW"
+    generated_issue_id: int | None = None
     member_count: int
     mean_similarity: float | None = None
     min_similarity: float | None = None
@@ -179,6 +188,11 @@ class PendingClusterPreviewDetailResponse(PendingClusterPreviewItem):
 
 
 class PendingClusterPreviewResponse(BaseModel):
+    cluster_run_id: UUID | None = None
+    created_at: datetime | None = None
+    range_start: datetime | None = None
+    range_end: datetime | None = None
+    backfill_mode: bool | None = None
     cluster_count: int
     content_count: int
     overall_view: SocialIssueClusterView | None = None
