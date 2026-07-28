@@ -171,7 +171,7 @@ def save_content_enrichment_results(
                 ) values (
                     %s, %s, %s, %s, %s,
                     %s, %s, %s, %s, %s,
-                    %s, %s, %s, %s,
+                    %s, %s, %s,
                     %s, %s, %s
                 )
                 on conflict (social_content_id, config_id) do update

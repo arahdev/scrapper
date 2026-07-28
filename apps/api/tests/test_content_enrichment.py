@@ -632,7 +632,7 @@ class ContentEnrichmentRepositoryTests(unittest.TestCase):
         self.assertEqual(candidates, [{"id": 101, "caption_clean": "caption"}])
 
     @patch("app.repositories.content_enrichment_repository.db_connection")
-    def test_save_content_enrichment_results_uses_13_insert_parameters(self, db_connection) -> None:
+    def test_save_content_enrichment_results_uses_16_insert_parameters(self, db_connection) -> None:
         connection = MagicMock()
         cursor = MagicMock()
         db_connection.return_value.__enter__.return_value = connection
@@ -660,7 +660,8 @@ class ContentEnrichmentRepositoryTests(unittest.TestCase):
             output_token_count=8,
         )
 
-        _sql, rows = cursor.executemany.call_args_list[0].args
+        sql, rows = cursor.executemany.call_args_list[0].args
+        self.assertEqual(sql.count("%s"), 16)
         self.assertEqual(len(rows), 1)
         self.assertEqual(len(rows[0]), 16)
         self.assertEqual(rows[0][0], 101)
