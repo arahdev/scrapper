@@ -29,6 +29,8 @@ from app.features.issue_detection.service import (
     _refine_cluster_members_by_event_metadata,
     _representative_count,
     _select_issue_metadata_representatives,
+    _best_cluster_issue_match,
+    _issue_merge_decision,
     _score_cluster_members_against_issue,
     _split_cluster_with_agglomerative,
     assign_existing_issues,
@@ -382,6 +384,94 @@ class IssueDetectionMathTests(unittest.TestCase):
         contents = _cluster_contents_for_view(cluster)
 
         self.assertEqual(contents[0]["issue_assignment_status"], "LOW_CONFIDENCE")
+
+    @patch("app.features.issue_detection.service.list_active_issues")
+    def test_febrie_ongoing_case_compares_existing_issue_across_subtopic(self, list_active_issues) -> None:
+        cluster = IssueCluster(
+            cluster_id="cluster-febrie",
+            primary_topic="LAW_CRIME",
+            subtopic="CORRUPTION",
+            members=[
+                {
+                    "id": 1,
+                    "embedding": [1.0, 0.0],
+                    "caption_clean": "Kasus korupsi eks Jampidsus Febrie Adriansson terus disidik Polri.",
+                    "main_entity": "Febrie Adriansson",
+                }
+            ],
+            centroid=[1.0, 0.0],
+            cohesion=1.0,
+        )
+        list_active_issues.return_value = [
+            {
+                "id": 77,
+                "centroid_embedding": [1.0, 0.0],
+                "canonical_embedding": [1.0, 0.0],
+                "content_count": 3,
+                "member_count": 3,
+                "issue_name": "Penyidikan Febrie Adriansson oleh Polri",
+                "issue_scope": "ONGOING_CASE",
+                "primary_topic": "LAW_CRIME",
+                "subtopic": "INVESTIGATION",
+                "event_type": "penyidikan korupsi",
+                "main_entity": "Febrie Adriansson",
+                "related_entities": ["Polri", "Kejagung"],
+                "location": None,
+                "primary_location": None,
+                "locations": [],
+                "event_date": None,
+                "event_start_date": None,
+                "event_end_date": None,
+                "canonical_event_summary": "Penyidikan kasus korupsi yang melibatkan Febrie Adriansson oleh Polri.",
+            }
+        ]
+
+        match = _best_cluster_issue_match(
+            cluster=cluster,
+            issue_metadata={
+                "issue_name": "Kasus Korupsi Eks Jampidsus Febrie Adriansson",
+                "issue_scope": "ONGOING_CASE",
+                "event_type": "kasus korupsi",
+                "main_entity": "Febrie Adriansson",
+                "canonical_event_summary": "Kasus korupsi eks Jampidsus Febrie Adriansson dalam penyidikan Polri.",
+            },
+            representation_embedding=[1.0, 0.0],
+        )
+
+        self.assertIsNotNone(match)
+        assert match is not None
+        self.assertEqual(match["issue_id"], 77)
+        self.assertIn("entity", match["shared_case_anchors"])
+
+    def test_febrie_ongoing_case_merge_allows_subtopic_mismatch_with_case_anchor(self) -> None:
+        left = {
+            "id": 1,
+            "centroid_embedding": [1.0, 0.0],
+            "canonical_embedding": [1.0, 0.0],
+            "issue_scope": "ONGOING_CASE",
+            "primary_topic": "LAW_CRIME",
+            "subtopic": "CORRUPTION",
+            "main_entity": "Febrie Adriansson",
+            "canonical_event_summary": "Kasus korupsi eks Jampidsus Febrie Adriansson.",
+            "content_count": 3,
+        }
+        right = {
+            "id": 2,
+            "centroid_embedding": [1.0, 0.0],
+            "canonical_embedding": [1.0, 0.0],
+            "issue_scope": "ONGOING_CASE",
+            "primary_topic": "LAW_CRIME",
+            "subtopic": "INVESTIGATION",
+            "main_entity": "Febrie Adriansson",
+            "canonical_event_summary": "Penyidikan Febrie Adriansson oleh Polri terkait kasus korupsi.",
+            "content_count": 3,
+        }
+
+        decision = _issue_merge_decision(left, right)
+
+        self.assertEqual(decision["decision"], "AUTO_MERGE")
+        self.assertIn("entity", decision["shared_case_anchors"])
+        self.assertIn("subtopic_mismatch_penalty", decision["conflict_reasons"])
 
     def test_coerce_datetime_utc_accepts_naive_and_aware(self) -> None:
         dt_module = __import__("datetime")

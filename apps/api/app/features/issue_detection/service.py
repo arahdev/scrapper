@@ -202,8 +202,24 @@ def assign_existing_issues(payload: IssueDetectionRunRequest) -> IssueDetectionR
                 window_days=settings.issue_detection_candidate_window_days,
             ),
         )
+        candidate_facts = _extract_event_facts(
+            caption=str(item.get("caption_clean") or ""),
+            published_at=item.get("published_at"),
+            main_entity=item.get("main_entity"),
+            location=item.get("location"),
+            event_date=item.get("event_date"),
+        )
         compatible_issues = [
-            issue for issue in issues if _subtopic_compatible(item.get("subtopic"), issue.get("subtopic"))
+            issue
+            for issue in issues
+            if _should_compare_despite_subtopic_mismatch(
+                left_subtopic=item.get("subtopic"),
+                right_subtopic=issue.get("subtopic"),
+                left_facts=candidate_facts,
+                right_facts=_issue_facts(issue),
+                left_scope=None,
+                right_scope=issue.get("issue_scope"),
+            )
         ]
         match = _best_issue_match(item, compatible_issues, topic=topic)
         if match is None:
@@ -1120,10 +1136,19 @@ def _merge_llm_issue_payload(issue: dict[str, Any]) -> dict[str, Any]:
 
 
 def _issue_merge_decision(left: dict[str, Any], right: dict[str, Any]) -> dict[str, Any]:
-    if left.get("primary_topic") != right.get("primary_topic") or not _subtopic_compatible(left.get("subtopic"), right.get("subtopic")):
-        return _merge_decision_payload(left, right, decision="DO_NOT_MERGE", reason="topic_or_subtopic_mismatch")
+    if left.get("primary_topic") != right.get("primary_topic"):
+        return _merge_decision_payload(left, right, decision="DO_NOT_MERGE", reason="topic_mismatch")
     left_facts = _issue_facts(left)
     right_facts = _issue_facts(right)
+    if not _should_compare_despite_subtopic_mismatch(
+        left_subtopic=left.get("subtopic"),
+        right_subtopic=right.get("subtopic"),
+        left_facts=left_facts,
+        right_facts=right_facts,
+        left_scope=left.get("issue_scope"),
+        right_scope=right.get("issue_scope"),
+    ):
+        return _merge_decision_payload(left, right, decision="DO_NOT_MERGE", reason="subtopic_mismatch_without_case_anchor")
     consistency = _check_event_consistency(left_facts, right_facts)
     shared_case_anchors = _shared_case_anchors(left_facts, right_facts)
     canonical_similarity = _cosine(
@@ -1133,6 +1158,9 @@ def _issue_merge_decision(left: dict[str, Any], right: dict[str, Any]) -> dict[s
     centroid_similarity = _cosine(list(left["centroid_embedding"]), list(right["centroid_embedding"]))
     merge_score = (canonical_similarity * 0.6) + (centroid_similarity * 0.4)
     conflict_reasons = list(consistency["reasons"])
+    if not _subtopic_compatible(left.get("subtopic"), right.get("subtopic")):
+        conflict_reasons.append("subtopic_mismatch_penalty")
+        merge_score = max(0.0, merge_score - 0.01)
     if consistency["status"] == "INCONSISTENT":
         decision = "DO_NOT_MERGE"
     elif (
@@ -1385,13 +1413,15 @@ def _best_issue_match(
     )
     best_match: dict[str, Any] | None = None
     for issue in issues:
+        subtopic_mismatch = not _subtopic_compatible(content.get("subtopic"), issue.get("subtopic"))
         candidate_match = _score_issue_candidate(
             query_embedding=list(content["embedding"]),
             query_facts=candidate_facts,
             issue=issue,
+            subtopic_mismatch=subtopic_mismatch,
         )
         logger.warning(
-            "Issue detection existing issue candidate scored: content_id=%s issue_id=%s canonical_similarity=%.4f centroid_similarity=%.4f similarity=%.4f shared_case_anchors=%s conflict_reasons=%s relation_type=%s decision=%s",
+            "Issue detection existing issue candidate scored: content_id=%s issue_id=%s canonical_similarity=%.4f centroid_similarity=%.4f similarity=%.4f shared_case_anchors=%s conflict_reasons=%s relation_type=%s decision=%s subtopic_mismatch=%s",
             int(content["id"]),
             candidate_match["issue_id"],
             candidate_match["canonical_similarity"],
@@ -1401,6 +1431,7 @@ def _best_issue_match(
             candidate_match["event_consistency_reasons"],
             candidate_match["relation_type"],
             "MATCH" if candidate_match["event_consistency_status"] != "INCONSISTENT" else "CONFLICT",
+            subtopic_mismatch,
         )
         if (
             best_match is None
@@ -1415,6 +1446,7 @@ def _score_issue_candidate(
     query_embedding: list[float],
     query_facts: dict[str, Any],
     issue: dict[str, Any],
+    subtopic_mismatch: bool = False,
 ) -> dict[str, Any]:
     canonical_similarity = _cosine(query_embedding, list(issue.get("canonical_embedding") or issue["centroid_embedding"]))
     centroid_similarity = _cosine(query_embedding, list(issue["centroid_embedding"]))
@@ -1425,6 +1457,8 @@ def _score_issue_candidate(
         similarity = min(similarity, settings.issue_detection_member_borderline_threshold - 0.01)
     elif shared_case_anchors:
         similarity = min(1.0, similarity + 0.02)
+    if subtopic_mismatch:
+        similarity = max(0.0, similarity - 0.01)
     relation_type = (
         "CORE_EVENT"
         if similarity >= settings.issue_detection_assignment_threshold and consistency["status"] in {"CONSISTENT", "UNKNOWN"}
@@ -1451,26 +1485,40 @@ def _best_cluster_issue_match(
     issue_metadata: dict[str, Any],
     representation_embedding: list[float],
 ) -> dict[str, Any] | None:
-    issues = [
-        issue
-        for issue in list_active_issues(
-            primary_topic=cluster.primary_topic,
-            window_days=settings.issue_detection_candidate_window_days,
-        )
-        if _subtopic_compatible(cluster.subtopic, issue.get("subtopic"))
-    ]
+    issues = list_active_issues(
+        primary_topic=cluster.primary_topic,
+        window_days=settings.issue_detection_candidate_window_days,
+    )
     if not issues:
         return None
     cluster_facts = _issue_facts(issue_metadata)
     best_match: dict[str, Any] | None = None
     for issue in issues:
+        subtopic_mismatch = not _subtopic_compatible(cluster.subtopic, issue.get("subtopic"))
+        if not _should_compare_despite_subtopic_mismatch(
+            left_subtopic=cluster.subtopic,
+            right_subtopic=issue.get("subtopic"),
+            left_facts=cluster_facts,
+            right_facts=_issue_facts(issue),
+            left_scope=issue_metadata.get("issue_scope"),
+            right_scope=issue.get("issue_scope"),
+        ):
+            logger.warning(
+                "Issue detection cluster existing issue skipped: cluster_id=%s issue_id=%s reason=subtopic_mismatch_without_case_anchor cluster_subtopic=%s issue_subtopic=%s",
+                cluster.cluster_id,
+                issue["id"],
+                cluster.subtopic,
+                issue.get("subtopic"),
+            )
+            continue
         candidate_match = _score_issue_candidate(
             query_embedding=representation_embedding,
             query_facts=cluster_facts,
             issue=issue,
+            subtopic_mismatch=subtopic_mismatch,
         )
         logger.warning(
-            "Issue detection cluster existing issue candidate scored: cluster_id=%s issue_id=%s canonical_similarity=%.4f centroid_similarity=%.4f similarity=%.4f shared_case_anchors=%s conflict_reasons=%s relation_type=%s",
+            "Issue detection cluster existing issue candidate scored: cluster_id=%s issue_id=%s canonical_similarity=%.4f centroid_similarity=%.4f similarity=%.4f shared_case_anchors=%s conflict_reasons=%s relation_type=%s subtopic_mismatch=%s",
             cluster.cluster_id,
             candidate_match["issue_id"],
             candidate_match["canonical_similarity"],
@@ -1479,6 +1527,7 @@ def _best_cluster_issue_match(
             candidate_match["shared_case_anchors"],
             candidate_match["event_consistency_reasons"],
             candidate_match["relation_type"],
+            subtopic_mismatch,
         )
         if (
             best_match is None
@@ -2701,6 +2750,23 @@ def _subtopic_compatible(left: Any, right: Any) -> bool:
     if left in {None, ""} or right in {None, ""}:
         return True
     return str(left) == str(right)
+
+
+def _should_compare_despite_subtopic_mismatch(
+    *,
+    left_subtopic: Any,
+    right_subtopic: Any,
+    left_facts: dict[str, Any],
+    right_facts: dict[str, Any],
+    left_scope: Any,
+    right_scope: Any,
+) -> bool:
+    if _subtopic_compatible(left_subtopic, right_subtopic):
+        return True
+    anchors = set(_shared_case_anchors(left_facts, right_facts))
+    has_case_anchor = bool(anchors & {"entity", "event_context", "event_type"})
+    is_ongoing_case = "ONGOING_CASE" in {str(left_scope or ""), str(right_scope or "")}
+    return has_case_anchor and is_ongoing_case
 
 
 def _should_retry_issue_metadata_attempt(exc: Exception, *, attempt_mode: str) -> bool:
