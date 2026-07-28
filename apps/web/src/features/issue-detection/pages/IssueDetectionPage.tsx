@@ -658,9 +658,32 @@ export default function IssueDetectionPage({
     if (!clusterView) {
       return null;
     }
+    const memberMap = new Map(selectedPreviewCluster.members.map((member) => [member.content_id, member]));
     return {
       animation: false,
-      tooltip: { trigger: "item" },
+      tooltip: {
+        trigger: "item",
+        formatter: (params: {
+          seriesName: string;
+          data?: {
+            contentId?: number;
+            caption?: string | null;
+          };
+        }) => {
+          const data = params.data;
+          if (!data?.contentId) {
+            return params.seriesName;
+          }
+          return [
+            '<div style="max-width: 360px; white-space: normal; line-height: 1.45;">',
+            `<div style="font-weight: 600; margin-bottom: 6px;">${selectedPreviewCluster.cluster_id}</div>`,
+            `<div><strong>Content ID:</strong> ${data.contentId}</div>`,
+            `<div style="margin-top: 8px;"><strong>Caption</strong></div>`,
+            `<div style="margin-top: 4px; color: #475569;">${formatTooltipCaption(data.caption)}</div>`,
+            "</div>",
+          ].join("");
+        },
+      },
       grid: { left: 48, right: 24, top: 24, bottom: 40 },
       xAxis: { name: "PC1", scale: true },
       yAxis: { name: "PC2", scale: true },
@@ -669,11 +692,13 @@ export default function IssueDetectionPage({
           name: selectedPreviewCluster?.cluster_id || "Cluster",
           type: "scatter",
           symbolSize: 14,
-          data: clusterView.points.map((point) => ({
-            value: [point.x, point.y],
-            contentId: point.content_id,
-            caption: point.caption,
-          })),
+          data: clusterView.points.map((point) => {
+            return {
+              value: [point.x, point.y],
+              contentId: point.content_id,
+              caption: memberMap.get(point.content_id)?.caption || point.caption,
+            };
+          }),
         },
         {
           name: "Cluster Centroid",
