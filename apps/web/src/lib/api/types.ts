@@ -447,6 +447,7 @@ export type PendingClusterPreviewMember = {
   published_at: string | null;
   cluster_probability: number | null;
   cluster_outlier_score: number | null;
+  issue_assignment_status: string | null;
   primary_topic: string | null;
   subtopic: string | null;
 };

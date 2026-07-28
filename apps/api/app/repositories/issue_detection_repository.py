@@ -1855,10 +1855,16 @@ def list_cluster_preview_snapshots(
                     m.cluster_probability,
                     m.cluster_outlier_score,
                     m.author_username,
-                    m.published_at
+                    m.published_at,
+                    ass.assignment_status,
+                    ass.cluster_retry_count
                 from social_issue_cluster_snapshots s
+                join social_issue_cluster_runs r on r.id = s.cluster_run_id
                 join social_issue_cluster_snapshot_members m
                   on m.cluster_snapshot_id = s.id
+                left join social_content_issue_assignments ass
+                  on ass.social_content_id = m.social_content_id
+                 and ass.assignment_version = r.assignment_version
                 where {where_clause}
                 order by s.created_at asc, s.cluster_id asc, m.social_content_id asc
                 """,
@@ -1898,6 +1904,8 @@ def list_cluster_preview_snapshots(
                 "cluster_outlier_score": float(row[17]) if row[17] is not None else None,
                 "author_username": row[18],
                 "published_at": row[19],
+                "assignment_status": row[20] or "PENDING",
+                "cluster_retry_count": int(row[21] or 0),
             }
         )
     return list(grouped.values())
@@ -1954,7 +1962,9 @@ def list_pending_clusters(
                     e.event_date,
                     ass.similarity_source,
                     ass.event_consistency_status,
-                    ass.event_consistency_reasons
+                    ass.event_consistency_reasons,
+                    ass.assignment_status,
+                    ass.cluster_retry_count
                 from social_contents c
                 join social_content_embeddings emb on emb.social_content_id = c.id
                 join social_content_issue_assignments ass
@@ -1975,11 +1985,23 @@ def list_pending_clusters(
                   and emb.embedding_version = %s
                   and emb.embedding_status = 'COMPLETED'
                   and emb.embedding is not null
-                  and ass.assignment_status = 'PENDING'
                   and ass.issue_id is null
+                  and (
+                    ass.assignment_status = 'PENDING'
+                    or (
+                      ass.assignment_status = 'LOW_CONFIDENCE'
+                      and ass.cluster_retry_count < %s
+                    )
+                  )
                 order by ass.cluster_id asc, c.id asc
                 """,
-                (assignment_version, platform, embedding_model, embedding_version),
+                (
+                    assignment_version,
+                    platform,
+                    embedding_model,
+                    embedding_version,
+                    settings.issue_detection_low_confidence_cluster_retry_limit,
+                ),
             )
             rows = cursor.fetchall()
 
@@ -2012,6 +2034,8 @@ def list_pending_clusters(
                 "similarity_source": row[13],
                 "event_consistency_status": row[14],
                 "event_consistency_reasons": row[15] or [],
+                "assignment_status": row[16] or "PENDING",
+                "cluster_retry_count": int(row[17] or 0),
             }
         )
     return list(grouped.values())

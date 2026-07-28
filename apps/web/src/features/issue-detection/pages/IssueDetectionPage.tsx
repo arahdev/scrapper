@@ -386,6 +386,12 @@ export default function IssueDetectionPage({
         render: (value: string | null) => (value ? new Date(value).toLocaleString() : "-"),
       },
       {
+        title: "Status",
+        dataIndex: "issue_assignment_status",
+        width: 140,
+        render: (value: string | null) => value || "PENDING",
+      },
+      {
         title: "Prob.",
         dataIndex: "cluster_probability",
         width: 90,

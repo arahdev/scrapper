@@ -186,6 +186,7 @@ class PendingClusterPreviewMember(BaseModel):
     published_at: datetime | None = None
     cluster_probability: float | None = None
     cluster_outlier_score: float | None = None
+    issue_assignment_status: str | None = None
     primary_topic: str | None = None
     subtopic: str | None = None
 

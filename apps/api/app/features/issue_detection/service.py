@@ -807,6 +807,7 @@ def get_pending_cluster_preview_detail(*, platform: str, cluster_id: str) -> dic
                 "published_at": content.get("published_at"),
                 "cluster_probability": content.get("cluster_probability"),
                 "cluster_outlier_score": content.get("cluster_outlier_score"),
+                "issue_assignment_status": content.get("issue_assignment_status"),
                 "primary_topic": content.get("primary_topic"),
                 "subtopic": content.get("subtopic"),
             }
@@ -866,6 +867,7 @@ def _legacy_pending_cluster_preview_detail(*, platform: str, cluster_id: str) ->
                 "published_at": content.get("published_at"),
                 "cluster_probability": content.get("cluster_probability"),
                 "cluster_outlier_score": content.get("cluster_outlier_score"),
+                "issue_assignment_status": content.get("issue_assignment_status"),
                 "primary_topic": content.get("primary_topic"),
                 "subtopic": content.get("subtopic"),
             }
@@ -886,7 +888,7 @@ def _cluster_contents_for_view(
             "content_id": int(member["id"]),
             "author_username": member.get("author_username"),
             "caption": member.get("caption_clean"),
-            "issue_assignment_status": "PENDING",
+            "issue_assignment_status": member.get("assignment_status") or "PENDING",
             "similarity": None,
             "similarity_source": member.get("similarity_source"),
             "event_consistency_status": member.get("event_consistency_status"),

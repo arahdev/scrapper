@@ -14,6 +14,7 @@ from app.features.issue_detection.service import (
     _build_cluster_windows,
     _check_event_consistency,
     _cluster_member_fingerprint,
+    _cluster_contents_for_view,
     _cluster_window_days,
     _filter_duplicate_preview_clusters,
     _coerce_datetime_utc,
@@ -360,6 +361,27 @@ class IssueDetectionMathTests(unittest.TestCase):
         self.assertEqual(cluster.subtopic, "CORRUPTION")
         self.assertEqual(cluster.subtopic_distribution, {"CORRUPTION": 2, "INVESTIGATION": 1})
         self.assertEqual([member["subtopic"] for member in cluster.members], ["CORRUPTION", "CORRUPTION", "INVESTIGATION"])
+
+    def test_cluster_contents_for_view_preserves_low_confidence_status(self) -> None:
+        cluster = IssueCluster(
+            cluster_id="cluster-1",
+            primary_topic="LAW_CRIME",
+            subtopic="GENERAL",
+            members=[
+                {
+                    "id": 1,
+                    "embedding": [1.0, 0.0],
+                    "caption_clean": "A",
+                    "assignment_status": "LOW_CONFIDENCE",
+                }
+            ],
+            centroid=[1.0, 0.0],
+            cohesion=1.0,
+        )
+
+        contents = _cluster_contents_for_view(cluster)
+
+        self.assertEqual(contents[0]["issue_assignment_status"], "LOW_CONFIDENCE")
 
     def test_coerce_datetime_utc_accepts_naive_and_aware(self) -> None:
         dt_module = __import__("datetime")
