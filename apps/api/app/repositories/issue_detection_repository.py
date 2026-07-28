@@ -391,9 +391,16 @@ def list_social_issues(*, platform: str, assignment_version: str, limit: int = 1
                     si.prompt_version,
                     si.event_type,
                     si.main_entity,
+                    si.related_entities,
                     si.location,
+                    si.primary_location,
+                    si.locations,
                     si.event_date,
-                    si.canonical_event_summary
+                    si.event_start_date,
+                    si.event_end_date,
+                    si.canonical_event_summary,
+                    si.member_count,
+                    si.merged_into_issue_id
                 from social_issues si
                 join social_content_issue_assignments ass
                   on ass.issue_id = si.id
@@ -405,7 +412,10 @@ def list_social_issues(*, platform: str, assignment_version: str, limit: int = 1
                 group by
                     si.id, si.name, si.issue_scope, si.primary_topic, si.subtopic,
                     si.status, si.first_seen_at, si.last_seen_at, si.prompt_version,
-                    si.event_type, si.main_entity, si.location, si.event_date, si.canonical_event_summary
+                    si.event_type, si.main_entity, si.related_entities, si.location,
+                    si.primary_location, si.locations, si.event_date, si.event_start_date,
+                    si.event_end_date, si.canonical_event_summary, si.member_count,
+                    si.merged_into_issue_id
                 order by si.last_seen_at desc, si.id desc
                 limit %s
                 """,
@@ -426,9 +436,16 @@ def list_social_issues(*, platform: str, assignment_version: str, limit: int = 1
             "prompt_version": row[9],
             "event_type": row[10],
             "main_entity": row[11],
-            "location": row[12],
-            "event_date": row[13],
-            "canonical_event_summary": row[14],
+            "related_entities": row[12] or [],
+            "location": row[13],
+            "primary_location": row[14],
+            "locations": row[15] or [],
+            "event_date": row[16],
+            "event_start_date": row[17],
+            "event_end_date": row[18],
+            "canonical_event_summary": row[19],
+            "member_count": int(row[20] or row[6] or 0),
+            "merged_into_issue_id": row[21],
         }
         for row in rows
     ]
@@ -452,9 +469,16 @@ def get_social_issue_detail(*, issue_id: int, platform: str, assignment_version:
                     si.prompt_version,
                     si.event_type,
                     si.main_entity,
+                    si.related_entities,
                     si.location,
+                    si.primary_location,
+                    si.locations,
                     si.event_date,
-                    si.canonical_event_summary
+                    si.event_start_date,
+                    si.event_end_date,
+                    si.canonical_event_summary,
+                    si.member_count,
+                    si.merged_into_issue_id
                 from social_issues si
                 join social_content_issue_assignments ass
                   on ass.issue_id = si.id
@@ -467,7 +491,10 @@ def get_social_issue_detail(*, issue_id: int, platform: str, assignment_version:
                 group by
                     si.id, si.name, si.issue_scope, si.primary_topic, si.subtopic,
                     si.status, si.first_seen_at, si.last_seen_at, si.prompt_version,
-                    si.event_type, si.main_entity, si.location, si.event_date, si.canonical_event_summary
+                    si.event_type, si.main_entity, si.related_entities, si.location,
+                    si.primary_location, si.locations, si.event_date, si.event_start_date,
+                    si.event_end_date, si.canonical_event_summary, si.member_count,
+                    si.merged_into_issue_id
                 """,
                 (assignment_version, platform, issue_id),
             )
@@ -540,9 +567,16 @@ def get_social_issue_detail(*, issue_id: int, platform: str, assignment_version:
         "prompt_version": issue_row[9],
         "event_type": issue_row[10],
         "main_entity": issue_row[11],
-        "location": issue_row[12],
-        "event_date": issue_row[13],
-        "canonical_event_summary": issue_row[14],
+        "related_entities": issue_row[12] or [],
+        "location": issue_row[13],
+        "primary_location": issue_row[14],
+        "locations": issue_row[15] or [],
+        "event_date": issue_row[16],
+        "event_start_date": issue_row[17],
+        "event_end_date": issue_row[18],
+        "canonical_event_summary": issue_row[19],
+        "member_count": int(issue_row[20] or issue_row[6] or 0),
+        "merged_into_issue_id": issue_row[21],
         "contents": [
             {
                 "content_id": int(row[0]),
@@ -908,17 +942,26 @@ def list_active_issues(*, primary_topic: str, window_days: int) -> list[dict[str
                 select
                     id,
                     centroid_embedding,
+                    canonical_embedding,
                     content_count,
+                    member_count,
                     name,
                     issue_scope,
+                    primary_topic,
+                    subtopic,
                     event_type,
                     main_entity,
+                    related_entities,
                     location,
+                    primary_location,
+                    locations,
                     event_date,
+                    event_start_date,
+                    event_end_date,
                     canonical_event_summary
                 from social_issues
                 where primary_topic = %s
-                  and status in ('ACTIVE', 'COOLING_DOWN')
+                  and status = 'ACTIVE'
                   and last_seen_at >= now() - %s::interval
                   and centroid_embedding is not null
                 order by last_seen_at desc, id desc
@@ -930,17 +973,189 @@ def list_active_issues(*, primary_topic: str, window_days: int) -> list[dict[str
         {
             "id": int(row[0]),
             "centroid_embedding": list(row[1]),
-            "content_count": int(row[2] or 0),
-            "issue_name": row[3],
-            "issue_scope": row[4],
-            "event_type": row[5],
-            "main_entity": row[6],
-            "location": row[7],
-            "event_date": row[8],
-            "canonical_event_summary": row[9],
+            "canonical_embedding": list(row[2]) if row[2] is not None else list(row[1]),
+            "content_count": int(row[3] or 0),
+            "member_count": int(row[4] or row[3] or 0),
+            "issue_name": row[5],
+            "issue_scope": row[6],
+            "primary_topic": row[7],
+            "subtopic": row[8],
+            "event_type": row[9],
+            "main_entity": row[10],
+            "related_entities": row[11] or [],
+            "location": row[12],
+            "primary_location": row[13],
+            "locations": row[14] or [],
+            "event_date": row[15],
+            "event_start_date": row[16],
+            "event_end_date": row[17],
+            "canonical_event_summary": row[18],
         }
         for row in rows
     ]
+
+
+def list_merge_candidate_issues(*, window_days: int, limit: int = 200) -> list[dict[str, Any]]:
+    with db_connection() as connection:
+        with connection.cursor() as cursor:
+            cursor.execute(
+                """
+                select
+                    id,
+                    centroid_embedding,
+                    canonical_embedding,
+                    content_count,
+                    member_count,
+                    name,
+                    issue_scope,
+                    primary_topic,
+                    subtopic,
+                    event_type,
+                    main_entity,
+                    related_entities,
+                    primary_location,
+                    locations,
+                    event_date,
+                    event_start_date,
+                    event_end_date,
+                    canonical_event_summary,
+                    first_seen_at,
+                    last_seen_at
+                from social_issues
+                where status = 'ACTIVE'
+                  and last_seen_at >= now() - %s::interval
+                  and centroid_embedding is not null
+                order by primary_topic asc, subtopic asc nulls last, last_seen_at desc, id desc
+                limit %s
+                """,
+                (f"{window_days} days", limit),
+            )
+            rows = cursor.fetchall()
+    return [
+        {
+            "id": int(row[0]),
+            "centroid_embedding": list(row[1]),
+            "canonical_embedding": list(row[2]) if row[2] is not None else list(row[1]),
+            "content_count": int(row[3] or 0),
+            "member_count": int(row[4] or row[3] or 0),
+            "issue_name": row[5],
+            "issue_scope": row[6],
+            "primary_topic": row[7],
+            "subtopic": row[8],
+            "event_type": row[9],
+            "main_entity": row[10],
+            "related_entities": row[11] or [],
+            "primary_location": row[12],
+            "locations": row[13] or [],
+            "event_date": row[14],
+            "event_start_date": row[15],
+            "event_end_date": row[16],
+            "canonical_event_summary": row[17],
+            "first_seen_at": row[18],
+            "last_seen_at": row[19],
+        }
+        for row in rows
+    ]
+
+
+def merge_issues(
+    *,
+    survivor_issue_id: int,
+    source_issue_id: int,
+    assignment_version: str,
+    merge_score: float,
+    shared_case_anchors: list[str],
+    conflict_reasons: list[str],
+    reason: str,
+) -> None:
+    if survivor_issue_id == source_issue_id:
+        return
+    with db_connection() as connection:
+        with connection.cursor() as cursor:
+            cursor.execute(
+                """
+                update social_content_issue_assignments
+                set issue_id = %s,
+                    updated_at = now()
+                where issue_id = %s
+                  and assignment_version = %s
+                  and assignment_status = 'ASSIGNED'
+                """,
+                (survivor_issue_id, source_issue_id, assignment_version),
+            )
+            cursor.execute(
+                """
+                update social_issues
+                set status = 'MERGED',
+                    merged_into_issue_id = %s,
+                    updated_at = now()
+                where id = %s
+                """,
+                (survivor_issue_id, source_issue_id),
+            )
+            cursor.execute(
+                """
+                insert into social_issue_merge_history (
+                    survivor_issue_id, source_issue_id, decision, merge_score,
+                    shared_case_anchors, conflict_reasons, reason
+                ) values (
+                    %s, %s, 'AUTO_MERGE', %s,
+                    %s::jsonb, %s::jsonb, %s
+                )
+                """,
+                (
+                    survivor_issue_id,
+                    source_issue_id,
+                    merge_score,
+                    json.dumps(shared_case_anchors),
+                    json.dumps(conflict_reasons),
+                    reason,
+                ),
+            )
+            _refresh_issue_metadata_in_cursor(
+                cursor,
+                issue_id=survivor_issue_id,
+                assignment_version=assignment_version,
+                canonical_embedding=None,
+            )
+        connection.commit()
+
+
+def record_issue_merge_decision(
+    *,
+    left_issue_id: int,
+    right_issue_id: int,
+    decision: str,
+    merge_score: float,
+    shared_case_anchors: list[str],
+    conflict_reasons: list[str],
+    reason: str,
+) -> None:
+    survivor_issue_id = min(left_issue_id, right_issue_id)
+    source_issue_id = max(left_issue_id, right_issue_id)
+    with db_connection() as connection:
+        with connection.cursor() as cursor:
+            cursor.execute(
+                """
+                insert into social_issue_merge_history (
+                    survivor_issue_id, source_issue_id, decision, merge_score,
+                    shared_case_anchors, conflict_reasons, reason
+                ) values (
+                    %s, %s, %s, %s,
+                    %s::jsonb, %s::jsonb, %s
+                )
+                """,
+                (
+                    survivor_issue_id,
+                    source_issue_id,
+                    decision,
+                    merge_score,
+                    json.dumps(shared_case_anchors),
+                    json.dumps(conflict_reasons),
+                    reason,
+                ),
+            )
+        connection.commit()
 
 
 def _ensure_pending_assignments_for_completed_embeddings(
@@ -1000,6 +1215,165 @@ def _ensure_pending_assignments_for_completed_embeddings(
     return inserted
 
 
+def _normalize_metadata_value(value: Any) -> str:
+    raw = str(value or "").strip().casefold()
+    if raw in {"", "none", "null", "-"}:
+        return ""
+    return " ".join(raw.split())
+
+
+def _top_labels(rows: list[tuple[str, str]], *, limit: int) -> list[str]:
+    counts: dict[str, dict[str, Any]] = {}
+    for key, label in rows:
+        if not key:
+            continue
+        entry = counts.setdefault(key, {"label": label or key, "count": 0})
+        entry["count"] += 1
+    ordered = sorted(counts.values(), key=lambda item: int(item["count"]), reverse=True)
+    return [str(item["label"])[:180] for item in ordered[:limit]]
+
+
+def _mean_vector(vectors: list[list[float]]) -> list[float] | None:
+    if not vectors:
+        return None
+    width = len(vectors[0])
+    if width == 0:
+        return None
+    return [float(sum(vector[index] for vector in vectors) / len(vectors)) for index in range(width)]
+
+
+def _refresh_issue_metadata_in_cursor(
+    cursor: Any,
+    *,
+    issue_id: int,
+    assignment_version: str,
+    canonical_embedding: list[float] | None,
+) -> None:
+    cursor.execute(
+        """
+        select
+            c.published_at,
+            c.created_at,
+            emb.embedding,
+            e.main_entity,
+            e.location,
+            e.event_date
+        from social_content_issue_assignments ass
+        join social_contents c on c.id = ass.social_content_id
+        join social_content_embeddings emb
+          on emb.social_content_id = c.id
+         and emb.embedding_model = %s
+         and emb.embedding_version = %s
+         and emb.embedding_status = 'COMPLETED'
+         and emb.embedding is not null
+        left join lateral (
+            select e.main_entity, e.location, e.event_date
+            from social_content_enrichments e
+            where e.social_content_id = c.id
+              and e.enrichment_status = 'DONE'
+              and e.should_enrich = true
+            order by e.processed_at desc nulls last, e.id desc
+            limit 1
+        ) e on true
+        where ass.issue_id = %s
+          and ass.assignment_version = %s
+          and ass.assignment_status = 'ASSIGNED'
+        """,
+        (
+            settings.issue_detection_embedding_model,
+            settings.issue_detection_embedding_version,
+            issue_id,
+            assignment_version,
+        ),
+    )
+    rows = cursor.fetchall()
+    if not rows:
+        return
+    vectors = [list(row[2]) for row in rows if row[2] is not None]
+    centroid_embedding = _mean_vector(vectors)
+    entities = [
+        (_normalize_metadata_value(row[3]), str(row[3] or "").strip())
+        for row in rows
+        if _normalize_metadata_value(row[3])
+    ]
+    locations = [
+        (_normalize_metadata_value(row[4]), str(row[4] or "").strip())
+        for row in rows
+        if _normalize_metadata_value(row[4])
+    ]
+    event_dates = [row[5].isoformat() if hasattr(row[5], "isoformat") else str(row[5]) for row in rows if row[5]]
+    seen_values = [row[0] or row[1] for row in rows if row[0] is not None or row[1] is not None]
+    top_entities = _top_labels(entities, limit=10)
+    top_locations = _top_labels(locations, limit=10)
+    main_entity = top_entities[0] if top_entities else None
+    primary_location = top_locations[0] if top_locations else None
+    event_start_date = min(event_dates) if event_dates else None
+    event_end_date = max(event_dates) if event_dates else None
+    event_date = event_start_date if event_start_date == event_end_date else None
+    update_parts = [
+        "content_count = %s",
+        "member_count = %s",
+        "main_entity = %s",
+        "related_entities = %s::jsonb",
+        "location = %s",
+        "primary_location = %s",
+        "locations = %s::jsonb",
+        "event_date = %s::date",
+        "event_start_date = %s::date",
+        "event_end_date = %s::date",
+        "first_seen_at = %s",
+        "last_seen_at = %s",
+        "updated_at = now()",
+    ]
+    params: list[Any] = [
+        len(rows),
+        len(rows),
+        main_entity,
+        json.dumps(top_entities),
+        primary_location,
+        primary_location,
+        json.dumps(top_locations),
+        event_date,
+        event_start_date,
+        event_end_date,
+        min(seen_values) if seen_values else None,
+        max(seen_values) if seen_values else None,
+    ]
+    if centroid_embedding is not None:
+        update_parts.append("centroid_embedding = %s")
+        params.append(centroid_embedding)
+    refreshed_canonical_embedding = canonical_embedding or centroid_embedding
+    if refreshed_canonical_embedding is not None:
+        update_parts.append("canonical_embedding = %s")
+        params.append(refreshed_canonical_embedding)
+    params.append(issue_id)
+    cursor.execute(
+        f"""
+        update social_issues
+        set {", ".join(update_parts)}
+        where id = %s
+        """,
+        params,
+    )
+
+
+def refresh_issue_metadata(
+    *,
+    issue_id: int,
+    assignment_version: str,
+    canonical_embedding: list[float] | None = None,
+) -> None:
+    with db_connection() as connection:
+        with connection.cursor() as cursor:
+            _refresh_issue_metadata_in_cursor(
+                cursor,
+                issue_id=issue_id,
+                assignment_version=assignment_version,
+                canonical_embedding=canonical_embedding,
+            )
+        connection.commit()
+
+
 def assign_content_to_issue(
     *,
     content_id: int,
@@ -1011,6 +1385,9 @@ def assign_content_to_issue(
     similarity_source: str | None = None,
     event_consistency_status: str | None = None,
     event_consistency_reasons: list[str] | None = None,
+    relation_type: str | None = None,
+    shared_case_anchors: list[str] | None = None,
+    assignment_reason: str | None = None,
 ) -> None:
     now = datetime.now(UTC)
     with db_connection() as connection:
@@ -1020,11 +1397,13 @@ def assign_content_to_issue(
                 insert into social_content_issue_assignments (
                     social_content_id, assignment_version, assignment_status,
                     issue_id, similarity, similarity_source, event_consistency_status,
-                    event_consistency_reasons, cluster_id, assigned_at, created_at, updated_at
+                    event_consistency_reasons, relation_type, shared_case_anchors,
+                    assignment_reason, cluster_id, assigned_at, created_at, updated_at
                 ) values (
                     %s, %s, 'ASSIGNED',
                     %s, %s, %s, %s,
-                    %s::jsonb, null, %s, %s, %s
+                    %s::jsonb, %s, %s::jsonb,
+                    %s, null, %s, %s, %s
                 )
                 on conflict (social_content_id, assignment_version) do update
                 set assignment_status = 'ASSIGNED',
@@ -1033,6 +1412,9 @@ def assign_content_to_issue(
                     similarity_source = excluded.similarity_source,
                     event_consistency_status = excluded.event_consistency_status,
                     event_consistency_reasons = excluded.event_consistency_reasons,
+                    relation_type = excluded.relation_type,
+                    shared_case_anchors = excluded.shared_case_anchors,
+                    assignment_reason = excluded.assignment_reason,
                     cluster_id = null,
                     assigned_at = excluded.assigned_at,
                     updated_at = excluded.updated_at
@@ -1048,6 +1430,9 @@ def assign_content_to_issue(
                     similarity_source,
                     event_consistency_status,
                     json.dumps(event_consistency_reasons or []),
+                    relation_type,
+                    json.dumps(shared_case_anchors or []),
+                    assignment_reason,
                     now,
                     now,
                     now,
@@ -1082,6 +1467,12 @@ def assign_content_to_issue(
                         """,
                         (now, now, issue_id),
                     )
+                _refresh_issue_metadata_in_cursor(
+                    cursor,
+                    issue_id=issue_id,
+                    assignment_version=assignment_version,
+                    canonical_embedding=None,
+                )
         connection.commit()
 
 
@@ -1578,6 +1969,7 @@ def create_issue(
     centroid_embedding: list[float],
     prompt_version: str,
     content_count: int,
+    canonical_embedding: list[float] | None = None,
     event_type: str | None = None,
     main_entity: str | None = None,
     location: str | None = None,
@@ -1592,14 +1984,16 @@ def create_issue(
             cursor.execute(
                 """
                 insert into social_issues (
-                    name, issue_scope, primary_topic, subtopic, centroid_embedding,
-                    status, first_seen_at, last_seen_at, content_count, prompt_version,
+                    name, issue_scope, primary_topic, subtopic, centroid_embedding, canonical_embedding,
+                    status, first_seen_at, last_seen_at, content_count, member_count, prompt_version,
                     event_type, main_entity, location, event_date, canonical_event_summary,
+                    primary_location, locations, related_entities, event_start_date, event_end_date,
                     created_at, updated_at
                 ) values (
-                    %s, %s, %s, %s, %s,
-                    'ACTIVE', %s, %s, %s, %s,
+                    %s, %s, %s, %s, %s, %s,
+                    'ACTIVE', %s, %s, %s, %s, %s,
                     %s, %s, %s, %s::date, %s,
+                    %s, %s::jsonb, %s::jsonb, %s::date, %s::date,
                     %s, %s
                 )
                 returning id
@@ -1610,8 +2004,10 @@ def create_issue(
                     primary_topic,
                     subtopic,
                     centroid_embedding,
+                    canonical_embedding or centroid_embedding,
                     now,
                     now,
+                    content_count,
                     content_count,
                     prompt_version,
                     event_type,
@@ -1619,6 +2015,11 @@ def create_issue(
                     location,
                     event_date,
                     canonical_event_summary,
+                    location,
+                    json.dumps([location] if location else []),
+                    json.dumps([main_entity] if main_entity else []),
+                    event_date,
+                    event_date,
                     now,
                     now,
                 ),
@@ -1653,6 +2054,9 @@ def apply_issue_assignment_results(
                     similarity_source = %s,
                     event_consistency_status = %s,
                     event_consistency_reasons = %s::jsonb,
+                    relation_type = %s,
+                    shared_case_anchors = %s::jsonb,
+                    assignment_reason = %s,
                     cluster_id = %s,
                     cluster_probability = %s,
                     cluster_outlier_score = %s,
@@ -1669,6 +2073,9 @@ def apply_issue_assignment_results(
                         item.get("similarity_source"),
                         item.get("event_consistency_status"),
                         json.dumps(item.get("event_consistency_reasons") or []),
+                        item.get("relation_type"),
+                        json.dumps(item.get("shared_case_anchors") or []),
+                        item.get("assignment_reason"),
                         cluster_id,
                         item.get("cluster_probability"),
                         item.get("cluster_outlier_score"),
@@ -1690,15 +2097,11 @@ def apply_issue_assignment_results(
                     pending_count += 1
 
             if issue_id is not None and assigned_count > 0:
-                cursor.execute(
-                    """
-                    update social_issues
-                    set content_count = %s,
-                        last_seen_at = %s,
-                        updated_at = %s
-                    where id = %s
-                    """,
-                    (assigned_count, now, now, issue_id),
+                _refresh_issue_metadata_in_cursor(
+                    cursor,
+                    issue_id=issue_id,
+                    assignment_version=assignment_version,
+                    canonical_embedding=None,
                 )
         connection.commit()
     return {

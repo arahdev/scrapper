@@ -106,9 +106,16 @@ class SocialIssueListItem(BaseModel):
     prompt_version: str
     event_type: str | None = None
     main_entity: str | None = None
+    related_entities: list[str] = Field(default_factory=list)
     location: str | None = None
+    primary_location: str | None = None
+    locations: list[str] = Field(default_factory=list)
     event_date: date | None = None
+    event_start_date: date | None = None
+    event_end_date: date | None = None
     canonical_event_summary: str | None = None
+    member_count: int = 0
+    merged_into_issue_id: int | None = None
 
 
 class SocialIssueListResponse(BaseModel):
@@ -227,9 +234,16 @@ class SocialIssueDetailResponse(BaseModel):
     prompt_version: str
     event_type: str | None = None
     main_entity: str | None = None
+    related_entities: list[str] = Field(default_factory=list)
     location: str | None = None
+    primary_location: str | None = None
+    locations: list[str] = Field(default_factory=list)
     event_date: date | None = None
+    event_start_date: date | None = None
+    event_end_date: date | None = None
     canonical_event_summary: str | None = None
+    member_count: int = 0
+    merged_into_issue_id: int | None = None
     contents: list[SocialIssueContentItem]
     cluster_view: SocialIssueClusterView | None = None
     cluster_diagnostics: SocialIssueClusterDiagnostics | None = None
