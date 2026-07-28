@@ -456,6 +456,9 @@ export type PendingClusterPreviewMember = {
   issue_assignment_status: string | null;
   primary_topic: string | null;
   subtopic: string | null;
+  main_entity: string | null;
+  location: string | null;
+  event_date: string | null;
 };
 
 export type PendingClusterPreviewDetail = PendingClusterPreviewItem & {

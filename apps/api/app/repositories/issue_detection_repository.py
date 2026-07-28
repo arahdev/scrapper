@@ -2091,7 +2091,10 @@ def list_cluster_preview_snapshots(
                     m.author_username,
                     m.published_at,
                     ass.assignment_status,
-                    ass.cluster_retry_count
+                    ass.cluster_retry_count,
+                    e.main_entity,
+                    e.location,
+                    e.event_date
                 from social_issue_cluster_snapshots s
                 join social_issue_cluster_runs r on r.id = s.cluster_run_id
                 join social_issue_cluster_snapshot_members m
@@ -2099,6 +2102,13 @@ def list_cluster_preview_snapshots(
                 left join social_content_issue_assignments ass
                   on ass.social_content_id = m.social_content_id
                  and ass.assignment_version = r.assignment_version
+                left join lateral (
+                    select e.main_entity, e.location, e.event_date
+                    from social_content_enrichments e
+                    where e.social_content_id = m.social_content_id
+                    order by e.processed_at desc nulls last, e.id desc
+                    limit 1
+                ) e on true
                 where {where_clause}
                 order by s.created_at asc, s.cluster_id asc, m.social_content_id asc
                 """,
@@ -2140,6 +2150,9 @@ def list_cluster_preview_snapshots(
                 "published_at": row[19],
                 "assignment_status": row[20] or "PENDING",
                 "cluster_retry_count": int(row[21] or 0),
+                "main_entity": row[22],
+                "location": row[23],
+                "event_date": row[24],
             }
         )
     return list(grouped.values())

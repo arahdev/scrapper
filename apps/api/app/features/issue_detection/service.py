@@ -880,6 +880,9 @@ def get_pending_cluster_preview_detail(*, platform: str, cluster_id: str) -> dic
                 "issue_assignment_status": content.get("issue_assignment_status"),
                 "primary_topic": content.get("primary_topic"),
                 "subtopic": content.get("subtopic"),
+                "main_entity": content.get("main_entity"),
+                "location": content.get("location"),
+                "event_date": content.get("event_date"),
             }
             for content in cluster_contents
         ]
@@ -940,6 +943,9 @@ def _legacy_pending_cluster_preview_detail(*, platform: str, cluster_id: str) ->
                 "issue_assignment_status": content.get("issue_assignment_status"),
                 "primary_topic": content.get("primary_topic"),
                 "subtopic": content.get("subtopic"),
+                "main_entity": content.get("main_entity"),
+                "location": content.get("location"),
+                "event_date": content.get("event_date"),
             }
             for content in cluster_contents
         ]
@@ -967,6 +973,9 @@ def _cluster_contents_for_view(
             "embedding": member.get("embedding"),
             "primary_topic": member.get("primary_topic") or cluster.primary_topic,
             "subtopic": member.get("subtopic") or cluster.subtopic,
+            "main_entity": member.get("main_entity"),
+            "location": member.get("location"),
+            "event_date": member.get("event_date"),
             "cluster_id": cluster.cluster_id,
         }
         if include_published_at:

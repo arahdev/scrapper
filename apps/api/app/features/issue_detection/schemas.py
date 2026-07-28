@@ -195,6 +195,9 @@ class PendingClusterPreviewMember(BaseModel):
     issue_assignment_status: str | None = None
     primary_topic: str | None = None
     subtopic: str | None = None
+    main_entity: str | None = None
+    location: str | None = None
+    event_date: date | None = None
 
 
 class PendingClusterPreviewDetailResponse(PendingClusterPreviewItem):

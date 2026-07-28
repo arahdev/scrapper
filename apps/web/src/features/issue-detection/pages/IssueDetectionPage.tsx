@@ -397,6 +397,18 @@ export default function IssueDetectionPage({
         render: (value: string | null) => (value ? new Date(value).toLocaleString() : "-"),
       },
       {
+        title: "Metadata",
+        key: "metadata",
+        width: 240,
+        render: (_value, item) => (
+          <Flex vertical gap={2}>
+            <Text>{item.main_entity || "-"}</Text>
+            <Text type="secondary">{item.location || "-"}</Text>
+            <Text type="secondary">{item.event_date ? new Date(item.event_date).toLocaleDateString() : "-"}</Text>
+          </Flex>
+        ),
+      },
+      {
         title: "Status",
         dataIndex: "issue_assignment_status",
         width: 140,
