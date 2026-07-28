@@ -1,8 +1,10 @@
+import os
 import unittest
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
 from app.clients.llm import LlmChatResult, LlmClientError
+from app.config import Settings
 from app.features.issue_detection.schemas import IssueDetectionRunRequest
 from app.features.issue_detection.service import (
     IssueCluster,
@@ -10,6 +12,7 @@ from app.features.issue_detection.service import (
     _build_event_embedding_text,
     _build_cluster_windows,
     _check_event_consistency,
+    _cluster_window_days,
     _coerce_datetime_utc,
     _centroid,
     _cluster_quality_metrics,
@@ -206,18 +209,36 @@ class IssueDetectionMathTests(unittest.TestCase):
         self.assertIn("p10_pairwise_similarity", metrics)
         self.assertGreater(metrics["mean_pairwise_similarity"], 0.9)
 
-    def test_build_cluster_windows_backfill_uses_small_overlapping_windows(self) -> None:
+    def test_build_cluster_windows_uses_non_overlapping_configured_window(self) -> None:
         now = __import__("datetime").datetime(2026, 7, 23, 0, 0, tzinfo=__import__("datetime").UTC)
 
         windows = _build_cluster_windows(
             now=now,
-            range_days=10,
+            range_days=14,
             window_days=7,
-            step_days=3,
+            step_days=7,
         )
 
-        self.assertGreaterEqual(len(windows), 2)
-        self.assertEqual((windows[1][0] - windows[0][0]).days, 3)
+        self.assertEqual(len(windows), 2)
+        self.assertEqual((windows[1][0] - windows[0][0]).days, 7)
+
+    def test_cluster_window_days_normal_mode_defaults_to_7(self) -> None:
+        payload = IssueDetectionRunRequest(batch_size=10, backfill_mode=False)
+
+        with patch("app.features.issue_detection.service.settings.issue_detection_cluster_window_days", 7):
+            self.assertEqual(_cluster_window_days(payload), 7)
+
+    def test_cluster_window_days_backfill_mode_defaults_to_30(self) -> None:
+        payload = IssueDetectionRunRequest(batch_size=10, backfill_mode=True)
+
+        with patch("app.features.issue_detection.service.settings.issue_detection_cluster_window_days", 7):
+            self.assertEqual(_cluster_window_days(payload), 30)
+
+    def test_cluster_window_days_environment_can_override_default(self) -> None:
+        with patch.dict(os.environ, {"ISSUE_DETECTION_CLUSTER_WINDOW_DAYS": "14"}, clear=False):
+            app_settings = Settings(_env_file=None)
+
+        self.assertEqual(app_settings.issue_detection_cluster_window_days, 14)
 
     def test_group_candidates_separates_cross_date_windows(self) -> None:
         payload = IssueDetectionRunRequest(batch_size=10, backfill_mode=True)
@@ -244,7 +265,7 @@ class IssueDetectionMathTests(unittest.TestCase):
 
         with patch("app.features.issue_detection.service.settings.issue_detection_backfill_days", 20), patch(
             "app.features.issue_detection.service.settings.issue_detection_cluster_window_days", 7
-        ), patch("app.features.issue_detection.service.settings.issue_detection_cluster_step_days", 3):
+        ):
             grouped = _group_cluster_candidates_by_window(candidates, payload=payload)
 
         windows_for_first = sum(1 for members in grouped.values() if any(item["id"] == 1 for item in members))

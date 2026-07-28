@@ -50,6 +50,8 @@ from app.repositories.issue_detection_repository import (
 
 PROMPT_PATH = Path(__file__).resolve().with_name("prompt.txt")
 logger = logging.getLogger(__name__)
+DEFAULT_CLUSTER_WINDOW_DAYS = 7
+DEFAULT_BACKFILL_CLUSTER_WINDOW_DAYS = 30
 ISSUE_METADATA_REPAIR_SYSTEM_PROMPT = (
     "Perbaiki output menjadi satu JSON object valid, minified, tanpa markdown. "
     "Jangan menambah narasi. reason maksimal 150 karakter. "
@@ -251,13 +253,13 @@ def assign_existing_issues(payload: IssueDetectionRunRequest) -> IssueDetectionR
 
 
 def cluster_pending_contents(payload: IssueDetectionRunRequest) -> IssueDetectionRunResponse:
+    cluster_window_days = _cluster_window_days(payload)
     logger.warning(
-        "Issue detection clustering started: platform=%s backfill_mode=%s backfill_days=%s cluster_window_days=%s cluster_step_days=%s min_contents=%s cohesion_threshold=%s",
+        "Issue detection clustering started: platform=%s backfill_mode=%s backfill_days=%s cluster_window_days=%s min_contents=%s cohesion_threshold=%s",
         payload.platform,
         payload.backfill_mode,
         settings.issue_detection_backfill_days,
-        settings.issue_detection_cluster_window_days,
-        settings.issue_detection_cluster_step_days,
+        cluster_window_days,
         settings.issue_detection_cluster_min_contents,
         settings.issue_detection_cluster_cohesion_threshold,
     )
@@ -1472,9 +1474,16 @@ def _write_faiss_index(*, name: str, vectors: list[list[float]], ids: list[int])
 
 
 def _cluster_range(payload: IssueDetectionRunRequest) -> tuple[datetime, datetime]:
-    range_days = settings.issue_detection_backfill_days if payload.backfill_mode else settings.issue_detection_cluster_window_days
+    range_days = settings.issue_detection_backfill_days if payload.backfill_mode else _cluster_window_days(payload)
     range_end = datetime.now(UTC)
     return range_end - timedelta(days=range_days), range_end
+
+
+def _cluster_window_days(payload: IssueDetectionRunRequest) -> int:
+    configured_window_days = int(settings.issue_detection_cluster_window_days)
+    if payload.backfill_mode and configured_window_days == DEFAULT_CLUSTER_WINDOW_DAYS:
+        return DEFAULT_BACKFILL_CLUSTER_WINDOW_DAYS
+    return configured_window_days
 
 
 def _cluster_snapshot_payload(cluster: IssueCluster) -> dict[str, Any]:
@@ -1497,19 +1506,22 @@ def _cluster_pending(payload: IssueDetectionRunRequest) -> list[IssueCluster]:
     except ImportError as exc:
         raise IssueDetectionError("hdbscan belum terpasang.") from exc
 
+    cluster_window_days = _cluster_window_days(payload)
     candidates = list_cluster_candidates(
         platform=payload.platform,
         embedding_model=settings.issue_detection_embedding_model,
         embedding_version=settings.issue_detection_embedding_version,
         assignment_version=settings.issue_detection_assignment_version,
-        backfill_days=settings.issue_detection_backfill_days if payload.backfill_mode else settings.issue_detection_cluster_window_days,
+        backfill_days=settings.issue_detection_backfill_days if payload.backfill_mode else cluster_window_days,
         limit=None,
         force_reprocess=payload.force_reprocess,
     )
     grouped = _group_cluster_candidates_by_window(candidates, payload=payload)
     logger.warning(
-        "Issue detection clustering candidates loaded: platform=%s topics=%s total_contents=%s",
+        "Issue detection clustering candidates loaded: platform=%s backfill_mode=%s cluster_window_days=%s groups=%s total_contents=%s",
         payload.platform,
+        payload.backfill_mode,
+        cluster_window_days,
         len(grouped),
         sum(len(members) for members in grouped.values()),
     )
@@ -1525,6 +1537,14 @@ def _cluster_pending(payload: IssueDetectionRunRequest) -> list[IssueCluster]:
     clustered_content_ids: set[int] = set()
     for group_key, members in grouped.items():
         topic, subtopic, window_start, window_end = _parse_group_key(group_key)
+        logger.warning(
+            "Issue detection clustering group candidates: topic=%s subtopic=%s window=%s..%s candidate_count=%s",
+            topic,
+            subtopic,
+            window_start.isoformat(),
+            window_end.isoformat(),
+            len(members),
+        )
         members = [member for member in members if int(member["id"]) not in clustered_content_ids]
         if len(members) < settings.issue_detection_cluster_min_contents:
             logger.warning(
@@ -1774,12 +1794,13 @@ def _group_cluster_candidates_by_window(
     if not candidates:
         return {}
     now = datetime.now(UTC)
-    range_days = settings.issue_detection_backfill_days if payload.backfill_mode else settings.issue_detection_cluster_window_days
+    window_days = _cluster_window_days(payload)
+    range_days = settings.issue_detection_backfill_days if payload.backfill_mode else window_days
     windows = _build_cluster_windows(
         now=now,
         range_days=range_days,
-        window_days=settings.issue_detection_cluster_window_days,
-        step_days=settings.issue_detection_cluster_step_days,
+        window_days=window_days,
+        step_days=window_days,
     )
     grouped: dict[str, list[dict[str, Any]]] = {}
     for candidate in candidates:

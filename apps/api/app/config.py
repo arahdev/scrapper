@@ -62,7 +62,7 @@ class Settings(BaseSettings):
     issue_detection_candidate_window_days: int = 7
     issue_detection_backfill_days: int = 365
     issue_detection_cluster_window_days: int = 7
-    issue_detection_cluster_step_days: int = 3
+    issue_detection_cluster_step_days: int = 7
     issue_detection_assignment_threshold: float = 0.82
     issue_detection_existing_issue_threshold: float = 0.88
     issue_detection_new_issue_member_threshold: float = 0.88
@@ -209,8 +209,6 @@ class Settings(BaseSettings):
             raise ValueError("ISSUE_DETECTION_CLUSTER_WINDOW_DAYS minimal 1.")
         if self.issue_detection_cluster_step_days < 1:
             raise ValueError("ISSUE_DETECTION_CLUSTER_STEP_DAYS minimal 1.")
-        if self.issue_detection_cluster_step_days > self.issue_detection_cluster_window_days:
-            raise ValueError("ISSUE_DETECTION_CLUSTER_STEP_DAYS harus <= ISSUE_DETECTION_CLUSTER_WINDOW_DAYS.")
         if not 0 <= self.issue_detection_assignment_threshold <= 1:
             raise ValueError("ISSUE_DETECTION_ASSIGNMENT_THRESHOLD harus berada di rentang 0 sampai 1.")
         if not 0 <= self.issue_detection_existing_issue_threshold <= 1:
