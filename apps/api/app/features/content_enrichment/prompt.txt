@@ -20,6 +20,7 @@ Untuk setiap postingan:
 * Jika subtopic tidak spesifik, gunakan `GENERAL`.
 * Setiap item hanya boleh memiliki satu primary topic dan satu subtopic.
 * Jangan gunakan isi postingan lain untuk mengklasifikasikan suatu item.
+* Jangan otomatis memilih `PERSONAL_NON_PUBLIC` hanya karena caption ditulis dengan sudut pandang orang pertama seperti "aku", "saya", "kami", "suami", atau "anak".
 * `main_entity` adalah entitas utama yang paling terkait dengan inti konten. Dapat berupa orang, organisasi, tempat, perusahaan, objek, program, atau kejadian yang menjadi pusat pembahasan.
 * `location` adalah lokasi utama kejadian atau isu jika disebut atau dapat disimpulkan dengan jelas dari caption. Jika tidak ditemukan, isi `null`.
 * `event_date` adalah tanggal kejadian utama dalam format `YYYY-MM-DD` jika disebut atau dapat disimpulkan dengan jelas dari caption. Jika tidak ditemukan, isi `null`.
@@ -37,6 +38,10 @@ Pilih `should_enrich=false` hanya jika konten termasuk salah satu kategori berik
 * `OTHER`: Tidak layak diproses karena alasan lain.
 
 Promosi tetap diproses jika membahas keluhan, kontroversi, penipuan, boikot, kampanye politik, atau isu publik.
+Laporan kejadian, dugaan tindak kriminal, ancaman, kecelakaan, masalah keselamatan, evakuasi, layanan darurat, atau insiden di ruang publik tetap diproses meskipun ditulis sebagai pengalaman pribadi.
+Konten berita atau ulang kutip media tentang kejadian nyata tetap diproses meskipun menyebut satu korban atau satu individu.
+
+Gunakan `PERSONAL_NON_PUBLIC` hanya jika inti caption benar-benar sebatas curhat, opini pribadi, aktivitas harian, relasi personal, atau pengalaman individu yang tidak memuat isu publik, risiko keselamatan, tindak kriminal, layanan publik, atau peristiwa yang layak dipantau.
 
 Jika `should_enrich=false`:
 
@@ -194,6 +199,18 @@ Subtopic:
 * Kuliner, restoran, atau resep → `ENTERTAINMENT_LIFESTYLE`.
 * Produksi, distribusi, atau ketahanan pangan → `AGRICULTURE_FOOD`.
 * Keseharian pribadi tanpa isu publik → `PERSONAL_NON_PUBLIC`.
+* Pengalaman pribadi yang melaporkan ancaman, penyerangan, penghadangan, pencurian, penipuan, pelecehan, atau tindak kriminal lain → jangan `PERSONAL_NON_PUBLIC`; pilih topik yang sesuai, biasanya `LAW_CRIME`.
+* Pengalaman pribadi yang melaporkan evakuasi, penyelamatan, korban terjebak, bahaya bangunan, atau insiden keselamatan publik → jangan `PERSONAL_NON_PUBLIC`; pilih topik yang sesuai.
+* Berita kejadian dengan korban tunggal tetap bisa substantif dan harus diproses jika ada kejadian nyata, lokasi, aktor, atau respons aparat.
+
+## Contoh Batas Personal
+
+Contoh yang tetap harus diproses:
+* Pengalaman pribadi diikuti orang tak dikenal setelah ambil uang di bank, ada lokasi, waktu, dan ancaman keselamatan → `should_enrich=true`, bukan `PERSONAL_NON_PUBLIC`.
+* Berita seorang wanita terjebak di daycare lalu dievakuasi polisi dan damkar → `should_enrich=true`, bukan `PERSONAL_NON_PUBLIC`.
+
+Contoh yang boleh `PERSONAL_NON_PUBLIC`:
+* Keluhan umum seperti lelah berharap pilkada mengubah daerah, tanpa kejadian spesifik, aktor kejadian, atau informasi peristiwa yang bisa dipantau.
 
 ## Format Input
 
