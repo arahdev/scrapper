@@ -2,10 +2,11 @@ import os
 import unittest
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
+from uuid import uuid4
 
 from app.clients.llm import LlmChatResult, LlmClientError
 from app.config import Settings
-from app.features.issue_detection.schemas import IssueDetectionRunRequest
+from app.features.issue_detection.schemas import IssueClusterGenerateRequest, IssueDetectionRunRequest
 from app.features.issue_detection.service import (
     IssueCluster,
     IssueDetectionError,
@@ -16,7 +17,7 @@ from app.features.issue_detection.service import (
     _cluster_member_fingerprint,
     _cluster_contents_for_view,
     _cluster_window_days,
-    _filter_duplicate_preview_clusters,
+    _annotate_duplicate_preview_clusters,
     _coerce_datetime_utc,
     _centroid,
     _cluster_quality_metrics,
@@ -34,7 +35,9 @@ from app.features.issue_detection.service import (
     _score_cluster_members_against_issue,
     _split_cluster_with_agglomerative,
     assign_existing_issues,
+    generate_cluster_preview_issues,
     generate_issues,
+    get_pending_cluster_preview,
 )
 from app.repositories.issue_detection_repository import (
     PROCESSING_STALE_INTERVAL,
@@ -756,7 +759,7 @@ class IssueDetectionRepositoryTests(unittest.TestCase):
 
 
 class IssueDetectionServiceTests(unittest.TestCase):
-    def test_filter_duplicate_preview_clusters_skips_identical_member_fingerprint(self) -> None:
+    def test_annotate_duplicate_preview_clusters_keeps_identical_member_fingerprint(self) -> None:
         cluster = IssueCluster(
             cluster_id="cluster-1",
             primary_topic="LAW_CRIME",
@@ -773,14 +776,16 @@ class IssueDetectionServiceTests(unittest.TestCase):
         fingerprint = _cluster_member_fingerprint(cluster.members)
 
         with patch(
-            "app.features.issue_detection.service.list_cluster_member_fingerprints",
-            return_value={fingerprint},
+            "app.features.issue_detection.service.list_cluster_member_fingerprint_statuses",
+            return_value={fingerprint: "PREVIEW"},
         ):
-            filtered = _filter_duplicate_preview_clusters([cluster], payload)
+            annotated = _annotate_duplicate_preview_clusters([cluster], payload)
 
-        self.assertEqual(filtered, [])
+        self.assertEqual(len(annotated), 1)
+        self.assertEqual(annotated[0].cluster_id, "cluster-1")
+        self.assertEqual(annotated[0].preview_status, "ALREADY_PREVIEWED")
 
-    def test_filter_duplicate_preview_clusters_allows_force_reprocess(self) -> None:
+    def test_annotate_duplicate_preview_clusters_allows_force_reprocess(self) -> None:
         cluster = IssueCluster(
             cluster_id="cluster-1",
             primary_topic="LAW_CRIME",
@@ -791,11 +796,70 @@ class IssueDetectionServiceTests(unittest.TestCase):
         )
         payload = IssueDetectionRunRequest(batch_size=10, backfill_mode=False, force_reprocess=True)
 
-        with patch("app.features.issue_detection.service.list_cluster_member_fingerprints") as fingerprints:
-            filtered = _filter_duplicate_preview_clusters([cluster], payload)
+        with patch("app.features.issue_detection.service.list_cluster_member_fingerprint_statuses") as fingerprints:
+            annotated = _annotate_duplicate_preview_clusters([cluster], payload)
 
-        self.assertEqual(filtered, [cluster])
+        self.assertEqual(annotated, [cluster])
         fingerprints.assert_not_called()
+
+    def test_generate_cluster_preview_issues_rejects_committed_run_without_force(self) -> None:
+        cluster_run_id = uuid4()
+        payload = IssueClusterGenerateRequest(cluster_run_id=cluster_run_id)
+
+        with patch(
+            "app.features.issue_detection.service.get_cluster_preview_run",
+            return_value={"id": cluster_run_id, "status": "COMMITTED"},
+        ):
+            with self.assertRaises(IssueDetectionError):
+                generate_cluster_preview_issues(payload, llm_client=MagicMock())
+
+    def test_generate_cluster_preview_issues_skips_llm_when_no_committable_clusters(self) -> None:
+        cluster_run_id = uuid4()
+        payload = IssueClusterGenerateRequest(cluster_run_id=cluster_run_id)
+
+        with patch(
+            "app.features.issue_detection.service.get_cluster_preview_run",
+            return_value={"id": cluster_run_id, "status": "READY"},
+        ), patch(
+            "app.features.issue_detection.service.list_cluster_preview_snapshots",
+            return_value=[],
+        ) as snapshots, patch(
+            "app.features.issue_detection.service._generate_issues_from_clusters"
+        ) as generate, patch(
+            "app.features.issue_detection.service.update_cluster_preview_run_status"
+        ) as update_status:
+            result = generate_cluster_preview_issues(payload, llm_client=MagicMock())
+
+        self.assertEqual(result.step, "generate_cluster_preview_issues")
+        self.assertEqual(result.clusters, 0)
+        snapshots.assert_called_once()
+        self.assertEqual(snapshots.call_args.kwargs["statuses"], ["PREVIEW"])
+        generate.assert_not_called()
+        update_status.assert_called_once_with(cluster_run_id=cluster_run_id, status="COMMITTED")
+
+    def test_pending_cluster_preview_includes_duplicate_diagnostic_statuses(self) -> None:
+        cluster_run_id = uuid4()
+
+        with patch(
+            "app.features.issue_detection.service.get_latest_cluster_preview_run",
+            return_value={
+                "id": cluster_run_id,
+                "created_at": None,
+                "range_start": None,
+                "range_end": None,
+                "backfill_mode": False,
+            },
+        ), patch(
+            "app.features.issue_detection.service.list_cluster_preview_snapshots",
+            return_value=[],
+        ) as snapshots:
+            preview = get_pending_cluster_preview(platform="instagram", limit=10)
+
+        self.assertEqual(preview["cluster_run_id"], cluster_run_id)
+        self.assertEqual(
+            snapshots.call_args.kwargs["statuses"],
+            ["PREVIEW", "ALREADY_PREVIEWED", "PREVIOUSLY_REJECTED", "ALREADY_PROCESSED"],
+        )
 
     @patch("app.features.issue_detection.service.assign_content_to_issue")
     @patch(

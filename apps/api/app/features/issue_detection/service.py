@@ -6,7 +6,7 @@ import math
 import re
 import time
 import warnings
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 from hashlib import sha1
 from pathlib import Path
@@ -26,13 +26,14 @@ from app.repositories.issue_detection_repository import (
     claim_embedding_candidates,
     create_cluster_preview_run,
     create_issue,
+    get_cluster_preview_run,
     get_latest_cluster_preview_run,
     get_social_issue_detail,
     get_issue_detection_candidate_diagnostics,
     list_active_issues,
     list_assignment_candidates,
     list_cluster_candidates,
-    list_cluster_member_fingerprints,
+    list_cluster_member_fingerprint_statuses,
     list_cluster_preview_snapshots,
     list_merge_candidate_issues,
     list_pending_clusters,
@@ -46,6 +47,7 @@ from app.repositories.issue_detection_repository import (
     save_content_embeddings,
     SocialIssueNotFoundError,
     update_cluster_preview_snapshot_status,
+    update_cluster_preview_run_status,
     update_issue_lifecycle_statuses,
 )
 
@@ -86,6 +88,7 @@ class IssueCluster:
     window_end: datetime | None = None
     subtopic_distribution: dict[str, int] | None = None
     subtopic_consistency_ratio: float = 1.0
+    preview_status: str = "PREVIEW"
 
 
 _embedding_model: Any | None = None
@@ -362,31 +365,39 @@ def generate_cluster_preview_issues(
             assignment_version=settings.issue_detection_assignment_version,
         )
         if payload.cluster_run_id is None
-        else {"id": payload.cluster_run_id}
+        else get_cluster_preview_run(cluster_run_id=payload.cluster_run_id)
     )
     if run is None:
         raise IssueDetectionError("Cluster preview run belum tersedia.")
+    if str(run.get("status")) == "COMMITTED" and not payload.force_reprocess:
+        raise IssueDetectionError("Cluster preview run sudah di-commit. Gunakan force_reprocess=true untuk commit ulang.")
     cluster_run_id = run["id"]
+    committable_statuses = ["PREVIEW"]
+    if payload.force_reprocess:
+        committable_statuses = ["PREVIEW", "GENERATED", "REJECTED", "FAILED"]
     snapshots = list_cluster_preview_snapshots(
         cluster_run_id=cluster_run_id,
         limit=settings.issue_detection_max_clusters_per_run,
-        statuses=["PREVIEW"],
+        statuses=committable_statuses,
         cluster_ids=payload.cluster_ids,
     )
     if not snapshots:
         logger.warning(
-            "Issue detection preview issue generation no clusters: platform=%s cluster_run_id=%s cluster_ids=%s",
+            "Issue detection preview issue generation no committable clusters: platform=%s cluster_run_id=%s cluster_ids=%s statuses=%s",
             payload.platform,
             cluster_run_id,
             payload.cluster_ids,
+            committable_statuses,
         )
+        if str(run.get("status")) != "COMMITTED":
+            update_cluster_preview_run_status(cluster_run_id=cluster_run_id, status="COMMITTED")
         return IssueDetectionRunResponse(step="generate_cluster_preview_issues")
     clusters = [
         _cluster_from_stored(item)
         for item in snapshots
         if len(item["members"]) >= settings.issue_detection_cluster_min_contents
     ]
-    return _generate_issues_from_clusters(
+    result = _generate_issues_from_clusters(
         payload=payload,
         clusters=clusters,
         response_step="generate_cluster_preview_issues",
@@ -394,6 +405,17 @@ def generate_cluster_preview_issues(
         job_id=job_id,
         cluster_run_id=cluster_run_id,
     )
+    update_cluster_preview_run_status(cluster_run_id=cluster_run_id, status="COMMITTED")
+    logger.warning(
+        "Issue detection preview run committed: platform=%s cluster_run_id=%s force_reprocess=%s clusters=%s assigned=%s created=%s",
+        payload.platform,
+        cluster_run_id,
+        payload.force_reprocess,
+        result.clusters,
+        result.assigned,
+        result.issues_created,
+    )
+    return result
 
 
 def _generate_issues_from_clusters(
@@ -673,15 +695,8 @@ def run_cluster_preview_pipeline(
         payload.force_reprocess,
     )
     embeddings = generate_pending_embeddings(payload)
-    assignments = assign_existing_issues(payload)
     clusters = _cluster_pending(payload)
-    clusters = _filter_duplicate_preview_clusters(clusters, payload)
-    for cluster in clusters:
-        mark_cluster_members(
-            cluster_id=cluster.cluster_id,
-            members=cluster.members,
-            assignment_version=settings.issue_detection_assignment_version,
-        )
+    clusters = _annotate_duplicate_preview_clusters(clusters, payload)
     range_start, range_end = _cluster_range(payload)
     cluster_run_id = create_cluster_preview_run(
         platform=payload.platform,
@@ -698,46 +713,58 @@ def run_cluster_preview_pipeline(
     logger.warning(
         "Issue detection preview pipeline finished: platform=%s processed=%s pending=%s clusters=%s cluster_run_id=%s",
         payload.platform,
-        embeddings.processed + assignments.processed + sum(len(cluster.members) for cluster in clusters),
-        assignments.pending,
+        embeddings.processed + sum(len(cluster.members) for cluster in clusters),
+        0,
         len(clusters),
         cluster_run_id,
     )
     return IssueDetectionRunResponse(
         step="run_cluster_preview_pipeline",
-        processed=embeddings.processed + assignments.processed + sum(len(cluster.members) for cluster in clusters),
-        assigned=assignments.assigned,
-        pending=assignments.pending,
-        failed=embeddings.failed + assignments.failed,
+        processed=embeddings.processed + sum(len(cluster.members) for cluster in clusters),
+        pending=0,
+        failed=embeddings.failed,
         clusters=len(clusters),
     )
 
 
-def _filter_duplicate_preview_clusters(
+def _annotate_duplicate_preview_clusters(
     clusters: list[IssueCluster],
     payload: IssueDetectionRunRequest,
 ) -> list[IssueCluster]:
     if payload.force_reprocess or not clusters:
         return clusters
-    existing_fingerprints = list_cluster_member_fingerprints(
+    existing_fingerprints = list_cluster_member_fingerprint_statuses(
         platform=payload.platform,
         embedding_model=settings.issue_detection_embedding_model,
         embedding_version=settings.issue_detection_embedding_version,
         assignment_version=settings.issue_detection_assignment_version,
     )
-    filtered: list[IssueCluster] = []
+    annotated: list[IssueCluster] = []
     for cluster in clusters:
         fingerprint = _cluster_member_fingerprint(cluster.members)
-        if fingerprint in existing_fingerprints:
-            logger.warning(
-                "Issue detection preview cluster skipped duplicate fingerprint: cluster_id=%s fingerprint=%s member_count=%s",
-                cluster.cluster_id,
-                fingerprint,
-                len(cluster.members),
-            )
+        previous_status = existing_fingerprints.get(fingerprint)
+        if previous_status is None:
+            annotated.append(cluster)
             continue
-        filtered.append(cluster)
-    return filtered
+        status = _duplicate_preview_status(previous_status)
+        logger.warning(
+            "Issue detection preview cluster duplicate fingerprint annotated: cluster_id=%s fingerprint=%s previous_status=%s status=%s member_count=%s",
+            cluster.cluster_id,
+            fingerprint,
+            previous_status,
+            status,
+            len(cluster.members),
+        )
+        annotated.append(replace(cluster, preview_status=status))
+    return annotated
+
+
+def _duplicate_preview_status(previous_status: str) -> str:
+    if previous_status in {"GENERATED", "ALREADY_PROCESSED"}:
+        return "ALREADY_PROCESSED"
+    if previous_status in {"REJECTED", "PREVIOUSLY_REJECTED"}:
+        return "PREVIOUSLY_REJECTED"
+    return "ALREADY_PREVIEWED"
 
 
 def get_issue_detail_with_cluster_view(*, issue_id: int, platform: str, assignment_version: str) -> dict[str, Any]:
@@ -766,7 +793,7 @@ def get_pending_cluster_preview(*, platform: str, limit: int) -> dict[str, Any]:
     stored_clusters = list_cluster_preview_snapshots(
         cluster_run_id=run["id"],
         limit=limit,
-        statuses=["PREVIEW"],
+        statuses=["PREVIEW", "ALREADY_PREVIEWED", "PREVIOUSLY_REJECTED", "ALREADY_PROCESSED"],
     )
     clusters = [_cluster_from_stored(item) for item in stored_clusters]
     overall_contents: list[dict[str, Any]] = []
@@ -1573,6 +1600,7 @@ def _cluster_snapshot_payload(cluster: IssueCluster) -> dict[str, Any]:
         "cluster_id": cluster.cluster_id,
         "primary_topic": cluster.primary_topic,
         "subtopic": cluster.subtopic,
+        "status": cluster.preview_status,
         "dominant_subtopic": cluster.subtopic,
         "subtopic_distribution": cluster.subtopic_distribution or {},
         "subtopic_consistency_ratio": cluster.subtopic_consistency_ratio,

@@ -1654,6 +1654,38 @@ def list_cluster_member_fingerprints(
     return {_cluster_member_fingerprint(list(row[0] or [])) for row in rows}
 
 
+def list_cluster_member_fingerprint_statuses(
+    *,
+    platform: str,
+    embedding_model: str,
+    embedding_version: str,
+    assignment_version: str,
+) -> dict[str, str]:
+    with db_connection() as connection:
+        with connection.cursor() as cursor:
+            cursor.execute(
+                """
+                select s.status, array_agg(m.social_content_id order by m.social_content_id)
+                from social_issue_cluster_runs r
+                join social_issue_cluster_snapshots s on s.cluster_run_id = r.id
+                join social_issue_cluster_snapshot_members m on m.cluster_snapshot_id = s.id
+                where r.platform = %s
+                  and r.embedding_model = %s
+                  and r.embedding_version = %s
+                  and r.assignment_version = %s
+                group by s.id, s.status, s.created_at
+                order by s.created_at desc
+                """,
+                (platform, embedding_model, embedding_version, assignment_version),
+            )
+            rows = cursor.fetchall()
+    statuses: dict[str, str] = {}
+    for status, content_ids in rows:
+        fingerprint = _cluster_member_fingerprint(list(content_ids or []))
+        statuses.setdefault(fingerprint, str(status))
+    return statuses
+
+
 def create_cluster_preview_run(
     *,
     platform: str,
@@ -1710,7 +1742,7 @@ def create_cluster_preview_run(
                         p10_pairwise_similarity, cluster_diameter,
                         detected_subcluster_count, created_at, updated_at
                     ) values (
-                        %s, %s, %s, %s, 'PREVIEW',
+                        %s, %s, %s, %s, %s,
                         %s, %s,
                         %s, %s,
                         %s, %s, %s
@@ -1722,6 +1754,7 @@ def create_cluster_preview_run(
                         cluster["cluster_id"],
                         cluster["primary_topic"],
                         cluster.get("subtopic"),
+                        cluster.get("status") or "PREVIEW",
                         cluster.get("mean_pairwise_similarity"),
                         cluster.get("min_pairwise_similarity"),
                         cluster.get("p10_pairwise_similarity"),
@@ -1813,6 +1846,57 @@ def get_latest_cluster_preview_run(
         "created_at": row[13],
         "updated_at": row[14],
     }
+
+
+def get_cluster_preview_run(*, cluster_run_id: UUID) -> dict[str, Any] | None:
+    with db_connection() as connection:
+        with connection.cursor() as cursor:
+            cursor.execute(
+                """
+                select id, platform, embedding_model, embedding_version, assignment_version,
+                       backfill_mode, range_start, range_end, status, cluster_count,
+                       content_count, source_job_id, payload_json, created_at, updated_at
+                from social_issue_cluster_runs
+                where id = %s
+                limit 1
+                """,
+                (cluster_run_id,),
+            )
+            row = cursor.fetchone()
+    if row is None:
+        return None
+    return {
+        "id": row[0],
+        "platform": row[1],
+        "embedding_model": row[2],
+        "embedding_version": row[3],
+        "assignment_version": row[4],
+        "backfill_mode": bool(row[5]),
+        "range_start": row[6],
+        "range_end": row[7],
+        "status": row[8],
+        "cluster_count": int(row[9]),
+        "content_count": int(row[10]),
+        "source_job_id": row[11],
+        "payload": row[12] or {},
+        "created_at": row[13],
+        "updated_at": row[14],
+    }
+
+
+def update_cluster_preview_run_status(*, cluster_run_id: UUID, status: str) -> None:
+    with db_connection() as connection:
+        with connection.cursor() as cursor:
+            cursor.execute(
+                """
+                update social_issue_cluster_runs
+                set status = %s,
+                    updated_at = now()
+                where id = %s
+                """,
+                (status, cluster_run_id),
+            )
+        connection.commit()
 
 
 def list_cluster_preview_snapshots(
