@@ -13,7 +13,9 @@ from app.features.issue_detection.service import (
     _build_event_embedding_text,
     _build_cluster_windows,
     _check_event_consistency,
+    _cluster_member_fingerprint,
     _cluster_window_days,
+    _filter_duplicate_preview_clusters,
     _coerce_datetime_utc,
     _centroid,
     _cluster_quality_metrics,
@@ -34,6 +36,7 @@ from app.features.issue_detection.service import (
 from app.repositories.issue_detection_repository import (
     PROCESSING_STALE_INTERVAL,
     claim_embedding_candidates,
+    list_cluster_candidates,
 )
 from app.tasks.issue_detection import enqueue_issue_detection
 
@@ -604,8 +607,79 @@ class IssueDetectionRepositoryTests(unittest.TestCase):
         self.assertEqual(candidates[0]["id"], 101)
         connection.commit.assert_called_once()
 
+    @patch("app.repositories.issue_detection_repository._ensure_pending_assignments_for_completed_embeddings")
+    @patch("app.repositories.issue_detection_repository.db_connection")
+    def test_list_cluster_candidates_includes_retryable_low_confidence(self, db_connection, ensure_pending) -> None:
+        connection = MagicMock()
+        cursor = MagicMock()
+        db_connection.return_value.__enter__.return_value = connection
+        connection.cursor.return_value.__enter__.return_value = cursor
+        cursor.fetchall.return_value = [
+            (101, [1.0, 0.0], "caption", "LAW_CRIME", "GENERAL", None, None, None, None, "user", "LOW_CONFIDENCE", 2)
+        ]
+
+        with patch("app.repositories.issue_detection_repository.settings.issue_detection_low_confidence_cluster_retry_limit", 3):
+            candidates = list_cluster_candidates(
+                platform="instagram",
+                embedding_model="intfloat/multilingual-e5-small",
+                embedding_version="issue-embedding-v1",
+                assignment_version="issue-assignment-v1",
+                backfill_days=7,
+            )
+
+        query, params = cursor.execute.call_args.args
+        normalized = " ".join(query.lower().split())
+        self.assertIn("ass.assignment_status = 'pending'", normalized)
+        self.assertIn("ass.assignment_status = 'low_confidence'", normalized)
+        self.assertIn("ass.cluster_retry_count < %s", normalized)
+        self.assertEqual(params[1], 3)
+        self.assertEqual(candidates[0]["assignment_status"], "LOW_CONFIDENCE")
+        self.assertEqual(candidates[0]["cluster_retry_count"], 2)
+        ensure_pending.assert_called_once()
+
 
 class IssueDetectionServiceTests(unittest.TestCase):
+    def test_filter_duplicate_preview_clusters_skips_identical_member_fingerprint(self) -> None:
+        cluster = IssueCluster(
+            cluster_id="cluster-1",
+            primary_topic="LAW_CRIME",
+            subtopic="GENERAL",
+            members=[
+                {"id": 3, "embedding": [1.0, 0.0]},
+                {"id": 1, "embedding": [1.0, 0.0]},
+                {"id": 2, "embedding": [1.0, 0.0]},
+            ],
+            centroid=[1.0, 0.0],
+            cohesion=1.0,
+        )
+        payload = IssueDetectionRunRequest(batch_size=10, backfill_mode=False)
+        fingerprint = _cluster_member_fingerprint(cluster.members)
+
+        with patch(
+            "app.features.issue_detection.service.list_cluster_member_fingerprints",
+            return_value={fingerprint},
+        ):
+            filtered = _filter_duplicate_preview_clusters([cluster], payload)
+
+        self.assertEqual(filtered, [])
+
+    def test_filter_duplicate_preview_clusters_allows_force_reprocess(self) -> None:
+        cluster = IssueCluster(
+            cluster_id="cluster-1",
+            primary_topic="LAW_CRIME",
+            subtopic="GENERAL",
+            members=[{"id": 1, "embedding": [1.0, 0.0]}],
+            centroid=[1.0, 0.0],
+            cohesion=1.0,
+        )
+        payload = IssueDetectionRunRequest(batch_size=10, backfill_mode=False, force_reprocess=True)
+
+        with patch("app.features.issue_detection.service.list_cluster_member_fingerprints") as fingerprints:
+            filtered = _filter_duplicate_preview_clusters([cluster], payload)
+
+        self.assertEqual(filtered, [cluster])
+        fingerprints.assert_not_called()
+
     @patch("app.features.issue_detection.service.assign_content_to_issue")
     @patch(
         "app.features.issue_detection.service.list_active_issues",

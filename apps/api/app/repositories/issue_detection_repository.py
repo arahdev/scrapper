@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 from datetime import UTC, datetime
+from hashlib import sha1
 from typing import Any
 from uuid import UUID, uuid4
 
@@ -13,6 +14,11 @@ PROCESSING_STALE_INTERVAL = "30 minutes"
 
 class SocialIssueNotFoundError(Exception):
     pass
+
+
+def _cluster_member_fingerprint(content_ids: list[int]) -> str:
+    raw = ",".join(str(int(content_id)) for content_id in sorted(content_ids))
+    return sha1(raw.encode("utf-8")).hexdigest()
 
 
 def create_issue_detection_job(
@@ -1495,8 +1501,21 @@ def list_cluster_candidates(
     assignment_clause = (
         "true"
         if force_reprocess
-        else "ass.assignment_status = 'PENDING' and ass.issue_id is null"
+        else """
+             ass.issue_id is null
+             and (
+               ass.assignment_status = 'PENDING'
+               or (
+                 ass.assignment_status = 'LOW_CONFIDENCE'
+                 and ass.cluster_retry_count < %s
+               )
+             )
+        """
     )
+    params: list[Any] = [assignment_version]
+    if not force_reprocess:
+        params.append(settings.issue_detection_low_confidence_cluster_retry_limit)
+    params.extend([platform, embedding_model, embedding_version, f"{backfill_days} days"])
     with db_connection() as connection:
         with connection.cursor() as cursor:
             cursor.execute(
@@ -1511,7 +1530,9 @@ def list_cluster_candidates(
                     e.location,
                     e.event_date,
                     coalesce(c.published_at, c.created_at),
-                    c.author_username
+                    c.author_username,
+                    ass.assignment_status,
+                    ass.cluster_retry_count
                 from social_contents c
                 join social_content_embeddings emb on emb.social_content_id = c.id
                 join social_content_issue_assignments ass
@@ -1537,7 +1558,7 @@ def list_cluster_candidates(
                   and coalesce(c.published_at, c.created_at) >= now() - %s::interval
                 order by e.primary_topic asc, e.subtopic asc nulls last, coalesce(c.published_at, c.created_at) asc, c.id asc
                 """,
-                (assignment_version, platform, embedding_model, embedding_version, f"{backfill_days} days"),
+                params,
             )
             rows = cursor.fetchall()
 
@@ -1553,6 +1574,8 @@ def list_cluster_candidates(
             "event_date": row[7],
             "seen_at": row[8],
             "author_username": row[9],
+            "assignment_status": row[10],
+            "cluster_retry_count": int(row[11] or 0),
         }
         for row in rows
     ]
@@ -1580,8 +1603,14 @@ def mark_cluster_members(
                     updated_at = now()
                 where social_content_id = %s
                   and assignment_version = %s
-                  and assignment_status = 'PENDING'
                   and issue_id is null
+                  and (
+                    assignment_status = 'PENDING'
+                    or (
+                      assignment_status = 'LOW_CONFIDENCE'
+                      and cluster_retry_count < %s
+                    )
+                  )
                 """,
                 [
                     (
@@ -1590,11 +1619,39 @@ def mark_cluster_members(
                         item.get("cluster_outlier_score"),
                         int(item["id"]),
                         assignment_version,
+                        settings.issue_detection_low_confidence_cluster_retry_limit,
                     )
                     for item in members
                 ],
             )
         connection.commit()
+
+
+def list_cluster_member_fingerprints(
+    *,
+    platform: str,
+    embedding_model: str,
+    embedding_version: str,
+    assignment_version: str,
+) -> set[str]:
+    with db_connection() as connection:
+        with connection.cursor() as cursor:
+            cursor.execute(
+                """
+                select array_agg(m.social_content_id order by m.social_content_id)
+                from social_issue_cluster_runs r
+                join social_issue_cluster_snapshots s on s.cluster_run_id = r.id
+                join social_issue_cluster_snapshot_members m on m.cluster_snapshot_id = s.id
+                where r.platform = %s
+                  and r.embedding_model = %s
+                  and r.embedding_version = %s
+                  and r.assignment_version = %s
+                group by s.id
+                """,
+                (platform, embedding_model, embedding_version, assignment_version),
+            )
+            rows = cursor.fetchall()
+    return {_cluster_member_fingerprint(list(row[0] or [])) for row in rows}
 
 
 def create_cluster_preview_run(
@@ -2060,6 +2117,7 @@ def apply_issue_assignment_results(
                     cluster_id = %s,
                     cluster_probability = %s,
                     cluster_outlier_score = %s,
+                    cluster_retry_count = cluster_retry_count + case when %s = 'LOW_CONFIDENCE' then 1 else 0 end,
                     assigned_at = %s,
                     updated_at = %s
                 where social_content_id = %s
@@ -2079,6 +2137,7 @@ def apply_issue_assignment_results(
                         cluster_id,
                         item.get("cluster_probability"),
                         item.get("cluster_outlier_score"),
+                        item["assignment_status"],
                         now if item["assignment_status"] == "ASSIGNED" else None,
                         now,
                         int(item["id"]),
@@ -2120,11 +2179,12 @@ def mark_cluster_low_confidence(*, content_ids: list[int], assignment_version: s
                 """
                 update social_content_issue_assignments
                 set assignment_status = 'LOW_CONFIDENCE',
+                    cluster_retry_count = cluster_retry_count + 1,
                     updated_at = now()
                 where social_content_id = any(%s)
                   and assignment_version = %s
                   and issue_id is null
-                  and assignment_status = 'PENDING'
+                  and assignment_status in ('PENDING', 'LOW_CONFIDENCE')
                 """,
                 (content_ids, assignment_version),
             )

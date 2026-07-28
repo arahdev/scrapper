@@ -32,6 +32,7 @@ from app.repositories.issue_detection_repository import (
     list_active_issues,
     list_assignment_candidates,
     list_cluster_candidates,
+    list_cluster_member_fingerprints,
     list_cluster_preview_snapshots,
     list_merge_candidate_issues,
     list_pending_clusters,
@@ -658,6 +659,7 @@ def run_cluster_preview_pipeline(
     embeddings = generate_pending_embeddings(payload)
     assignments = assign_existing_issues(payload)
     clusters = _cluster_pending(payload)
+    clusters = _filter_duplicate_preview_clusters(clusters, payload)
     for cluster in clusters:
         mark_cluster_members(
             cluster_id=cluster.cluster_id,
@@ -693,6 +695,33 @@ def run_cluster_preview_pipeline(
         failed=embeddings.failed + assignments.failed,
         clusters=len(clusters),
     )
+
+
+def _filter_duplicate_preview_clusters(
+    clusters: list[IssueCluster],
+    payload: IssueDetectionRunRequest,
+) -> list[IssueCluster]:
+    if payload.force_reprocess or not clusters:
+        return clusters
+    existing_fingerprints = list_cluster_member_fingerprints(
+        platform=payload.platform,
+        embedding_model=settings.issue_detection_embedding_model,
+        embedding_version=settings.issue_detection_embedding_version,
+        assignment_version=settings.issue_detection_assignment_version,
+    )
+    filtered: list[IssueCluster] = []
+    for cluster in clusters:
+        fingerprint = _cluster_member_fingerprint(cluster.members)
+        if fingerprint in existing_fingerprints:
+            logger.warning(
+                "Issue detection preview cluster skipped duplicate fingerprint: cluster_id=%s fingerprint=%s member_count=%s",
+                cluster.cluster_id,
+                fingerprint,
+                len(cluster.members),
+            )
+            continue
+        filtered.append(cluster)
+    return filtered
 
 
 def get_issue_detail_with_cluster_view(*, issue_id: int, platform: str, assignment_version: str) -> dict[str, Any]:
@@ -1522,13 +1551,16 @@ def _cluster_pending(payload: IssueDetectionRunRequest) -> list[IssueCluster]:
         force_reprocess=payload.force_reprocess,
     )
     grouped = _group_cluster_candidates_by_window(candidates, payload=payload)
+    candidate_status_counts = _assignment_status_distribution(candidates)
     logger.warning(
-        "Issue detection clustering candidates loaded: platform=%s backfill_mode=%s cluster_window_days=%s groups=%s total_contents=%s",
+        "Issue detection clustering candidates loaded: platform=%s backfill_mode=%s cluster_window_days=%s groups=%s total_contents=%s assignment_status_distribution=%s low_confidence_retry_limit=%s",
         payload.platform,
         payload.backfill_mode,
         cluster_window_days,
         len(grouped),
         sum(len(members) for members in grouped.values()),
+        candidate_status_counts,
+        settings.issue_detection_low_confidence_cluster_retry_limit,
     )
     if grouped:
         logger.warning(
@@ -3211,9 +3243,22 @@ def _subtopic_consistency_ratio(members: list[dict[str, Any]]) -> float:
     return max(distribution.values()) / len(members)
 
 
+def _assignment_status_distribution(members: list[dict[str, Any]]) -> dict[str, int]:
+    counts: dict[str, int] = {}
+    for member in members:
+        status = str(member.get("assignment_status") or "PENDING")
+        counts[status] = counts.get(status, 0) + 1
+    return dict(sorted(counts.items()))
+
+
 def _ids_hash(members: list[dict[str, Any]]) -> str:
     value = sum(int(member["id"]) for member in members)
     return f"{value:x}"
+
+
+def _cluster_member_fingerprint(members: list[dict[str, Any]]) -> str:
+    raw = ",".join(str(int(member["id"])) for member in sorted(members, key=lambda item: int(item["id"])))
+    return sha1(raw.encode("utf-8")).hexdigest()
 
 
 def _safe_index_name(value: str) -> str:

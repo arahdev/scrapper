@@ -74,6 +74,7 @@ class Settings(BaseSettings):
     issue_detection_cluster_cohesion_threshold: float = 0.78
     issue_detection_cluster_p10_similarity_threshold: float = 0.78
     issue_detection_cluster_dominant_subtopic_ratio_threshold: float = 0.6
+    issue_detection_low_confidence_cluster_retry_limit: int = 3
     issue_detection_subcluster_distance_threshold: float = 0.16
     issue_detection_subcluster_min_contents: int = 2
     issue_detection_duplicate_similarity_threshold: float = 0.96
@@ -233,6 +234,8 @@ class Settings(BaseSettings):
             raise ValueError("ISSUE_DETECTION_CLUSTER_P10_SIMILARITY_THRESHOLD harus berada di rentang 0 sampai 1.")
         if not 0 <= self.issue_detection_cluster_dominant_subtopic_ratio_threshold <= 1:
             raise ValueError("ISSUE_DETECTION_CLUSTER_DOMINANT_SUBTOPIC_RATIO_THRESHOLD harus berada di rentang 0 sampai 1.")
+        if self.issue_detection_low_confidence_cluster_retry_limit < 0:
+            raise ValueError("ISSUE_DETECTION_LOW_CONFIDENCE_CLUSTER_RETRY_LIMIT minimal 0.")
         if not 0 <= self.issue_detection_subcluster_distance_threshold <= 2:
             raise ValueError("ISSUE_DETECTION_SUBCLUSTER_DISTANCE_THRESHOLD harus berada di rentang 0 sampai 2.")
         if self.issue_detection_subcluster_min_contents < 2:
