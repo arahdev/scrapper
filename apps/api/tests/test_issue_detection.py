@@ -18,6 +18,7 @@ from app.features.issue_detection.service import (
     _group_cluster_candidates_by_window,
     _generate_issue_metadata_with_retries,
     _parse_issue_metadata,
+    _refine_cluster_members_by_event_metadata,
     _score_cluster_members_against_issue,
     _split_cluster_with_agglomerative,
     assign_existing_issues,
@@ -353,6 +354,33 @@ class IssueDetectionMathTests(unittest.TestCase):
             )
 
         self.assertEqual(sorted(len(group) for group in subclusters), [2, 2])
+
+    def test_refine_cluster_members_by_event_metadata_excludes_strong_conflict_only(self) -> None:
+        members = [
+            {"id": 1, "embedding": [1.0, 0.0], "caption_clean": "OpenAI update layanan", "main_entity": "OpenAI", "location": "Jakarta", "event_date": "2026-07-23"},
+            {"id": 2, "embedding": [0.99, 0.01], "caption_clean": "Update layanan OpenAI", "main_entity": "OpenAI", "location": "Jakarta Selatan", "event_date": "2026-07-24"},
+            {"id": 3, "embedding": [0.98, 0.02], "caption_clean": "Perkembangan layanan", "main_entity": "OpenAI", "location": "Jakarta", "event_date": None},
+            {"id": 4, "embedding": [0.97, 0.03], "caption_clean": "Info tambahan", "main_entity": None, "location": None, "event_date": None},
+            {"id": 5, "embedding": [0.96, 0.04], "caption_clean": "Gangguan PLN Siak", "main_entity": "PLN", "location": "Siak", "event_date": "2026-07-23"},
+        ]
+
+        refined, excluded = _refine_cluster_members_by_event_metadata(members)
+
+        self.assertEqual([item["id"] for item in refined], [1, 2, 3, 4])
+        self.assertEqual([item["id"] for item in excluded], [5])
+
+    def test_refine_cluster_members_by_event_metadata_keeps_embedding_cluster_when_refinement_too_small(self) -> None:
+        members = [
+            {"id": 1, "embedding": [1.0, 0.0], "caption_clean": "OpenAI update layanan", "main_entity": "OpenAI", "location": "Jakarta", "event_date": "2026-07-23"},
+            {"id": 2, "embedding": [0.99, 0.01], "caption_clean": "Gangguan PLN Siak", "main_entity": "PLN", "location": "Siak", "event_date": "2026-07-23"},
+            {"id": 3, "embedding": [0.98, 0.02], "caption_clean": "Gangguan PLN Siak", "main_entity": "PLN", "location": "Siak", "event_date": "2026-07-23"},
+        ]
+
+        with patch("app.features.issue_detection.service.settings.issue_detection_cluster_min_contents", 3):
+            refined, excluded = _refine_cluster_members_by_event_metadata(members)
+
+        self.assertEqual([item["id"] for item in refined], [1, 2, 3])
+        self.assertEqual(excluded, [])
 
 
 class IssueDetectionRepositoryTests(unittest.TestCase):

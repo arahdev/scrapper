@@ -1272,6 +1272,18 @@ def _build_valid_cluster(
             settings.issue_detection_cluster_min_contents,
         )
         return None
+    valid_members, metadata_excluded_members = _refine_cluster_members_by_event_metadata(valid_members)
+    if metadata_excluded_members:
+        logger.warning(
+            "Issue detection cluster metadata refined: topic=%s subtopic=%s label=%s window=%s..%s excluded_ids=%s remaining_count=%s",
+            topic,
+            subtopic,
+            label,
+            window_start.isoformat(),
+            window_end.isoformat(),
+            [int(item["id"]) for item in metadata_excluded_members],
+            len(valid_members),
+        )
     vectors = [member["embedding"] for member in valid_members]
     metrics = _cluster_quality_metrics(vectors)
     cohesion = metrics["mean_pairwise_similarity"]
@@ -1571,6 +1583,46 @@ def _exclude_low_membership_members(
             excluded.append(member)
             continue
         valid.append(member)
+    return valid, excluded
+
+
+def _refine_cluster_members_by_event_metadata(
+    members: list[dict[str, Any]],
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    profile = _cluster_event_metadata_from_members(members)
+    if not any(profile.values()):
+        return members, []
+
+    issue_facts = {
+        "normalized_text": "",
+        "location": _normalize_fact_text(profile.get("location")),
+        "event_date": _normalize_event_date(profile.get("event_date")),
+        "main_entity": _normalize_fact_text(profile.get("main_entity")),
+        "event_type": "",
+        "event_tokens": [],
+    }
+    valid: list[dict[str, Any]] = []
+    excluded: list[dict[str, Any]] = []
+    for member in members:
+        consistency = _check_event_consistency(
+            _extract_event_facts(
+                caption=str(member.get("caption_clean") or ""),
+                published_at=member.get("published_at"),
+                main_entity=member.get("main_entity"),
+                location=member.get("location"),
+                event_date=member.get("event_date"),
+            ),
+            issue_facts,
+        )
+        if consistency["status"] == "INCONSISTENT":
+            item = dict(member)
+            item["metadata_consistency_reasons"] = consistency["reasons"]
+            excluded.append(item)
+            continue
+        valid.append(member)
+
+    if len(valid) < settings.issue_detection_cluster_min_contents:
+        return members, []
     return valid, excluded
 
 
@@ -1930,10 +1982,14 @@ def _parse_issue_metadata(text: str | None) -> dict[str, Any]:
 
 
 def _cluster_event_metadata(cluster: IssueCluster) -> dict[str, Any]:
+    return _cluster_event_metadata_from_members(cluster.members)
+
+
+def _cluster_event_metadata_from_members(members: list[dict[str, Any]]) -> dict[str, Any]:
     return {
-        "main_entity": _dominant_member_fact(cluster.members, "main_entity"),
-        "location": _dominant_member_fact(cluster.members, "location"),
-        "event_date": _dominant_member_fact(cluster.members, "event_date", normalize_date=True),
+        "main_entity": _dominant_member_fact(members, "main_entity"),
+        "location": _dominant_member_fact(members, "location"),
+        "event_date": _dominant_member_fact(members, "event_date", normalize_date=True),
     }
 
 
