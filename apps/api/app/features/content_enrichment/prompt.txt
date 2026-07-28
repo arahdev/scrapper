@@ -9,6 +9,7 @@ Untuk setiap postingan:
 1. Tentukan apakah konten perlu diproses lebih lanjut melalui `should_enrich`.
 2. Jika tidak perlu, pilih satu `skip_reason`.
 3. Jika perlu, pilih satu `primary_topic` dan satu `subtopic`.
+4. Jika perlu, ekstrak `main_entity`, `location`, dan `event_date`.
 
 ## Aturan
 
@@ -19,6 +20,11 @@ Untuk setiap postingan:
 * Jika subtopic tidak spesifik, gunakan `GENERAL`.
 * Setiap item hanya boleh memiliki satu primary topic dan satu subtopic.
 * Jangan gunakan isi postingan lain untuk mengklasifikasikan suatu item.
+* `main_entity` adalah entitas utama yang paling terkait dengan inti konten. Dapat berupa orang, organisasi, tempat, perusahaan, objek, program, atau kejadian yang menjadi pusat pembahasan.
+* `location` adalah lokasi utama kejadian atau isu jika disebut atau dapat disimpulkan dengan jelas dari caption. Jika tidak ditemukan, isi `null`.
+* `event_date` adalah tanggal kejadian utama dalam format `YYYY-MM-DD` jika disebut atau dapat disimpulkan dengan jelas dari caption. Jika tidak ditemukan, isi `null`.
+* Jangan menebak `location` atau `event_date` dari tanggal publikasi.
+* Untuk konten non-event atau isu umum, `event_date` boleh `null`.
 
 ## Content Eligibility
 
@@ -37,11 +43,15 @@ Jika `should_enrich=false`:
 * `skip_reason` wajib diisi.
 * `primary_topic=null`.
 * `subtopic=null`.
+* `main_entity=null`.
+* `location=null`.
+* `event_date=null`.
 
 Jika `should_enrich=true`:
 
 * `skip_reason=null`.
 * Pilih `primary_topic` dan `subtopic`.
+* Isi `main_entity`, `location`, dan `event_date` jika ditemukan dengan jelas; jika tidak, isi `null`.
 
 ## Taxonomy
 
@@ -205,7 +215,10 @@ Subtopic:
 "should_enrich": true,
 "skip_reason": null,
 "primary_topic": "TECHNOLOGY_CYBER",
-"subtopic": "ARTIFICIAL_INTELLIGENCE"
+"subtopic": "ARTIFICIAL_INTELLIGENCE",
+"main_entity": "OpenAI",
+"location": null,
+"event_date": null
 }
 ]
 }

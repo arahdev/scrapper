@@ -4,6 +4,7 @@ import hashlib
 import json
 import logging
 from dataclasses import dataclass
+from datetime import date
 from pathlib import Path
 from typing import Any
 
@@ -31,7 +32,7 @@ from app.repositories.content_enrichment_repository import (
     save_content_enrichment_results,
 )
 
-PROMPT_VERSION = "content-enrichment-v1"
+PROMPT_VERSION = "content-enrichment-v2"
 PROMPT_PATH = Path(__file__).resolve().with_name("prompt.txt")
 LOG_TEXT_LIMIT = 12_000
 
@@ -819,6 +820,29 @@ def _allocate_token_count(
     return allocated
 
 
+def _normalize_optional_text(value: Any, *, max_length: int) -> str | None:
+    if value is None:
+        return None
+    normalized = str(value).strip()
+    if not normalized:
+        return None
+    return normalized[:max_length]
+
+
+def _normalize_event_date(value: Any) -> str | None:
+    if value in {None, ""}:
+        return None
+    if isinstance(value, date):
+        return value.isoformat()
+    raw = str(value).strip()
+    if not raw:
+        return None
+    try:
+        return date.fromisoformat(raw).isoformat()
+    except ValueError as exc:
+        raise ContentEnrichmentError("Field event_date harus berformat YYYY-MM-DD atau null.") from exc
+
+
 def _parse_llm_results(content: str, *, expected_ids: list[int]) -> list[dict[str, Any]]:
     normalized_content = _normalize_llm_json_content(content)
     try:
@@ -847,20 +871,41 @@ def _parse_llm_results(content: str, *, expected_ids: list[int]) -> list[dict[st
         if content_id in parsed_by_id:
             raise ContentEnrichmentError("LLM response berisi id duplikat.")
 
-        required_fields = {"id", "should_enrich", "skip_reason", "primary_topic", "subtopic"}
+        required_fields = {
+            "id",
+            "should_enrich",
+            "skip_reason",
+            "primary_topic",
+            "subtopic",
+            "main_entity",
+            "location",
+            "event_date",
+        }
         if not required_fields.issubset(item):
             raise ContentEnrichmentError("Field result LLM tidak lengkap.")
         should_enrich = item.get("should_enrich")
         skip_reason = item.get("skip_reason")
         primary_topic = item.get("primary_topic")
         subtopic = item.get("subtopic")
+        main_entity = _normalize_optional_text(item.get("main_entity"), max_length=180)
+        location = _normalize_optional_text(item.get("location"), max_length=180)
+        event_date = _normalize_event_date(item.get("event_date"))
         if not isinstance(should_enrich, bool):
             raise ContentEnrichmentError("Field should_enrich harus boolean.")
         if should_enrich:
             if skip_reason is not None or not primary_topic or not subtopic:
                 raise ContentEnrichmentError("Result enriched wajib punya topic/subtopic dan skip_reason null.")
-        elif not skip_reason or primary_topic is not None or subtopic is not None:
-            raise ContentEnrichmentError("Result skipped wajib punya skip_reason dan topic/subtopic null.")
+        elif (
+            not skip_reason
+            or primary_topic is not None
+            or subtopic is not None
+            or main_entity is not None
+            or location is not None
+            or event_date is not None
+        ):
+            raise ContentEnrichmentError(
+                "Result skipped wajib punya skip_reason dan semua field enrichment lain null."
+            )
 
         if skip_reason is not None and not isinstance(skip_reason, str):
             raise ContentEnrichmentError("Field skip_reason harus string atau null.")
@@ -868,6 +913,10 @@ def _parse_llm_results(content: str, *, expected_ids: list[int]) -> list[dict[st
             raise ContentEnrichmentError("Field primary_topic harus string atau null.")
         if subtopic is not None and not isinstance(subtopic, str):
             raise ContentEnrichmentError("Field subtopic harus string atau null.")
+        if item.get("main_entity") is not None and not isinstance(item.get("main_entity"), str):
+            raise ContentEnrichmentError("Field main_entity harus string atau null.")
+        if item.get("location") is not None and not isinstance(item.get("location"), str):
+            raise ContentEnrichmentError("Field location harus string atau null.")
 
         parsed_by_id[content_id] = {
             "id": int(content_id),
@@ -875,6 +924,9 @@ def _parse_llm_results(content: str, *, expected_ids: list[int]) -> list[dict[st
             "skip_reason": skip_reason,
             "primary_topic": primary_topic,
             "subtopic": subtopic,
+            "main_entity": main_entity,
+            "location": location,
+            "event_date": event_date,
         }
     missing_ids = expected_id_texts - set(parsed_by_id)
     if missing_ids:

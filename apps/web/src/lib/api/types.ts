@@ -261,6 +261,9 @@ export type ContentEnrichmentItem = {
   skip_reason?: string | null;
   primary_topic?: string | null;
   subtopic?: string | null;
+  main_entity?: string | null;
+  location?: string | null;
+  event_date?: string | null;
   error_message?: string | null;
   processed_at?: string | null;
   caption_clean?: string | null;
@@ -530,6 +533,9 @@ export type SocialContentManagementItem = {
   skip_reason: string | null;
   primary_topic: string | null;
   subtopic: string | null;
+  main_entity: string | null;
+  location: string | null;
+  event_date: string | null;
   enrichment_status: SocialContentEnrichmentStatus;
   issue_id: number | null;
   issue_name: string | null;

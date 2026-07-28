@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import date, datetime
 from typing import Literal
 
 from pydantic import BaseModel, Field
@@ -33,6 +33,9 @@ class ContentEnrichmentItem(BaseModel):
     skip_reason: str | None = None
     primary_topic: str | None = None
     subtopic: str | None = None
+    main_entity: str | None = None
+    location: str | None = None
+    event_date: date | None = None
     error_message: str | None = None
     processed_at: datetime | None = None
     caption_clean: str | None = None

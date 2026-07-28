@@ -38,6 +38,9 @@ class SocialContentManagementListItem(BaseModel):
     skip_reason: str | None = None
     primary_topic: str | None = None
     subtopic: str | None = None
+    main_entity: str | None = None
+    location: str | None = None
+    event_date: date | None = None
     enrichment_status: ContentEnrichmentStatus
     issue_id: int | None = None
     issue_name: str | None = None

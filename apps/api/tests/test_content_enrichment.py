@@ -53,14 +53,20 @@ class ContentEnrichmentParserTests(unittest.TestCase):
                   "should_enrich": true,
                   "skip_reason": null,
                   "primary_topic": "TECHNOLOGY_CYBER",
-                  "subtopic": "ARTIFICIAL_INTELLIGENCE"
+                  "subtopic": "ARTIFICIAL_INTELLIGENCE",
+                  "main_entity": "OpenAI",
+                  "location": null,
+                  "event_date": null
                 },
                 {
                   "id": "102",
                   "should_enrich": false,
                   "skip_reason": "LOW_INFORMATION",
                   "primary_topic": null,
-                  "subtopic": null
+                  "subtopic": null,
+                  "main_entity": null,
+                  "location": null,
+                  "event_date": null
                 }
               ]
             }
@@ -69,6 +75,7 @@ class ContentEnrichmentParserTests(unittest.TestCase):
         )
 
         self.assertEqual(results[0]["primary_topic"], "TECHNOLOGY_CYBER")
+        self.assertEqual(results[0]["main_entity"], "OpenAI")
         self.assertEqual(results[1]["skip_reason"], "LOW_INFORMATION")
 
     def test_parse_llm_results_rejects_reordered_ids(self) -> None:
@@ -82,7 +89,10 @@ class ContentEnrichmentParserTests(unittest.TestCase):
                       "should_enrich": true,
                       "skip_reason": null,
                       "primary_topic": "TECHNOLOGY_CYBER",
-                      "subtopic": "GENERAL"
+                      "subtopic": "GENERAL",
+                      "main_entity": "OpenAI",
+                      "location": null,
+                      "event_date": null
                     }
                   ]
                 }
@@ -101,9 +111,10 @@ class FakeLlmClient:
             content=(
                 '{"results": ['
                 '{"id": "1", "should_enrich": true, "skip_reason": null, '
-                '"primary_topic": "TECHNOLOGY_CYBER", "subtopic": "ARTIFICIAL_INTELLIGENCE"},'
+                '"primary_topic": "TECHNOLOGY_CYBER", "subtopic": "ARTIFICIAL_INTELLIGENCE", '
+                '"main_entity": "OpenAI", "location": null, "event_date": null},'
                 '{"id": "2", "should_enrich": false, "skip_reason": "LOW_INFORMATION", '
-                '"primary_topic": null, "subtopic": null}'
+                '"primary_topic": null, "subtopic": null, "main_entity": null, "location": null, "event_date": null}'
                 "]}"
             ),
             model="gpt-4o-mini",
@@ -149,6 +160,9 @@ def result_json(ids: list[int]) -> str:
                     "skip_reason": None,
                     "primary_topic": "TECHNOLOGY_CYBER",
                     "subtopic": "GENERAL",
+                    "main_entity": f"Entity {content_id}",
+                    "location": None,
+                    "event_date": None,
                 }
                 for content_id in ids
             ]
@@ -211,6 +225,9 @@ class ContentEnrichmentServiceTests(unittest.TestCase):
                 "skip_reason": None,
                 "primary_topic": "TECHNOLOGY_CYBER",
                 "subtopic": "GENERAL",
+                "main_entity": "Entity 1",
+                "location": None,
+                "event_date": None,
             },
             {
                 "id": 2,
@@ -218,6 +235,9 @@ class ContentEnrichmentServiceTests(unittest.TestCase):
                 "skip_reason": None,
                 "primary_topic": "TECHNOLOGY_CYBER",
                 "subtopic": "ARTIFICIAL_INTELLIGENCE",
+                "main_entity": "Entity 2",
+                "location": "Jakarta",
+                "event_date": "2026-07-23",
             },
         ]
 
@@ -239,8 +259,8 @@ class ContentEnrichmentServiceTests(unittest.TestCase):
             """
             {
               "results": [
-                {"id": "2", "should_enrich": false, "skip_reason": "LOW_INFORMATION", "primary_topic": null, "subtopic": null},
-                {"id": "1", "should_enrich": true, "skip_reason": null, "primary_topic": "TECHNOLOGY_CYBER", "subtopic": "GENERAL"}
+                {"id": "2", "should_enrich": false, "skip_reason": "LOW_INFORMATION", "primary_topic": null, "subtopic": null, "main_entity": null, "location": null, "event_date": null},
+                {"id": "1", "should_enrich": true, "skip_reason": null, "primary_topic": "TECHNOLOGY_CYBER", "subtopic": "GENERAL", "main_entity": "OpenAI", "location": null, "event_date": null}
               ]
             }
             """,
@@ -261,7 +281,7 @@ class ContentEnrichmentServiceTests(unittest.TestCase):
             ```json
             {
               "results": [
-                {"id": "1", "should_enrich": true, "skip_reason": null, "primary_topic": "TECHNOLOGY_CYBER", "subtopic": "GENERAL"}
+                {"id": "1", "should_enrich": true, "skip_reason": null, "primary_topic": "TECHNOLOGY_CYBER", "subtopic": "GENERAL", "main_entity": "OpenAI", "location": null, "event_date": null}
               ]
             }
             ```
@@ -308,7 +328,7 @@ class ContentEnrichmentServiceTests(unittest.TestCase):
                 platform="instagram",
                 provider="sumopod",
                 model_name="gpt-4o-mini",
-                prompt_version="content-enrichment-v1",
+                prompt_version="content-enrichment-v2",
                 batch_number=1,
                 input_text_hashes={content_id: f"hash-{content_id}" for content_id in range(1, 6)},
             )
@@ -345,7 +365,7 @@ class ContentEnrichmentServiceTests(unittest.TestCase):
                 platform="instagram",
                 provider="sumopod",
                 model_name="gpt-4o-mini",
-                prompt_version="content-enrichment-v1",
+                prompt_version="content-enrichment-v2",
                 batch_number=1,
                 input_text_hashes={content_id: f"hash-{content_id}" for content_id in range(1, 6)},
             )
@@ -372,7 +392,7 @@ class ContentEnrichmentServiceTests(unittest.TestCase):
             platform="instagram",
             provider="sumopod",
             model_name="gpt-4o-mini",
-            prompt_version="content-enrichment-v1",
+            prompt_version="content-enrichment-v2",
             batch_number=1,
             input_text_hashes={1: "hash-1"},
         )
@@ -395,16 +415,16 @@ class ContentEnrichmentServiceTests(unittest.TestCase):
             [
                 llm_result(
                     '{"results":['
-                    '{"id":"1","should_enrich":true,"skip_reason":null,"primary_topic":"TECHNOLOGY_CYBER","subtopic":"GENERAL"},'
-                    '{"id":"2","should_enrich":false,"skip_reason":"LOW_INFORMATION","primary_topic":null,"subtopic":null}'
+                    '{"id":"1","should_enrich":true,"skip_reason":null,"primary_topic":"TECHNOLOGY_CYBER","subtopic":"GENERAL","main_entity":"OpenAI","location":null,"event_date":null},'
+                    '{"id":"2","should_enrich":false,"skip_reason":"LOW_INFORMATION","primary_topic":null,"subtopic":null,"main_entity":null,"location":null,"event_date":null}'
                     "]}",
                     finish_reason="length",
                 ),
                 llm_result(
-                    '{"results":[{"id":"1","should_enrich":true,"skip_reason":null,"primary_topic":"TECHNOLOGY_CYBER","subtopic":"GENERAL"}]}'
+                    '{"results":[{"id":"1","should_enrich":true,"skip_reason":null,"primary_topic":"TECHNOLOGY_CYBER","subtopic":"GENERAL","main_entity":"OpenAI","location":null,"event_date":null}]}'
                 ),
                 llm_result(
-                    '{"results":[{"id":"2","should_enrich":false,"skip_reason":"LOW_INFORMATION","primary_topic":null,"subtopic":null}]}'
+                    '{"results":[{"id":"2","should_enrich":false,"skip_reason":"LOW_INFORMATION","primary_topic":null,"subtopic":null,"main_entity":null,"location":null,"event_date":null}]}'
                 ),
             ]
         )
@@ -417,7 +437,7 @@ class ContentEnrichmentServiceTests(unittest.TestCase):
                 platform="instagram",
                 provider="sumopod",
                 model_name="gpt-4o-mini",
-                prompt_version="content-enrichment-v1",
+                prompt_version="content-enrichment-v2",
                 batch_number=1,
                 input_text_hashes={1: "hash-1", 2: "hash-2"},
             )
@@ -440,7 +460,7 @@ class ContentEnrichmentServiceTests(unittest.TestCase):
             [
                 llm_result('{"results":[', finish_reason="length"),
                 llm_result(
-                    '{"results":[{"id":"1","should_enrich":true,"skip_reason":null,"primary_topic":"TECHNOLOGY_CYBER","subtopic":"GENERAL"}]}'
+                    '{"results":[{"id":"1","should_enrich":true,"skip_reason":null,"primary_topic":"TECHNOLOGY_CYBER","subtopic":"GENERAL","main_entity":"OpenAI","location":null,"event_date":null}]}'
                 ),
                 llm_result('{"results":[', finish_reason="length"),
             ]
@@ -454,7 +474,7 @@ class ContentEnrichmentServiceTests(unittest.TestCase):
                 platform="instagram",
                 provider="sumopod",
                 model_name="gpt-4o-mini",
-                prompt_version="content-enrichment-v1",
+                prompt_version="content-enrichment-v2",
                 batch_number=1,
                 input_text_hashes={1: "hash-1", 2: "hash-2"},
             )
@@ -552,7 +572,7 @@ class ContentEnrichmentDispatchTests(unittest.TestCase):
                 "platform": "instagram",
                 "provider": "sumopod",
                 "model": "gpt-4o-mini",
-                "prompt_version": "content-enrichment-v1",
+                "prompt_version": "content-enrichment-v2",
                 "summary": {
                     "eligible_content_count": 2,
                     "pending_count": 0,
@@ -590,7 +610,7 @@ class ContentEnrichmentRepositoryTests(unittest.TestCase):
         candidates = list_content_enrichment_candidates(
             platform="instagram",
             provider="sumopod",
-            prompt_version="content-enrichment-v1",
+            prompt_version="content-enrichment-v2",
             model_name="MiniMax-M2.7-highspeed",
             limit=2,
         )
@@ -627,11 +647,14 @@ class ContentEnrichmentRepositoryTests(unittest.TestCase):
                     "skip_reason": None,
                     "primary_topic": "TECHNOLOGY_CYBER",
                     "subtopic": "ARTIFICIAL_INTELLIGENCE",
+                    "main_entity": "OpenAI",
+                    "location": "San Francisco",
+                    "event_date": "2026-07-23",
                 }
             ],
             provider="sumopod",
             model_name="gpt-4o-mini",
-            prompt_version="content-enrichment-v1",
+            prompt_version="content-enrichment-v2",
             input_text_hashes={101: "hash-101"},
             input_token_count=12,
             output_token_count=8,
@@ -639,20 +662,23 @@ class ContentEnrichmentRepositoryTests(unittest.TestCase):
 
         _sql, rows = cursor.executemany.call_args_list[0].args
         self.assertEqual(len(rows), 1)
-        self.assertEqual(len(rows[0]), 13)
+        self.assertEqual(len(rows[0]), 16)
         self.assertEqual(rows[0][0], 101)
         self.assertEqual(rows[0][1], 77)
         self.assertEqual(rows[0][2], True)
         self.assertIsNone(rows[0][3])
         self.assertEqual(rows[0][4], "TECHNOLOGY_CYBER")
         self.assertEqual(rows[0][5], "ARTIFICIAL_INTELLIGENCE")
-        self.assertEqual(rows[0][6], "DONE")
-        self.assertEqual(rows[0][7], "hash-101")
-        self.assertEqual(rows[0][8], 12)
-        self.assertEqual(rows[0][9], 8)
-        self.assertIsNotNone(rows[0][10])
-        self.assertIsNotNone(rows[0][11])
-        self.assertIsNotNone(rows[0][12])
+        self.assertEqual(rows[0][6], "OpenAI")
+        self.assertEqual(rows[0][7], "San Francisco")
+        self.assertEqual(rows[0][8], "2026-07-23")
+        self.assertEqual(rows[0][9], "DONE")
+        self.assertEqual(rows[0][10], "hash-101")
+        self.assertEqual(rows[0][11], 12)
+        self.assertEqual(rows[0][12], 8)
+        self.assertIsNotNone(rows[0][13])
+        self.assertIsNotNone(rows[0][14])
+        self.assertIsNotNone(rows[0][15])
         embedding_sql, embedding_rows = cursor.executemany.call_args_list[1].args
         self.assertIn("social_content_embeddings", embedding_sql)
         self.assertEqual(embedding_rows, [(101, "intfloat/multilingual-e5-small", "issue-embedding-v1")])
@@ -677,6 +703,9 @@ class ContentEnrichmentRepositoryTests(unittest.TestCase):
                     "skip_reason": None,
                     "primary_topic": "TECHNOLOGY_CYBER",
                     "subtopic": "ARTIFICIAL_INTELLIGENCE",
+                    "main_entity": "OpenAI",
+                    "location": None,
+                    "event_date": None,
                 },
                 {
                     "id": 102,
@@ -684,21 +713,24 @@ class ContentEnrichmentRepositoryTests(unittest.TestCase):
                     "skip_reason": "LOW_INFORMATION",
                     "primary_topic": None,
                     "subtopic": None,
+                    "main_entity": None,
+                    "location": None,
+                    "event_date": None,
                 },
             ],
             provider="sumopod",
             model_name="gpt-4o-mini",
-            prompt_version="content-enrichment-v1",
+            prompt_version="content-enrichment-v2",
             input_text_hashes={101: "hash-101", 102: "hash-102"},
             input_token_count={101: 7, 102: 5},
             output_token_count={101: 6, 102: 2},
         )
 
         _sql, rows = cursor.executemany.call_args_list[0].args
-        self.assertEqual(rows[0][8], 7)
-        self.assertEqual(rows[0][9], 6)
-        self.assertEqual(rows[1][8], 5)
-        self.assertEqual(rows[1][9], 2)
+        self.assertEqual(rows[0][11], 7)
+        self.assertEqual(rows[0][12], 6)
+        self.assertEqual(rows[1][11], 5)
+        self.assertEqual(rows[1][12], 2)
 
 
 if __name__ == "__main__":

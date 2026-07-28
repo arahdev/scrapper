@@ -7,7 +7,7 @@ from app.config import settings
 from app.db import db_connection
 from app.features.shared.platforms import PlatformName
 
-SAVE_RESULT_PARAM_COUNT = 13
+SAVE_RESULT_PARAM_COUNT = 16
 PROCESSING_STALE_INTERVAL = "30 minutes"
 
 
@@ -142,6 +142,9 @@ def save_content_enrichment_results(
                         result.get("skip_reason"),
                         result.get("primary_topic"),
                         result.get("subtopic"),
+                        result.get("main_entity"),
+                        result.get("location"),
+                        result.get("event_date"),
                         status,
                         input_text_hashes.get(content_id),
                         _token_count_for_content(input_token_count, content_id),
@@ -162,18 +165,23 @@ def save_content_enrichment_results(
                 """
                 insert into social_content_enrichments (
                     social_content_id, config_id, should_enrich, skip_reason, primary_topic,
-                    subtopic, enrichment_status, input_text_hash, input_token_count,
-                    output_token_count, processed_at, created_at, updated_at
+                    subtopic, main_entity, location, event_date, enrichment_status,
+                    input_text_hash, input_token_count, output_token_count,
+                    processed_at, created_at, updated_at
                 ) values (
                     %s, %s, %s, %s, %s,
+                    %s, %s, %s, %s, %s,
                     %s, %s, %s, %s,
-                    %s, %s, %s, %s
+                    %s, %s, %s
                 )
                 on conflict (social_content_id, config_id) do update
                 set should_enrich = excluded.should_enrich,
                     skip_reason = excluded.skip_reason,
                     primary_topic = excluded.primary_topic,
                     subtopic = excluded.subtopic,
+                    main_entity = excluded.main_entity,
+                    location = excluded.location,
+                    event_date = excluded.event_date,
                     enrichment_status = excluded.enrichment_status,
                     input_text_hash = excluded.input_text_hash,
                     input_token_count = excluded.input_token_count,
@@ -372,7 +380,8 @@ def list_recent_content_enrichments(
             cursor.execute(
                 """
                 select e.social_content_id, e.enrichment_status, e.should_enrich, e.skip_reason,
-                       e.primary_topic, e.subtopic, e.error_message, e.processed_at, c.caption_clean
+                       e.primary_topic, e.subtopic, e.main_entity, e.location, e.event_date,
+                       e.error_message, e.processed_at, c.caption_clean
                 from social_content_enrichments e
                 join social_contents c on c.id = e.social_content_id
                 where c.platform = %s
@@ -392,9 +401,12 @@ def list_recent_content_enrichments(
             "skip_reason": row[3],
             "primary_topic": row[4],
             "subtopic": row[5],
-            "error_message": row[6],
-            "processed_at": row[7],
-            "caption_clean": row[8],
+            "main_entity": row[6],
+            "location": row[7],
+            "event_date": row[8],
+            "error_message": row[9],
+            "processed_at": row[10],
+            "caption_clean": row[11],
         }
         for row in rows
     ]
