@@ -19,6 +19,8 @@ from app.features.issue_detection.service import (
     _generate_issue_metadata_with_retries,
     _parse_issue_metadata,
     _refine_cluster_members_by_event_metadata,
+    _representative_count,
+    _select_issue_metadata_representatives,
     _score_cluster_members_against_issue,
     _split_cluster_with_agglomerative,
     assign_existing_issues,
@@ -61,7 +63,7 @@ class IssueDetectionMathTests(unittest.TestCase):
         )
 
         self.assertTrue(parsed["is_valid_issue"])
-        self.assertEqual(parsed["issue_scope"], "SPECIFIC")
+        self.assertEqual(parsed["issue_scope"], "SPECIFIC_EVENT")
 
     def test_parse_issue_metadata_rejects_none_output(self) -> None:
         with self.assertRaises(IssueDetectionError) as context:
@@ -94,8 +96,18 @@ class IssueDetectionMathTests(unittest.TestCase):
         )
 
         self.assertEqual(parsed["issue_name"], "Gangguan layanan publik")
+        self.assertEqual(parsed["issue_scope"], "GENERAL_ISSUE")
         self.assertEqual(parsed["canonical_event_summary"], "Gangguan layanan PLN di Jakarta")
         self.assertTrue(parsed["is_single_event"])
+
+    def test_parse_issue_metadata_accepts_ongoing_case_without_single_event(self) -> None:
+        parsed = _parse_issue_metadata(
+            '{"issue_name":"Kasus dugaan korupsi proyek","issue_scope":"ONGOING_CASE","is_valid_issue":true,"is_single_event":false,"event_type":"penyelidikan kasus","canonical_event_summary":"Perkembangan kasus dugaan korupsi proyek mencakup penggeledahan, bantahan, dan penetapan tersangka.","reason":""}'
+        )
+
+        self.assertTrue(parsed["is_valid_issue"])
+        self.assertFalse(parsed["is_single_event"])
+        self.assertEqual(parsed["issue_scope"], "ONGOING_CASE")
 
     def test_parse_issue_metadata_accepts_invalid_issue_with_empty_scope(self) -> None:
         parsed = _parse_issue_metadata(
@@ -333,6 +345,50 @@ class IssueDetectionMathTests(unittest.TestCase):
         self.assertEqual(results[0]["event_consistency_status"], "UNKNOWN")
         self.assertEqual(results[0]["assignment_status"], "ASSIGNED")
 
+    def test_score_cluster_members_assigns_related_update_with_shared_anchor(self) -> None:
+        cluster = IssueCluster(
+            cluster_id="cluster-related",
+            primary_topic="LAW_CRIME",
+            subtopic="GENERAL",
+            members=[
+                {
+                    "id": 1,
+                    "embedding": [0.75, 0.25],
+                    "cluster_probability": 0.9,
+                    "cluster_outlier_score": 0.1,
+                    "caption_clean": "Update penyelidikan kasus OpenAI di Jakarta.",
+                    "published_at": None,
+                    "main_entity": "OpenAI",
+                    "location": "Jakarta",
+                    "event_date": "2026-07-30",
+                },
+            ],
+            centroid=[1.0, 0.0],
+            cohesion=0.9,
+        )
+
+        with patch("app.features.issue_detection.service.settings.issue_detection_assignment_threshold", 0.82), patch(
+            "app.features.issue_detection.service.settings.issue_detection_member_borderline_threshold", 0.72
+        ):
+            results = _score_cluster_members_against_issue(
+                cluster,
+                [1.0, 0.0],
+                issue_metadata={
+                    "issue_name": "Kasus OpenAI Jakarta",
+                    "issue_scope": "ONGOING_CASE",
+                    "is_valid_issue": True,
+                    "is_single_event": False,
+                    "event_type": "penyelidikan kasus",
+                    "main_entity": "OpenAI",
+                    "location": "Jakarta",
+                    "event_date": "2026-07-23",
+                    "canonical_event_summary": "Perkembangan penyelidikan kasus OpenAI di Jakarta.",
+                },
+            )
+
+        self.assertEqual(results[0]["relation_type"], "RELATED_UPDATE")
+        self.assertEqual(results[0]["assignment_status"], "ASSIGNED")
+
     def test_split_cluster_with_agglomerative_separates_bimodal_members(self) -> None:
         members = [
             {"id": 1, "embedding": [1.0, 0.0], "caption_clean": "Banjir Siak", "author_username": "a"},
@@ -381,6 +437,30 @@ class IssueDetectionMathTests(unittest.TestCase):
 
         self.assertEqual([item["id"] for item in refined], [1, 2, 3])
         self.assertEqual(excluded, [])
+
+    def test_representative_count_is_dynamic(self) -> None:
+        self.assertEqual(_representative_count(5), 5)
+        self.assertEqual(_representative_count(6), 5)
+        self.assertEqual(_representative_count(15), 5)
+        self.assertEqual(_representative_count(16), 7)
+
+    def test_select_issue_metadata_representatives_uses_more_than_three_for_medium_cluster(self) -> None:
+        members = [
+            {"id": index, "embedding": [1.0, index / 100], "caption_clean": f"Caption informatif {index} tentang update kasus OpenAI di Jakarta.", "main_entity": "OpenAI", "location": "Jakarta", "event_date": "2026-07-23"}
+            for index in range(1, 7)
+        ]
+        cluster = IssueCluster(
+            cluster_id="cluster-representatives",
+            primary_topic="TECHNOLOGY",
+            subtopic="GENERAL",
+            members=members,
+            centroid=[1.0, 0.0],
+            cohesion=0.9,
+        )
+
+        selected = _select_issue_metadata_representatives(cluster)
+
+        self.assertEqual(len(selected), 5)
 
 
 class IssueDetectionRepositoryTests(unittest.TestCase):
@@ -487,9 +567,9 @@ class IssueDetectionServiceTests(unittest.TestCase):
             result = _generate_issue_metadata_with_retries(cluster, client=client)
 
         self.assertIsNotNone(result)
-        self.assertEqual(result["issue_scope"], "GENERAL")
-        self.assertEqual(client.chat_completion.call_args_list[0].kwargs["max_tokens"], 512)
-        self.assertEqual(client.chat_completion.call_args_list[1].kwargs["max_tokens"], 600)
+        self.assertEqual(result["issue_scope"], "GENERAL_ISSUE")
+        self.assertEqual(client.chat_completion.call_args_list[0].kwargs["max_tokens"], 1000)
+        self.assertEqual(client.chat_completion.call_args_list[1].kwargs["max_tokens"], 1000)
 
     @patch("app.features.issue_detection.service.time.sleep")
     def test_generate_issue_metadata_returns_none_after_empty_retry_exhausted(self, _sleep) -> None:
@@ -509,12 +589,13 @@ class IssueDetectionServiceTests(unittest.TestCase):
         client.chat_completion.side_effect = [
             LlmClientError("empty", finish_reason="length", content="\n", content_is_empty=True, reasoning_only=True),
             LlmClientError("still empty", finish_reason="length", content="\n", content_is_empty=True, reasoning_only=True),
+            LlmClientError("still empty", finish_reason="length", content="\n", content_is_empty=True, reasoning_only=True),
         ]
 
         result = _generate_issue_metadata_with_retries(cluster, client=client)
 
         self.assertIsNone(result)
-        self.assertEqual(client.chat_completion.call_count, 2)
+        self.assertEqual(client.chat_completion.call_count, 3)
 
     def test_parse_issue_metadata_rejects_truncated_json(self) -> None:
         with self.assertRaises(IssueDetectionError) as context:
@@ -563,8 +644,8 @@ class IssueDetectionServiceTests(unittest.TestCase):
 
         self.assertIsNotNone(result)
         self.assertEqual(result["canonical_event_summary"], "Gangguan layanan PLN di Jakarta")
-        self.assertEqual(client.chat_completion.call_count, 3)
-        self.assertEqual(client.chat_completion.call_args_list[1].kwargs["max_tokens"], 700)
+        self.assertEqual(client.chat_completion.call_count, 2)
+        self.assertEqual(client.chat_completion.call_args_list[1].kwargs["max_tokens"], 1000)
 
     @patch("app.features.issue_detection.service.time.sleep")
     def test_generate_issue_metadata_retry_exhausted_has_clear_error_logging_state(self, _sleep) -> None:
@@ -610,15 +691,6 @@ class IssueDetectionServiceTests(unittest.TestCase):
                     usage=SimpleNamespace(prompt_tokens=60, completion_tokens=40),
                 ),
             ),
-            LlmChatResult(
-                content=broken,
-                model="MiniMax-M2.7-highspeed",
-                provider="sumopod",
-                raw=SimpleNamespace(
-                    choices=[SimpleNamespace(finish_reason="stop")],
-                    usage=SimpleNamespace(prompt_tokens=50, completion_tokens=40),
-                ),
-            ),
         ]
 
         with patch("app.features.issue_detection.service.add_issue_detection_job_tokens"), patch(
@@ -627,7 +699,7 @@ class IssueDetectionServiceTests(unittest.TestCase):
             result = _generate_issue_metadata_with_retries(cluster, client=client)
 
         self.assertIsNone(result)
-        self.assertEqual(client.chat_completion.call_count, 4)
+        self.assertEqual(client.chat_completion.call_count, 3)
         self.assertTrue(any("error_kind=" in str(call) for call in logger.warning.call_args_list))
         self.assertTrue(any("raw=" in str(call) for call in logger.warning.call_args_list))
 

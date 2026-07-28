@@ -80,6 +80,11 @@ class Settings(BaseSettings):
     issue_detection_duplicate_dominance_threshold: float = 0.6
     issue_detection_llm_max_text_tokens_per_caption: int = 220
     issue_generation_max_tokens: int = 512
+    issue_detection_representative_max: int = 7
+    issue_detection_caption_max_chars: int = 800
+    issue_detection_total_caption_max_tokens: int = 1200
+    issue_detection_cluster_profile_max_tokens: int = 250
+    issue_detection_llm_max_output_tokens: int = 1000
     issue_detection_max_embeddings_per_run: int = 200
     issue_detection_max_assignments_per_run: int = 500
     issue_detection_max_cluster_contents_per_topic: int = 500
@@ -242,6 +247,16 @@ class Settings(BaseSettings):
             raise ValueError("ISSUE_DETECTION_LLM_MAX_TEXT_TOKENS_PER_CAPTION minimal 1.")
         if self.issue_generation_max_tokens < 1:
             raise ValueError("ISSUE_GENERATION_MAX_TOKENS minimal 1.")
+        if self.issue_detection_representative_max < 1:
+            raise ValueError("ISSUE_DETECTION_REPRESENTATIVE_MAX minimal 1.")
+        if self.issue_detection_caption_max_chars < 1:
+            raise ValueError("ISSUE_DETECTION_CAPTION_MAX_CHARS minimal 1.")
+        if self.issue_detection_total_caption_max_tokens < 1:
+            raise ValueError("ISSUE_DETECTION_TOTAL_CAPTION_MAX_TOKENS minimal 1.")
+        if self.issue_detection_cluster_profile_max_tokens < 1:
+            raise ValueError("ISSUE_DETECTION_CLUSTER_PROFILE_MAX_TOKENS minimal 1.")
+        if self.issue_detection_llm_max_output_tokens < 1:
+            raise ValueError("ISSUE_DETECTION_LLM_MAX_OUTPUT_TOKENS minimal 1.")
         if self.issue_detection_max_embeddings_per_run < 1:
             raise ValueError("ISSUE_DETECTION_MAX_EMBEDDINGS_PER_RUN minimal 1.")
         if self.issue_detection_max_assignments_per_run < 1:

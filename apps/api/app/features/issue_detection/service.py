@@ -54,6 +54,7 @@ ISSUE_METADATA_REPAIR_SYSTEM_PROMPT = (
 ISSUE_METADATA_RETRY_SAME_REQUEST_PROMPT = (
     "Balas ulang satu JSON object valid, minified, tanpa markdown, tanpa teks lain."
 )
+VALID_ISSUE_SCOPES = {"SPECIFIC_EVENT", "ONGOING_CASE", "EVENT_SERIES", "GENERAL_ISSUE", "GENERAL", "SPECIFIC"}
 
 
 class IssueDetectionError(Exception):
@@ -195,6 +196,8 @@ def assign_existing_issues(payload: IssueDetectionRunRequest) -> IssueDetectionR
         match = _best_issue_match(item, issues, topic=topic)
         if match is None or match["similarity"] < settings.issue_detection_existing_issue_threshold:
             continue
+        event_consistency_status = str(match.get("event_consistency_status") or "UNKNOWN")
+        event_consistency_reasons = list(match.get("event_consistency_reasons") or [])
 
         assign_content_to_issue(
             content_id=int(item["id"]),
@@ -203,12 +206,12 @@ def assign_existing_issues(payload: IssueDetectionRunRequest) -> IssueDetectionR
             assignment_version=settings.issue_detection_assignment_version,
             update_centroid=(
                 float(match["similarity"]) >= settings.issue_detection_centroid_update_threshold
-                and match["event_consistency_status"] != "INCONSISTENT"
+                and event_consistency_status != "INCONSISTENT"
             ),
             content_embedding=item["embedding"],
             similarity_source="EXISTING_ISSUE_CENTROID",
-            event_consistency_status=str(match["event_consistency_status"]),
-            event_consistency_reasons=list(match["event_consistency_reasons"]),
+            event_consistency_status=event_consistency_status,
+            event_consistency_reasons=event_consistency_reasons,
         )
         assigned += 1
 
@@ -365,7 +368,9 @@ def _generate_issues_from_clusters(
     config = build_llm_provider_config(settings)
     client = llm_client or LlmClient(config)
     created = 0
+    assigned = 0
     low_confidence = 0
+    pending = 0
     failed = 0
     for cluster in clusters[: settings.issue_detection_max_clusters_per_run]:
         logger.warning(
@@ -398,13 +403,14 @@ def _generate_issues_from_clusters(
                 )
             failed += len(content_ids)
             continue
-        if not result["is_valid_issue"] or not result["is_single_event"]:
+        if not result["is_valid_issue"]:
             logger.warning(
-                "Issue detection LLM cluster low confidence: cluster_id=%s members=%s is_valid_issue=%s is_single_event=%s",
+                "Issue detection LLM cluster low confidence: cluster_id=%s members=%s is_valid_issue=%s is_single_event=%s issue_scope=%s",
                 cluster.cluster_id,
                 len(content_ids),
                 result.get("is_valid_issue"),
                 result.get("is_single_event"),
+                result.get("issue_scope"),
             )
             mark_cluster_low_confidence(
                 content_ids=content_ids,
@@ -419,7 +425,6 @@ def _generate_issues_from_clusters(
             low_confidence += len(content_ids)
             continue
         result = {**result, **_cluster_event_metadata(cluster)}
-        representatives = _representative_members(cluster.members, cluster.centroid)[:3]
         issue_representation_embedding = _encode_texts(
             [_build_embedding_input(_canonical_issue_representation_text(result))]
         )[0]
@@ -447,8 +452,9 @@ def _generate_issues_from_clusters(
                     cluster_run_id=cluster_run_id,
                     cluster_id=cluster.cluster_id,
                     status="REJECTED",
-                )
+            )
             low_confidence += persisted["low_confidence"]
+            pending += persisted["pending"]
             continue
         issue_id = create_issue(
             name=result["issue_name"],
@@ -472,7 +478,9 @@ def _generate_issues_from_clusters(
         )
         if issue_id is not None:
             created += 1
+            assigned += persisted["assigned"]
             low_confidence += persisted["low_confidence"]
+            pending += persisted["pending"]
             if cluster_run_id is not None:
                 update_cluster_preview_snapshot_status(
                     cluster_run_id=cluster_run_id,
@@ -491,11 +499,13 @@ def _generate_issues_from_clusters(
             )
 
     logger.warning(
-        "Issue detection issue generation finished: platform=%s clusters=%s issues_created=%s low_confidence=%s failed=%s",
+        "Issue detection issue generation finished: platform=%s clusters=%s issues_created=%s assigned=%s low_confidence=%s pending=%s failed=%s",
         payload.platform,
         len(clusters),
         created,
+        assigned,
         low_confidence,
+        pending,
         failed,
     )
     return IssueDetectionRunResponse(
@@ -503,6 +513,8 @@ def _generate_issues_from_clusters(
         processed=sum(len(cluster.members) for cluster in clusters),
         clusters=len(clusters),
         issues_created=created,
+        assigned=assigned,
+        pending=pending,
         low_confidence=low_confidence,
         failed=failed,
     )
@@ -534,7 +546,7 @@ def run_issue_detection_pipeline(
         "Issue detection pipeline finished: platform=%s processed=%s assigned=%s clusters=%s issues_created=%s issues_updated=%s",
         payload.platform,
         embeddings.processed + assignments.processed + generated.processed,
-        assignments.assigned,
+        assignments.assigned + generated.assigned,
         generated.clusters,
         generated.issues_created,
         lifecycle.issues_updated,
@@ -542,8 +554,8 @@ def run_issue_detection_pipeline(
     return IssueDetectionRunResponse(
         step="run_issue_detection_pipeline",
         processed=embeddings.processed + assignments.processed + generated.processed,
-        assigned=assignments.assigned,
-        pending=assignments.pending,
+        assigned=assignments.assigned + generated.assigned,
+        pending=assignments.pending + generated.pending,
         low_confidence=generated.low_confidence,
         failed=embeddings.failed + assignments.failed + generated.failed,
         clusters=generated.clusters,
@@ -1660,34 +1672,51 @@ def _score_cluster_members_against_issue(
     issue_facts = _issue_facts(issue_metadata)
     for member in cluster.members:
         semantic_similarity = _cosine(member["embedding"], representation_embedding)
+        content_facts = _extract_event_facts(
+            caption=str(member.get("caption_clean") or ""),
+            published_at=member.get("published_at"),
+            main_entity=member.get("main_entity"),
+            location=member.get("location"),
+            event_date=member.get("event_date"),
+        )
         consistency = _check_event_consistency(
-            _extract_event_facts(
-                caption=str(member.get("caption_clean") or ""),
-                published_at=member.get("published_at"),
-                main_entity=member.get("main_entity"),
-                location=member.get("location"),
-                event_date=member.get("event_date"),
-            ),
+            content_facts,
             issue_facts,
         )
+        shared_case_anchors = _shared_case_anchors(content_facts, issue_facts)
+        assignment_reason = "below_threshold"
         if (
             semantic_similarity >= settings.issue_detection_assignment_threshold
             and consistency["status"] in {"CONSISTENT", "UNKNOWN"}
         ):
+            relation_type = "CORE_EVENT"
             status = "ASSIGNED"
+            assignment_reason = "similarity_above_threshold_no_conflict"
+        elif (
+            semantic_similarity >= settings.issue_detection_member_borderline_threshold
+            and consistency["status"] in {"CONSISTENT", "UNKNOWN", "PARTIAL"}
+            and shared_case_anchors
+        ):
+            relation_type = "RELATED_UPDATE"
+            status = "ASSIGNED"
+            assignment_reason = "borderline_similarity_shared_case_anchor"
         elif semantic_similarity >= settings.issue_detection_member_borderline_threshold:
+            relation_type = "LOW_CONFIDENCE"
             status = "LOW_CONFIDENCE"
+            assignment_reason = "borderline_similarity_without_case_anchor"
         else:
+            relation_type = "REJECTED"
             status = "PENDING"
         consistency_reason = ",".join(consistency["reasons"]) if consistency["reasons"] else ""
         logger.warning(
-            "Issue detection issue member scored: cluster_id=%s content_id=%s similarity=%.4f event_consistency_status=%s consistency_reason=%s assignment_status=%s",
+            "Issue detection issue member scored: cluster_id=%s content_id=%s similarity=%.4f relation_type=%s shared_case_anchors=%s assignment_status=%s assignment_reason=%s",
             cluster.cluster_id,
             int(member["id"]),
             semantic_similarity,
-            consistency["status"],
-            consistency_reason,
+            relation_type,
+            shared_case_anchors,
             status,
+            assignment_reason if not consistency_reason else f"{assignment_reason}:{consistency_reason}",
         )
         results.append(
             {
@@ -1697,11 +1726,197 @@ def _score_cluster_members_against_issue(
                 "similarity_source": "NEW_ISSUE_CANONICAL_REPRESENTATION",
                 "event_consistency_status": consistency["status"],
                 "event_consistency_reasons": consistency["reasons"],
+                "relation_type": relation_type,
+                "shared_case_anchors": shared_case_anchors,
+                "assignment_reason": assignment_reason,
                 "cluster_probability": member.get("cluster_probability"),
                 "cluster_outlier_score": member.get("cluster_outlier_score"),
             }
         )
     return results
+
+
+def _representative_count(member_count: int) -> int:
+    if member_count <= 5:
+        return member_count
+    if member_count <= 15:
+        return min(5, member_count)
+    return min(settings.issue_detection_representative_max, member_count)
+
+
+def _select_issue_metadata_representatives(cluster: IssueCluster) -> list[dict[str, Any]]:
+    target = _representative_count(len(cluster.members))
+    if target <= 0:
+        return []
+    selected: list[dict[str, Any]] = []
+
+    def add(member: dict[str, Any] | None) -> None:
+        if member is None:
+            return
+        member_id = int(member["id"])
+        if any(int(item["id"]) == member_id for item in selected):
+            return
+        selected.append(member)
+
+    centroid_ranked = _representative_members(cluster.members, cluster.centroid)
+    add(centroid_ranked[0] if centroid_ranked else None)
+    informative = sorted(
+        cluster.members,
+        key=lambda item: _caption_information_score(str(item.get("caption_clean") or "")),
+        reverse=True,
+    )
+    add(informative[0] if informative else None)
+
+    for entity in _top_member_facts(cluster.members, "main_entity", limit=3):
+        add(
+            max(
+                (member for member in cluster.members if _facts_similar(str(member.get("main_entity") or ""), entity)),
+                key=lambda item: _caption_information_score(str(item.get("caption_clean") or "")),
+                default=None,
+            )
+        )
+
+    progression_member = max(
+        (member for member in cluster.members if _has_continuation_context(str(member.get("caption_clean") or ""))),
+        key=lambda item: _caption_information_score(str(item.get("caption_clean") or "")),
+        default=None,
+    )
+    add(progression_member)
+
+    boundary_member = min(
+        cluster.members,
+        key=lambda item: (
+            float(item.get("cluster_probability") if item.get("cluster_probability") is not None else 1.0),
+            _cosine(item["embedding"], cluster.centroid),
+        ),
+        default=None,
+    )
+    add(boundary_member)
+
+    for member in centroid_ranked + informative:
+        if len(selected) >= target:
+            break
+        add(member)
+    return selected[:target]
+
+
+def _build_issue_metadata_caption_payload(
+    representatives: list[dict[str, Any]],
+    *,
+    token_budget: int,
+) -> list[dict[str, Any]]:
+    payload: list[dict[str, Any]] = []
+    remaining_tokens = token_budget
+    for item in representatives:
+        if remaining_tokens <= 0:
+            break
+        max_tokens = max(1, min(remaining_tokens, settings.issue_detection_caption_max_chars // 3))
+        caption = _caption_excerpt(
+            str(item.get("caption_clean") or ""),
+            max_chars=settings.issue_detection_caption_max_chars,
+            max_tokens=max_tokens,
+            anchors=[
+                item.get("main_entity"),
+                item.get("location"),
+                _normalize_event_date(item.get("event_date")),
+                item.get("primary_topic"),
+                item.get("subtopic"),
+            ],
+        )
+        if not caption:
+            continue
+        remaining_tokens -= _estimate_tokens(caption)
+        payload.append(
+            {
+                "id": item["id"],
+                "caption": caption,
+                "main_entity": item.get("main_entity"),
+                "location": item.get("location"),
+                "event_date": _normalize_event_date(item.get("event_date")),
+            }
+        )
+    return payload
+
+
+def _build_cluster_profile(cluster: IssueCluster) -> dict[str, Any]:
+    dates = [
+        value
+        for value in (_normalize_event_date(member.get("event_date")) for member in cluster.members)
+        if value
+    ]
+    profile = {
+        "topic": cluster.primary_topic,
+        "subtopic": cluster.subtopic,
+        "cluster_size": len(cluster.members),
+        "main_entities": _top_member_facts(cluster.members, "main_entity", limit=10),
+        "locations": _top_member_facts(cluster.members, "location", limit=5),
+        "event_date_range": {
+            "start": min(dates) if dates else None,
+            "end": max(dates) if dates else None,
+        },
+    }
+    while _estimate_tokens(json.dumps(profile, ensure_ascii=False)) > settings.issue_detection_cluster_profile_max_tokens:
+        if len(profile["main_entities"]) > 1:
+            profile["main_entities"] = profile["main_entities"][:-1]
+            continue
+        if len(profile["locations"]) > 1:
+            profile["locations"] = profile["locations"][:-1]
+            continue
+        break
+    return profile
+
+
+def _caption_excerpt(text: str, *, max_chars: int, max_tokens: int, anchors: list[Any]) -> str:
+    normalized = " ".join(text.split())
+    if not normalized:
+        return ""
+    sentences = _split_sentences(normalized)
+    anchor_tokens = set()
+    for anchor in anchors:
+        anchor_tokens.update(_fact_tokens(anchor))
+    priority_terms = anchor_tokens | {
+        "korban",
+        "pelaku",
+        "tersangka",
+        "institusi",
+        "polisi",
+        "kpk",
+        "kejaksaan",
+        "bantahan",
+        "konferensi",
+        "penggeledahan",
+        "penetapan",
+        "penyelidikan",
+        "evakuasi",
+        "update",
+        "perkembangan",
+    }
+    ranked = sorted(
+        enumerate(sentences),
+        key=lambda pair: (
+            len(set(_fact_tokens(pair[1])) & priority_terms),
+            _caption_information_score(pair[1]),
+            -pair[0],
+        ),
+        reverse=True,
+    )
+    selected_indices: list[int] = []
+    current = ""
+    for index, sentence in ranked:
+        candidate_indices = sorted([*selected_indices, index])
+        candidate = " ".join(sentences[item] for item in candidate_indices)
+        if len(candidate) > max_chars or _estimate_tokens(candidate) > max_tokens:
+            continue
+        selected_indices = candidate_indices
+        current = candidate
+    if not current:
+        current = sentences[0][:max_chars].rsplit(" ", 1)[0].strip() or sentences[0][:max_chars].strip()
+    return _limit_text_tokens(current[:max_chars].strip(), max_tokens)
+
+
+def _split_sentences(text: str) -> list[str]:
+    sentences = [item.strip() for item in re.split(r"(?<=[.!?])\s+", text) if item.strip()]
+    return sentences or [text.strip()]
 
 
 def _generate_issue_metadata_with_retries(
@@ -1710,12 +1925,11 @@ def _generate_issue_metadata_with_retries(
     client: LlmClient,
     job_id: Any | None = None,
 ) -> dict[str, Any] | None:
-    base_max_tokens = max(500, settings.issue_generation_max_tokens)
+    base_max_tokens = max(500, settings.issue_detection_llm_max_output_tokens)
     attempts = [
         {"label": "generate-1", "max_tokens": base_max_tokens, "mode": "generate"},
-        {"label": "generate-blank-retry", "max_tokens": max(600, base_max_tokens), "mode": "generate_retry"},
-        {"label": "repair-1", "max_tokens": max(700, base_max_tokens), "mode": "repair"},
-        {"label": "repair-2", "max_tokens": max(900, base_max_tokens), "mode": "repair"},
+        {"label": "generate-retry-1", "max_tokens": base_max_tokens, "mode": "generate_retry"},
+        {"label": "generate-retry-2", "max_tokens": max(1200, base_max_tokens), "mode": "generate_retry"},
     ]
     last_raw_content: str | None = None
     last_error_kind: str | None = None
@@ -1738,14 +1952,13 @@ def _generate_issue_metadata_with_retries(
                     max_tokens=int(attempt["max_tokens"]),
                     retry_prompt=ISSUE_METADATA_RETRY_SAME_REQUEST_PROMPT,
                 )
-            return _repair_issue_metadata(
+            return _generate_issue_metadata(
                 cluster,
                 client=client,
                 job_id=job_id,
                 attempt=attempt_index,
                 max_tokens=int(attempt["max_tokens"]),
-                raw_content=last_raw_content or "",
-                error_kind=last_error_kind or "unknown",
+                retry_prompt=ISSUE_METADATA_RETRY_SAME_REQUEST_PROMPT,
             )
         except (IssueDetectionError, LlmClientError) as exc:
             finish_reason = getattr(exc, "finish_reason", None)
@@ -1788,26 +2001,18 @@ def _generate_issue_metadata(
     max_tokens: int,
     retry_prompt: str | None = None,
 ) -> dict[str, Any]:
+    representatives = _select_issue_metadata_representatives(cluster)
+    caption_budget = settings.issue_detection_total_caption_max_tokens
     payload = {
         "primary_topic": cluster.primary_topic,
         "subtopic": cluster.subtopic,
+        "cluster_size": len(cluster.members),
+        "cluster_profile": _build_cluster_profile(cluster),
         "cohesion": round(cluster.cohesion, 4),
         "mean_pairwise_similarity": round(cluster.mean_pairwise_similarity, 4),
         "p10_pairwise_similarity": round(cluster.p10_pairwise_similarity, 4),
         "cluster_diameter": round(cluster.cluster_diameter, 4),
-        "captions": [
-            {
-                "id": item["id"],
-                "caption": _limit_text_tokens(
-                    str(item["caption_clean"]),
-                    max(170, settings.issue_detection_llm_max_text_tokens_per_caption),
-                ),
-                "main_entity": item.get("main_entity"),
-                "location": item.get("location"),
-                "event_date": _normalize_event_date(item.get("event_date")),
-            }
-            for item in _representative_members(cluster.members, cluster.centroid)[:3]
-        ],
+        "captions": _build_issue_metadata_caption_payload(representatives, token_budget=caption_budget),
     }
     return _request_issue_metadata(
         cluster=cluster,
@@ -1955,7 +2160,7 @@ def _parse_issue_metadata(text: str | None) -> dict[str, Any]:
     if is_valid:
         if not issue_name:
             raise IssueDetectionError("issue_name output LLM kosong.")
-        if issue_scope not in {"SPECIFIC_EVENT", "GENERAL", "SPECIFIC"}:
+        if issue_scope not in VALID_ISSUE_SCOPES:
             raise IssueDetectionError("issue_scope output LLM tidak valid.")
         if not canonical_event_summary:
             raise IssueDetectionError("canonical_event_summary output LLM kosong.")
@@ -1966,10 +2171,10 @@ def _parse_issue_metadata(text: str | None) -> dict[str, Any]:
         main_entity = ""
         location = ""
         event_date = None
-        issue_scope = issue_scope if issue_scope in {"SPECIFIC_EVENT", "GENERAL", "SPECIFIC"} else ""
+        issue_scope = issue_scope if issue_scope in VALID_ISSUE_SCOPES else ""
     return {
         "issue_name": issue_name,
-        "issue_scope": "SPECIFIC" if issue_scope == "SPECIFIC_EVENT" else issue_scope,
+        "issue_scope": _normalize_issue_scope(issue_scope),
         "is_valid_issue": is_valid,
         "is_single_event": is_single_event,
         "event_type": event_type,
@@ -1979,6 +2184,14 @@ def _parse_issue_metadata(text: str | None) -> dict[str, Any]:
         "canonical_event_summary": canonical_event_summary,
         "reason": str(data.get("reason") or "").strip()[:150],
     }
+
+
+def _normalize_issue_scope(value: str) -> str:
+    if value == "SPECIFIC":
+        return "SPECIFIC_EVENT"
+    if value == "GENERAL":
+        return "GENERAL_ISSUE"
+    return value
 
 
 def _cluster_event_metadata(cluster: IssueCluster) -> dict[str, Any]:
@@ -2008,6 +2221,40 @@ def _dominant_member_fact(members: list[dict[str, Any]], field: str, *, normaliz
         return None
     winner = max(counts.values(), key=lambda item: int(item["count"]))
     return str(winner["label"])[:180]
+
+
+def _top_member_facts(members: list[dict[str, Any]], field: str, *, limit: int) -> list[str]:
+    counts: dict[str, dict[str, Any]] = {}
+    for member in members:
+        value = _normalize_event_date(member.get(field)) if field == "event_date" else _normalize_fact_text(member.get(field))
+        if not value:
+            continue
+        label = value if field == "event_date" else str(member.get(field) or "").strip()
+        entry = counts.setdefault(value, {"label": label, "count": 0})
+        entry["count"] += 1
+    ordered = sorted(counts.values(), key=lambda item: int(item["count"]), reverse=True)
+    return [str(item["label"])[:180] for item in ordered[:limit]]
+
+
+def _shared_case_anchors(content_facts: dict[str, Any], issue_facts: dict[str, Any]) -> list[str]:
+    anchors: list[str] = []
+    for field in ("main_entity", "location"):
+        left = str(content_facts.get(field) or "")
+        right = str(issue_facts.get(field) or "")
+        if left and right and _facts_similar(left, right):
+            anchors.append(field)
+    date_relation = _event_date_relation(content_facts.get("event_date"), issue_facts.get("event_date"))
+    if date_relation in {"CONSISTENT", "LOOSE"}:
+        anchors.append("event_date")
+    left_tokens = set(content_facts.get("event_tokens") or [])
+    right_tokens = set(issue_facts.get("event_tokens") or [])
+    event_type_tokens = set(_fact_tokens(issue_facts.get("event_type")))
+    if left_tokens and right_tokens and len(left_tokens & right_tokens) >= 1:
+        anchors.append("event_context")
+    if left_tokens and event_type_tokens and left_tokens & event_type_tokens:
+        anchors.append("event_type")
+    return anchors
+
 
 def _should_retry_issue_metadata_attempt(exc: Exception, *, attempt_mode: str) -> bool:
     error_kind = _issue_metadata_error_kind(exc)
