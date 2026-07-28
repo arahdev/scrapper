@@ -415,6 +415,7 @@ def list_social_issues(*, platform: str, assignment_version: str, limit: int = 1
                 join social_contents c
                   on c.id = ass.social_content_id
                  and c.platform = %s
+                where si.status <> 'DELETED'
                 group by
                     si.id, si.name, si.issue_scope, si.primary_topic, si.subtopic,
                     si.status, si.first_seen_at, si.last_seen_at, si.prompt_version,
@@ -494,6 +495,7 @@ def get_social_issue_detail(*, issue_id: int, platform: str, assignment_version:
                   on c.id = ass.social_content_id
                  and c.platform = %s
                 where si.id = %s
+                  and si.status <> 'DELETED'
                 group by
                     si.id, si.name, si.issue_scope, si.primary_topic, si.subtopic,
                     si.status, si.first_seen_at, si.last_seen_at, si.prompt_version,
@@ -605,6 +607,73 @@ def get_social_issue_detail(*, issue_id: int, platform: str, assignment_version:
             }
             for row in content_rows
         ],
+    }
+
+
+def delete_social_issue(*, issue_id: int, platform: str, assignment_version: str) -> dict[str, Any]:
+    with db_connection() as connection:
+        with connection.cursor() as cursor:
+            cursor.execute(
+                """
+                select si.id
+                from social_issues si
+                join social_content_issue_assignments ass
+                  on ass.issue_id = si.id
+                 and ass.assignment_version = %s
+                 and ass.assignment_status = 'ASSIGNED'
+                join social_contents c
+                  on c.id = ass.social_content_id
+                 and c.platform = %s
+                where si.id = %s
+                  and si.status <> 'DELETED'
+                limit 1
+                """,
+                (assignment_version, platform, issue_id),
+            )
+            if cursor.fetchone() is None:
+                raise SocialIssueNotFoundError("Issue tidak ditemukan untuk platform ini.")
+
+            cursor.execute(
+                """
+                update social_content_issue_assignments ass
+                set assignment_status = 'PENDING',
+                    issue_id = null,
+                    similarity = null,
+                    similarity_source = null,
+                    event_consistency_status = null,
+                    event_consistency_reasons = '[]'::jsonb,
+                    relation_type = null,
+                    shared_case_anchors = '[]'::jsonb,
+                    assignment_reason = 'Issue deleted by user',
+                    assigned_at = null,
+                    updated_at = now()
+                from social_contents c
+                where ass.issue_id = %s
+                  and ass.assignment_version = %s
+                  and ass.assignment_status = 'ASSIGNED'
+                  and c.id = ass.social_content_id
+                  and c.platform = %s
+                """,
+                (issue_id, assignment_version, platform),
+            )
+            released_content_count = int(cursor.rowcount or 0)
+
+            cursor.execute(
+                """
+                update social_issues
+                set status = 'DELETED',
+                    content_count = 0,
+                    member_count = 0,
+                    updated_at = now()
+                where id = %s
+                """,
+                (issue_id,),
+            )
+        connection.commit()
+    return {
+        "issue_id": issue_id,
+        "status": "DELETED",
+        "released_content_count": released_content_count,
     }
 
 

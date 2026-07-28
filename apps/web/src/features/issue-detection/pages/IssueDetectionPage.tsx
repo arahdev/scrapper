@@ -4,6 +4,7 @@ import {
   CheckCircleOutlined,
   ClusterOutlined,
   CloseCircleOutlined,
+  DeleteOutlined,
   NodeIndexOutlined,
   EyeOutlined,
   ReloadOutlined,
@@ -13,6 +14,7 @@ import type { ColumnsType } from "antd/es/table";
 import ReactECharts from "echarts-for-react";
 
 import {
+  deleteSocialIssue,
   generatePreviewClusterIssues,
   getPendingClusterPreviewDetail,
   getPendingClusterPreview,
@@ -281,18 +283,27 @@ export default function IssueDetectionPage({
       {
         title: "",
         key: "action",
-        width: 72,
+        width: 112,
         render: (_value, issue) => (
-          <Button
-            type="text"
-            icon={<EyeOutlined />}
-            aria-label="Lihat detail issue"
-            onClick={() => void openIssue(issue.id)}
-          />
+          <Space size={4}>
+            <Button
+              type="text"
+              icon={<EyeOutlined />}
+              aria-label="Lihat detail issue"
+              onClick={() => void openIssue(issue.id)}
+            />
+            <Button
+              danger
+              type="text"
+              icon={<DeleteOutlined />}
+              aria-label="Hapus issue"
+              onClick={() => void handleDeleteIssue(issue)}
+            />
+          </Space>
         ),
       },
     ],
-    [],
+    [activePlatform, selectedIssue],
   );
 
   const previewClusterColumns = useMemo<ColumnsType<PendingClusterPreviewItem>>(
@@ -843,6 +854,31 @@ export default function IssueDetectionPage({
       setError(exc instanceof Error ? exc.message : "Gagal mengambil detail issue.");
     } finally {
       setIssueDetailLoading(false);
+    }
+  }
+
+  async function handleDeleteIssue(issue: SocialIssueListItem) {
+    const confirmed = window.confirm(
+      `Hapus issue "${issue.issue_name}"? Content yang sudah assigned akan dikembalikan ke PENDING.`,
+    );
+    if (!confirmed) {
+      return;
+    }
+
+    setIssuesLoading(true);
+    setError(null);
+    try {
+      await deleteSocialIssue(issue.id, activePlatform);
+      setIssues((current) => current.filter((item) => item.id !== issue.id));
+      if (selectedIssue?.id === issue.id) {
+        setSelectedIssue(null);
+      }
+      void refreshStatus();
+      void refreshClusterPreview();
+    } catch (exc) {
+      setError(exc instanceof Error ? exc.message : "Gagal menghapus issue.");
+    } finally {
+      setIssuesLoading(false);
     }
   }
 

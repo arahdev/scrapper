@@ -6,6 +6,7 @@ import type {
   PendingClusterPreview,
   IssueDetectionRunPayload,
   IssueDetectionRunResponse,
+  SocialIssueDeleteResponse,
   SocialIssueDetail,
   SocialIssueListResponse,
   IssueDetectionStatus,
@@ -45,6 +46,15 @@ export function listSocialIssues(platform: PlatformName, limit = 100) {
 export function getSocialIssueDetail(issueId: number, platform: PlatformName) {
   return request<SocialIssueDetail>(
     `/issue-detection/issues/${issueId}?platform=${encodeURIComponent(platform)}`,
+  );
+}
+
+export function deleteSocialIssue(issueId: number, platform: PlatformName) {
+  return request<SocialIssueDeleteResponse>(
+    `/issue-detection/issues/${issueId}?platform=${encodeURIComponent(platform)}`,
+    {
+      method: "DELETE",
+    },
   );
 }
 

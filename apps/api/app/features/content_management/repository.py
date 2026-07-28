@@ -182,7 +182,9 @@ def _base_from_sql() -> str:
         order by a.updated_at desc, a.id desc
         limit 1
     ) ass on true
-    left join social_issues si on si.id = ass.issue_id
+    left join social_issues si
+      on si.id = ass.issue_id
+     and si.status <> 'DELETED'
     """
 
 

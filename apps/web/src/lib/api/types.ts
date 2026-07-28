@@ -367,7 +367,7 @@ export type SocialIssueListItem = {
   issue_scope: string;
   primary_topic: string;
   subtopic: string | null;
-  status: "ACTIVE" | "COOLING_DOWN" | "CLOSED" | "MERGED" | "SPLIT";
+  status: "ACTIVE" | "COOLING_DOWN" | "CLOSED" | "MERGED" | "SPLIT" | "DELETED";
   content_count: number;
   first_seen_at: string;
   last_seen_at: string;
@@ -381,6 +381,12 @@ export type SocialIssueListItem = {
 
 export type SocialIssueListResponse = {
   items: SocialIssueListItem[];
+};
+
+export type SocialIssueDeleteResponse = {
+  issue_id: number;
+  status: "DELETED";
+  released_content_count: number;
 };
 
 export type SocialIssueContentItem = {
@@ -489,7 +495,7 @@ export type SocialIssueDetail = {
   issue_scope: string;
   primary_topic: string;
   subtopic: string | null;
-  status: "ACTIVE" | "COOLING_DOWN" | "CLOSED" | "MERGED" | "SPLIT";
+  status: "ACTIVE" | "COOLING_DOWN" | "CLOSED" | "MERGED" | "SPLIT" | "DELETED";
   content_count: number;
   first_seen_at: string;
   last_seen_at: string;

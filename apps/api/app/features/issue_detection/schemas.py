@@ -122,6 +122,12 @@ class SocialIssueListResponse(BaseModel):
     items: list[SocialIssueListItem]
 
 
+class SocialIssueDeleteResponse(BaseModel):
+    issue_id: int
+    status: str
+    released_content_count: int
+
+
 class SocialIssueContentItem(BaseModel):
     content_id: int
     author_username: str | None = None

@@ -12,6 +12,7 @@ from app.features.issue_detection.schemas import (
     IssueDetectionStatusResponse,
     IssueDetectionSummary,
     IssuePipelineStep,
+    SocialIssueDeleteResponse,
     SocialIssueDetailResponse,
     SocialIssueListItem,
     SocialIssueListResponse,
@@ -24,6 +25,7 @@ from app.features.issue_detection.service import (
 from app.features.shared.platforms import PlatformName
 from app.features.shared.response import ApiSuccessResponse, STANDARD_ERROR_RESPONSES
 from app.repositories.issue_detection_repository import (
+    delete_social_issue,
     get_issue_detection_status_summary,
     list_issue_detection_jobs,
     list_social_issues,
@@ -114,6 +116,23 @@ def get_issue_detection_issue_detail(issue_id: int, platform: PlatformName = "in
                     assignment_version=settings.issue_detection_assignment_version,
                 )
             )
+        )
+    except SocialIssueNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
+@router.delete("/issues/{issue_id}", response_model=ApiSuccessResponse[SocialIssueDeleteResponse])
+def delete_issue_detection_issue(issue_id: int, platform: PlatformName = "instagram"):
+    try:
+        return success_response(
+            SocialIssueDeleteResponse(
+                **delete_social_issue(
+                    issue_id=issue_id,
+                    platform=platform,
+                    assignment_version=settings.issue_detection_assignment_version,
+                )
+            ),
+            message="Issue berhasil dihapus.",
         )
     except SocialIssueNotFoundError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc

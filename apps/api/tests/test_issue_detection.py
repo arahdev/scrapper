@@ -42,6 +42,7 @@ from app.features.issue_detection.service import (
 from app.repositories.issue_detection_repository import (
     PROCESSING_STALE_INTERVAL,
     claim_embedding_candidates,
+    delete_social_issue,
     list_cluster_candidates,
 )
 from app.tasks.issue_detection import enqueue_issue_detection
@@ -756,6 +757,30 @@ class IssueDetectionRepositoryTests(unittest.TestCase):
         self.assertEqual(candidates[0]["assignment_status"], "LOW_CONFIDENCE")
         self.assertEqual(candidates[0]["cluster_retry_count"], 2)
         ensure_pending.assert_called_once()
+
+    @patch("app.repositories.issue_detection_repository.db_connection")
+    def test_delete_social_issue_soft_deletes_issue_and_releases_assignments(self, db_connection) -> None:
+        connection = MagicMock()
+        cursor = MagicMock()
+        db_connection.return_value.__enter__.return_value = connection
+        connection.cursor.return_value.__enter__.return_value = cursor
+        cursor.fetchone.return_value = (42,)
+        cursor.rowcount = 5
+
+        result = delete_social_issue(
+            issue_id=42,
+            platform="instagram",
+            assignment_version="issue-assignment-v1",
+        )
+
+        executed_queries = [" ".join(call.args[0].lower().split()) for call in cursor.execute.call_args_list]
+        self.assertIn("si.status <> 'deleted'", executed_queries[0])
+        self.assertIn("set assignment_status = 'pending'", executed_queries[1])
+        self.assertIn("issue_id = null", executed_queries[1])
+        self.assertIn("set status = 'deleted'", executed_queries[2])
+        self.assertEqual(result["status"], "DELETED")
+        self.assertEqual(result["released_content_count"], 5)
+        connection.commit.assert_called_once()
 
 
 class IssueDetectionServiceTests(unittest.TestCase):
