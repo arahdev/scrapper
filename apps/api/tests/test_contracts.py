@@ -23,6 +23,7 @@ from app.features.pipeline.schemas import (
     PipelineCrawlSettings,
     PipelineExecutionSummary,
     PipelineLimits,
+    PipelineStatusResponse,
     PipelineStageConfigSelection,
     PipelineStageProgress,
 )
@@ -45,6 +46,7 @@ from app.services.content.schedule import (
     schedule_next_detail_crawl,
 )
 from app.repositories.content_repository import finalize_comment_crawl, upsert_comments, upsert_post_details
+from app.repositories.pipeline_repository import DatabasePipelineStore
 from app.services.pipeline.validation import validate_pipeline_payload
 from app.services.pipeline.execution import (
     discover_execution_options as _discover_execution_options,
@@ -365,6 +367,29 @@ class AutoPipelineServiceTests(unittest.TestCase):
         _, kwargs = start_auto.call_args
         self.assertEqual(kwargs["auto_payload"], payload)
         self.assertEqual(kwargs["message"], "Auto Pipeline aktif dan siap memproses target yang dipilih.")
+
+    def test_manual_activity_keeps_auto_mode_when_schedule_exists(self) -> None:
+        store = DatabasePipelineStore()
+        now = datetime.now(UTC)
+        current = PipelineStatusResponse(
+            mode="manual",
+            started_at=now - timedelta(hours=12),
+            last_scheduled_run_at=now - timedelta(hours=6),
+            next_scheduled_run_at=now + timedelta(hours=6),
+            interval_label="every 6 hours",
+            message="Auto Pipeline aktif.",
+        )
+
+        with (
+            patch.object(store, "get_status", return_value=current),
+            patch.object(store, "_upsert_status", side_effect=lambda _platform, status: status) as upsert_status,
+        ):
+            status = store.mark_manual_activity("instagram", "Run Full Pipeline Once masuk queue.")
+
+        self.assertEqual(status.mode, "auto_running")
+        self.assertEqual(status.next_scheduled_run_at, current.next_scheduled_run_at)
+        self.assertEqual(status.message, "Run Full Pipeline Once masuk queue.")
+        upsert_status.assert_called_once()
 
 
 class ManualPipelineQueueDispatchTests(unittest.TestCase):
