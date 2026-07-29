@@ -58,7 +58,7 @@ export function deleteSocialIssue(issueId: number, platform: PlatformName) {
   );
 }
 
-export function getPendingClusterPreview(platform: PlatformName, limit = 20) {
+export function getPendingClusterPreview(platform: PlatformName, limit = 40) {
   return request<PendingClusterPreview>(
     `/issue-detection/clusters/preview?platform=${encodeURIComponent(platform)}&limit=${limit}`,
   );

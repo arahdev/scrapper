@@ -139,7 +139,7 @@ def delete_issue_detection_issue(issue_id: int, platform: PlatformName = "instag
 
 
 @router.get("/clusters/preview", response_model=ApiSuccessResponse[PendingClusterPreviewResponse])
-def get_issue_detection_cluster_preview(platform: PlatformName = "instagram", limit: int = 20):
+def get_issue_detection_cluster_preview(platform: PlatformName = "instagram", limit: int = 40):
     safe_limit = max(1, min(limit, 100))
     return success_response(
         PendingClusterPreviewResponse(

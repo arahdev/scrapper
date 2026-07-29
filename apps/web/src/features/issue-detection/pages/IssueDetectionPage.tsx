@@ -141,6 +141,7 @@ export default function IssueDetectionPage({
 }: IssueDetectionPageProps) {
   const [activeTab, setActiveTab] = useState("pipeline");
   const [batchSize, setBatchSize] = useState(100);
+  const [previewLimit, setPreviewLimit] = useState(40);
   const [forceReprocess, setForceReprocess] = useState(false);
   const [backfillMode, setBackfillMode] = useState(false);
   const [runningStep, setRunningStep] = useState<IssueDetectionStep | null>(null);
@@ -806,7 +807,7 @@ export default function IssueDetectionPage({
   async function refreshClusterPreview() {
     setClusterPreviewLoading(true);
     try {
-      const response = await getPendingClusterPreview(activePlatform, 20);
+      const response = await getPendingClusterPreview(activePlatform, previewLimit);
       setClusterPreview(response);
       setSelectedPreviewClusterIds((current) => {
         const available = new Set(response.items.map((item) => item.cluster_id));
@@ -1181,6 +1182,14 @@ export default function IssueDetectionPage({
                   title="Cluster Landscape"
                   extra={
                     <Space>
+                      <InputNumber
+                        min={1}
+                        max={100}
+                        value={previewLimit}
+                        onChange={(value) => setPreviewLimit(value || 1)}
+                        addonBefore="Limit"
+                        style={{ width: 140 }}
+                      />
                       <Button icon={<ReloadOutlined />} loading={clusterPreviewLoading} onClick={() => void refreshClusterPreview()}>
                         Refresh Preview
                       </Button>
