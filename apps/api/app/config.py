@@ -90,7 +90,7 @@ class Settings(BaseSettings):
     issue_detection_max_embeddings_per_run: int = 200
     issue_detection_max_assignments_per_run: int = 500
     issue_detection_max_cluster_contents_per_topic: int = 500
-    issue_detection_max_clusters_per_run: int = 20
+    issue_detection_max_clusters_per_run: int = 40
     issue_detection_max_retries: int = 2
     issue_detection_cooling_down_after_hours: int = 24
     issue_detection_close_after_hours: int = 72
