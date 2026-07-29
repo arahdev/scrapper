@@ -839,6 +839,91 @@ class IssueDetectionServiceTests(unittest.TestCase):
             with self.assertRaises(IssueDetectionError):
                 generate_cluster_preview_issues(payload, llm_client=MagicMock())
 
+    def test_generate_cluster_preview_issues_allows_selected_preview_cluster_from_committed_run(self) -> None:
+        cluster_run_id = uuid4()
+        payload = IssueClusterGenerateRequest(cluster_run_id=cluster_run_id, cluster_ids=["cluster-2"])
+        snapshot = {
+            "cluster_id": "cluster-2",
+            "primary_topic": "LAW_CRIME",
+            "subtopic": "GENERAL",
+            "members": [
+                {"id": 1, "embedding": [1.0, 0.0], "caption_clean": "caption 1"},
+                {"id": 2, "embedding": [1.0, 0.0], "caption_clean": "caption 2"},
+                {"id": 3, "embedding": [1.0, 0.0], "caption_clean": "caption 3"},
+            ],
+            "mean_pairwise_similarity": 1.0,
+            "min_pairwise_similarity": 1.0,
+            "p10_pairwise_similarity": 1.0,
+            "cluster_diameter": 0.0,
+            "detected_subcluster_count": 1,
+        }
+
+        with patch(
+            "app.features.issue_detection.service.get_cluster_preview_run",
+            return_value={"id": cluster_run_id, "status": "COMMITTED"},
+        ), patch(
+            "app.features.issue_detection.service.list_cluster_preview_snapshots",
+            side_effect=[[snapshot], []],
+        ) as snapshots, patch(
+            "app.features.issue_detection.service._generate_issues_from_clusters",
+            return_value=SimpleNamespace(
+                step="generate_cluster_preview_issues",
+                clusters=1,
+                assigned=1,
+                issues_created=1,
+            ),
+        ) as generate, patch(
+            "app.features.issue_detection.service.update_cluster_preview_run_status"
+        ) as update_status:
+            result = generate_cluster_preview_issues(payload, llm_client=MagicMock())
+
+        self.assertEqual(result.step, "generate_cluster_preview_issues")
+        self.assertEqual(snapshots.call_args_list[0].kwargs["cluster_ids"], ["cluster-2"])
+        self.assertEqual(snapshots.call_args_list[0].kwargs["statuses"], ["PREVIEW"])
+        generate.assert_called_once()
+        update_status.assert_called_once_with(cluster_run_id=cluster_run_id, status="COMMITTED")
+
+    def test_generate_cluster_preview_issues_keeps_run_open_when_preview_clusters_remain(self) -> None:
+        cluster_run_id = uuid4()
+        payload = IssueClusterGenerateRequest(cluster_run_id=cluster_run_id, cluster_ids=["cluster-1"])
+        selected_snapshot = {
+            "cluster_id": "cluster-1",
+            "primary_topic": "LAW_CRIME",
+            "subtopic": "GENERAL",
+            "members": [
+                {"id": 1, "embedding": [1.0, 0.0], "caption_clean": "caption 1"},
+                {"id": 2, "embedding": [1.0, 0.0], "caption_clean": "caption 2"},
+                {"id": 3, "embedding": [1.0, 0.0], "caption_clean": "caption 3"},
+            ],
+            "mean_pairwise_similarity": 1.0,
+            "min_pairwise_similarity": 1.0,
+            "p10_pairwise_similarity": 1.0,
+            "cluster_diameter": 0.0,
+            "detected_subcluster_count": 1,
+        }
+        remaining_snapshot = {**selected_snapshot, "cluster_id": "cluster-2"}
+
+        with patch(
+            "app.features.issue_detection.service.get_cluster_preview_run",
+            return_value={"id": cluster_run_id, "status": "READY"},
+        ), patch(
+            "app.features.issue_detection.service.list_cluster_preview_snapshots",
+            side_effect=[[selected_snapshot], [remaining_snapshot]],
+        ), patch(
+            "app.features.issue_detection.service._generate_issues_from_clusters",
+            return_value=SimpleNamespace(
+                step="generate_cluster_preview_issues",
+                clusters=1,
+                assigned=1,
+                issues_created=1,
+            ),
+        ), patch(
+            "app.features.issue_detection.service.update_cluster_preview_run_status"
+        ) as update_status:
+            generate_cluster_preview_issues(payload, llm_client=MagicMock())
+
+        update_status.assert_not_called()
+
     def test_generate_cluster_preview_issues_skips_llm_when_no_committable_clusters(self) -> None:
         cluster_run_id = uuid4()
         payload = IssueClusterGenerateRequest(cluster_run_id=cluster_run_id)
@@ -858,8 +943,9 @@ class IssueDetectionServiceTests(unittest.TestCase):
 
         self.assertEqual(result.step, "generate_cluster_preview_issues")
         self.assertEqual(result.clusters, 0)
-        snapshots.assert_called_once()
-        self.assertEqual(snapshots.call_args.kwargs["statuses"], ["PREVIEW"])
+        self.assertEqual(snapshots.call_count, 2)
+        self.assertEqual(snapshots.call_args_list[0].kwargs["statuses"], ["PREVIEW"])
+        self.assertEqual(snapshots.call_args_list[1].kwargs["statuses"], ["PREVIEW"])
         generate.assert_not_called()
         update_status.assert_called_once_with(cluster_run_id=cluster_run_id, status="COMMITTED")
 

@@ -370,7 +370,8 @@ def generate_cluster_preview_issues(
     )
     if run is None:
         raise IssueDetectionError("Cluster preview run belum tersedia.")
-    if str(run.get("status")) == "COMMITTED" and not payload.force_reprocess:
+    generates_selected_clusters = bool(payload.cluster_ids)
+    if str(run.get("status")) == "COMMITTED" and not payload.force_reprocess and not generates_selected_clusters:
         raise IssueDetectionError("Cluster preview run sudah di-commit. Gunakan force_reprocess=true untuk commit ulang.")
     cluster_run_id = run["id"]
     committable_statuses = ["PREVIEW"]
@@ -391,7 +392,13 @@ def generate_cluster_preview_issues(
             committable_statuses,
         )
         if str(run.get("status")) != "COMMITTED":
-            update_cluster_preview_run_status(cluster_run_id=cluster_run_id, status="COMMITTED")
+            remaining_preview_snapshots = list_cluster_preview_snapshots(
+                cluster_run_id=cluster_run_id,
+                limit=1,
+                statuses=["PREVIEW"],
+            )
+            if not remaining_preview_snapshots:
+                update_cluster_preview_run_status(cluster_run_id=cluster_run_id, status="COMMITTED")
         return IssueDetectionRunResponse(step="generate_cluster_preview_issues")
     clusters = [
         _cluster_from_stored(item)
@@ -406,12 +413,20 @@ def generate_cluster_preview_issues(
         job_id=job_id,
         cluster_run_id=cluster_run_id,
     )
-    update_cluster_preview_run_status(cluster_run_id=cluster_run_id, status="COMMITTED")
+    remaining_preview_snapshots = list_cluster_preview_snapshots(
+        cluster_run_id=cluster_run_id,
+        limit=1,
+        statuses=["PREVIEW"],
+    )
+    run_committed = not remaining_preview_snapshots
+    if run_committed:
+        update_cluster_preview_run_status(cluster_run_id=cluster_run_id, status="COMMITTED")
     logger.warning(
-        "Issue detection preview run committed: platform=%s cluster_run_id=%s force_reprocess=%s clusters=%s assigned=%s created=%s",
+        "Issue detection preview issue generation finished: platform=%s cluster_run_id=%s force_reprocess=%s run_committed=%s clusters=%s assigned=%s created=%s",
         payload.platform,
         cluster_run_id,
         payload.force_reprocess,
+        run_committed,
         result.clusters,
         result.assigned,
         result.issues_created,
