@@ -35,6 +35,7 @@ from app.features.issue_detection.service import (
     _score_cluster_members_against_issue,
     _split_cluster_with_agglomerative,
     assign_existing_issues,
+    detect_and_merge_existing_issues,
     generate_cluster_preview_issues,
     generate_issues,
     get_pending_cluster_preview,
@@ -478,6 +479,16 @@ class IssueDetectionMathTests(unittest.TestCase):
         self.assertIn("entity", decision["shared_case_anchors"])
         self.assertIn("subtopic_mismatch_penalty", decision["conflict_reasons"])
 
+    def test_detect_and_merge_existing_issues_uses_merge_window(self) -> None:
+        with patch(
+            "app.features.issue_detection.service.list_merge_candidate_issues",
+            return_value=[],
+        ) as candidates:
+            merged = detect_and_merge_existing_issues()
+
+        self.assertEqual(merged, 0)
+        self.assertEqual(candidates.call_args.kwargs["window_days"], 90)
+
     def test_coerce_datetime_utc_accepts_naive_and_aware(self) -> None:
         dt_module = __import__("datetime")
         naive = dt_module.datetime(2026, 7, 23, 10, 0, 0)
@@ -874,13 +885,18 @@ class IssueDetectionServiceTests(unittest.TestCase):
             ),
         ) as generate, patch(
             "app.features.issue_detection.service.update_cluster_preview_run_status"
-        ) as update_status:
+        ) as update_status, patch(
+            "app.features.issue_detection.service.detect_and_merge_existing_issues",
+            return_value=1,
+        ) as merge:
             result = generate_cluster_preview_issues(payload, llm_client=MagicMock())
 
         self.assertEqual(result.step, "generate_cluster_preview_issues")
+        self.assertEqual(result.issues_updated, 1)
         self.assertEqual(snapshots.call_args_list[0].kwargs["cluster_ids"], ["cluster-2"])
         self.assertEqual(snapshots.call_args_list[0].kwargs["statuses"], ["PREVIEW"])
         generate.assert_called_once()
+        merge.assert_called_once()
         update_status.assert_called_once_with(cluster_run_id=cluster_run_id, status="COMMITTED")
 
     def test_generate_cluster_preview_issues_keeps_run_open_when_preview_clusters_remain(self) -> None:
@@ -919,9 +935,13 @@ class IssueDetectionServiceTests(unittest.TestCase):
             ),
         ), patch(
             "app.features.issue_detection.service.update_cluster_preview_run_status"
-        ) as update_status:
+        ) as update_status, patch(
+            "app.features.issue_detection.service.detect_and_merge_existing_issues",
+            return_value=0,
+        ) as merge:
             generate_cluster_preview_issues(payload, llm_client=MagicMock())
 
+        merge.assert_called_once()
         update_status.assert_not_called()
 
     def test_generate_cluster_preview_issues_skips_llm_when_no_committable_clusters(self) -> None:
@@ -938,7 +958,9 @@ class IssueDetectionServiceTests(unittest.TestCase):
             "app.features.issue_detection.service._generate_issues_from_clusters"
         ) as generate, patch(
             "app.features.issue_detection.service.update_cluster_preview_run_status"
-        ) as update_status:
+        ) as update_status, patch(
+            "app.features.issue_detection.service.detect_and_merge_existing_issues"
+        ) as merge:
             result = generate_cluster_preview_issues(payload, llm_client=MagicMock())
 
         self.assertEqual(result.step, "generate_cluster_preview_issues")
@@ -947,6 +969,7 @@ class IssueDetectionServiceTests(unittest.TestCase):
         self.assertEqual(snapshots.call_args_list[0].kwargs["statuses"], ["PREVIEW"])
         self.assertEqual(snapshots.call_args_list[1].kwargs["statuses"], ["PREVIEW"])
         generate.assert_not_called()
+        merge.assert_not_called()
         update_status.assert_called_once_with(cluster_run_id=cluster_run_id, status="COMMITTED")
 
     def test_pending_cluster_preview_includes_duplicate_diagnostic_statuses(self) -> None:

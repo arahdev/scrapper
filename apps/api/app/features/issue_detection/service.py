@@ -421,8 +421,10 @@ def generate_cluster_preview_issues(
     run_committed = not remaining_preview_snapshots
     if run_committed:
         update_cluster_preview_run_status(cluster_run_id=cluster_run_id, status="COMMITTED")
+    merged = detect_and_merge_existing_issues(llm_client=llm_client)
+    result.issues_updated = int(getattr(result, "issues_updated", 0)) + merged
     logger.warning(
-        "Issue detection preview issue generation finished: platform=%s cluster_run_id=%s force_reprocess=%s run_committed=%s clusters=%s assigned=%s created=%s",
+        "Issue detection preview issue generation finished: platform=%s cluster_run_id=%s force_reprocess=%s run_committed=%s clusters=%s assigned=%s created=%s merged=%s",
         payload.platform,
         cluster_run_id,
         payload.force_reprocess,
@@ -430,6 +432,7 @@ def generate_cluster_preview_issues(
         result.clusters,
         result.assigned,
         result.issues_created,
+        merged,
     )
     return result
 
@@ -1055,7 +1058,7 @@ def update_issue_lifecycle(payload: IssueDetectionRunRequest | None = None) -> I
 
 def detect_and_merge_existing_issues(*, llm_client: LlmClient | None = None) -> int:
     issues = list_merge_candidate_issues(
-        window_days=settings.issue_detection_candidate_window_days,
+        window_days=settings.issue_detection_merge_window_days,
         limit=settings.issue_detection_max_clusters_per_run * 20,
     )
     merged_count = 0

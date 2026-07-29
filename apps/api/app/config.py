@@ -60,6 +60,7 @@ class Settings(BaseSettings):
     issue_detection_assignment_version: str = "issue-assignment-v1"
     issue_detection_prompt_version: str = "issue-generation-v1"
     issue_detection_candidate_window_days: int = 7
+    issue_detection_merge_window_days: int = 90
     issue_detection_backfill_days: int = 365
     issue_detection_cluster_window_days: int = 7
     issue_detection_cluster_step_days: int = 7
@@ -222,6 +223,8 @@ class Settings(BaseSettings):
             raise ValueError("ISSUE_DETECTION_MEMBER_BORDERLINE_THRESHOLD harus <= ISSUE_DETECTION_NEW_ISSUE_MEMBER_THRESHOLD.")
         if not 0 <= self.issue_detection_centroid_update_threshold <= 1:
             raise ValueError("ISSUE_DETECTION_CENTROID_UPDATE_THRESHOLD harus berada di rentang 0 sampai 1.")
+        if self.issue_detection_merge_window_days < self.issue_detection_candidate_window_days:
+            raise ValueError("ISSUE_DETECTION_MERGE_WINDOW_DAYS harus >= ISSUE_DETECTION_CANDIDATE_WINDOW_DAYS.")
         if self.issue_detection_cluster_min_contents < 3:
             raise ValueError("ISSUE_DETECTION_CLUSTER_MIN_CONTENTS minimal 3.")
         if self.issue_detection_hdbscan_min_samples < 1:
