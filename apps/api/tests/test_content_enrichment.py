@@ -14,6 +14,7 @@ from app.features.content_enrichment.service import (
     PROMPT_PATH,
     _build_dynamic_batches,
     _build_llm_batch,
+    _build_prompt_input,
     _estimate_item_token_counts,
     _limit_text_tokens,
     _normalize_event_date,
@@ -352,6 +353,21 @@ class ContentEnrichmentServiceTests(unittest.TestCase):
                 split_depth=0,
             )
 
+    def test_prompt_input_includes_published_at_context(self) -> None:
+        payload = json.loads(
+            _build_prompt_input(
+                [
+                    {
+                        "id": 1,
+                        "caption_clean": "Kebakaran Kamis (16/7)",
+                        "published_at": "2026-07-16T08:00:00+07:00",
+                    }
+                ]
+            )
+        )
+
+        self.assertEqual(payload["items"][0]["published_at"], "2026-07-16T08:00:00+07:00")
+
     @patch("app.features.content_enrichment.service.mark_content_enrichments_failed")
     @patch("app.features.content_enrichment.service.save_content_enrichment_results")
     def test_finish_reason_length_splits_five_items_into_two_and_three(self, save_results, mark_failed) -> None:
@@ -376,7 +392,7 @@ class ContentEnrichmentServiceTests(unittest.TestCase):
                 platform="instagram",
                 provider="sumopod",
                 model_name="gpt-4o-mini",
-                prompt_version="content-enrichment-v2",
+                prompt_version="content-enrichment-v3",
                 batch_number=1,
                 input_text_hashes={content_id: f"hash-{content_id}" for content_id in range(1, 6)},
             )
@@ -413,7 +429,7 @@ class ContentEnrichmentServiceTests(unittest.TestCase):
                 platform="instagram",
                 provider="sumopod",
                 model_name="gpt-4o-mini",
-                prompt_version="content-enrichment-v2",
+                prompt_version="content-enrichment-v3",
                 batch_number=1,
                 input_text_hashes={content_id: f"hash-{content_id}" for content_id in range(1, 6)},
             )
@@ -440,7 +456,7 @@ class ContentEnrichmentServiceTests(unittest.TestCase):
             platform="instagram",
             provider="sumopod",
             model_name="gpt-4o-mini",
-            prompt_version="content-enrichment-v2",
+            prompt_version="content-enrichment-v3",
             batch_number=1,
             input_text_hashes={1: "hash-1"},
         )
@@ -485,7 +501,7 @@ class ContentEnrichmentServiceTests(unittest.TestCase):
                 platform="instagram",
                 provider="sumopod",
                 model_name="gpt-4o-mini",
-                prompt_version="content-enrichment-v2",
+                prompt_version="content-enrichment-v3",
                 batch_number=1,
                 input_text_hashes={1: "hash-1", 2: "hash-2"},
             )
@@ -522,7 +538,7 @@ class ContentEnrichmentServiceTests(unittest.TestCase):
                 platform="instagram",
                 provider="sumopod",
                 model_name="gpt-4o-mini",
-                prompt_version="content-enrichment-v2",
+                prompt_version="content-enrichment-v3",
                 batch_number=1,
                 input_text_hashes={1: "hash-1", 2: "hash-2"},
             )
@@ -620,7 +636,7 @@ class ContentEnrichmentDispatchTests(unittest.TestCase):
                 "platform": "instagram",
                 "provider": "sumopod",
                 "model": "gpt-4o-mini",
-                "prompt_version": "content-enrichment-v2",
+                "prompt_version": "content-enrichment-v3",
                 "summary": {
                     "eligible_content_count": 2,
                     "pending_count": 0,
@@ -653,12 +669,12 @@ class ContentEnrichmentRepositoryTests(unittest.TestCase):
         db_connection.return_value.__enter__.return_value = connection
         connection.cursor.return_value.__enter__.return_value = cursor
         cursor.fetchone.return_value = (77,)
-        cursor.fetchall.return_value = [(101, "caption")]
+        cursor.fetchall.return_value = [(101, "caption", None)]
 
         candidates = list_content_enrichment_candidates(
             platform="instagram",
             provider="sumopod",
-            prompt_version="content-enrichment-v2",
+            prompt_version="content-enrichment-v3",
             model_name="MiniMax-M2.7-highspeed",
             limit=2,
         )
@@ -677,7 +693,7 @@ class ContentEnrichmentRepositoryTests(unittest.TestCase):
                 2,
             ),
         )
-        self.assertEqual(candidates, [{"id": 101, "caption_clean": "caption"}])
+        self.assertEqual(candidates, [{"id": 101, "caption_clean": "caption", "published_at": None}])
 
     @patch("app.repositories.content_enrichment_repository.db_connection")
     def test_save_content_enrichment_results_uses_16_insert_parameters(self, db_connection) -> None:
@@ -702,7 +718,7 @@ class ContentEnrichmentRepositoryTests(unittest.TestCase):
             ],
             provider="sumopod",
             model_name="gpt-4o-mini",
-            prompt_version="content-enrichment-v2",
+            prompt_version="content-enrichment-v3",
             input_text_hashes={101: "hash-101"},
             input_token_count=12,
             output_token_count=8,
@@ -769,7 +785,7 @@ class ContentEnrichmentRepositoryTests(unittest.TestCase):
             ],
             provider="sumopod",
             model_name="gpt-4o-mini",
-            prompt_version="content-enrichment-v2",
+            prompt_version="content-enrichment-v3",
             input_text_hashes={101: "hash-101", 102: "hash-102"},
             input_token_count={101: 7, 102: 5},
             output_token_count={101: 6, 102: 2},

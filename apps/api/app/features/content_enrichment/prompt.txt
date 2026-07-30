@@ -24,7 +24,10 @@ Untuk setiap postingan:
 * `main_entity` adalah entitas utama yang paling terkait dengan inti konten. Dapat berupa orang, organisasi, tempat, perusahaan, objek, program, atau kejadian yang menjadi pusat pembahasan.
 * `location` adalah lokasi utama kejadian atau isu jika disebut atau dapat disimpulkan dengan jelas dari caption. Jika tidak ditemukan, isi `null`.
 * `event_date` adalah tanggal kejadian utama dalam format `YYYY-MM-DD` jika disebut atau dapat disimpulkan dengan jelas dari caption. Jika tidak ditemukan, isi `null`.
-* Jangan menebak `location` atau `event_date` dari tanggal publikasi.
+* Setiap item input dapat memiliki `published_at`. Jika caption menyebut tanggal kejadian yang tidak lengkap, misalnya `Kamis (16/7)`, `16 Juli`, `kemarin`, atau tidak menyebut tahun, gunakan `published_at` sebagai konteks untuk melengkapi `event_date`.
+* Jika caption membahas event/kejadian nyata tetapi tidak menyebut tanggal kejadian sama sekali, boleh gunakan tanggal dari `published_at` sebagai fallback `event_date`.
+* Jangan menggunakan `published_at` sebagai `event_date` untuk konten non-event, isu umum, opini, promosi, atau konten yang tidak punya kejadian utama.
+* Jangan menebak `location` dari tanggal publikasi.
 * Untuk konten non-event atau isu umum, `event_date` boleh `null`.
 
 ## Content Eligibility

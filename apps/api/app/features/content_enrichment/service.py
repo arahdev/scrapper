@@ -33,7 +33,7 @@ from app.repositories.content_enrichment_repository import (
     save_content_enrichment_results,
 )
 
-PROMPT_VERSION = "content-enrichment-v2"
+PROMPT_VERSION = "content-enrichment-v3"
 PROMPT_PATH = Path(__file__).resolve().with_name("prompt.txt")
 LOG_TEXT_LIMIT = 12_000
 
@@ -320,12 +320,14 @@ def _build_dynamic_batches(
 
 
 def _prepare_candidate_for_llm(candidate: dict[str, Any]) -> dict[str, Any]:
+    published_at = candidate.get("published_at")
     return {
         "id": candidate["id"],
         "caption_clean": _limit_text_tokens(
             str(candidate.get("caption_clean") or ""),
             settings.content_enrichment_max_text_tokens_per_item,
         ),
+        "published_at": published_at.isoformat() if hasattr(published_at, "isoformat") else published_at,
     }
 
 
@@ -732,6 +734,7 @@ def _build_prompt_input(candidates: list[dict[str, Any]]) -> str:
             {
                 "id": str(item["id"]),
                 "text": item["caption_clean"],
+                "published_at": item.get("published_at"),
             }
             for item in candidates
         ]

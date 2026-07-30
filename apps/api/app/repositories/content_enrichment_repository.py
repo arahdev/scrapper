@@ -29,7 +29,7 @@ def list_content_enrichment_candidates(
             )
             cursor.execute(
                 """
-                select c.id, c.caption_clean
+                select c.id, c.caption_clean, c.published_at
                 from social_contents c
                 left join social_content_enrichments e
                   on e.social_content_id = c.id
@@ -51,7 +51,14 @@ def list_content_enrichment_candidates(
                 (config_id or -1, platform, PROCESSING_STALE_INTERVAL, limit),
             )
             rows = cursor.fetchall()
-    return [{"id": int(row[0]), "caption_clean": str(row[1])} for row in rows]
+    return [
+        {
+            "id": int(row[0]),
+            "caption_clean": str(row[1]),
+            "published_at": row[2],
+        }
+        for row in rows
+    ]
 
 
 def mark_content_enrichments_processing(
