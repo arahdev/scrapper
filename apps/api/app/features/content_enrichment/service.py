@@ -33,7 +33,7 @@ from app.repositories.content_enrichment_repository import (
     save_content_enrichment_results,
 )
 
-PROMPT_VERSION = "content-enrichment-v3"
+PROMPT_VERSION = "content-enrichment-v4"
 PROMPT_PATH = Path(__file__).resolve().with_name("prompt.txt")
 LOG_TEXT_LIMIT = 12_000
 
@@ -833,6 +833,14 @@ def _normalize_optional_text(value: Any, *, max_length: int) -> str | None:
     return normalized[:max_length]
 
 
+def normalize_main_event(value: object) -> str | None:
+    if not isinstance(value, str):
+        return None
+
+    value = " ".join(value.strip().split())
+    return value[:160] or None
+
+
 def _normalize_event_date(value: Any) -> str | None:
     if value in {None, ""}:
         return None
@@ -896,6 +904,7 @@ def _parse_llm_results(content: str, *, expected_ids: list[int]) -> list[dict[st
         primary_topic = item.get("primary_topic")
         subtopic = item.get("subtopic")
         main_entity = _normalize_optional_text(item.get("main_entity"), max_length=180)
+        main_event = normalize_main_event(item.get("main_event"))
         location = _normalize_optional_text(item.get("location"), max_length=180)
         event_date = _normalize_event_date(item.get("event_date"))
         if not isinstance(should_enrich, bool):
@@ -908,6 +917,7 @@ def _parse_llm_results(content: str, *, expected_ids: list[int]) -> list[dict[st
             or primary_topic is not None
             or subtopic is not None
             or main_entity is not None
+            or main_event is not None
             or location is not None
             or event_date is not None
         ):
@@ -933,6 +943,7 @@ def _parse_llm_results(content: str, *, expected_ids: list[int]) -> list[dict[st
             "primary_topic": primary_topic,
             "subtopic": subtopic,
             "main_entity": main_entity,
+            "main_event": main_event,
             "location": location,
             "event_date": event_date,
         }

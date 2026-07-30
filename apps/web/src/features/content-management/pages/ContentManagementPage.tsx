@@ -566,6 +566,9 @@ export default function ContentManagementPage({
               <Descriptions.Item label="Main Entity">
                 {detailValue(selectedDetail.main_entity)}
               </Descriptions.Item>
+              <Descriptions.Item label="Main Event">
+                {detailValue(selectedDetail.main_event)}
+              </Descriptions.Item>
               <Descriptions.Item label="Location">
                 {detailValue(selectedDetail.location)}
               </Descriptions.Item>

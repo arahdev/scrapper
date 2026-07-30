@@ -39,6 +39,7 @@ class SocialContentManagementListItem(BaseModel):
     primary_topic: str | None = None
     subtopic: str | None = None
     main_entity: str | None = None
+    main_event: str | None = None
     location: str | None = None
     event_date: date | None = None
     enrichment_status: ContentEnrichmentStatus

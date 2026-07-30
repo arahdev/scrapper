@@ -7,7 +7,7 @@ from app.config import settings
 from app.db import db_connection
 from app.features.shared.platforms import PlatformName
 
-SAVE_RESULT_PARAM_COUNT = 16
+SAVE_RESULT_PARAM_COUNT = 17
 PROCESSING_STALE_INTERVAL = "30 minutes"
 
 
@@ -150,6 +150,7 @@ def save_content_enrichment_results(
                         result.get("primary_topic"),
                         result.get("subtopic"),
                         result.get("main_entity"),
+                        result.get("main_event"),
                         result.get("location"),
                         result.get("event_date"),
                         status,
@@ -172,13 +173,13 @@ def save_content_enrichment_results(
                 """
                 insert into social_content_enrichments (
                     social_content_id, config_id, should_enrich, skip_reason, primary_topic,
-                    subtopic, main_entity, location, event_date, enrichment_status,
+                    subtopic, main_entity, main_event, location, event_date, enrichment_status,
                     input_text_hash, input_token_count, output_token_count,
                     processed_at, created_at, updated_at
                 ) values (
                     %s, %s, %s, %s, %s,
                     %s, %s, %s, %s, %s,
-                    %s, %s, %s,
+                    %s, %s, %s, %s,
                     %s, %s, %s
                 )
                 on conflict (social_content_id, config_id) do update
@@ -187,6 +188,7 @@ def save_content_enrichment_results(
                     primary_topic = excluded.primary_topic,
                     subtopic = excluded.subtopic,
                     main_entity = excluded.main_entity,
+                    main_event = excluded.main_event,
                     location = excluded.location,
                     event_date = excluded.event_date,
                     enrichment_status = excluded.enrichment_status,
@@ -387,7 +389,7 @@ def list_recent_content_enrichments(
             cursor.execute(
                 """
                 select e.social_content_id, e.enrichment_status, e.should_enrich, e.skip_reason,
-                       e.primary_topic, e.subtopic, e.main_entity, e.location, e.event_date,
+                       e.primary_topic, e.subtopic, e.main_entity, e.main_event, e.location, e.event_date,
                        e.error_message, e.processed_at, c.caption_clean
                 from social_content_enrichments e
                 join social_contents c on c.id = e.social_content_id
@@ -409,11 +411,12 @@ def list_recent_content_enrichments(
             "primary_topic": row[4],
             "subtopic": row[5],
             "main_entity": row[6],
-            "location": row[7],
-            "event_date": row[8],
-            "error_message": row[9],
-            "processed_at": row[10],
-            "caption_clean": row[11],
+            "main_event": row[7],
+            "location": row[8],
+            "event_date": row[9],
+            "error_message": row[10],
+            "processed_at": row[11],
+            "caption_clean": row[12],
         }
         for row in rows
     ]
