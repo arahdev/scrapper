@@ -424,7 +424,7 @@ class ContentEnrichmentServiceTests(unittest.TestCase):
                 platform="instagram",
                 provider="sumopod",
                 model_name="gpt-4o-mini",
-                prompt_version="content-enrichment-v4",
+                prompt_version="content-enrichment-v3",
                 batch_number=1,
                 input_text_hashes={content_id: f"hash-{content_id}" for content_id in range(1, 6)},
             )
@@ -461,7 +461,7 @@ class ContentEnrichmentServiceTests(unittest.TestCase):
                 platform="instagram",
                 provider="sumopod",
                 model_name="gpt-4o-mini",
-                prompt_version="content-enrichment-v4",
+                prompt_version="content-enrichment-v3",
                 batch_number=1,
                 input_text_hashes={content_id: f"hash-{content_id}" for content_id in range(1, 6)},
             )
@@ -488,7 +488,7 @@ class ContentEnrichmentServiceTests(unittest.TestCase):
             platform="instagram",
             provider="sumopod",
             model_name="gpt-4o-mini",
-            prompt_version="content-enrichment-v4",
+            prompt_version="content-enrichment-v3",
             batch_number=1,
             input_text_hashes={1: "hash-1"},
         )
@@ -533,7 +533,7 @@ class ContentEnrichmentServiceTests(unittest.TestCase):
                 platform="instagram",
                 provider="sumopod",
                 model_name="gpt-4o-mini",
-                prompt_version="content-enrichment-v4",
+                prompt_version="content-enrichment-v3",
                 batch_number=1,
                 input_text_hashes={1: "hash-1", 2: "hash-2"},
             )
@@ -570,7 +570,7 @@ class ContentEnrichmentServiceTests(unittest.TestCase):
                 platform="instagram",
                 provider="sumopod",
                 model_name="gpt-4o-mini",
-                prompt_version="content-enrichment-v4",
+                prompt_version="content-enrichment-v3",
                 batch_number=1,
                 input_text_hashes={1: "hash-1", 2: "hash-2"},
             )
@@ -668,7 +668,7 @@ class ContentEnrichmentDispatchTests(unittest.TestCase):
                 "platform": "instagram",
                 "provider": "sumopod",
                 "model": "gpt-4o-mini",
-                "prompt_version": "content-enrichment-v4",
+                "prompt_version": "content-enrichment-v3",
                 "summary": {
                     "eligible_content_count": 2,
                     "pending_count": 0,
@@ -706,7 +706,7 @@ class ContentEnrichmentRepositoryTests(unittest.TestCase):
         candidates = list_content_enrichment_candidates(
             platform="instagram",
             provider="sumopod",
-            prompt_version="content-enrichment-v4",
+            prompt_version="content-enrichment-v3",
             model_name="MiniMax-M2.7-highspeed",
             limit=2,
         )
@@ -751,7 +751,7 @@ class ContentEnrichmentRepositoryTests(unittest.TestCase):
             ],
             provider="sumopod",
             model_name="gpt-4o-mini",
-            prompt_version="content-enrichment-v4",
+            prompt_version="content-enrichment-v3",
             input_text_hashes={101: "hash-101"},
             input_token_count=12,
             output_token_count=8,
@@ -819,7 +819,7 @@ class ContentEnrichmentRepositoryTests(unittest.TestCase):
             ],
             provider="sumopod",
             model_name="gpt-4o-mini",
-            prompt_version="content-enrichment-v4",
+            prompt_version="content-enrichment-v3",
             input_text_hashes={101: "hash-101", 102: "hash-102"},
             input_token_count={101: 7, 102: 5},
             output_token_count={101: 6, 102: 2},
