@@ -20,6 +20,7 @@ Content hanya ikut pipeline issue detection jika:
 - `should_enrich = true`
 - `primary_topic` dan `subtopic` tidak null
 - enrichment terakhir berstatus `DONE`
+- `caption_clean` tersedia dan tidak kosong untuk pembuatan embedding
 
 Setelah enrichment selesai, backend menyiapkan:
 
@@ -52,14 +53,19 @@ Field penting:
 - `similarity_source`
 - `event_consistency_status`
 - `event_consistency_reasons`
+- `relation_type`
+- `shared_case_anchors`
+- `assignment_reason`
 - `cluster_id`
 - `cluster_probability`
 - `cluster_outlier_score`
+- `cluster_retry_count`
 
 Catatan:
 
 - uniqueness ada di `(social_content_id, assignment_version)`
 - jadi satu content hanya punya satu row assignment aktif per versi assignment
+- `LOW_CONFIDENCE` masih bisa ikut clustering ulang selama `cluster_retry_count < ISSUE_DETECTION_LOW_CONFIDENCE_CLUSTER_RETRY_LIMIT`
 
 ### `social_issues`
 
@@ -70,15 +76,23 @@ Menyimpan issue yang sudah terbentuk:
 - `primary_topic`
 - `subtopic`
 - `centroid_embedding`
+- `canonical_embedding`
 - `event_type`
 - `main_entity`
+- `related_entities`
 - `location`
+- `primary_location`
+- `locations`
 - `event_date`
+- `event_start_date`
+- `event_end_date`
 - `canonical_event_summary`
 - `status`
+- `merged_into_issue_id`
 - `first_seen_at`
 - `last_seen_at`
 - `content_count`
+- `member_count`
 - `prompt_version`
 
 Status issue:
@@ -88,6 +102,102 @@ Status issue:
 - `CLOSED`
 - `MERGED`
 - `SPLIT`
+
+Catatan merge:
+
+- issue yang digabung tidak dihapus
+- satu row menjadi survivor dan tetap `ACTIVE`
+- row source berubah menjadi `MERGED`
+- `merged_into_issue_id` pada source menunjuk ke survivor
+- assignment content dari source dipindah ke survivor
+
+### `social_issue_cluster_runs`
+
+Menyimpan satu run cluster preview:
+
+- `id`
+- `platform`
+- `embedding_model`
+- `embedding_version`
+- `assignment_version`
+- `backfill_mode`
+- `range_start`
+- `range_end`
+- `status`
+- `cluster_count`
+- `content_count`
+- `source_job_id`
+- `payload_json`
+
+`COMMITTED` berarti run preview sudah tidak punya cluster `PREVIEW` yang masih bisa digenerate secara normal. Generate per cluster tetap boleh memproses snapshot yang masih `PREVIEW`, sehingga generate satu cluster tidak mengunci cluster lain dalam run yang sama.
+
+### `social_issue_cluster_snapshots`
+
+Menyimpan snapshot cluster yang tampil di tab Cluster Preview:
+
+- `cluster_run_id`
+- `cluster_id`
+- `primary_topic`
+- `subtopic`
+- `status`
+- `generated_issue_id`
+- `rejection_reason`
+- metrik kualitas cluster seperti `mean_pairwise_similarity`, `p10_pairwise_similarity`, `cluster_diameter`
+
+Status snapshot:
+
+- `PREVIEW`
+- `GENERATED`
+- `REJECTED`
+- `FAILED`
+- status diagnostik reuse seperti `ALREADY_PREVIEWED`, `PREVIOUSLY_REJECTED`, `ALREADY_PROCESSED`
+
+Jika LLM menolak cluster dengan `is_valid_issue=false`, reason LLM disimpan ke `rejection_reason` dan ikut muncul di API preview/detail.
+
+### `social_issue_cluster_snapshot_members`
+
+Menyimpan member dari tiap snapshot cluster:
+
+- `cluster_snapshot_id`
+- `social_content_id`
+- `embedding`
+- `caption_clean`
+- `author_username`
+- `published_at`
+- `primary_topic`
+- `subtopic`
+- `cluster_probability`
+- `cluster_outlier_score`
+
+### `social_issue_merge_history`
+
+Menyimpan audit merge:
+
+- `survivor_issue_id`
+- `source_issue_id`
+- `decision`
+- `merge_score`
+- `shared_case_anchors`
+- `conflict_reasons`
+- `reason`
+
+### `issue_detection_jobs`
+
+Menyimpan status Celery job issue detection.
+
+Untuk job yang sukses, `result_json` berisi ringkasan step. Jika cluster ditolak LLM, `result_json.rejected_clusters` berisi:
+
+```json
+[
+  {
+    "cluster_id": "issue-assignment-v1:LAW_CRIME:VIOLENT_CRIME:401:1747b2e96fd7",
+    "members": 4,
+    "reason": "Campuran tiga insiden berbeda..."
+  }
+]
+```
+
+`error_message` hanya terisi jika job gagal exception. Penolakan cluster oleh LLM bukan job error, jadi ditampilkan sebagai rejected cluster, bukan error.
 
 ## Embedding
 
@@ -125,6 +235,7 @@ Content hanya eligible jika enrichment terakhir:
 - `should_enrich = true`
 - `primary_topic is not null`
 - `subtopic is not null`
+- `caption_clean is not null`
 
 ### Output step `generate_pending_embeddings`
 
@@ -151,14 +262,14 @@ Output:
 - `ASSIGNED` jika cukup mirip dengan issue existing
 - `similarity` terisi
 - `issue_id` terisi
-- `last_seen_at` issue lama diperbarui
+- metadata issue lama di-refresh dari content `ASSIGNED`
 
 ### Output step `cluster_pending_contents`
 
 Input:
 
 - content dengan embedding `COMPLETED`
-- assignment `PENDING`
+- assignment `PENDING`, atau `LOW_CONFIDENCE` yang retry count-nya belum mencapai limit
 - `issue_id is null`
 
 Output:
@@ -185,6 +296,8 @@ Output:
   - `ASSIGNED`
   - `LOW_CONFIDENCE`
   - tetap `PENDING`
+- cluster yang ditolak LLM masuk `rejected_clusters` di job result
+- jika berasal dari preview, `social_issue_cluster_snapshots.rejection_reason` terisi
 
 ## Representasi Vektor dan Similarity
 
@@ -243,18 +356,20 @@ Step ini berjalan sebelum clustering agar issue lama bisa dipakai ulang bila mas
 
 Filter issue existing:
 
-- `status in ('ACTIVE', 'COOLING_DOWN')`
+- `status = 'ACTIVE'`
 - `primary_topic` sama
 - `last_seen_at` masih di dalam `ISSUE_DETECTION_CANDIDATE_WINDOW_DAYS`
+- `centroid_embedding is not null`
 
 Algoritme:
 
 1. ambil seluruh centroid issue existing untuk topic terkait
 2. bangun `faiss.IndexFlatIP`
-3. lakukan nearest-neighbor search untuk kandidat teratas
+3. score kandidat terhadap `canonical_embedding` dan `centroid_embedding`
 4. untuk tiap kandidat, jalankan event consistency guard berbasis fakta ringan dari caption dan metadata issue
-5. hanya kandidat yang tidak `INCONSISTENT` yang boleh di-assign
+5. kandidat `INCONSISTENT` diturunkan skornya agar tidak auto-assign
 6. jika skor melewati `ISSUE_DETECTION_EXISTING_ISSUE_THRESHOLD`, content langsung `ASSIGNED`
+7. update dengan relation `RELATED_UPDATE` juga bisa assigned jika similarity melewati `ISSUE_DETECTION_ASSIGNMENT_THRESHOLD` dan punya shared case anchor
 
 Event consistency guard memeriksa beberapa sinyal ringan:
 
@@ -270,13 +385,20 @@ Status yang bisa dihasilkan:
 - `UNKNOWN`
 - `INCONSISTENT`
 
-Jika similarity juga melewati `ISSUE_DETECTION_CENTROID_UPDATE_THRESHOLD`, centroid issue lama bisa ikut diperbarui dengan rumus weighted update:
+Setelah assignment, metadata issue lama di-refresh dari seluruh content `ASSIGNED`, termasuk:
 
-```text
-new_centroid = normalize(0.90 * old_centroid + 0.10 * content_embedding)
-```
+- `content_count`
+- `member_count`
+- `main_entity`
+- `related_entities`
+- `primary_location`
+- `locations`
+- `event_start_date`
+- `event_end_date`
+- `centroid_embedding`
+- `canonical_embedding`
 
-Content `LOW_CONFIDENCE`, `PENDING`, atau `INCONSISTENT` tidak boleh menggeser centroid.
+Content `LOW_CONFIDENCE`, `PENDING`, atau `INCONSISTENT` tidak ikut menghitung ulang metadata issue.
 
 ## Clustering: Window, HDBSCAN, dan Validasi Cluster
 
@@ -428,6 +550,31 @@ Catatan implementasi:
 - `main_entity`, `location`, dan `event_date` tidak lagi diminta sebagai output LLM issue generation; field itu diambil dari hasil content enrichment di database
 - storage menerima scope baru lewat constraint `social_issues_scope_check`
 - jika respons LLM terpotong atau JSON invalid, retry mengirim ulang prompt dan payload caption asli, bukan hanya mencoba melengkapi JSON yang terpotong
+
+### Rejection reason dan low-confidence retry
+
+Jika LLM mengembalikan `is_valid_issue=false`, backend:
+
+- tidak membuat issue baru
+- mengubah member cluster menjadi `LOW_CONFIDENCE`
+- menaikkan `cluster_retry_count` member sebesar 1
+- jika cluster berasal dari preview, snapshot menjadi `REJECTED`
+- menyimpan `reason` LLM ke `social_issue_cluster_snapshots.rejection_reason`
+- menambahkan ringkasan ke `issue_detection_jobs.result_json.rejected_clusters`
+
+Contoh reason:
+
+```text
+Campuran tiga insiden berbeda: kecelakaan di Jalan Metro Tanjung Bunga, bentrokan di Jalan Veteran Selatan, dan pencurian di Jalan Tinggi Mae.
+```
+
+Member `LOW_CONFIDENCE` masih boleh masuk clustering ulang selama:
+
+```text
+cluster_retry_count < ISSUE_DETECTION_LOW_CONFIDENCE_CLUSTER_RETRY_LIMIT
+```
+
+Default limit saat ini `3`. Setelah mencapai angka itu, content tidak lagi masuk kandidat clustering rutin kecuali `force_reprocess=true`.
 
 ## Assignment Setelah Issue Baru Dibuat
 
@@ -649,6 +796,8 @@ Pipeline berjalan manual melalui Celery task:
 - `assign_existing_issues`
 - `cluster_pending_contents`
 - `generate_issues`
+- `generate_cluster_preview_issues`
+- `run_cluster_preview_pipeline`
 - `run_issue_detection_pipeline`
 - `update_issue_lifecycle`
 
@@ -665,15 +814,15 @@ Output disimpan ke `social_content_embeddings`.
 
 Sebelum clustering, content dicoba dulu ke issue existing yang:
 
-- `ACTIVE` atau `COOLING_DOWN`
+- `ACTIVE`
 - `primary_topic` sama
 - masih dalam `ISSUE_DETECTION_CANDIDATE_WINDOW_DAYS`
+- punya `centroid_embedding`
 
 Jika similarity melewati threshold:
 
 - content langsung `ASSIGNED`
-- issue lama di-update `last_seen_at`
-- centroid issue bisa ikut di-update jika similarity tinggi
+- issue lama di-refresh dari seluruh content `ASSIGNED`
 
 Konsekuensinya:
 
@@ -684,14 +833,14 @@ Konsekuensinya:
 Clustering hanya mengambil content yang:
 
 - embedding `COMPLETED`
-- assignment `PENDING`
+- assignment `PENDING`, atau `LOW_CONFIDENCE` dengan `cluster_retry_count < ISSUE_DETECTION_LOW_CONFIDENCE_CLUSTER_RETRY_LIMIT`
 - `issue_id is null`
 
 Backfill dan clustering dipisah:
 
 - `ISSUE_DETECTION_BACKFILL_DAYS=365` untuk cakupan histori
 - `ISSUE_DETECTION_CLUSTER_WINDOW_DAYS=7` untuk ukuran window cluster
-- `ISSUE_DETECTION_CLUSTER_STEP_DAYS=3` untuk overlap window
+- `ISSUE_DETECTION_CLUSTER_STEP_DAYS=7` untuk pergeseran window
 
 Clustering berjalan per:
 
@@ -767,6 +916,53 @@ Lalu tiap member cluster dihitung similarity-nya ke representation ini:
 
 Issue baru hanya dibuat jika jumlah member valid yang `ASSIGNED` tetap memenuhi minimal cluster size.
 
+### 5. Cluster Preview Pipeline
+
+UI manual utama memakai step `run_cluster_preview_pipeline`.
+
+Step ini menjalankan:
+
+1. `generate_pending_embeddings`
+2. `assign_existing_issues`
+3. clustering pending content
+4. simpan hasil cluster ke `social_issue_cluster_runs`, `social_issue_cluster_snapshots`, dan `social_issue_cluster_snapshot_members`
+
+Step ini belum membuat issue. Tujuannya agar user bisa review cluster dulu.
+
+Endpoint preview:
+
+```text
+GET /issue-detection/clusters/preview?platform=instagram&limit=40
+```
+
+Default limit sekarang 40 dan UI menyediakan input `Limit`. Backend tetap clamp:
+
+```text
+1 <= limit <= 100
+```
+
+### 6. Generate Cluster Preview Issues
+
+Step `generate_cluster_preview_issues` dipakai oleh tombol:
+
+- `Generate Selected`
+- `Generate All`
+- `Generate This Cluster`
+
+Jika request membawa `cluster_ids`, backend hanya memproses cluster terpilih. Generate satu cluster tidak lagi menandai seluruh run sebagai selesai selama masih ada snapshot `PREVIEW`.
+
+Run preview baru ditandai `COMMITTED` jika sudah tidak ada snapshot `PREVIEW` tersisa.
+
+Status snapshot setelah generate:
+
+- `GENERATED`: cluster berhasil membuat issue baru atau assign ke existing issue
+- `REJECTED`: LLM menilai cluster bukan issue valid, atau rescoring member kurang dari minimum
+- `FAILED`: LLM gagal setelah retry
+
+Jika snapshot `REJECTED`, `rejection_reason` ditampilkan di detail Cluster Preview.
+
+Setelah generate preview cluster selesai, backend juga menjalankan `detect_and_merge_existing_issues` agar issue duplikat yang baru terbentuk bisa langsung digabung jika memenuhi aturan merge.
+
 ## Worked Example Singkat
 
 Misal ada 8 content dengan:
@@ -807,19 +1003,55 @@ Ini menjelaskan kenapa:
 - cluster valid tidak selalu berarti seluruh member masuk issue
 - issue baru bisa terbentuk tanpa harus memaksa seluruh cluster dianggap satu cerita yang sama
 
-## Kenapa Tidak Ada Dedup Issue Agresif
+## Merge Existing Issues
 
-Sistem saat ini memang mempertimbangkan issue existing lewat step `assign_existing_issues`, tetapi tidak memaksa dedup issue baru secara agresif setelah LLM.
+Selain `assign_existing_issues`, backend juga punya pass `detect_and_merge_existing_issues`.
 
-Alasannya:
+Tujuannya:
 
-- satu tokoh/topik yang sama bisa berkembang menjadi beberapa issue berbeda
-- satu issue bisa bercabang ke angle, tindakan, atau perkembangan institusional yang memang perlu dipisah
+- mendeteksi issue aktif yang sudah terlanjur dibuat terpisah
+- menggabungkan issue yang sebenarnya satu kasus berjalan atau satu seri event
+- tetap mencegah false merge untuk narasi mirip tetapi kasusnya berbeda
 
-Jadi strategi saat ini:
+Kandidat merge diambil dari issue:
 
-- cegah duplikasi kasar di level content-to-existing-issue
-- biarkan issue baru terbentuk jika narasinya memang sudah bergeser
+- `status = 'ACTIVE'`
+- `last_seen_at` masih dalam `ISSUE_DETECTION_MERGE_WINDOW_DAYS`
+- `centroid_embedding is not null`
+
+Window merge sengaja dipisah dari candidate assignment window:
+
+- `ISSUE_DETECTION_CANDIDATE_WINDOW_DAYS`, default 7 hari, dipakai untuk assignment content baru ke issue existing
+- `ISSUE_DETECTION_MERGE_WINDOW_DAYS`, default 90 hari, dipakai untuk membandingkan issue existing dengan issue existing
+
+Alasannya: kasus `ONGOING_CASE` bisa punya update berjarak lebih dari 7 hari, misalnya `OTT` lalu `penyidikan`.
+
+Sinyal merge:
+
+- `primary_topic` harus sama
+- subtopic harus compatible, atau boleh beda jika ada shared case anchor dan salah satu issue `ONGOING_CASE`
+- similarity `canonical_embedding`
+- similarity `centroid_embedding`
+- event consistency
+- shared case anchors seperti entity, lokasi, tanggal event, dan konteks event
+
+Keputusan:
+
+- `AUTO_MERGE`: langsung merge
+- `MERGE_CANDIDATE`: validasi dengan LLM merge validator
+- `DO_NOT_MERGE`: dicatat atau dilewati
+
+Saat merge:
+
+- row issue tidak dihapus
+- survivor dipilih dari issue dengan member/content count lebih besar; jika seri, ID lebih kecil menang
+- assignment content source dipindah ke survivor
+- source issue menjadi `MERGED`
+- `merged_into_issue_id` source menunjuk survivor
+- metadata survivor di-refresh dari gabungan content
+- audit masuk ke `social_issue_merge_history`
+
+Field `name`, `issue_scope`, `primary_topic`, `subtopic`, `event_type`, `canonical_event_summary`, dan `prompt_version` survivor tidak otomatis diregenerasi saat merge. Regenerasi nama/summary dengan LLM belum dilakukan agar tidak menambah konsumsi token.
 
 ## Backfill Mode
 
@@ -840,6 +1072,7 @@ Mode rutin tanpa backfill:
 Halaman `Issue Detection` sekarang memiliki:
 
 - tab `Pipeline`
+- tab `Cluster Preview`
 - tab `Issues`
 
 Di tab `Pipeline` tersedia:
@@ -847,7 +1080,25 @@ Di tab `Pipeline` tersedia:
 - `Batch Size`
 - `Force reprocess`
 - `Backfill mode`
-- tombol per step dan `Run Pipeline`
+- tombol `Run Until Cluster Preview`
+- advanced manual steps
+- `Recent Jobs`
+
+Di `Recent Jobs`, kolom `Rejected` menampilkan jumlah cluster yang ditolak dan reason pertama dari `result_json.rejected_clusters`. Kolom `Error` hanya untuk job yang gagal exception.
+
+Di tab `Cluster Preview` tersedia:
+
+- ringkasan jumlah cluster dan content
+- input `Limit` untuk jumlah cluster preview yang diambil, default 40, maksimum 100
+- tombol `Refresh Preview`
+- tombol `Generate Selected`
+- tombol `Generate All`
+- drawer detail cluster dengan metrics, representative captions, members, status, dan `Rejection Reason` jika ada
+
+Di drawer detail cluster:
+
+- `Generate This Cluster` hanya aktif untuk snapshot `PREVIEW`
+- cluster `REJECTED` akan menampilkan alasan penolakan jika tersimpan
 
 Di tab `Issues` tersedia:
 
@@ -865,21 +1116,38 @@ ISSUE_DETECTION_EMBEDDING_VERSION=issue-embedding-v1
 ISSUE_DETECTION_ASSIGNMENT_VERSION=issue-assignment-v1
 ISSUE_DETECTION_PROMPT_VERSION=issue-generation-v1
 ISSUE_DETECTION_CANDIDATE_WINDOW_DAYS=7
+ISSUE_DETECTION_MERGE_WINDOW_DAYS=90
 ISSUE_DETECTION_BACKFILL_DAYS=365
 ISSUE_DETECTION_CLUSTER_WINDOW_DAYS=7
-ISSUE_DETECTION_CLUSTER_STEP_DAYS=3
+ISSUE_DETECTION_CLUSTER_STEP_DAYS=7
 ISSUE_DETECTION_ASSIGNMENT_THRESHOLD=0.82
+ISSUE_DETECTION_EXISTING_ISSUE_THRESHOLD=0.88
+ISSUE_DETECTION_NEW_ISSUE_MEMBER_THRESHOLD=0.88
 ISSUE_DETECTION_MEMBER_BORDERLINE_THRESHOLD=0.72
+ISSUE_DETECTION_CENTROID_UPDATE_THRESHOLD=0.88
 ISSUE_DETECTION_CLUSTER_MIN_CONTENTS=3
 ISSUE_DETECTION_HDBSCAN_MIN_SAMPLES=2
 ISSUE_DETECTION_MEMBERSHIP_PROBABILITY_THRESHOLD=0.45
 ISSUE_DETECTION_CLUSTER_COHESION_THRESHOLD=0.78
+ISSUE_DETECTION_CLUSTER_P10_SIMILARITY_THRESHOLD=0.78
 ISSUE_DETECTION_CLUSTER_DOMINANT_SUBTOPIC_RATIO_THRESHOLD=0.6
+ISSUE_DETECTION_LOW_CONFIDENCE_CLUSTER_RETRY_LIMIT=3
+ISSUE_DETECTION_SUBCLUSTER_DISTANCE_THRESHOLD=0.16
+ISSUE_DETECTION_SUBCLUSTER_MIN_CONTENTS=2
+ISSUE_DETECTION_DUPLICATE_SIMILARITY_THRESHOLD=0.96
+ISSUE_DETECTION_DUPLICATE_DOMINANCE_THRESHOLD=0.6
 ISSUE_DETECTION_REPRESENTATIVE_MAX=7
 ISSUE_DETECTION_CAPTION_MAX_CHARS=800
 ISSUE_DETECTION_TOTAL_CAPTION_MAX_TOKENS=1200
 ISSUE_DETECTION_CLUSTER_PROFILE_MAX_TOKENS=250
 ISSUE_DETECTION_LLM_MAX_OUTPUT_TOKENS=1000
+ISSUE_DETECTION_MAX_EMBEDDINGS_PER_RUN=200
+ISSUE_DETECTION_MAX_ASSIGNMENTS_PER_RUN=500
+ISSUE_DETECTION_MAX_CLUSTER_CONTENTS_PER_TOPIC=500
+ISSUE_DETECTION_MAX_CLUSTERS_PER_RUN=40
+ISSUE_DETECTION_MAX_RETRIES=2
+ISSUE_DETECTION_COOLING_DOWN_AFTER_HOURS=24
+ISSUE_DETECTION_CLOSE_AFTER_HOURS=72
 ```
 
 ## Operasional
