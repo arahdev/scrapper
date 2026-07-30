@@ -21,19 +21,12 @@ def list_content_enrichment_candidates(
 ) -> list[dict[str, Any]]:
     with db_connection() as connection:
         with connection.cursor() as cursor:
-            config_id = _get_content_enrichment_config_id(
-                cursor,
-                provider=provider,
-                model_name=model_name,
-                prompt_version=prompt_version,
-            )
             cursor.execute(
                 """
                 select c.id, c.caption_clean, c.published_at
                 from social_contents c
                 left join social_content_enrichments e
                   on e.social_content_id = c.id
-                 and e.config_id = %s
                 where c.platform = %s
                   and c.caption_clean is not null
                   and btrim(c.caption_clean) <> ''
@@ -48,7 +41,7 @@ def list_content_enrichment_candidates(
                 order by c.id asc
                 limit %s
                 """,
-                (config_id or -1, platform, PROCESSING_STALE_INTERVAL, limit),
+                (platform, PROCESSING_STALE_INTERVAL, limit),
             )
             rows = cursor.fetchall()
     return [
@@ -88,8 +81,9 @@ def mark_content_enrichments_processing(
                 ) values (
                     %s, %s, 'PROCESSING', %s, %s
                 )
-                on conflict (social_content_id, config_id) do update
+                on conflict (social_content_id) do update
                 set enrichment_status = 'PROCESSING',
+                    config_id = excluded.config_id,
                     error_message = null,
                     processed_at = null,
                     updated_at = excluded.updated_at
@@ -182,8 +176,9 @@ def save_content_enrichment_results(
                     %s, %s, %s, %s,
                     %s, %s, %s
                 )
-                on conflict (social_content_id, config_id) do update
+                on conflict (social_content_id) do update
                 set should_enrich = excluded.should_enrich,
+                    config_id = excluded.config_id,
                     skip_reason = excluded.skip_reason,
                     primary_topic = excluded.primary_topic,
                     subtopic = excluded.subtopic,
@@ -302,8 +297,9 @@ def mark_content_enrichments_failed(
                 ) values (
                     %s, %s, 'FAILED', %s, %s, %s
                 )
-                on conflict (social_content_id, config_id) do update
+                on conflict (social_content_id) do update
                 set enrichment_status = 'FAILED',
+                    config_id = excluded.config_id,
                     error_message = excluded.error_message,
                     updated_at = excluded.updated_at
                 """,

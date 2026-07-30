@@ -697,7 +697,7 @@ class ContentEnrichmentDispatchTests(unittest.TestCase):
 
 class ContentEnrichmentRepositoryTests(unittest.TestCase):
     @patch("app.repositories.content_enrichment_repository.db_connection")
-    def test_summary_uses_latest_enrichment_across_configs(self, db_connection) -> None:
+    def test_summary_uses_latest_enrichment_per_content(self, db_connection) -> None:
         connection = MagicMock()
         cursor = MagicMock()
         db_connection.return_value.__enter__.return_value = connection
@@ -718,7 +718,7 @@ class ContentEnrichmentRepositoryTests(unittest.TestCase):
         self.assertEqual(summary["done_count"], 3)
 
     @patch("app.repositories.content_enrichment_repository.db_connection")
-    def test_recent_items_use_latest_enrichment_across_configs(self, db_connection) -> None:
+    def test_recent_items_use_latest_enrichment_per_content(self, db_connection) -> None:
         connection = MagicMock()
         cursor = MagicMock()
         db_connection.return_value.__enter__.return_value = connection
@@ -760,13 +760,12 @@ class ContentEnrichmentRepositoryTests(unittest.TestCase):
 
         query, params = cursor.execute.call_args_list[-1].args
         self.assertIn("left join social_content_enrichments", query.lower())
-        self.assertIn("e.config_id = %s", query)
+        self.assertNotIn("e.config_id = %s", query)
         self.assertIn("e.enrichment_status in ('PENDING', 'FAILED')", query)
         self.assertIn("e.enrichment_status = 'PROCESSING'", query)
         self.assertEqual(
             params,
             (
-                77,
                 "instagram",
                 PROCESSING_STALE_INTERVAL,
                 2,
@@ -805,6 +804,7 @@ class ContentEnrichmentRepositoryTests(unittest.TestCase):
         )
 
         sql, rows = cursor.executemany.call_args_list[0].args
+        self.assertIn("on conflict (social_content_id) do update", sql.lower())
         self.assertEqual(sql.count("%s"), 17)
         self.assertEqual(len(rows), 1)
         self.assertEqual(len(rows[0]), 17)
