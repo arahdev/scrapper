@@ -743,7 +743,7 @@ class IssueDetectionRepositoryTests(unittest.TestCase):
         db_connection.return_value.__enter__.return_value = connection
         connection.cursor.return_value.__enter__.return_value = cursor
         cursor.fetchall.return_value = [
-            (101, [1.0, 0.0], "caption", "LAW_CRIME", "GENERAL", None, None, None, None, "user", "LOW_CONFIDENCE", 2)
+            (101, [1.0, 0.0], "caption", "LAW_CRIME", "GENERAL", None, None, None, None, None, "user", "LOW_CONFIDENCE", 2)
         ]
 
         with patch("app.repositories.issue_detection_repository.settings.issue_detection_low_confidence_cluster_retry_limit", 3):

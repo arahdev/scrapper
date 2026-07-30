@@ -531,6 +531,7 @@ def get_social_issue_detail(*, issue_id: int, platform: str, assignment_version:
                     e.primary_topic,
                     e.subtopic,
                     e.main_entity,
+                    e.main_event,
                     e.location,
                     e.event_date
                 from social_content_issue_assignments ass
@@ -544,7 +545,7 @@ def get_social_issue_detail(*, issue_id: int, platform: str, assignment_version:
                  and emb.embedding_status = 'COMPLETED'
                  and emb.embedding is not null
                 left join lateral (
-                    select e.primary_topic, e.subtopic, e.main_entity, e.location, e.event_date, e.id
+                    select e.primary_topic, e.subtopic, e.main_entity, e.main_event, e.location, e.event_date, e.id
                     from social_content_enrichments e
                     where e.social_content_id = c.id
                     order by e.processed_at desc nulls last, e.id desc
@@ -608,8 +609,9 @@ def get_social_issue_detail(*, issue_id: int, platform: str, assignment_version:
                 "primary_topic": row[15],
                 "subtopic": row[16],
                 "main_entity": row[17],
-                "location": row[18],
-                "event_date": row[19],
+                "main_event": row[18],
+                "location": row[19],
+                "event_date": row[20],
             }
             for row in content_rows
         ],
@@ -967,6 +969,7 @@ def list_assignment_candidates(
                     c.published_at,
                     c.caption_clean,
                     e.main_entity,
+                    e.main_event,
                     e.location,
                     e.event_date
                 from social_contents c
@@ -975,7 +978,7 @@ def list_assignment_candidates(
                   on ass.social_content_id = c.id
                  and ass.assignment_version = %s
                 join lateral (
-                    select e.primary_topic, e.subtopic, e.main_entity, e.location, e.event_date
+                    select e.primary_topic, e.subtopic, e.main_entity, e.main_event, e.location, e.event_date
                     from social_content_enrichments e
                     where e.social_content_id = c.id
                       and e.enrichment_status = 'DONE'
@@ -1008,8 +1011,9 @@ def list_assignment_candidates(
             "published_at": row[4],
             "caption_clean": row[5],
             "main_entity": row[6],
-            "location": row[7],
-            "event_date": row[8],
+            "main_event": row[7],
+            "location": row[8],
+            "event_date": row[9],
         }
         for row in rows
     ]
@@ -1602,6 +1606,7 @@ def list_cluster_candidates(
                     e.primary_topic,
                     e.subtopic,
                     e.main_entity,
+                    e.main_event,
                     e.location,
                     e.event_date,
                     coalesce(c.published_at, c.created_at),
@@ -1614,7 +1619,7 @@ def list_cluster_candidates(
                   on ass.social_content_id = c.id
                  and ass.assignment_version = %s
                 join lateral (
-                    select e.primary_topic, e.subtopic, e.main_entity, e.location, e.event_date
+                    select e.primary_topic, e.subtopic, e.main_entity, e.main_event, e.location, e.event_date
                     from social_content_enrichments e
                     where e.social_content_id = c.id
                       and e.enrichment_status = 'DONE'
@@ -1645,12 +1650,13 @@ def list_cluster_candidates(
             "primary_topic": str(row[3]),
             "subtopic": row[4],
             "main_entity": row[5],
-            "location": row[6],
-            "event_date": row[7],
-            "seen_at": row[8],
-            "author_username": row[9],
-            "assignment_status": row[10],
-            "cluster_retry_count": int(row[11] or 0),
+            "main_event": row[6],
+            "location": row[7],
+            "event_date": row[8],
+            "seen_at": row[9],
+            "author_username": row[10],
+            "assignment_status": row[11],
+            "cluster_retry_count": int(row[12] or 0),
         }
         for row in rows
     ]
@@ -2100,6 +2106,7 @@ def list_cluster_preview_snapshots(
                     ass.assignment_status,
                     ass.cluster_retry_count,
                     e.main_entity,
+                    e.main_event,
                     e.location,
                     e.event_date
                 from social_issue_cluster_snapshots s
@@ -2110,7 +2117,7 @@ def list_cluster_preview_snapshots(
                   on ass.social_content_id = m.social_content_id
                  and ass.assignment_version = r.assignment_version
                 left join lateral (
-                    select e.main_entity, e.location, e.event_date
+                    select e.main_entity, e.main_event, e.location, e.event_date
                     from social_content_enrichments e
                     where e.social_content_id = m.social_content_id
                     order by e.processed_at desc nulls last, e.id desc
@@ -2159,8 +2166,9 @@ def list_cluster_preview_snapshots(
                 "assignment_status": row[21] or "PENDING",
                 "cluster_retry_count": int(row[22] or 0),
                 "main_entity": row[23],
-                "location": row[24],
-                "event_date": row[25],
+                "main_event": row[24],
+                "location": row[25],
+                "event_date": row[26],
             }
         )
     return list(grouped.values())
@@ -2215,6 +2223,7 @@ def list_pending_clusters(
                     c.author_username,
                     c.published_at,
                     e.main_entity,
+                    e.main_event,
                     e.location,
                     e.event_date,
                     ass.similarity_source,
@@ -2228,7 +2237,7 @@ def list_pending_clusters(
                   on ass.social_content_id = c.id
                  and ass.assignment_version = %s
                 join lateral (
-                    select e.primary_topic, e.subtopic, e.main_entity, e.location, e.event_date
+                    select e.primary_topic, e.subtopic, e.main_entity, e.main_event, e.location, e.event_date
                     from social_content_enrichments e
                     where e.social_content_id = c.id
                       and e.enrichment_status = 'DONE'
@@ -2286,13 +2295,14 @@ def list_pending_clusters(
                 "author_username": row[8],
                 "published_at": row[9],
                 "main_entity": row[10],
-                "location": row[11],
-                "event_date": row[12],
-                "similarity_source": row[13],
-                "event_consistency_status": row[14],
-                "event_consistency_reasons": row[15] or [],
-                "assignment_status": row[16] or "PENDING",
-                "cluster_retry_count": int(row[17] or 0),
+                "main_event": row[11],
+                "location": row[12],
+                "event_date": row[13],
+                "similarity_source": row[14],
+                "event_consistency_status": row[15],
+                "event_consistency_reasons": row[16] or [],
+                "assignment_status": row[17] or "PENDING",
+                "cluster_retry_count": int(row[18] or 0),
             }
         )
     return list(grouped.values())

@@ -451,6 +451,7 @@ export default function IssueDetectionPage({
         render: (_value, item) => (
           <Flex vertical gap={2}>
             <Text>{item.main_entity || "-"}</Text>
+            <Text type="secondary">{item.main_event || "-"}</Text>
             <Text type="secondary">{item.location || "-"}</Text>
             <Text type="secondary">{item.event_date ? new Date(item.event_date).toLocaleDateString() : "-"}</Text>
           </Flex>
@@ -517,6 +518,7 @@ export default function IssueDetectionPage({
         render: (_value, item) => (
           <Flex vertical gap={2}>
             <Text>{item.main_entity || "-"}</Text>
+            <Text type="secondary">{item.main_event || "-"}</Text>
             <Text type="secondary">{item.location || "-"}</Text>
             <Text type="secondary">{item.event_date ? new Date(item.event_date).toLocaleDateString() : "-"}</Text>
           </Flex>

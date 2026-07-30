@@ -925,6 +925,7 @@ def get_pending_cluster_preview_detail(*, platform: str, cluster_id: str) -> dic
                 "primary_topic": content.get("primary_topic"),
                 "subtopic": content.get("subtopic"),
                 "main_entity": content.get("main_entity"),
+                "main_event": content.get("main_event"),
                 "location": content.get("location"),
                 "event_date": content.get("event_date"),
             }
@@ -988,6 +989,7 @@ def _legacy_pending_cluster_preview_detail(*, platform: str, cluster_id: str) ->
                 "primary_topic": content.get("primary_topic"),
                 "subtopic": content.get("subtopic"),
                 "main_entity": content.get("main_entity"),
+                "main_event": content.get("main_event"),
                 "location": content.get("location"),
                 "event_date": content.get("event_date"),
             }
@@ -1018,6 +1020,7 @@ def _cluster_contents_for_view(
             "primary_topic": member.get("primary_topic") or cluster.primary_topic,
             "subtopic": member.get("subtopic") or cluster.subtopic,
             "main_entity": member.get("main_entity"),
+            "main_event": member.get("main_event"),
             "location": member.get("location"),
             "event_date": member.get("event_date"),
             "cluster_id": cluster.cluster_id,

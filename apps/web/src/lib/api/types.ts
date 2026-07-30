@@ -414,6 +414,7 @@ export type SocialIssueContentItem = {
   cluster_probability: number | null;
   cluster_outlier_score: number | null;
   main_entity: string | null;
+  main_event: string | null;
   location: string | null;
   event_date: string | null;
 };
@@ -468,6 +469,7 @@ export type PendingClusterPreviewMember = {
   primary_topic: string | null;
   subtopic: string | null;
   main_entity: string | null;
+  main_event: string | null;
   location: string | null;
   event_date: string | null;
 };
