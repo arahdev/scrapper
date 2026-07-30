@@ -33,7 +33,7 @@ from app.repositories.content_enrichment_repository import (
     save_content_enrichment_results,
 )
 
-PROMPT_VERSION = "content-enrichment-v3"
+PROMPT_VERSION = "content-enrichment-v4"
 PROMPT_PATH = Path(__file__).resolve().with_name("prompt.txt")
 LOG_TEXT_LIMIT = 12_000
 

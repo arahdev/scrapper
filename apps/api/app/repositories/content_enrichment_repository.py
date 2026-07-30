@@ -330,12 +330,6 @@ def get_content_enrichment_summary(
 ) -> dict[str, int]:
     with db_connection() as connection:
         with connection.cursor() as cursor:
-            config_id = _get_content_enrichment_config_id(
-                cursor,
-                provider=provider,
-                model_name=model_name,
-                prompt_version=prompt_version,
-            )
             cursor.execute(
                 """
                 select
@@ -348,12 +342,16 @@ def get_content_enrichment_summary(
                     count(e.id) filter (where e.enrichment_status = 'SKIPPED') as skipped_count,
                     count(e.id) filter (where e.enrichment_status = 'FAILED') as failed_count
                 from social_contents c
-                left join social_content_enrichments e
-                  on e.social_content_id = c.id
-                 and e.config_id = %s
+                left join lateral (
+                    select e.id, e.enrichment_status
+                    from social_content_enrichments e
+                    where e.social_content_id = c.id
+                    order by e.updated_at desc, e.id desc
+                    limit 1
+                ) e on true
                 where c.platform = %s
                 """,
-                (config_id or -1, platform),
+                (platform,),
             )
             row = cursor.fetchone()
 
@@ -377,28 +375,26 @@ def list_recent_content_enrichments(
 ) -> list[dict[str, Any]]:
     with db_connection() as connection:
         with connection.cursor() as cursor:
-            config_id = _get_content_enrichment_config_id(
-                cursor,
-                provider=provider,
-                model_name=model_name,
-                prompt_version=prompt_version,
-            )
-            if config_id is None:
-                return []
-
             cursor.execute(
                 """
                 select e.social_content_id, e.enrichment_status, e.should_enrich, e.skip_reason,
                        e.primary_topic, e.subtopic, e.main_entity, e.main_event, e.location, e.event_date,
                        e.error_message, e.processed_at, c.caption_clean
-                from social_content_enrichments e
-                join social_contents c on c.id = e.social_content_id
+                from social_contents c
+                join lateral (
+                    select e.social_content_id, e.enrichment_status, e.should_enrich, e.skip_reason,
+                           e.primary_topic, e.subtopic, e.main_entity, e.main_event, e.location, e.event_date,
+                           e.error_message, e.processed_at, e.updated_at, e.id
+                    from social_content_enrichments e
+                    where e.social_content_id = c.id
+                    order by e.updated_at desc, e.id desc
+                    limit 1
+                ) e on true
                 where c.platform = %s
-                  and e.config_id = %s
                 order by e.updated_at desc, e.id desc
                 limit %s
                 """,
-                (platform, config_id, limit),
+                (platform, limit),
             )
             rows = cursor.fetchall()
 

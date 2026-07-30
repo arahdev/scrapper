@@ -28,7 +28,9 @@ from app.features.content_enrichment.service import (
 )
 from app.repositories.content_enrichment_repository import (
     PROCESSING_STALE_INTERVAL,
+    get_content_enrichment_summary,
     list_content_enrichment_candidates,
+    list_recent_content_enrichments,
     save_content_enrichment_results,
 )
 from app.tasks.content_enrichment import enqueue_content_enrichment
@@ -424,7 +426,7 @@ class ContentEnrichmentServiceTests(unittest.TestCase):
                 platform="instagram",
                 provider="sumopod",
                 model_name="gpt-4o-mini",
-                prompt_version="content-enrichment-v3",
+                prompt_version="content-enrichment-v4",
                 batch_number=1,
                 input_text_hashes={content_id: f"hash-{content_id}" for content_id in range(1, 6)},
             )
@@ -461,7 +463,7 @@ class ContentEnrichmentServiceTests(unittest.TestCase):
                 platform="instagram",
                 provider="sumopod",
                 model_name="gpt-4o-mini",
-                prompt_version="content-enrichment-v3",
+                prompt_version="content-enrichment-v4",
                 batch_number=1,
                 input_text_hashes={content_id: f"hash-{content_id}" for content_id in range(1, 6)},
             )
@@ -488,7 +490,7 @@ class ContentEnrichmentServiceTests(unittest.TestCase):
             platform="instagram",
             provider="sumopod",
             model_name="gpt-4o-mini",
-            prompt_version="content-enrichment-v3",
+            prompt_version="content-enrichment-v4",
             batch_number=1,
             input_text_hashes={1: "hash-1"},
         )
@@ -533,7 +535,7 @@ class ContentEnrichmentServiceTests(unittest.TestCase):
                 platform="instagram",
                 provider="sumopod",
                 model_name="gpt-4o-mini",
-                prompt_version="content-enrichment-v3",
+                prompt_version="content-enrichment-v4",
                 batch_number=1,
                 input_text_hashes={1: "hash-1", 2: "hash-2"},
             )
@@ -570,7 +572,7 @@ class ContentEnrichmentServiceTests(unittest.TestCase):
                 platform="instagram",
                 provider="sumopod",
                 model_name="gpt-4o-mini",
-                prompt_version="content-enrichment-v3",
+                prompt_version="content-enrichment-v4",
                 batch_number=1,
                 input_text_hashes={1: "hash-1", 2: "hash-2"},
             )
@@ -668,7 +670,7 @@ class ContentEnrichmentDispatchTests(unittest.TestCase):
                 "platform": "instagram",
                 "provider": "sumopod",
                 "model": "gpt-4o-mini",
-                "prompt_version": "content-enrichment-v3",
+                "prompt_version": "content-enrichment-v4",
                 "summary": {
                     "eligible_content_count": 2,
                     "pending_count": 0,
@@ -695,6 +697,51 @@ class ContentEnrichmentDispatchTests(unittest.TestCase):
 
 class ContentEnrichmentRepositoryTests(unittest.TestCase):
     @patch("app.repositories.content_enrichment_repository.db_connection")
+    def test_summary_uses_latest_enrichment_across_configs(self, db_connection) -> None:
+        connection = MagicMock()
+        cursor = MagicMock()
+        db_connection.return_value.__enter__.return_value = connection
+        connection.cursor.return_value.__enter__.return_value = cursor
+        cursor.fetchone.return_value = (10, 1, 2, 3, 4, 5)
+
+        summary = get_content_enrichment_summary(
+            platform="instagram",
+            provider="sumopod",
+            prompt_version="content-enrichment-v4",
+            model_name="MiniMax-M2.7-highspeed",
+        )
+
+        query, params = cursor.execute.call_args.args
+        self.assertIn("left join lateral", query.lower())
+        self.assertNotIn("config_id", query.lower())
+        self.assertEqual(params, ("instagram",))
+        self.assertEqual(summary["done_count"], 3)
+
+    @patch("app.repositories.content_enrichment_repository.db_connection")
+    def test_recent_items_use_latest_enrichment_across_configs(self, db_connection) -> None:
+        connection = MagicMock()
+        cursor = MagicMock()
+        db_connection.return_value.__enter__.return_value = connection
+        connection.cursor.return_value.__enter__.return_value = cursor
+        cursor.fetchall.return_value = [
+            (101, "DONE", True, None, "LAW_CRIME", "GENERAL", "Polisi", "penyelidikan kasus", "Kediri", None, None, None, "caption")
+        ]
+
+        items = list_recent_content_enrichments(
+            platform="instagram",
+            provider="sumopod",
+            prompt_version="content-enrichment-v4",
+            model_name="MiniMax-M2.7-highspeed",
+            limit=10,
+        )
+
+        query, params = cursor.execute.call_args.args
+        self.assertIn("join lateral", query.lower())
+        self.assertNotIn("config_id", query.lower())
+        self.assertEqual(params, ("instagram", 10))
+        self.assertEqual(items[0]["main_event"], "penyelidikan kasus")
+
+    @patch("app.repositories.content_enrichment_repository.db_connection")
     def test_list_candidates_retries_failed_and_stale_processing_rows(self, db_connection) -> None:
         connection = MagicMock()
         cursor = MagicMock()
@@ -706,7 +753,7 @@ class ContentEnrichmentRepositoryTests(unittest.TestCase):
         candidates = list_content_enrichment_candidates(
             platform="instagram",
             provider="sumopod",
-            prompt_version="content-enrichment-v3",
+            prompt_version="content-enrichment-v4",
             model_name="MiniMax-M2.7-highspeed",
             limit=2,
         )
@@ -751,7 +798,7 @@ class ContentEnrichmentRepositoryTests(unittest.TestCase):
             ],
             provider="sumopod",
             model_name="gpt-4o-mini",
-            prompt_version="content-enrichment-v3",
+            prompt_version="content-enrichment-v4",
             input_text_hashes={101: "hash-101"},
             input_token_count=12,
             output_token_count=8,
@@ -819,7 +866,7 @@ class ContentEnrichmentRepositoryTests(unittest.TestCase):
             ],
             provider="sumopod",
             model_name="gpt-4o-mini",
-            prompt_version="content-enrichment-v3",
+            prompt_version="content-enrichment-v4",
             input_text_hashes={101: "hash-101", 102: "hash-102"},
             input_token_count={101: 7, 102: 5},
             output_token_count={101: 6, 102: 2},
