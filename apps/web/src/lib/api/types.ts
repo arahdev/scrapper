@@ -322,6 +322,12 @@ export type IssueDetectionRunResponse = {
   backfill_mode: boolean;
 };
 
+export type RejectedClusterSummary = {
+  cluster_id: string;
+  members: number;
+  reason: string | null;
+};
+
 export type IssueDetectionJob = {
   job_id: string;
   celery_task_id?: string | null;
@@ -439,6 +445,7 @@ export type PendingClusterPreviewItem = {
   subtopic: string | null;
   status: string;
   generated_issue_id: number | null;
+  rejection_reason: string | null;
   member_count: number;
   mean_similarity: number | null;
   min_similarity: number | null;

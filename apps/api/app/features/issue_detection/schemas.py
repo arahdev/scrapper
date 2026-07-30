@@ -33,6 +33,12 @@ class IssueClusterGenerateRequest(IssueDetectionRunRequest):
     cluster_ids: list[str] | None = None
 
 
+class RejectedClusterSummary(BaseModel):
+    cluster_id: str
+    members: int
+    reason: str | None = None
+
+
 class IssueDetectionRunResponse(BaseModel):
     step: IssuePipelineStep
     processed: int = 0
@@ -43,6 +49,7 @@ class IssueDetectionRunResponse(BaseModel):
     clusters: int = 0
     issues_created: int = 0
     issues_updated: int = 0
+    rejected_clusters: list[RejectedClusterSummary] = Field(default_factory=list)
 
 
 class IssueDetectionDispatchResponse(BaseModel):
@@ -178,6 +185,7 @@ class PendingClusterPreviewItem(BaseModel):
     subtopic: str | None = None
     status: str = "PREVIEW"
     generated_issue_id: int | None = None
+    rejection_reason: str | None = None
     member_count: int
     mean_similarity: float | None = None
     min_similarity: float | None = None

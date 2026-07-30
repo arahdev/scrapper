@@ -31,6 +31,7 @@ import {
   type IssueDetectionStatus,
   type IssueDetectionStep,
   type PlatformName,
+  type RejectedClusterSummary,
   type SocialIssueClusterPoint,
   type SocialIssueDetail,
   type SocialIssueListItem,
@@ -115,6 +116,19 @@ function consistencyColor(status: string | null | undefined) {
   return "default";
 }
 
+function clusterStatusColor(status: string) {
+  if (status === "GENERATED") {
+    return "success";
+  }
+  if (status === "REJECTED" || status === "FAILED") {
+    return "error";
+  }
+  if (status === "PREVIEW") {
+    return "processing";
+  }
+  return "default";
+}
+
 function formatMetric(value: number | null | undefined, digits = 4) {
   return value == null ? "-" : value.toFixed(digits);
 }
@@ -129,6 +143,21 @@ function formatTooltipCaption(value: string | null | undefined) {
     return compact;
   }
   return `${compact.slice(0, 220)}...`;
+}
+
+function rejectedClustersFromJob(job: IssueDetectionJob): RejectedClusterSummary[] {
+  const raw = job.result?.rejected_clusters;
+  if (!Array.isArray(raw)) {
+    return [];
+  }
+  return raw
+    .filter((item): item is Record<string, unknown> => typeof item === "object" && item !== null)
+    .map((item) => ({
+      cluster_id: String(item.cluster_id || ""),
+      members: Number(item.members || 0),
+      reason: typeof item.reason === "string" ? item.reason : null,
+    }))
+    .filter((item) => item.cluster_id);
 }
 
 function formatClusterBadge(index: number) {
@@ -220,6 +249,24 @@ export default function IssueDetectionPage({
         title: "Tokens",
         render: (_value: unknown, job: IssueDetectionJob) =>
           `${job.input_token_count ?? 0} / ${job.output_token_count ?? 0}`,
+      },
+      {
+        title: "Rejected",
+        render: (_value: unknown, job: IssueDetectionJob) => {
+          const rejected = rejectedClustersFromJob(job);
+          if (!rejected.length) {
+            return "-";
+          }
+          const first = rejected[0];
+          return (
+            <Space direction="vertical" size={2}>
+              <Tag color="warning">{rejected.length} cluster</Tag>
+              <Text type="secondary" title={first.reason || undefined} style={{ maxWidth: 320 }} ellipsis>
+                {first.reason || first.cluster_id}
+              </Text>
+            </Space>
+          );
+        },
       },
       {
         title: "Error",
@@ -1319,6 +1366,12 @@ export default function IssueDetectionPage({
               <Descriptions.Item label="Preview Label">
                 {previewClusterMeta.get(selectedPreviewCluster.cluster_id)?.shortLabel || selectedPreviewCluster.cluster_id}
               </Descriptions.Item>
+              <Descriptions.Item label="Status">
+                <Tag color={clusterStatusColor(selectedPreviewCluster.status)}>{selectedPreviewCluster.status}</Tag>
+              </Descriptions.Item>
+              {selectedPreviewCluster.rejection_reason ? (
+                <Descriptions.Item label="Rejection Reason">{selectedPreviewCluster.rejection_reason}</Descriptions.Item>
+              ) : null}
               <Descriptions.Item label="Mean Similarity">{formatMetric(selectedPreviewCluster.mean_similarity)}</Descriptions.Item>
               <Descriptions.Item label="P10 Similarity">{formatMetric(selectedPreviewCluster.p10_similarity)}</Descriptions.Item>
               <Descriptions.Item label="Mean Probability">{formatMetric(selectedPreviewCluster.mean_cluster_probability, 3)}</Descriptions.Item>

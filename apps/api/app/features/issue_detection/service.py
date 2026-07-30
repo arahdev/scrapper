@@ -453,6 +453,7 @@ def _generate_issues_from_clusters(
     low_confidence = 0
     pending = 0
     failed = 0
+    rejected_clusters: list[dict[str, Any]] = []
     for cluster in clusters[: settings.issue_detection_max_clusters_per_run]:
         logger.warning(
             "Issue detection LLM cluster started: cluster_id=%s topic=%s subtopic=%s window=%s..%s members=%s cohesion=%s",
@@ -485,13 +486,15 @@ def _generate_issues_from_clusters(
             failed += len(content_ids)
             continue
         if not result["is_valid_issue"]:
+            rejection_reason = str(result.get("reason") or "LLM menilai cluster bukan issue valid.").strip()[:500]
             logger.warning(
-                "Issue detection LLM cluster low confidence: cluster_id=%s members=%s is_valid_issue=%s is_single_event=%s issue_scope=%s",
+                "Issue detection LLM cluster low confidence: cluster_id=%s members=%s is_valid_issue=%s is_single_event=%s issue_scope=%s reason=%s",
                 cluster.cluster_id,
                 len(content_ids),
                 result.get("is_valid_issue"),
                 result.get("is_single_event"),
                 result.get("issue_scope"),
+                rejection_reason,
             )
             mark_cluster_low_confidence(
                 content_ids=content_ids,
@@ -502,7 +505,15 @@ def _generate_issues_from_clusters(
                     cluster_run_id=cluster_run_id,
                     cluster_id=cluster.cluster_id,
                     status="REJECTED",
+                    rejection_reason=rejection_reason,
                 )
+            rejected_clusters.append(
+                {
+                    "cluster_id": cluster.cluster_id,
+                    "members": len(content_ids),
+                    "reason": rejection_reason,
+                }
+            )
             low_confidence += len(content_ids)
             continue
         result = {**result, **_cluster_event_metadata(cluster)}
@@ -565,6 +576,10 @@ def _generate_issues_from_clusters(
             )
             continue
         if len(assigned_members) < settings.issue_detection_cluster_min_contents:
+            rejection_reason = (
+                f"Assigned members {len(assigned_members)} di bawah minimum "
+                f"{settings.issue_detection_cluster_min_contents} setelah scoring representasi issue."
+            )
             logger.warning(
                 "Issue detection cluster rejected after issue representation scoring: cluster_id=%s assigned_members=%s min_contents=%s",
                 cluster.cluster_id,
@@ -582,6 +597,14 @@ def _generate_issues_from_clusters(
                     cluster_run_id=cluster_run_id,
                     cluster_id=cluster.cluster_id,
                     status="REJECTED",
+                    rejection_reason=rejection_reason,
+                )
+            rejected_clusters.append(
+                {
+                    "cluster_id": cluster.cluster_id,
+                    "members": len(content_ids),
+                    "reason": rejection_reason,
+                }
             )
             low_confidence += persisted["low_confidence"]
             pending += persisted["pending"]
@@ -653,6 +676,7 @@ def _generate_issues_from_clusters(
         pending=pending,
         low_confidence=low_confidence,
         failed=failed,
+        rejected_clusters=rejected_clusters,
     )
 
 
@@ -850,6 +874,7 @@ def get_pending_cluster_preview(*, platform: str, limit: int) -> dict[str, Any]:
         item["cluster_run_id"] = str(run["id"])
         item["status"] = stored.get("status") or "PREVIEW"
         item["generated_issue_id"] = stored.get("generated_issue_id")
+        item["rejection_reason"] = stored.get("rejection_reason")
         items.append(item)
     return {
         "cluster_run_id": run["id"],
@@ -887,6 +912,7 @@ def get_pending_cluster_preview_detail(*, platform: str, cluster_id: str) -> dic
         item["cluster_run_id"] = str(run["id"])
         item["status"] = stored.get("status") or "PREVIEW"
         item["generated_issue_id"] = stored.get("generated_issue_id")
+        item["rejection_reason"] = stored.get("rejection_reason")
         item["members"] = [
             {
                 "content_id": content["content_id"],

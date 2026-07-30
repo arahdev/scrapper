@@ -2082,6 +2082,7 @@ def list_cluster_preview_snapshots(
                     s.subtopic,
                     s.status,
                     s.generated_issue_id,
+                    s.rejection_reason,
                     s.mean_pairwise_similarity,
                     s.min_pairwise_similarity,
                     s.p10_pairwise_similarity,
@@ -2136,29 +2137,30 @@ def list_cluster_preview_snapshots(
                 "subtopic": row[3],
                 "status": row[4],
                 "generated_issue_id": int(row[5]) if row[5] is not None else None,
-                "mean_pairwise_similarity": float(row[6]) if row[6] is not None else None,
-                "min_pairwise_similarity": float(row[7]) if row[7] is not None else None,
-                "p10_pairwise_similarity": float(row[8]) if row[8] is not None else None,
-                "cluster_diameter": float(row[9]) if row[9] is not None else None,
-                "detected_subcluster_count": int(row[10] or 1),
+                "rejection_reason": row[6],
+                "mean_pairwise_similarity": float(row[7]) if row[7] is not None else None,
+                "min_pairwise_similarity": float(row[8]) if row[8] is not None else None,
+                "p10_pairwise_similarity": float(row[9]) if row[9] is not None else None,
+                "cluster_diameter": float(row[10]) if row[10] is not None else None,
+                "detected_subcluster_count": int(row[11] or 1),
                 "members": [],
             }
         grouped[cluster_id]["members"].append(
             {
-                "id": int(row[11]),
-                "embedding": list(row[12]),
-                "caption_clean": row[13],
-                "primary_topic": row[14],
-                "subtopic": row[15],
-                "cluster_probability": float(row[16]) if row[16] is not None else None,
-                "cluster_outlier_score": float(row[17]) if row[17] is not None else None,
-                "author_username": row[18],
-                "published_at": row[19],
-                "assignment_status": row[20] or "PENDING",
-                "cluster_retry_count": int(row[21] or 0),
-                "main_entity": row[22],
-                "location": row[23],
-                "event_date": row[24],
+                "id": int(row[12]),
+                "embedding": list(row[13]),
+                "caption_clean": row[14],
+                "primary_topic": row[15],
+                "subtopic": row[16],
+                "cluster_probability": float(row[17]) if row[17] is not None else None,
+                "cluster_outlier_score": float(row[18]) if row[18] is not None else None,
+                "author_username": row[19],
+                "published_at": row[20],
+                "assignment_status": row[21] or "PENDING",
+                "cluster_retry_count": int(row[22] or 0),
+                "main_entity": row[23],
+                "location": row[24],
+                "event_date": row[25],
             }
         )
     return list(grouped.values())
@@ -2170,6 +2172,7 @@ def update_cluster_preview_snapshot_status(
     cluster_id: str,
     status: str,
     generated_issue_id: int | None = None,
+    rejection_reason: str | None = None,
 ) -> None:
     with db_connection() as connection:
         with connection.cursor() as cursor:
@@ -2178,11 +2181,12 @@ def update_cluster_preview_snapshot_status(
                 update social_issue_cluster_snapshots
                 set status = %s,
                     generated_issue_id = coalesce(%s, generated_issue_id),
+                    rejection_reason = %s,
                     updated_at = now()
                 where cluster_run_id = %s
                   and cluster_id = %s
                 """,
-                (status, generated_issue_id, cluster_run_id, cluster_id),
+                (status, generated_issue_id, rejection_reason, cluster_run_id, cluster_id),
             )
         connection.commit()
 
