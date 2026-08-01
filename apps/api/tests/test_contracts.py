@@ -46,6 +46,7 @@ from app.services.content.schedule import (
     schedule_next_detail_crawl,
 )
 from app.repositories.content_repository import finalize_comment_crawl, upsert_comments, upsert_post_details
+from app.repositories.job_repository import DatabaseJobStore
 from app.repositories.pipeline_repository import DatabasePipelineStore
 from app.services.pipeline.validation import validate_pipeline_payload
 from app.services.pipeline.execution import (
@@ -980,6 +981,30 @@ class LabLockTests(unittest.TestCase):
                 ensure_lab_unlocked("instagram")
 
         self.assertEqual(str(context.exception), ACTIVE_JOB_CONFLICT_DETAIL)
+
+    @patch("app.repositories.job_repository.settings.content_crawl_job_stale_after_hours", 6)
+    @patch("app.repositories.job_repository.db_connection")
+    def test_active_job_check_marks_stale_jobs_failed_first(self, db_connection) -> None:
+        connection = MagicMock()
+        cursor = MagicMock()
+        cursor.rowcount = 1
+        cursor.fetchone.return_value = None
+        db_connection.return_value.__enter__.return_value = connection
+        connection.cursor.return_value.__enter__.return_value = cursor
+
+        has_active_jobs = DatabaseJobStore().has_active_jobs("instagram")
+
+        self.assertFalse(has_active_jobs)
+        cleanup_sql, cleanup_args = cursor.execute.call_args_list[0].args
+        active_sql, active_args = cursor.execute.call_args_list[1].args
+        self.assertIn("update content_crawl_jobs", cleanup_sql)
+        self.assertIn("status in ('queued', 'running')", cleanup_sql)
+        self.assertIn("coalesce(started_at, created_at)", cleanup_sql)
+        self.assertEqual(cleanup_args[1], 6)
+        self.assertEqual(cleanup_args[2:], ("instagram", "instagram"))
+        self.assertIn("from content_crawl_jobs", active_sql)
+        self.assertEqual(active_args, ("instagram", ["queued", "running"]))
+        connection.commit.assert_called_once()
 
 
 class WorkerClientTests(unittest.TestCase):

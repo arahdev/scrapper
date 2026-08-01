@@ -23,6 +23,7 @@ class Settings(BaseSettings):
     auth_login_lockout_minutes: int = 15
     api_cors_allowed_origins: str = ""
     worker_request_timeout_seconds: int = 1500
+    content_crawl_job_stale_after_hours: int = 6
     instagram_worker_url: str = "http://localhost:8010"
     instagram_worker_urls: str = ""
     media_use_minio: bool = True
@@ -165,6 +166,8 @@ class Settings(BaseSettings):
             raise ValueError("PIPELINE_AUTO_INTERVAL_HOURS minimal 1.")
         if self.pipeline_scheduler_poll_seconds < 1:
             raise ValueError("PIPELINE_SCHEDULER_POLL_SECONDS minimal 1.")
+        if self.content_crawl_job_stale_after_hours < 1:
+            raise ValueError("CONTENT_CRAWL_JOB_STALE_AFTER_HOURS minimal 1.")
         if not self.redis_key_prefix.strip():
             raise ValueError("REDIS_KEY_PREFIX wajib diisi.")
         if self.llm_request_timeout_seconds <= 0:

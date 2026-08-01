@@ -3,6 +3,7 @@ from datetime import UTC, datetime
 from typing import Any
 from uuid import UUID, uuid4
 
+from app.config import settings
 from app.db import db_connection
 from app.features.jobs.schemas import (
     ExtractionJobDetailListResponse,
@@ -107,7 +108,33 @@ def _summarize_job_result(result: Any) -> dict[str, Any] | None:
 
 
 class DatabaseJobStore:
+    def mark_stale_active_jobs_failed(self, service: ServiceName | None = None) -> int:
+        stale_after_hours = settings.content_crawl_job_stale_after_hours
+        error_message = (
+            f"Marked failed automatically: stale queued/running job exceeded "
+            f"{stale_after_hours} hours"
+        )
+        with db_connection() as connection:
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    """
+                    update content_crawl_jobs
+                    set status = 'failed',
+                        finished_at = now(),
+                        updated_at = now(),
+                        error_message = coalesce(error_message, %s)
+                    where status in ('queued', 'running')
+                      and coalesce(started_at, created_at) < now() - (%s * interval '1 hour')
+                      and (%s::text is null or platform = %s)
+                    """,
+                    (error_message, stale_after_hours, service, service),
+                )
+                updated_count = cursor.rowcount
+            connection.commit()
+        return updated_count
+
     def has_active_jobs(self, service: ServiceName) -> bool:
+        self.mark_stale_active_jobs_failed(service)
         with db_connection() as connection:
             with connection.cursor() as cursor:
                 cursor.execute(
@@ -125,6 +152,7 @@ class DatabaseJobStore:
         return row is not None
 
     def list(self) -> list[JobResponse]:
+        self.mark_stale_active_jobs_failed()
         with db_connection() as connection:
             with connection.cursor() as cursor:
                 cursor.execute(
