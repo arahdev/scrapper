@@ -16,6 +16,7 @@ from app.features.content_enrichment.service import (
     _build_llm_batch,
     _build_prompt_input,
     _estimate_item_token_counts,
+    _fallback_event_date_from_published_at,
     _limit_text_tokens,
     normalize_main_event,
     _normalize_event_date,
@@ -159,6 +160,62 @@ class ContentEnrichmentParserTests(unittest.TestCase):
 
     def test_normalize_event_date_converts_null_to_null_without_warning(self) -> None:
         self.assertIsNone(_normalize_event_date(None))
+
+    def test_fallback_event_date_uses_published_at_date(self) -> None:
+        self.assertEqual(
+            _fallback_event_date_from_published_at("2026-08-07T03:41:00+00:00"),
+            "2026-08-07",
+        )
+
+    def test_parse_llm_results_falls_back_to_published_at_when_event_date_empty(self) -> None:
+        results = _parse_llm_results(
+            """
+            {
+              "results": [
+                {
+                  "id": "101",
+                  "should_enrich": true,
+                  "skip_reason": null,
+                  "primary_topic": "LAW_CRIME",
+                  "subtopic": "GENERAL",
+                  "main_entity": "Polres Metro Jakarta Selatan",
+                  "main_event": "penyelidikan temuan senjata",
+                  "location": "Kebayoran Lama, Jakarta Selatan",
+                  "event_date": null
+                }
+              ]
+            }
+            """,
+            expected_ids=[101],
+            published_at_by_id={101: "2026-08-07T03:41:00+00:00"},
+        )
+
+        self.assertEqual(results[0]["event_date"], "2026-08-07")
+
+    def test_parse_llm_results_does_not_fallback_for_skipped_content(self) -> None:
+        results = _parse_llm_results(
+            """
+            {
+              "results": [
+                {
+                  "id": "101",
+                  "should_enrich": false,
+                  "skip_reason": "LOW_INFORMATION",
+                  "primary_topic": null,
+                  "subtopic": null,
+                  "main_entity": null,
+                  "main_event": null,
+                  "location": null,
+                  "event_date": null
+                }
+              ]
+            }
+            """,
+            expected_ids=[101],
+            published_at_by_id={101: "2026-08-07T03:41:00+00:00"},
+        )
+
+        self.assertIsNone(results[0]["event_date"])
 
     def test_parse_llm_results_keeps_other_fields_when_event_date_is_incomplete(self) -> None:
         with self.assertLogs("app.features.content_enrichment.service", level="WARNING"):

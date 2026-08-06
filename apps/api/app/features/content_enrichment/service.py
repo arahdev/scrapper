@@ -5,7 +5,7 @@ import json
 import logging
 import re
 from dataclasses import dataclass
-from datetime import date
+from datetime import date, datetime
 from pathlib import Path
 from typing import Any
 
@@ -631,7 +631,14 @@ def _request_and_parse_llm_batch(
         raise exc
 
     try:
-        parsed_results = _parse_llm_results(llm_result.content, expected_ids=batch.content_ids)
+        parsed_results = _parse_llm_results(
+            llm_result.content,
+            expected_ids=batch.content_ids,
+            published_at_by_id={
+                int(item["id"]): item.get("published_at")
+                for item in batch.candidates
+            },
+        )
     except ContentEnrichmentJsonParseError as exc:
         exc.finish_reason = finish_reason
         exc.token_counts = token_counts
@@ -932,7 +939,29 @@ def _normalize_event_date(value: Any) -> str | None:
         return None
 
 
-def _parse_llm_results(content: str, *, expected_ids: list[int]) -> list[dict[str, Any]]:
+def _fallback_event_date_from_published_at(value: Any) -> str | None:
+    if value is None:
+        return None
+    if isinstance(value, datetime):
+        return value.date().isoformat()
+    if isinstance(value, date):
+        return value.isoformat()
+    raw = str(value).strip()
+    if not raw:
+        return None
+    try:
+        normalized = raw.replace("Z", "+00:00")
+        return datetime.fromisoformat(normalized).date().isoformat()
+    except ValueError:
+        return _normalize_event_date(raw[:10])
+
+
+def _parse_llm_results(
+    content: str,
+    *,
+    expected_ids: list[int],
+    published_at_by_id: dict[int, Any] | None = None,
+) -> list[dict[str, Any]]:
     normalized_content = _normalize_llm_json_content(content)
     try:
         payload = json.loads(normalized_content)
@@ -980,6 +1009,10 @@ def _parse_llm_results(content: str, *, expected_ids: list[int]) -> list[dict[st
         main_event = normalize_main_event(item.get("main_event"))
         location = _normalize_optional_text(item.get("location"), max_length=180)
         event_date = _normalize_event_date(item.get("event_date"))
+        if should_enrich is True and event_date is None:
+            event_date = _fallback_event_date_from_published_at(
+                (published_at_by_id or {}).get(int(content_id))
+            )
         if not isinstance(should_enrich, bool):
             raise ContentEnrichmentError("Field should_enrich harus boolean.")
         if should_enrich:
