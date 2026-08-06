@@ -109,4 +109,6 @@ Selain pipeline crawling, `apps/api` saat ini juga memiliki dua flow analitik op
 - `content_enrichment`
 - `issue_detection`
 
+`content_enrichment` berjalan sebagai workflow LLM manual dan sebagai `Job 4` global setelah pipeline crawling cycle selesai. Detail trigger cycle, kandidat global, batch penuh 30, dan progress Job 4 dijelaskan di `docs/content-enrichment.md`.
+
 `issue_detection` berjalan sepenuhnya di dalam boundary API/Celery yang sama, tidak memakai microservice tambahan. Detail flow, tabel, environment variable, dan mode backfill dijelaskan di `docs/issue-detection.md`.
