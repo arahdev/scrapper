@@ -46,7 +46,7 @@ class Settings(BaseSettings):
     llm_max_retries: int = 2
     llm_default_max_tokens: int = 512
     llm_default_temperature: float = 0.7
-    content_enrichment_max_items_per_batch: int = 20
+    content_enrichment_max_items_per_batch: int = 30
     content_enrichment_max_input_tokens: int = 12000
     content_enrichment_max_text_tokens_per_item: int = 600
     content_enrichment_output_base_tokens: int = 1000

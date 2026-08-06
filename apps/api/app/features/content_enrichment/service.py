@@ -25,17 +25,18 @@ from app.features.content_enrichment.schemas import (
     ContentEnrichmentItem,
 )
 from app.repositories.content_enrichment_repository import (
+    claim_content_enrichment_candidates,
+    count_pending_content_enrichment_candidates,
     get_content_enrichment_summary,
-    list_content_enrichment_candidates,
     list_recent_content_enrichments,
     mark_content_enrichments_failed,
-    mark_content_enrichments_processing,
     save_content_enrichment_results,
 )
 
 PROMPT_VERSION = "content-enrichment-v4"
 PROMPT_PATH = Path(__file__).resolve().with_name("prompt.txt")
 LOG_TEXT_LIMIT = 12_000
+GLOBAL_JOB_BATCH_SIZE = 30
 
 logger = logging.getLogger(__name__)
 
@@ -101,6 +102,72 @@ def run_content_enrichment(
     *,
     llm_client: LlmClient | None = None,
 ) -> ContentEnrichmentRunResponse:
+    return _run_content_enrichment_core(
+        platform=payload.platform,
+        batch_count=payload.batch_count,
+        batch_size=payload.batch_size,
+        requested_batches=payload.batch_count,
+        llm_client=llm_client,
+    )
+
+
+def run_content_enrichment_full_batches(
+    platform: str = "instagram",
+    *,
+    llm_client: LlmClient | None = None,
+) -> ContentEnrichmentRunResponse:
+    candidate_count = count_pending_content_enrichment_candidates(platform=platform)
+    processable_count = (candidate_count // GLOBAL_JOB_BATCH_SIZE) * GLOBAL_JOB_BATCH_SIZE
+    deferred_count = candidate_count - processable_count
+    total_batches = processable_count // GLOBAL_JOB_BATCH_SIZE
+    if total_batches == 0:
+        provider, model = _configured_provider_and_model()
+        summary = _get_summary(platform, provider, model)
+        recent_items = _get_recent_items(platform, provider, model)
+        return ContentEnrichmentRunResponse(
+            platform=platform,
+            provider=provider,
+            model=model,
+            prompt_version=PROMPT_VERSION,
+            requested_batches=0,
+            batch_size=GLOBAL_JOB_BATCH_SIZE,
+            batches_started=0,
+            processed=0,
+            enriched=0,
+            skipped=0,
+            failed=0,
+            remaining_candidates=candidate_count,
+            candidates_found=candidate_count,
+            processable_candidates=processable_count,
+            deferred_candidates=deferred_count,
+            summary=summary,
+            recent_items=recent_items,
+        )
+    return _run_content_enrichment_core(
+        platform=platform,
+        batch_count=total_batches,
+        batch_size=GLOBAL_JOB_BATCH_SIZE,
+        requested_batches=total_batches,
+        candidates_found=candidate_count,
+        processable_candidates=processable_count,
+        deferred_candidates=deferred_count,
+        force_batch_size=True,
+        llm_client=llm_client,
+    )
+
+
+def _run_content_enrichment_core(
+    *,
+    platform: str,
+    batch_count: int,
+    batch_size: int,
+    requested_batches: int,
+    candidates_found: int | None = None,
+    processable_candidates: int | None = None,
+    deferred_candidates: int | None = None,
+    force_batch_size: bool = False,
+    llm_client: LlmClient | None = None,
+) -> ContentEnrichmentRunResponse:
     config = build_llm_provider_config(settings)
     client = llm_client or LlmClient(config)
     prompt = _load_prompt()
@@ -109,35 +176,41 @@ def run_content_enrichment(
     skipped = 0
     failed = 0
     batches_started = 0
-    max_items_per_fetch = min(
-        payload.batch_size,
-        settings.content_enrichment_max_items_per_batch,
+    attempted_content_ids: set[int] = set()
+    max_items_per_fetch = (
+        batch_size
+        if force_batch_size
+        else min(
+            batch_size,
+            settings.content_enrichment_max_items_per_batch,
+        )
     )
     logger.warning(
         "Content enrichment run started: platform=%s provider=%s model=%s "
         "prompt_version=%s batch_count=%s batch_size=%s max_items_per_fetch=%s",
-        payload.platform,
+        platform,
         config.provider,
         config.model,
         PROMPT_VERSION,
-        payload.batch_count,
-        payload.batch_size,
+        batch_count,
+        batch_size,
         max_items_per_fetch,
     )
 
-    for _batch_number in range(payload.batch_count):
-        candidates = list_content_enrichment_candidates(
-            platform=payload.platform,
+    for _batch_number in range(batch_count):
+        candidates = claim_content_enrichment_candidates(
+            platform=platform,
             provider=config.provider,
             prompt_version=PROMPT_VERSION,
             model_name=config.model,
             limit=max_items_per_fetch,
+            exclude_content_ids=sorted(attempted_content_ids),
         )
         if not candidates:
             logger.warning(
                 "Content enrichment no candidates: platform=%s provider=%s model=%s "
                 "prompt_version=%s next_batch_number=%s",
-                payload.platform,
+                platform,
                 config.provider,
                 config.model,
                 PROMPT_VERSION,
@@ -149,24 +222,20 @@ def run_content_enrichment(
             int(item["id"]): _sha256_text(str(item["caption_clean"]))
             for item in candidates
         }
+        attempted_content_ids.update(int(item["id"]) for item in candidates)
         dynamic_batches = _build_dynamic_batches(
             candidates,
             system_prompt=prompt,
+            max_items=max_items_per_fetch,
         )
 
         for batch in dynamic_batches:
             batches_started += 1
-            mark_content_enrichments_processing(
-                content_ids=batch.content_ids,
-                provider=config.provider,
-                model_name=config.model,
-                prompt_version=PROMPT_VERSION,
-            )
             logger.warning(
                 "Content enrichment batch marked processing: platform=%s provider=%s model=%s "
                 "prompt_version=%s batch_number=%s batch_size=%s content_ids=%s "
                 "estimated_input_tokens=%s requested_output_tokens=%s",
-                payload.platform,
+                platform,
                 config.provider,
                 config.model,
                 PROMPT_VERSION,
@@ -180,7 +249,7 @@ def run_content_enrichment(
                 batch,
                 client=client,
                 system_prompt=prompt,
-                platform=payload.platform,
+                platform=platform,
                 provider=config.provider,
                 model_name=config.model,
                 prompt_version=PROMPT_VERSION,
@@ -193,8 +262,8 @@ def run_content_enrichment(
             failed += batch_result.failed
             batches_started += batch_result.llm_batches_started - 1
 
-    summary = _get_summary(payload.platform, config.provider, config.model)
-    recent_items = _get_recent_items(payload.platform, config.provider, config.model)
+    summary = _get_summary(platform, config.provider, config.model)
+    recent_items = _get_recent_items(platform, config.provider, config.model)
     remaining_candidates = max(
         0,
         summary.eligible_content_count
@@ -207,7 +276,7 @@ def run_content_enrichment(
     logger.warning(
         "Content enrichment run finished: platform=%s provider=%s model=%s "
         "prompt_version=%s batches_started=%s processed=%s enriched=%s skipped=%s failed=%s",
-        payload.platform,
+        platform,
         config.provider,
         config.model,
         PROMPT_VERSION,
@@ -219,18 +288,21 @@ def run_content_enrichment(
     )
 
     return ContentEnrichmentRunResponse(
-        platform=payload.platform,
+        platform=platform,
         provider=config.provider,
         model=config.model,
         prompt_version=PROMPT_VERSION,
-        requested_batches=payload.batch_count,
-        batch_size=payload.batch_size,
+        requested_batches=requested_batches,
+        batch_size=batch_size,
         batches_started=batches_started,
         processed=processed,
         enriched=enriched,
         skipped=skipped,
         failed=failed,
         remaining_candidates=remaining_candidates,
+        candidates_found=candidates_found,
+        processable_candidates=processable_candidates,
+        deferred_candidates=deferred_candidates,
         summary=summary,
         recent_items=recent_items,
     )
@@ -298,13 +370,14 @@ def _build_dynamic_batches(
     candidates: list[dict[str, Any]],
     *,
     system_prompt: str,
+    max_items: int | None = None,
 ) -> list[ContentEnrichmentBatch]:
     batches: list[ContentEnrichmentBatch] = []
     current: list[dict[str, Any]] = []
-    max_items = settings.content_enrichment_max_items_per_batch
+    item_limit = max_items or settings.content_enrichment_max_items_per_batch
     max_input_tokens = settings.content_enrichment_max_input_tokens
 
-    for candidate in candidates[:max_items]:
+    for candidate in candidates[:item_limit]:
         prepared_candidate = _prepare_candidate_for_llm(candidate)
         proposed = [*current, prepared_candidate]
         proposed_batch = _build_llm_batch(proposed, system_prompt=system_prompt)

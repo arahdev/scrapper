@@ -96,14 +96,29 @@ class PipelineStage3Progress(BaseModel):
     last_target_comment_count: int | None = None
 
 
+class PipelineStage4Progress(BaseModel):
+    candidates_found: int | None = None
+    processable_candidates: int | None = None
+    deferred_candidates: int | None = None
+    batch_size: int | None = None
+    total_batches: int | None = None
+    batches_completed: int | None = None
+    processed: int | None = None
+    enriched: int | None = None
+    skipped: int | None = None
+    failed: int | None = None
+
+
 class PipelineStageProgress(BaseModel):
     job_1: PipelineStage1Progress | None = None
     job_2: PipelineStage2Progress | None = None
     job_3: PipelineStage3Progress | None = None
+    job_4: PipelineStage4Progress | None = None
 
 
 class PipelineExecutionSummary(BaseModel):
     job_id: UUID
+    cycle_id: UUID | None = None
     execution_type: PipelineExecutionType
     job_type: str
     target_account_id: int | None = None

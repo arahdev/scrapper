@@ -55,6 +55,9 @@ class ContentEnrichmentRunResponse(BaseModel):
     skipped: int
     failed: int
     remaining_candidates: int
+    candidates_found: int | None = None
+    processable_candidates: int | None = None
+    deferred_candidates: int | None = None
     summary: ContentEnrichmentSummary
     recent_items: list[ContentEnrichmentItem]
 

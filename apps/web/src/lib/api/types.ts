@@ -225,10 +225,23 @@ export type PipelineStageProgress = {
     last_max_scroll?: number | null;
     last_target_comment_count?: number | null;
   } | null;
+  job_4?: {
+    candidates_found?: number | null;
+    processable_candidates?: number | null;
+    deferred_candidates?: number | null;
+    batch_size?: number | null;
+    total_batches?: number | null;
+    batches_completed?: number | null;
+    processed?: number | null;
+    enriched?: number | null;
+    skipped?: number | null;
+    failed?: number | null;
+  } | null;
 };
 
 export type PipelineExecutionSummary = {
   job_id: string;
+  cycle_id?: string | null;
   execution_type: "manual_once" | "scheduled";
   job_type: string;
   target_account: string | null;

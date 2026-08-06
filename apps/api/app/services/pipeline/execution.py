@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from datetime import UTC, datetime
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 from app.clients.worker_client import WorkerClientError
 from app.repositories.content_repository import (
@@ -386,6 +386,25 @@ def execute_discover_once(payload: PipelineActionRequest) -> PipelineExecutionSu
         execution_type="manual_once",
         stage_progress=PipelineStageProgress(job_1=stage1_progress()),
     )
+
+
+def try_finalize_pipeline_cycle(cycle_id: UUID | None, platform: str) -> PipelineExecutionSummary | None:
+    if cycle_id is None:
+        return None
+    summary = pipeline_store.create_cycle_content_enrichment_execution(
+        cycle_id=cycle_id,
+        platform=platform,
+    )
+    if summary is None:
+        return None
+    from app.tasks.content_enrichment import enqueue_pipeline_content_enrichment
+
+    enqueue_pipeline_content_enrichment(
+        platform=platform,
+        cycle_id=str(cycle_id),
+        job_id=str(summary.job_id),
+    )
+    return summary
     persist_execution(
         platform=payload.platform,
         summary=summary,
@@ -544,6 +563,7 @@ def _run_full_pipeline_once(
     execution_id,
     started_at: datetime,
     assigned_worker: str | None = None,
+    cycle_id: UUID | None = None,
     execution_type: str = "manual_once",
     mark_manual_activity: bool = True,
     mark_platform_error: bool = True,
@@ -556,6 +576,7 @@ def _run_full_pipeline_once(
     target_account_id = target_account_id_for_persistence(target)
     summary = build_running_execution_summary(
         job_id=execution_id,
+        cycle_id=cycle_id,
         target=target,
         job_type="full_pipeline",
         started_at=started_at,
@@ -718,6 +739,7 @@ def _run_full_pipeline_once(
     return persist_execution(platform=payload.platform, summary=summary, payload=payload, retry_kind="full-pipeline-once")
 
 
+
 def execute_full_pipeline_once(payload: PipelineActionRequest) -> PipelineExecutionSummary:
     return _run_full_pipeline_once(payload, execution_id=uuid4(), started_at=datetime.now(UTC))
 
@@ -742,22 +764,27 @@ def submit_full_pipeline_once(
     payload: PipelineActionRequest,
     *,
     assigned_worker: str | None = None,
+    cycle_id: UUID | None = None,
+    execution_type: str = "manual_once",
+    mark_manual_activity: bool = True,
 ) -> PipelineExecutionSummary:
     started_at = datetime.now(UTC)
     target = resolve_targets(payload)[0]
     summary = build_running_execution_summary(
         job_id=uuid4(),
+        cycle_id=cycle_id,
         target=target,
         job_type="full_pipeline",
         started_at=started_at,
         target_account_id=target.id,
         assigned_worker=assigned_worker,
-        execution_type="manual_once",
+        execution_type=execution_type,
         stage_progress=PipelineStageProgress(),
         status="queued",
     )
     persist_execution(platform=payload.platform, summary=summary, payload=payload, retry_kind="full-pipeline-once")
-    pipeline_store.mark_manual_activity(payload.platform, "Run Full Pipeline Once masuk queue.")
+    if mark_manual_activity:
+        pipeline_store.mark_manual_activity(payload.platform, "Run Full Pipeline Once masuk queue.")
     return summary
 
 
@@ -767,10 +794,19 @@ def continue_full_pipeline_once(
     started_at: datetime,
     *,
     assigned_worker: str | None = None,
+    cycle_id: UUID | None = None,
+    execution_type: str = "manual_once",
+    mark_manual_activity: bool = True,
 ) -> None:
-    _run_full_pipeline_once(
-        payload,
-        execution_id=execution_id,
-        started_at=started_at,
-        assigned_worker=assigned_worker,
-    )
+    try:
+        _run_full_pipeline_once(
+            payload,
+            execution_id=execution_id,
+            started_at=started_at,
+            assigned_worker=assigned_worker,
+            cycle_id=cycle_id,
+            execution_type=execution_type,
+            mark_manual_activity=mark_manual_activity,
+        )
+    finally:
+        try_finalize_pipeline_cycle(cycle_id, payload.platform)

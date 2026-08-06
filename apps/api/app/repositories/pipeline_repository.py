@@ -1,10 +1,10 @@
 import json
 from datetime import UTC, datetime, timedelta
-from uuid import UUID
+from uuid import UUID, uuid4
 
 from app.db import db_connection
 from app.config import settings
-from app.features.pipeline.schemas import PipelineActionRequest, PipelineExecutionSummary, PipelineStatusResponse
+from app.features.pipeline.schemas import PipelineActionRequest, PipelineExecutionSummary, PipelineStageProgress, PipelineStatusResponse
 from app.features.shared.platforms import PlatformName
 
 
@@ -215,16 +215,17 @@ class DatabasePipelineStore:
                 cursor.execute(
                     """
                     insert into pipeline_runs (
-                        job_id, platform, execution_type, job_type, target_account_id, target_account, status,
+                        job_id, cycle_id, platform, execution_type, job_type, target_account_id, target_account, status,
                         assigned_worker, started_at, finished_at, stage_progress_json, duration, error_message,
                         found, new_count, processed, failed, retry_kind, retry_payload_json,
                         created_at, updated_at
                     ) values (
-                        %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s::jsonb, %s, %s,
+                        %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s::jsonb, %s, %s,
                         %s, %s, %s, %s, %s, %s::jsonb, %s, %s
                     )
                     on conflict (job_id) do update
-                    set execution_type = excluded.execution_type,
+                    set cycle_id = excluded.cycle_id,
+                        execution_type = excluded.execution_type,
                         job_type = excluded.job_type,
                         target_account_id = excluded.target_account_id,
                         target_account = excluded.target_account,
@@ -245,6 +246,7 @@ class DatabasePipelineStore:
                     """,
                     (
                         execution.job_id,
+                        execution.cycle_id,
                         platform,
                         execution.execution_type,
                         execution.job_type,
@@ -279,7 +281,7 @@ class DatabasePipelineStore:
             with connection.cursor() as cursor:
                 cursor.execute(
                     """
-                    select job_id, platform, execution_type, job_type, target_account_id, target_account, status,
+                    select job_id, cycle_id, platform, execution_type, job_type, target_account_id, target_account, status,
                            assigned_worker, started_at, finished_at, stage_progress_json, duration, error_message,
                            found, new_count, processed, failed
                     from pipeline_runs
@@ -295,21 +297,22 @@ class DatabasePipelineStore:
             items.append(
                 PipelineExecutionSummary(
                     job_id=row[0],
-                    execution_type=str(row[2]),
-                    job_type=str(row[3]),
-                    target_account_id=row[4],
-                    target_account=row[5],
-                    status=str(row[6]),
-                    assigned_worker=row[7],
-                    started_at=row[8],
-                    finished_at=row[9],
-                    stage_progress=row[10] if isinstance(row[10], dict) else None,
-                    duration=row[11],
-                    error_message=row[12],
-                    found=row[13],
-                    new=row[14],
-                    processed=row[15],
-                    failed=row[16],
+                    cycle_id=row[1],
+                    execution_type=str(row[3]),
+                    job_type=str(row[4]),
+                    target_account_id=row[5],
+                    target_account=row[6],
+                    status=str(row[7]),
+                    assigned_worker=row[8],
+                    started_at=row[9],
+                    finished_at=row[10],
+                    stage_progress=row[11] if isinstance(row[11], dict) else None,
+                    duration=row[12],
+                    error_message=row[13],
+                    found=row[14],
+                    new=row[15],
+                    processed=row[16],
+                    failed=row[17],
                 )
             )
         return items
@@ -319,7 +322,7 @@ class DatabasePipelineStore:
             with connection.cursor() as cursor:
                 cursor.execute(
                     """
-                    select job_id, platform, execution_type, job_type, target_account_id, target_account, status,
+                    select job_id, cycle_id, platform, execution_type, job_type, target_account_id, target_account, status,
                            assigned_worker, started_at, finished_at, stage_progress_json, duration, error_message,
                            found, new_count, processed, failed
                     from pipeline_runs
@@ -333,21 +336,22 @@ class DatabasePipelineStore:
             return None
         return PipelineExecutionSummary(
                 job_id=row[0],
-                execution_type=str(row[2]),
-                job_type=str(row[3]),
-                target_account_id=row[4],
-                target_account=row[5],
-                status=str(row[6]),
-                assigned_worker=row[7],
-                started_at=row[8],
-                finished_at=row[9],
-                stage_progress=row[10] if isinstance(row[10], dict) else None,
-                duration=row[11],
-                error_message=row[12],
-                found=row[13],
-                new=row[14],
-                processed=row[15],
-                failed=row[16],
+                cycle_id=row[1],
+                execution_type=str(row[3]),
+                job_type=str(row[4]),
+                target_account_id=row[5],
+                target_account=row[6],
+                status=str(row[7]),
+                assigned_worker=row[8],
+                started_at=row[9],
+                finished_at=row[10],
+                stage_progress=row[11] if isinstance(row[11], dict) else None,
+                duration=row[12],
+                error_message=row[13],
+                found=row[14],
+                new=row[15],
+                processed=row[16],
+                failed=row[17],
             )
 
     def latest_execution(self, platform: PlatformName) -> PipelineExecutionSummary | None:
@@ -412,6 +416,133 @@ class DatabasePipelineStore:
             return None
         payload = row[1] if isinstance(row[1], dict) else json.loads(row[1])
         return str(row[0]), PipelineActionRequest.model_validate(payload)
+
+    def create_cycle_content_enrichment_execution(
+        self,
+        *,
+        cycle_id: UUID,
+        platform: PlatformName,
+    ) -> PipelineExecutionSummary | None:
+        timestamp = datetime.now(UTC)
+        job_id = uuid4()
+        with db_connection() as connection:
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    """
+                    with cycle_state as (
+                        select
+                            count(*) filter (
+                                where job_type = 'full_pipeline'
+                                  and status in ('queued', 'pending', 'running')
+                            ) as active_count,
+                            count(*) filter (where job_type = 'full_pipeline') as full_pipeline_count,
+                            case
+                                when count(*) filter (
+                                    where job_type = 'full_pipeline'
+                                      and execution_type = 'scheduled'
+                                ) > 0 then 'scheduled'
+                                else 'manual_once'
+                            end as execution_type
+                        from pipeline_runs
+                        where cycle_id = %s
+                          and platform = %s
+                    )
+                    insert into pipeline_runs (
+                        job_id, cycle_id, platform, execution_type, job_type, target_account_id,
+                        target_account, status, started_at, stage_progress_json, processed, failed,
+                        created_at, updated_at
+                    )
+                    select
+                        %s, %s, %s, cycle_state.execution_type, 'content_enrichment', null,
+                        'Global Content Enrichment', 'queued', %s, %s::jsonb, 0, 0,
+                        %s, %s
+                    from cycle_state
+                    where cycle_state.active_count = 0
+                      and cycle_state.full_pipeline_count > 0
+                    on conflict do nothing
+                    returning job_id, cycle_id, platform, execution_type, job_type, target_account_id,
+                              target_account, status, assigned_worker, started_at, finished_at,
+                              stage_progress_json, duration, error_message, found, new_count,
+                              processed, failed
+                    """,
+                    (
+                        cycle_id,
+                        platform,
+                        job_id,
+                        cycle_id,
+                        platform,
+                        timestamp,
+                        json.dumps({}),
+                        timestamp,
+                        timestamp,
+                    ),
+                )
+                row = cursor.fetchone()
+            connection.commit()
+        if row is None:
+            return None
+        return PipelineExecutionSummary(
+            job_id=row[0],
+            cycle_id=row[1],
+            execution_type=str(row[3]),
+            job_type=str(row[4]),
+            target_account_id=row[5],
+            target_account=row[6],
+            status=str(row[7]),
+            assigned_worker=row[8],
+            started_at=row[9],
+            finished_at=row[10],
+            stage_progress=row[11] if isinstance(row[11], dict) else None,
+            duration=row[12],
+            error_message=row[13],
+            found=row[14],
+            new=row[15],
+            processed=row[16],
+            failed=row[17],
+        )
+
+    def update_content_enrichment_execution(
+        self,
+        *,
+        job_id: UUID,
+        status: str,
+        stage_progress: PipelineStageProgress,
+        processed: int,
+        failed: int,
+        error_message: str | None = None,
+        finished_at: datetime | None = None,
+        duration: str | None = None,
+    ) -> None:
+        timestamp = datetime.now(UTC)
+        with db_connection() as connection:
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    """
+                    update pipeline_runs
+                    set status = %s,
+                        stage_progress_json = %s::jsonb,
+                        processed = %s,
+                        failed = %s,
+                        error_message = %s,
+                        finished_at = %s,
+                        duration = %s,
+                        updated_at = %s
+                    where job_id = %s
+                      and job_type = 'content_enrichment'
+                    """,
+                    (
+                        status,
+                        json.dumps(stage_progress.model_dump(mode="json")),
+                        processed,
+                        failed,
+                        error_message,
+                        finished_at,
+                        duration,
+                        timestamp,
+                        job_id,
+                    ),
+                )
+            connection.commit()
 
 
 pipeline_store = DatabasePipelineStore()

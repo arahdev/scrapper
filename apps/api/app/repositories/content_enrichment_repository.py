@@ -11,6 +11,126 @@ SAVE_RESULT_PARAM_COUNT = 17
 PROCESSING_STALE_INTERVAL = "30 minutes"
 
 
+def count_pending_content_enrichment_candidates(*, platform: PlatformName) -> int:
+    with db_connection() as connection:
+        with connection.cursor() as cursor:
+            cursor.execute(
+                """
+                select count(*)
+                from social_contents c
+                left join social_content_enrichments e
+                  on e.social_content_id = c.id
+                where c.platform = %s
+                  and c.caption_clean is not null
+                  and btrim(c.caption_clean) <> ''
+                  and (
+                    e.id is null
+                    or e.enrichment_status in ('PENDING', 'FAILED')
+                    or (
+                      e.enrichment_status = 'PROCESSING'
+                      and e.updated_at < now() - %s::interval
+                    )
+                  )
+                """,
+                (platform, PROCESSING_STALE_INTERVAL),
+            )
+            row = cursor.fetchone()
+    return int(row[0] or 0)
+
+
+def claim_content_enrichment_candidates(
+    *,
+    platform: PlatformName,
+    provider: str,
+    prompt_version: str,
+    model_name: str,
+    limit: int,
+    exclude_content_ids: list[int] | None = None,
+) -> list[dict[str, Any]]:
+    if limit <= 0:
+        return []
+
+    now = datetime.now(UTC)
+    excluded_ids = exclude_content_ids or []
+    with db_connection() as connection:
+        with connection.cursor() as cursor:
+            config_id = _ensure_content_enrichment_config(
+                cursor,
+                provider=provider,
+                model_name=model_name,
+                prompt_version=prompt_version,
+                now=now,
+            )
+            cursor.execute(
+                """
+                with candidates as (
+                    select c.id, c.caption_clean, c.published_at
+                    from social_contents c
+                    left join social_content_enrichments e
+                      on e.social_content_id = c.id
+                    where c.platform = %s
+                      and c.caption_clean is not null
+                      and btrim(c.caption_clean) <> ''
+                      and not (c.id = any(%s::bigint[]))
+                      and (
+                        e.id is null
+                        or e.enrichment_status in ('PENDING', 'FAILED')
+                        or (
+                          e.enrichment_status = 'PROCESSING'
+                          and e.updated_at < now() - %s::interval
+                        )
+                      )
+                    order by c.id asc
+                    limit %s
+                    for update of c skip locked
+                ),
+                claimed as (
+                    insert into social_content_enrichments (
+                        social_content_id, config_id, enrichment_status, created_at, updated_at
+                    )
+                    select id, %s, 'PROCESSING', %s, %s
+                    from candidates
+                    on conflict (social_content_id) do update
+                    set enrichment_status = 'PROCESSING',
+                        config_id = excluded.config_id,
+                        error_message = null,
+                        processed_at = null,
+                        updated_at = excluded.updated_at
+                    where social_content_enrichments.enrichment_status in ('PENDING', 'FAILED')
+                       or (
+                         social_content_enrichments.enrichment_status = 'PROCESSING'
+                         and social_content_enrichments.updated_at < now() - %s::interval
+                       )
+                    returning social_content_id
+                )
+                select c.id, c.caption_clean, c.published_at
+                from candidates c
+                join claimed on claimed.social_content_id = c.id
+                order by c.id asc
+                """,
+                (
+                    platform,
+                    excluded_ids,
+                    PROCESSING_STALE_INTERVAL,
+                    limit,
+                    config_id,
+                    now,
+                    now,
+                    PROCESSING_STALE_INTERVAL,
+                ),
+            )
+            rows = cursor.fetchall()
+        connection.commit()
+    return [
+        {
+            "id": int(row[0]),
+            "caption_clean": str(row[1]),
+            "published_at": row[2],
+        }
+        for row in rows
+    ]
+
+
 def list_content_enrichment_candidates(
     *,
     platform: PlatformName,

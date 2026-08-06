@@ -25,9 +25,12 @@ from app.features.content_enrichment.service import (
     _requested_output_tokens,
     _truncate_log_text,
     run_content_enrichment,
+    run_content_enrichment_full_batches,
 )
 from app.repositories.content_enrichment_repository import (
     PROCESSING_STALE_INTERVAL,
+    claim_content_enrichment_candidates,
+    count_pending_content_enrichment_candidates,
     get_content_enrichment_summary,
     list_content_enrichment_candidates,
     list_recent_content_enrichments,
@@ -597,9 +600,8 @@ class ContentEnrichmentServiceTests(unittest.TestCase):
         ),
     )
     @patch("app.features.content_enrichment.service.save_content_enrichment_results")
-    @patch("app.features.content_enrichment.service.mark_content_enrichments_processing")
     @patch(
-        "app.features.content_enrichment.service.list_content_enrichment_candidates",
+        "app.features.content_enrichment.service.claim_content_enrichment_candidates",
         side_effect=[
             [
                 {"id": 1, "caption_clean": "Diskusi AI untuk layanan publik."},
@@ -625,7 +627,6 @@ class ContentEnrichmentServiceTests(unittest.TestCase):
         self,
         _config,
         _candidates,
-        mark_processing,
         save_results,
         _summary,
         _recent_items,
@@ -640,8 +641,76 @@ class ContentEnrichmentServiceTests(unittest.TestCase):
         self.assertEqual(result.processed, 2)
         self.assertEqual(result.enriched, 1)
         self.assertEqual(result.skipped, 1)
-        mark_processing.assert_called_once()
         save_results.assert_called_once()
+
+    @patch("app.features.content_enrichment.service._run_content_enrichment_core")
+    def test_manual_content_enrichment_keeps_requested_batch_count(self, run_core) -> None:
+        run_content_enrichment(ContentEnrichmentRunRequest(batch_count=5, batch_size=30))
+
+        self.assertEqual(run_core.call_args.kwargs["batch_count"], 5)
+        self.assertEqual(run_core.call_args.kwargs["batch_size"], 30)
+        self.assertFalse(run_core.call_args.kwargs.get("force_batch_size", False))
+
+    @patch("app.features.content_enrichment.service._get_recent_items", return_value=[])
+    @patch(
+        "app.features.content_enrichment.service._get_summary",
+        return_value=ContentEnrichmentSummary(
+            eligible_content_count=17,
+            pending_count=0,
+            processing_count=0,
+            done_count=0,
+            skipped_count=0,
+            failed_count=0,
+        ),
+    )
+    @patch("app.features.content_enrichment.service._configured_provider_and_model", return_value=("sumopod", "gpt-4o-mini"))
+    @patch("app.features.content_enrichment.service.count_pending_content_enrichment_candidates", return_value=17)
+    @patch("app.features.content_enrichment.service._run_content_enrichment_core")
+    def test_full_batch_enrichment_defers_less_than_batch(
+        self,
+        run_core,
+        _count,
+        _provider_model,
+        _summary,
+        _recent_items,
+    ) -> None:
+        result = run_content_enrichment_full_batches("instagram")
+
+        run_core.assert_not_called()
+        self.assertEqual(result.requested_batches, 0)
+        self.assertEqual(result.processed, 0)
+        self.assertEqual(result.candidates_found, 17)
+        self.assertEqual(result.processable_candidates, 0)
+        self.assertEqual(result.deferred_candidates, 17)
+
+    @patch("app.features.content_enrichment.service.count_pending_content_enrichment_candidates")
+    @patch("app.features.content_enrichment.service._run_content_enrichment_core")
+    def test_full_batch_enrichment_uses_only_full_batches(self, run_core, count_candidates) -> None:
+        for candidate_count, expected_batches, expected_deferred in [
+            (30, 1, 0),
+            (65, 2, 5),
+            (217, 7, 7),
+        ]:
+            with self.subTest(candidate_count=candidate_count):
+                count_candidates.return_value = candidate_count
+                run_core.reset_mock()
+
+                run_content_enrichment_full_batches("instagram")
+
+                self.assertEqual(run_core.call_args.kwargs["batch_count"], expected_batches)
+                self.assertEqual(run_core.call_args.kwargs["batch_size"], 30)
+                self.assertEqual(run_core.call_args.kwargs["processable_candidates"], expected_batches * 30)
+                self.assertEqual(run_core.call_args.kwargs["deferred_candidates"], expected_deferred)
+                self.assertTrue(run_core.call_args.kwargs["force_batch_size"])
+
+    @patch("app.features.content_enrichment.service.count_pending_content_enrichment_candidates", return_value=47)
+    @patch("app.features.content_enrichment.service._run_content_enrichment_core")
+    def test_full_batch_enrichment_counts_global_pending_candidates(self, run_core, count_candidates) -> None:
+        run_content_enrichment_full_batches("instagram")
+
+        count_candidates.assert_called_once_with(platform="instagram")
+        self.assertEqual(run_core.call_args.kwargs["batch_count"], 1)
+        self.assertEqual(run_core.call_args.kwargs["deferred_candidates"], 17)
 
 
 class ContentEnrichmentDispatchTests(unittest.TestCase):
@@ -772,6 +841,50 @@ class ContentEnrichmentRepositoryTests(unittest.TestCase):
             ),
         )
         self.assertEqual(candidates, [{"id": 101, "caption_clean": "caption", "published_at": None}])
+
+    @patch("app.repositories.content_enrichment_repository.db_connection")
+    def test_count_pending_candidates_uses_global_platform_scope(self, db_connection) -> None:
+        connection = MagicMock()
+        cursor = MagicMock()
+        db_connection.return_value.__enter__.return_value = connection
+        connection.cursor.return_value.__enter__.return_value = cursor
+        cursor.fetchone.return_value = (47,)
+
+        count = count_pending_content_enrichment_candidates(platform="instagram")
+
+        query, params = cursor.execute.call_args.args
+        self.assertIn("from social_contents c", query.lower())
+        self.assertNotIn("target_account_id", query.lower())
+        self.assertEqual(params, ("instagram", PROCESSING_STALE_INTERVAL))
+        self.assertEqual(count, 47)
+
+    @patch("app.repositories.content_enrichment_repository.db_connection")
+    def test_claim_candidates_uses_fifo_skip_locked_and_marks_processing(self, db_connection) -> None:
+        connection = MagicMock()
+        cursor = MagicMock()
+        db_connection.return_value.__enter__.return_value = connection
+        connection.cursor.return_value.__enter__.return_value = cursor
+        cursor.fetchone.return_value = (77,)
+        cursor.fetchall.return_value = [(101, "caption", None)]
+
+        candidates = claim_content_enrichment_candidates(
+            platform="instagram",
+            provider="sumopod",
+            prompt_version="content-enrichment-v4",
+            model_name="gpt-4o-mini",
+            limit=30,
+        )
+
+        query, params = cursor.execute.call_args_list[1].args
+        normalized = query.lower()
+        self.assertIn("order by c.id asc", normalized)
+        self.assertIn("for update of c skip locked", normalized)
+        self.assertIn("not (c.id = any", normalized)
+        self.assertIn("insert into social_content_enrichments", normalized)
+        self.assertIn("on conflict (social_content_id) do update", normalized)
+        self.assertEqual(params[0:4], ("instagram", [], PROCESSING_STALE_INTERVAL, 30))
+        self.assertEqual(candidates, [{"id": 101, "caption_clean": "caption", "published_at": None}])
+        connection.commit.assert_called_once()
 
     @patch("app.repositories.content_enrichment_repository.db_connection")
     def test_save_content_enrichment_results_uses_17_insert_parameters(self, db_connection) -> None:

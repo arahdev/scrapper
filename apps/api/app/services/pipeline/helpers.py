@@ -8,6 +8,7 @@ from app.features.pipeline.schemas import (
     PipelineStage1Progress,
     PipelineStage2Progress,
     PipelineStage3Progress,
+    PipelineStage4Progress,
     PipelineStageProgress,
 )
 from app.features.targets.schemas import SocialTargetAccountResponse
@@ -27,6 +28,7 @@ def format_duration(started_at: datetime, finished_at: datetime) -> str:
 def build_running_execution_summary(
     *,
     job_id,
+    cycle_id=None,
     target: SocialTargetAccountResponse,
     job_type: str,
     started_at: datetime,
@@ -38,6 +40,7 @@ def build_running_execution_summary(
 ) -> PipelineExecutionSummary:
     return PipelineExecutionSummary(
         job_id=job_id,
+        cycle_id=cycle_id,
         execution_type=execution_type,
         job_type=job_type,
         target_account_id=target_account_id if target_account_id is not None else target.id,
@@ -84,4 +87,31 @@ def stage3_progress(
         last_performed_scrolls=last_performed_scrolls,
         last_max_scroll=last_max_scroll,
         last_target_comment_count=last_target_comment_count,
+    )
+
+
+def stage4_progress(
+    *,
+    candidates_found: int | None = None,
+    processable_candidates: int | None = None,
+    deferred_candidates: int | None = None,
+    batch_size: int | None = None,
+    total_batches: int | None = None,
+    batches_completed: int | None = None,
+    processed: int | None = None,
+    enriched: int | None = None,
+    skipped: int | None = None,
+    failed: int | None = None,
+):
+    return PipelineStage4Progress(
+        candidates_found=candidates_found,
+        processable_candidates=processable_candidates,
+        deferred_candidates=deferred_candidates,
+        batch_size=batch_size,
+        total_batches=total_batches,
+        batches_completed=batches_completed,
+        processed=processed,
+        enriched=enriched,
+        skipped=skipped,
+        failed=failed,
     )
