@@ -59,25 +59,32 @@ def _content_shortcode_from_url(url: str) -> str | None:
     return parts[-1] if parts else None
 
 
-def _build_content_external_id(target_account_id: int | None, shortcode: str | None) -> str | None:
-    if target_account_id is None:
+def _platform_code(platform: PlatformName) -> str | None:
+    normalized_code = _clean(require_social_platform(platform).platform_code).upper()
+    return normalized_code or None
+
+
+def _build_content_external_id(platform: PlatformName, shortcode: str | None) -> str | None:
+    platform_code = _platform_code(platform)
+    if not platform_code:
         return None
     normalized_shortcode = _clean(shortcode)
     if not normalized_shortcode:
         return None
-    return f"{target_account_id}-{normalized_shortcode}"
+    return f"{platform_code}-{normalized_shortcode}"
 
 
 def _build_comment_external_id(
-    target_account_id: int | None,
+    platform: PlatformName,
     comment_external_id: str | None,
 ) -> str | None:
-    if target_account_id is None:
+    platform_code = _platform_code(platform)
+    if not platform_code:
         return None
     normalized_comment_external_id = _clean(comment_external_id)
     if not normalized_comment_external_id:
         return None
-    prefix = f"{target_account_id}-"
+    prefix = f"{platform_code}-"
     if normalized_comment_external_id.startswith(prefix):
         return normalized_comment_external_id
     return f"{prefix}{normalized_comment_external_id}"
@@ -202,7 +209,7 @@ def upsert_discovered_posts(
                 if not content_url:
                     continue
                 shortcode = _content_shortcode_from_url(content_url)
-                external_id = _build_content_external_id(target_account_id, shortcode)
+                external_id = _build_content_external_id(platform, shortcode)
                 if not external_id:
                     continue
                 processed += 1
@@ -320,7 +327,7 @@ def upsert_post_details(
     if not content_url:
         return {"processed": 0, "succeeded": 0, "failed": 1}
     shortcode = _content_shortcode_from_url(content_url)
-    external_id = _build_content_external_id(target_account_id, shortcode)
+    external_id = _build_content_external_id(platform, shortcode)
     if not external_id:
         return {"processed": 0, "succeeded": 0, "failed": 1}
 
@@ -684,16 +691,6 @@ def upsert_comments(
 
     with db_connection() as connection:
         with connection.cursor() as cursor:
-            cursor.execute(
-                """
-                select target_account_id
-                from social_contents
-                where id = %s and platform = %s
-                """,
-                (content_id, platform),
-            )
-            content_row = cursor.fetchone()
-            target_account_id = int(content_row[0]) if content_row and content_row[0] is not None else None
             for row in rows:
                 comment_text = field(row, "comment_text", "content")
                 username = field(row, "username")
@@ -705,7 +702,7 @@ def upsert_comments(
                 if not comment_external_id:
                     comment_external_id = comment_url or f"{username}:{comment_text[:80]}"
                 comment_external_id = _build_comment_external_id(
-                    target_account_id,
+                    platform,
                     comment_external_id,
                 )
                 if not comment_external_id:

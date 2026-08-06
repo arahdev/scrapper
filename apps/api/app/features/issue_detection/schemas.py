@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import date, datetime
 from typing import Literal
 from uuid import UUID
 
@@ -14,6 +14,8 @@ IssuePipelineStep = Literal[
     "assign_existing_issues",
     "cluster_pending_contents",
     "generate_issues",
+    "generate_cluster_preview_issues",
+    "run_cluster_preview_pipeline",
     "run_issue_detection_pipeline",
     "update_issue_lifecycle",
 ]
@@ -23,6 +25,18 @@ class IssueDetectionRunRequest(BaseModel):
     platform: PlatformName = "instagram"
     batch_size: int = Field(default=100, ge=1, le=1000)
     force_reprocess: bool = False
+    backfill_mode: bool = False
+
+
+class IssueClusterGenerateRequest(IssueDetectionRunRequest):
+    cluster_run_id: UUID | None = None
+    cluster_ids: list[str] | None = None
+
+
+class RejectedClusterSummary(BaseModel):
+    cluster_id: str
+    members: int
+    reason: str | None = None
 
 
 class IssueDetectionRunResponse(BaseModel):
@@ -35,6 +49,7 @@ class IssueDetectionRunResponse(BaseModel):
     clusters: int = 0
     issues_created: int = 0
     issues_updated: int = 0
+    rejected_clusters: list[RejectedClusterSummary] = Field(default_factory=list)
 
 
 class IssueDetectionDispatchResponse(BaseModel):
@@ -43,6 +58,7 @@ class IssueDetectionDispatchResponse(BaseModel):
     step: IssuePipelineStep
     requested_batch_size: int
     force_reprocess: bool
+    backfill_mode: bool = False
 
 
 class IssueDetectionJob(BaseModel):
@@ -95,10 +111,28 @@ class SocialIssueListItem(BaseModel):
     first_seen_at: datetime
     last_seen_at: datetime
     prompt_version: str
+    event_type: str | None = None
+    main_entity: str | None = None
+    related_entities: list[str] = Field(default_factory=list)
+    location: str | None = None
+    primary_location: str | None = None
+    locations: list[str] = Field(default_factory=list)
+    event_date: date | None = None
+    event_start_date: date | None = None
+    event_end_date: date | None = None
+    canonical_event_summary: str | None = None
+    member_count: int = 0
+    merged_into_issue_id: int | None = None
 
 
 class SocialIssueListResponse(BaseModel):
     items: list[SocialIssueListItem]
+
+
+class SocialIssueDeleteResponse(BaseModel):
+    issue_id: int
+    status: str
+    released_content_count: int
 
 
 class SocialIssueContentItem(BaseModel):
@@ -110,9 +144,104 @@ class SocialIssueContentItem(BaseModel):
     issue_assignment_status: str
     assigned_at: datetime | None = None
     similarity: float | None = None
+    similarity_source: str | None = None
+    event_consistency_status: str | None = None
+    event_consistency_reasons: list[str] = Field(default_factory=list)
     cluster_id: str | None = None
     primary_topic: str | None = None
     subtopic: str | None = None
+    cluster_probability: float | None = None
+    cluster_outlier_score: float | None = None
+    main_entity: str | None = None
+    main_event: str | None = None
+    location: str | None = None
+    event_date: date | None = None
+
+
+class SocialIssueClusterPoint(BaseModel):
+    content_id: int
+    x: float
+    y: float
+    issue_assignment_status: str
+    similarity: float | None = None
+    similarity_source: str | None = None
+    event_consistency_status: str | None = None
+    cluster_probability: float | None = None
+    cluster_outlier_score: float | None = None
+    author_username: str | None = None
+    caption: str | None = None
+
+
+class SocialIssueClusterView(BaseModel):
+    method: str = "pca"
+    centroid_x: float
+    centroid_y: float
+    points: list[SocialIssueClusterPoint]
+
+
+class PendingClusterPreviewItem(BaseModel):
+    cluster_run_id: UUID | None = None
+    cluster_id: str
+    primary_topic: str
+    subtopic: str | None = None
+    status: str = "PREVIEW"
+    generated_issue_id: int | None = None
+    rejection_reason: str | None = None
+    member_count: int
+    mean_similarity: float | None = None
+    min_similarity: float | None = None
+    p10_similarity: float | None = None
+    mean_cluster_probability: float | None = None
+    max_cluster_outlier_score: float | None = None
+    representative_captions: list[str] = Field(default_factory=list)
+    cluster_view: SocialIssueClusterView | None = None
+
+
+class PendingClusterPreviewMember(BaseModel):
+    content_id: int
+    author_username: str | None = None
+    caption: str | None = None
+    published_at: datetime | None = None
+    cluster_probability: float | None = None
+    cluster_outlier_score: float | None = None
+    issue_assignment_status: str | None = None
+    primary_topic: str | None = None
+    subtopic: str | None = None
+    main_entity: str | None = None
+    main_event: str | None = None
+    location: str | None = None
+    event_date: date | None = None
+
+
+class PendingClusterPreviewDetailResponse(PendingClusterPreviewItem):
+    members: list[PendingClusterPreviewMember]
+
+
+class PendingClusterPreviewResponse(BaseModel):
+    cluster_run_id: UUID | None = None
+    created_at: datetime | None = None
+    range_start: datetime | None = None
+    range_end: datetime | None = None
+    backfill_mode: bool | None = None
+    cluster_count: int
+    content_count: int
+    overall_view: SocialIssueClusterView | None = None
+    items: list[PendingClusterPreviewItem]
+
+
+class SocialIssueClusterDiagnostics(BaseModel):
+    assigned_count: int
+    low_confidence_count: int
+    pending_count: int
+    failed_count: int
+    mean_similarity: float | None = None
+    min_similarity: float | None = None
+    p10_similarity: float | None = None
+    max_similarity: float | None = None
+    mean_cluster_probability: float | None = None
+    max_cluster_outlier_score: float | None = None
+    consistency_counts: dict[str, int] = Field(default_factory=dict)
+    similarity_source_counts: dict[str, int] = Field(default_factory=dict)
 
 
 class SocialIssueDetailResponse(BaseModel):
@@ -126,4 +255,18 @@ class SocialIssueDetailResponse(BaseModel):
     first_seen_at: datetime
     last_seen_at: datetime
     prompt_version: str
+    event_type: str | None = None
+    main_entity: str | None = None
+    related_entities: list[str] = Field(default_factory=list)
+    location: str | None = None
+    primary_location: str | None = None
+    locations: list[str] = Field(default_factory=list)
+    event_date: date | None = None
+    event_start_date: date | None = None
+    event_end_date: date | None = None
+    canonical_event_summary: str | None = None
+    member_count: int = 0
+    merged_into_issue_id: int | None = None
     contents: list[SocialIssueContentItem]
+    cluster_view: SocialIssueClusterView | None = None
+    cluster_diagnostics: SocialIssueClusterDiagnostics | None = None

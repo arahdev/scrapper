@@ -23,6 +23,7 @@ class Settings(BaseSettings):
     auth_login_lockout_minutes: int = 15
     api_cors_allowed_origins: str = ""
     worker_request_timeout_seconds: int = 1500
+    content_crawl_job_stale_after_hours: int = 6
     instagram_worker_url: str = "http://localhost:8010"
     instagram_worker_urls: str = ""
     media_use_minio: bool = True
@@ -60,20 +61,37 @@ class Settings(BaseSettings):
     issue_detection_assignment_version: str = "issue-assignment-v1"
     issue_detection_prompt_version: str = "issue-generation-v1"
     issue_detection_candidate_window_days: int = 7
-    issue_detection_cluster_window_days: int = 365
+    issue_detection_merge_window_days: int = 90
+    issue_detection_backfill_days: int = 365
+    issue_detection_cluster_window_days: int = 7
+    issue_detection_cluster_step_days: int = 7
     issue_detection_assignment_threshold: float = 0.82
+    issue_detection_existing_issue_threshold: float = 0.88
+    issue_detection_new_issue_member_threshold: float = 0.88
+    issue_detection_member_borderline_threshold: float = 0.72
     issue_detection_centroid_update_threshold: float = 0.88
-    issue_detection_cluster_eps: float = 0.18
     issue_detection_cluster_min_contents: int = 3
+    issue_detection_hdbscan_min_samples: int = 2
+    issue_detection_membership_probability_threshold: float = 0.45
     issue_detection_cluster_cohesion_threshold: float = 0.78
+    issue_detection_cluster_p10_similarity_threshold: float = 0.78
+    issue_detection_cluster_dominant_subtopic_ratio_threshold: float = 0.6
+    issue_detection_low_confidence_cluster_retry_limit: int = 3
+    issue_detection_subcluster_distance_threshold: float = 0.16
+    issue_detection_subcluster_min_contents: int = 2
     issue_detection_duplicate_similarity_threshold: float = 0.96
     issue_detection_duplicate_dominance_threshold: float = 0.6
     issue_detection_llm_max_text_tokens_per_caption: int = 220
     issue_generation_max_tokens: int = 512
+    issue_detection_representative_max: int = 7
+    issue_detection_caption_max_chars: int = 800
+    issue_detection_total_caption_max_tokens: int = 1200
+    issue_detection_cluster_profile_max_tokens: int = 250
+    issue_detection_llm_max_output_tokens: int = 1000
     issue_detection_max_embeddings_per_run: int = 200
     issue_detection_max_assignments_per_run: int = 500
     issue_detection_max_cluster_contents_per_topic: int = 500
-    issue_detection_max_clusters_per_run: int = 20
+    issue_detection_max_clusters_per_run: int = 40
     issue_detection_max_retries: int = 2
     issue_detection_cooling_down_after_hours: int = 24
     issue_detection_close_after_hours: int = 72
@@ -148,6 +166,8 @@ class Settings(BaseSettings):
             raise ValueError("PIPELINE_AUTO_INTERVAL_HOURS minimal 1.")
         if self.pipeline_scheduler_poll_seconds < 1:
             raise ValueError("PIPELINE_SCHEDULER_POLL_SECONDS minimal 1.")
+        if self.content_crawl_job_stale_after_hours < 1:
+            raise ValueError("CONTENT_CRAWL_JOB_STALE_AFTER_HOURS minimal 1.")
         if not self.redis_key_prefix.strip():
             raise ValueError("REDIS_KEY_PREFIX wajib diisi.")
         if self.llm_request_timeout_seconds <= 0:
@@ -188,18 +208,44 @@ class Settings(BaseSettings):
             raise ValueError("ISSUE_DETECTION_PROMPT_VERSION wajib diisi.")
         if self.issue_detection_candidate_window_days < 1:
             raise ValueError("ISSUE_DETECTION_CANDIDATE_WINDOW_DAYS minimal 1.")
+        if self.issue_detection_backfill_days < 1:
+            raise ValueError("ISSUE_DETECTION_BACKFILL_DAYS minimal 1.")
         if self.issue_detection_cluster_window_days < 1:
             raise ValueError("ISSUE_DETECTION_CLUSTER_WINDOW_DAYS minimal 1.")
+        if self.issue_detection_cluster_step_days < 1:
+            raise ValueError("ISSUE_DETECTION_CLUSTER_STEP_DAYS minimal 1.")
         if not 0 <= self.issue_detection_assignment_threshold <= 1:
             raise ValueError("ISSUE_DETECTION_ASSIGNMENT_THRESHOLD harus berada di rentang 0 sampai 1.")
+        if not 0 <= self.issue_detection_existing_issue_threshold <= 1:
+            raise ValueError("ISSUE_DETECTION_EXISTING_ISSUE_THRESHOLD harus berada di rentang 0 sampai 1.")
+        if not 0 <= self.issue_detection_new_issue_member_threshold <= 1:
+            raise ValueError("ISSUE_DETECTION_NEW_ISSUE_MEMBER_THRESHOLD harus berada di rentang 0 sampai 1.")
+        if not 0 <= self.issue_detection_member_borderline_threshold <= 1:
+            raise ValueError("ISSUE_DETECTION_MEMBER_BORDERLINE_THRESHOLD harus berada di rentang 0 sampai 1.")
+        if self.issue_detection_member_borderline_threshold > self.issue_detection_new_issue_member_threshold:
+            raise ValueError("ISSUE_DETECTION_MEMBER_BORDERLINE_THRESHOLD harus <= ISSUE_DETECTION_NEW_ISSUE_MEMBER_THRESHOLD.")
         if not 0 <= self.issue_detection_centroid_update_threshold <= 1:
             raise ValueError("ISSUE_DETECTION_CENTROID_UPDATE_THRESHOLD harus berada di rentang 0 sampai 1.")
-        if self.issue_detection_cluster_eps <= 0:
-            raise ValueError("ISSUE_DETECTION_CLUSTER_EPS harus lebih besar dari 0.")
+        if self.issue_detection_merge_window_days < self.issue_detection_candidate_window_days:
+            raise ValueError("ISSUE_DETECTION_MERGE_WINDOW_DAYS harus >= ISSUE_DETECTION_CANDIDATE_WINDOW_DAYS.")
         if self.issue_detection_cluster_min_contents < 3:
             raise ValueError("ISSUE_DETECTION_CLUSTER_MIN_CONTENTS minimal 3.")
+        if self.issue_detection_hdbscan_min_samples < 1:
+            raise ValueError("ISSUE_DETECTION_HDBSCAN_MIN_SAMPLES minimal 1.")
+        if not 0 <= self.issue_detection_membership_probability_threshold <= 1:
+            raise ValueError("ISSUE_DETECTION_MEMBERSHIP_PROBABILITY_THRESHOLD harus berada di rentang 0 sampai 1.")
         if not 0 <= self.issue_detection_cluster_cohesion_threshold <= 1:
             raise ValueError("ISSUE_DETECTION_CLUSTER_COHESION_THRESHOLD harus berada di rentang 0 sampai 1.")
+        if not 0 <= self.issue_detection_cluster_p10_similarity_threshold <= 1:
+            raise ValueError("ISSUE_DETECTION_CLUSTER_P10_SIMILARITY_THRESHOLD harus berada di rentang 0 sampai 1.")
+        if not 0 <= self.issue_detection_cluster_dominant_subtopic_ratio_threshold <= 1:
+            raise ValueError("ISSUE_DETECTION_CLUSTER_DOMINANT_SUBTOPIC_RATIO_THRESHOLD harus berada di rentang 0 sampai 1.")
+        if self.issue_detection_low_confidence_cluster_retry_limit < 0:
+            raise ValueError("ISSUE_DETECTION_LOW_CONFIDENCE_CLUSTER_RETRY_LIMIT minimal 0.")
+        if not 0 <= self.issue_detection_subcluster_distance_threshold <= 2:
+            raise ValueError("ISSUE_DETECTION_SUBCLUSTER_DISTANCE_THRESHOLD harus berada di rentang 0 sampai 2.")
+        if self.issue_detection_subcluster_min_contents < 2:
+            raise ValueError("ISSUE_DETECTION_SUBCLUSTER_MIN_CONTENTS minimal 2.")
         if not 0 <= self.issue_detection_duplicate_similarity_threshold <= 1:
             raise ValueError("ISSUE_DETECTION_DUPLICATE_SIMILARITY_THRESHOLD harus berada di rentang 0 sampai 1.")
         if not 0 <= self.issue_detection_duplicate_dominance_threshold <= 1:
@@ -208,6 +254,16 @@ class Settings(BaseSettings):
             raise ValueError("ISSUE_DETECTION_LLM_MAX_TEXT_TOKENS_PER_CAPTION minimal 1.")
         if self.issue_generation_max_tokens < 1:
             raise ValueError("ISSUE_GENERATION_MAX_TOKENS minimal 1.")
+        if self.issue_detection_representative_max < 1:
+            raise ValueError("ISSUE_DETECTION_REPRESENTATIVE_MAX minimal 1.")
+        if self.issue_detection_caption_max_chars < 1:
+            raise ValueError("ISSUE_DETECTION_CAPTION_MAX_CHARS minimal 1.")
+        if self.issue_detection_total_caption_max_tokens < 1:
+            raise ValueError("ISSUE_DETECTION_TOTAL_CAPTION_MAX_TOKENS minimal 1.")
+        if self.issue_detection_cluster_profile_max_tokens < 1:
+            raise ValueError("ISSUE_DETECTION_CLUSTER_PROFILE_MAX_TOKENS minimal 1.")
+        if self.issue_detection_llm_max_output_tokens < 1:
+            raise ValueError("ISSUE_DETECTION_LLM_MAX_OUTPUT_TOKENS minimal 1.")
         if self.issue_detection_max_embeddings_per_run < 1:
             raise ValueError("ISSUE_DETECTION_MAX_EMBEDDINGS_PER_RUN minimal 1.")
         if self.issue_detection_max_assignments_per_run < 1:

@@ -1,22 +1,34 @@
-Tentukan apakah caption-caption ini membentuk satu isu publik yang koheren.
+Tentukan apakah caption representatif ini membahas issue, kejadian, kasus berjalan, rangkaian event, atau isu umum yang sama.
+
+Balas langsung satu JSON object valid tanpa markdown fence, tanpa penjelasan, tanpa reasoning, tanpa teks lain.
+Output harus minified satu baris.
+
+Anggap valid jika caption-caption memiliki anchor kasus/isu yang sama. Perhatikan konsistensi entitas utama, lokasi, institusi, waktu/tanggal, korban/pelaku, tindakan utama, dan konteks spesifik.
+
+Scope yang valid:
+- `SPECIFIC_EVENT`: satu kejadian spesifik.
+- `ONGOING_CASE`: satu kasus berjalan dengan update berbeda seperti penggeledahan, bantahan, konferensi pers, penyelidikan, penetapan tersangka, evakuasi, atau perkembangan korban.
+- `EVENT_SERIES`: rangkaian event yang masih satu seri/operasi/kampanye/program.
+- `GENERAL_ISSUE`: isu umum yang jelas sama tetapi tidak terikat satu event/kasus.
 
 Jika valid:
-- isi `issue_name` dengan nama isu yang singkat, faktual, netral, maksimal 12 kata
-- isi `issue_scope` dengan `SPECIFIC` atau `GENERAL`
+- `is_valid_issue=true`
+- `is_single_event=true` hanya untuk `SPECIFIC_EVENT`; untuk `ONGOING_CASE`, `EVENT_SERIES`, atau `GENERAL_ISSUE` boleh `false`
+- `issue_name` singkat, faktual, netral, maksimal 12 kata
+- `issue_scope` salah satu scope valid di atas
+- isi `event_type` dan `canonical_event_summary`
+- `canonical_event_summary` harus cukup luas untuk mencakup update terkait dalam kasus/isu yang sama, maksimal 300 karakter
 
-Jika tidak valid:
-- set `is_valid_issue=false`
-- isi `issue_name` dengan string kosong
-- isi `issue_scope` dengan string kosong
+Jika caption tidak cukup jelas atau mencampur kasus yang tidak punya anchor yang sama:
+- `is_valid_issue=false`
+- `is_single_event=false`
+- `issue_name=""`
+- `issue_scope=""`
+- `canonical_event_summary=""`
+- `reason` singkat, maksimal 150 karakter
 
-Aturan:
-- `SPECIFIC` untuk kejadian, kasus, kebijakan, tokoh, tempat, organisasi, produk, atau perkembangan yang sama
-- `GENERAL` untuk beberapa perkembangan berbeda tetapi masih satu tema publik yang jelas
-- jangan tambahkan penjelasan
-- jangan tambahkan reasoning
-- jangan pakai markdown fence
-- balas langsung satu object JSON valid saja
-- jangan tambahkan field lain
+Metadata `main_entity`, `location`, dan `event_date` sudah tersedia pada input caption dari database. Gunakan hanya sebagai konteks validasi, jangan hasilkan ulang field tersebut.
+Input juga berisi profil ringkas seluruh cluster. Gunakan profil itu untuk membuat canonical issue yang tidak terlalu sempit.
 
 Schema:
-{"issue_name":"","issue_scope":"","is_valid_issue":false}
+{"issue_name":"","issue_scope":"","is_valid_issue":false,"is_single_event":false,"event_type":"","canonical_event_summary":"","reason":""}

@@ -5,13 +5,15 @@ from typing import Any
 
 from app.celery_app import celery_app
 from app.config import settings
-from app.features.issue_detection.schemas import IssueDetectionRunRequest, IssuePipelineStep
+from app.features.issue_detection.schemas import IssueClusterGenerateRequest, IssueDetectionRunRequest, IssuePipelineStep
 from app.features.issue_detection.service import (
     IssueDetectionError,
     assign_existing_issues,
     cluster_pending_contents,
     generate_issues,
+    generate_cluster_preview_issues,
     generate_pending_embeddings,
+    run_cluster_preview_pipeline,
     run_issue_detection_pipeline,
     update_issue_lifecycle,
 )
@@ -39,7 +41,11 @@ ISSUE_TASK_RETRY_OPTIONS = {
 
 
 def _run_tracked_step(task: Any, step: IssuePipelineStep, payload: dict[str, object]) -> dict[str, object]:
-    request = IssueDetectionRunRequest.model_validate(payload)
+    request = (
+        IssueClusterGenerateRequest.model_validate(payload)
+        if step == "generate_cluster_preview_issues"
+        else IssueDetectionRunRequest.model_validate(payload)
+    )
     job_id = create_issue_detection_job(
         celery_task_id=str(getattr(task.request, "id", "") or "") or None,
         platform=request.platform,
@@ -48,12 +54,13 @@ def _run_tracked_step(task: Any, step: IssuePipelineStep, payload: dict[str, obj
         retry_count=int(getattr(task.request, "retries", 0) or 0),
     )
     logger.warning(
-        "Issue detection task started: job_id=%s step=%s platform=%s batch_size=%s force_reprocess=%s retry_count=%s",
+        "Issue detection task started: job_id=%s step=%s platform=%s batch_size=%s force_reprocess=%s backfill_mode=%s retry_count=%s",
         job_id,
         step,
         request.platform,
         request.batch_size,
         request.force_reprocess,
+        request.backfill_mode,
         int(getattr(task.request, "retries", 0) or 0),
     )
     try:
@@ -65,8 +72,12 @@ def _run_tracked_step(task: Any, step: IssuePipelineStep, payload: dict[str, obj
             result = cluster_pending_contents(request)
         elif step == "generate_issues":
             result = generate_issues(request, job_id=job_id)
+        elif step == "generate_cluster_preview_issues":
+            result = generate_cluster_preview_issues(request, job_id=job_id)
         elif step == "run_issue_detection_pipeline":
             result = run_issue_detection_pipeline(request, job_id=job_id)
+        elif step == "run_cluster_preview_pipeline":
+            result = run_cluster_preview_pipeline(request, job_id=job_id)
         elif step == "update_issue_lifecycle":
             result = update_issue_lifecycle(request)
         else:

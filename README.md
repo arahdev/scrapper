@@ -20,6 +20,7 @@ deploy/
   env/                  Environment file per service
 docs/
   architecture.md       Boundary sistem target
+  issue-detection.md    Flow issue detection, clustering, dan operasional
   migration-instagram-poc.md
 instagram_poc/          POC lama, belum dimigrasikan penuh
 ../infra/               Shared PostgreSQL, Redis, dan network lintas aplikasi
@@ -32,6 +33,15 @@ instagram_poc/          POC lama, belum dimigrasikan penuh
 - `services/instagram-worker` fokus pada eksekusi scraping Instagram
 - `packages/schemas` menyimpan kontrak data lintas aplikasi
 - `packages/python/instagram_scraper_core` menyimpan logic scraping reusable
+
+## Dokumentasi Fitur
+
+Dokumen yang saat ini paling relevan untuk operasi harian:
+
+- `docs/architecture.md`
+- `docs/crawling-flow-instagram.md`
+- `docs/issue-detection.md`
+- `docs/auth-security.md`
 
 ## Extraction Modes
 
@@ -121,6 +131,10 @@ Dependency `issue_detection` tidak ikut install default karena membutuhkan embed
 python -m pip install torch --index-url https://download.pytorch.org/whl/cpu
 python -m pip install -e ".[issue-detection]" -c constraints.issue-detection-cpu.txt
 ```
+
+Catatan: langkah manual ini hanya diperlukan untuk setup `venv` lokal. Image Docker `apps/api` di `deploy/compose` sudah meng-install dependency embedding CPU yang sama saat build, sehingga `api`, `celery-worker`, dan `celery-beat` siap menjalankan issue detection tanpa install tambahan di dalam container.
+
+Dokumentasi flow, tabel, env, dan mode backfill untuk feature ini ada di `docs/issue-detection.md`.
 
 Jalankan FastAPI di terminal pertama:
 

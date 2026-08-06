@@ -99,10 +99,11 @@ class DatabasePipelineStore:
 
     def mark_manual_activity(self, platform: PlatformName, message: str | None = None) -> PipelineStatusResponse:
         current = self.get_status(platform)
+        keep_auto_running = current.mode == "auto_running" or current.next_scheduled_run_at is not None
         next_status = current.model_copy(
             update={
-                "mode": "auto_running" if current.mode == "auto_running" else "manual",
-                "interval_label": self._auto_interval_label if current.mode == "auto_running" else current.interval_label,
+                "mode": "auto_running" if keep_auto_running else "manual",
+                "interval_label": self._auto_interval_label if keep_auto_running else current.interval_label,
                 "message": message or current.message,
             }
         )

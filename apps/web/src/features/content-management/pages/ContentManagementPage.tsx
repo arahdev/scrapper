@@ -118,6 +118,10 @@ type FilterFormValues = {
   subtopic?: string;
 };
 
+function formatEventDate(value: string | null | undefined) {
+  return value ? formatDate(value) : "-";
+}
+
 export type ContentManagementPageProps = {
   activePlatform: PlatformName;
   platforms: SocialPlatform[];
@@ -558,6 +562,18 @@ export default function ContentManagementPage({
               </Descriptions.Item>
               <Descriptions.Item label="Skip Reason">
                 {selectedDetail.skip_reason ? <Tag>{selectedDetail.skip_reason}</Tag> : "-"}
+              </Descriptions.Item>
+              <Descriptions.Item label="Main Entity">
+                {detailValue(selectedDetail.main_entity)}
+              </Descriptions.Item>
+              <Descriptions.Item label="Main Event">
+                {detailValue(selectedDetail.main_event)}
+              </Descriptions.Item>
+              <Descriptions.Item label="Location">
+                {detailValue(selectedDetail.location)}
+              </Descriptions.Item>
+              <Descriptions.Item label="Event Date">
+                {formatEventDate(selectedDetail.event_date)}
               </Descriptions.Item>
               <Descriptions.Item label="Issue">
                 {selectedDetail.issue_name ? (

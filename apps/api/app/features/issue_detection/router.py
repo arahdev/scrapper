@@ -2,22 +2,31 @@ from fastapi import APIRouter, HTTPException
 
 from app.config import settings
 from app.features.issue_detection.schemas import (
+    IssueClusterGenerateRequest,
     IssueDetectionDispatchResponse,
     IssueDetectionJob,
     IssueDetectionJobsResponse,
+    PendingClusterPreviewDetailResponse,
+    PendingClusterPreviewResponse,
     IssueDetectionRunRequest,
     IssueDetectionStatusResponse,
     IssueDetectionSummary,
     IssuePipelineStep,
+    SocialIssueDeleteResponse,
     SocialIssueDetailResponse,
     SocialIssueListItem,
     SocialIssueListResponse,
 )
+from app.features.issue_detection.service import (
+    get_issue_detail_with_cluster_view,
+    get_pending_cluster_preview,
+    get_pending_cluster_preview_detail,
+)
 from app.features.shared.platforms import PlatformName
 from app.features.shared.response import ApiSuccessResponse, STANDARD_ERROR_RESPONSES
 from app.repositories.issue_detection_repository import (
+    delete_social_issue,
     get_issue_detection_status_summary,
-    get_social_issue_detail,
     list_issue_detection_jobs,
     list_social_issues,
     SocialIssueNotFoundError,
@@ -41,6 +50,7 @@ def run_issue_detection_step(step: IssuePipelineStep, payload: IssueDetectionRun
             step=step,
             requested_batch_size=payload.batch_size,
             force_reprocess=payload.force_reprocess,
+            backfill_mode=payload.backfill_mode,
         ),
         message="Issue detection task berhasil masuk queue.",
     )
@@ -100,10 +110,70 @@ def get_issue_detection_issue_detail(issue_id: int, platform: PlatformName = "in
     try:
         return success_response(
             SocialIssueDetailResponse(
-                **get_social_issue_detail(
+                **get_issue_detail_with_cluster_view(
                     issue_id=issue_id,
                     platform=platform,
                     assignment_version=settings.issue_detection_assignment_version,
+                )
+            )
+        )
+    except SocialIssueNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
+@router.delete("/issues/{issue_id}", response_model=ApiSuccessResponse[SocialIssueDeleteResponse])
+def delete_issue_detection_issue(issue_id: int, platform: PlatformName = "instagram"):
+    try:
+        return success_response(
+            SocialIssueDeleteResponse(
+                **delete_social_issue(
+                    issue_id=issue_id,
+                    platform=platform,
+                    assignment_version=settings.issue_detection_assignment_version,
+                )
+            ),
+            message="Issue berhasil dihapus.",
+        )
+    except SocialIssueNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
+@router.get("/clusters/preview", response_model=ApiSuccessResponse[PendingClusterPreviewResponse])
+def get_issue_detection_cluster_preview(platform: PlatformName = "instagram", limit: int = 40):
+    safe_limit = max(1, min(limit, 100))
+    return success_response(
+        PendingClusterPreviewResponse(
+            **get_pending_cluster_preview(
+                platform=platform,
+                limit=safe_limit,
+            )
+        )
+    )
+
+
+@router.post("/clusters/preview/generate", response_model=ApiSuccessResponse[IssueDetectionDispatchResponse])
+def generate_issue_detection_cluster_preview_issues(payload: IssueClusterGenerateRequest):
+    task_id = enqueue_issue_detection("generate_cluster_preview_issues", payload)
+    return success_response(
+        IssueDetectionDispatchResponse(
+            task_id=task_id,
+            step="generate_cluster_preview_issues",
+            requested_batch_size=payload.batch_size,
+            force_reprocess=payload.force_reprocess,
+            backfill_mode=payload.backfill_mode,
+        ),
+        message="Generate issue dari cluster preview berhasil masuk queue.",
+    )
+
+
+@router.get("/clusters/preview/{cluster_id}", response_model=ApiSuccessResponse[PendingClusterPreviewDetailResponse])
+def get_issue_detection_cluster_preview_detail(cluster_id: str, platform: PlatformName = "instagram"):
+    try:
+        return success_response(
+            PendingClusterPreviewDetailResponse(
+                **get_pending_cluster_preview_detail(
+                    platform=platform,
+                    cluster_id=cluster_id,
                 )
             )
         )

@@ -1,8 +1,12 @@
 import { request } from "./client";
 import type {
+  IssueClusterGeneratePayload,
   IssueDetectionJobsResponse,
+  PendingClusterPreviewDetail,
+  PendingClusterPreview,
   IssueDetectionRunPayload,
   IssueDetectionRunResponse,
+  SocialIssueDeleteResponse,
   SocialIssueDetail,
   SocialIssueListResponse,
   IssueDetectionStatus,
@@ -43,4 +47,33 @@ export function getSocialIssueDetail(issueId: number, platform: PlatformName) {
   return request<SocialIssueDetail>(
     `/issue-detection/issues/${issueId}?platform=${encodeURIComponent(platform)}`,
   );
+}
+
+export function deleteSocialIssue(issueId: number, platform: PlatformName) {
+  return request<SocialIssueDeleteResponse>(
+    `/issue-detection/issues/${issueId}?platform=${encodeURIComponent(platform)}`,
+    {
+      method: "DELETE",
+    },
+  );
+}
+
+export function getPendingClusterPreview(platform: PlatformName, limit = 40) {
+  return request<PendingClusterPreview>(
+    `/issue-detection/clusters/preview?platform=${encodeURIComponent(platform)}&limit=${limit}`,
+  );
+}
+
+export function getPendingClusterPreviewDetail(clusterId: string, platform: PlatformName) {
+  return request<PendingClusterPreviewDetail>(
+    `/issue-detection/clusters/preview/${encodeURIComponent(clusterId)}?platform=${encodeURIComponent(platform)}`,
+  );
+}
+
+export function generatePreviewClusterIssues(payload: IssueClusterGeneratePayload) {
+  return request<IssueDetectionRunResponse>("/issue-detection/clusters/preview/generate", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
 }

@@ -7,7 +7,7 @@ from app.config import settings
 from app.db import db_connection
 from app.features.shared.platforms import PlatformName
 
-SAVE_RESULT_PARAM_COUNT = 13
+SAVE_RESULT_PARAM_COUNT = 17
 PROCESSING_STALE_INTERVAL = "30 minutes"
 
 
@@ -21,19 +21,12 @@ def list_content_enrichment_candidates(
 ) -> list[dict[str, Any]]:
     with db_connection() as connection:
         with connection.cursor() as cursor:
-            config_id = _get_content_enrichment_config_id(
-                cursor,
-                provider=provider,
-                model_name=model_name,
-                prompt_version=prompt_version,
-            )
             cursor.execute(
                 """
-                select c.id, c.caption_clean
+                select c.id, c.caption_clean, c.published_at
                 from social_contents c
                 left join social_content_enrichments e
                   on e.social_content_id = c.id
-                 and e.config_id = %s
                 where c.platform = %s
                   and c.caption_clean is not null
                   and btrim(c.caption_clean) <> ''
@@ -48,10 +41,17 @@ def list_content_enrichment_candidates(
                 order by c.id asc
                 limit %s
                 """,
-                (config_id or -1, platform, PROCESSING_STALE_INTERVAL, limit),
+                (platform, PROCESSING_STALE_INTERVAL, limit),
             )
             rows = cursor.fetchall()
-    return [{"id": int(row[0]), "caption_clean": str(row[1])} for row in rows]
+    return [
+        {
+            "id": int(row[0]),
+            "caption_clean": str(row[1]),
+            "published_at": row[2],
+        }
+        for row in rows
+    ]
 
 
 def mark_content_enrichments_processing(
@@ -81,8 +81,9 @@ def mark_content_enrichments_processing(
                 ) values (
                     %s, %s, 'PROCESSING', %s, %s
                 )
-                on conflict (social_content_id, config_id) do update
+                on conflict (social_content_id) do update
                 set enrichment_status = 'PROCESSING',
+                    config_id = excluded.config_id,
                     error_message = null,
                     processed_at = null,
                     updated_at = excluded.updated_at
@@ -142,6 +143,10 @@ def save_content_enrichment_results(
                         result.get("skip_reason"),
                         result.get("primary_topic"),
                         result.get("subtopic"),
+                        result.get("main_entity"),
+                        result.get("main_event"),
+                        result.get("location"),
+                        result.get("event_date"),
                         status,
                         input_text_hashes.get(content_id),
                         _token_count_for_content(input_token_count, content_id),
@@ -162,18 +167,25 @@ def save_content_enrichment_results(
                 """
                 insert into social_content_enrichments (
                     social_content_id, config_id, should_enrich, skip_reason, primary_topic,
-                    subtopic, enrichment_status, input_text_hash, input_token_count,
-                    output_token_count, processed_at, created_at, updated_at
+                    subtopic, main_entity, main_event, location, event_date, enrichment_status,
+                    input_text_hash, input_token_count, output_token_count,
+                    processed_at, created_at, updated_at
                 ) values (
                     %s, %s, %s, %s, %s,
+                    %s, %s, %s, %s, %s,
                     %s, %s, %s, %s,
-                    %s, %s, %s, %s
+                    %s, %s, %s
                 )
-                on conflict (social_content_id, config_id) do update
+                on conflict (social_content_id) do update
                 set should_enrich = excluded.should_enrich,
+                    config_id = excluded.config_id,
                     skip_reason = excluded.skip_reason,
                     primary_topic = excluded.primary_topic,
                     subtopic = excluded.subtopic,
+                    main_entity = excluded.main_entity,
+                    main_event = excluded.main_event,
+                    location = excluded.location,
+                    event_date = excluded.event_date,
                     enrichment_status = excluded.enrichment_status,
                     input_text_hash = excluded.input_text_hash,
                     input_token_count = excluded.input_token_count,
@@ -285,8 +297,9 @@ def mark_content_enrichments_failed(
                 ) values (
                     %s, %s, 'FAILED', %s, %s, %s
                 )
-                on conflict (social_content_id, config_id) do update
+                on conflict (social_content_id) do update
                 set enrichment_status = 'FAILED',
+                    config_id = excluded.config_id,
                     error_message = excluded.error_message,
                     updated_at = excluded.updated_at
                 """,
@@ -313,12 +326,6 @@ def get_content_enrichment_summary(
 ) -> dict[str, int]:
     with db_connection() as connection:
         with connection.cursor() as cursor:
-            config_id = _get_content_enrichment_config_id(
-                cursor,
-                provider=provider,
-                model_name=model_name,
-                prompt_version=prompt_version,
-            )
             cursor.execute(
                 """
                 select
@@ -331,12 +338,16 @@ def get_content_enrichment_summary(
                     count(e.id) filter (where e.enrichment_status = 'SKIPPED') as skipped_count,
                     count(e.id) filter (where e.enrichment_status = 'FAILED') as failed_count
                 from social_contents c
-                left join social_content_enrichments e
-                  on e.social_content_id = c.id
-                 and e.config_id = %s
+                left join lateral (
+                    select e.id, e.enrichment_status
+                    from social_content_enrichments e
+                    where e.social_content_id = c.id
+                    order by e.updated_at desc, e.id desc
+                    limit 1
+                ) e on true
                 where c.platform = %s
                 """,
-                (config_id or -1, platform),
+                (platform,),
             )
             row = cursor.fetchone()
 
@@ -360,27 +371,26 @@ def list_recent_content_enrichments(
 ) -> list[dict[str, Any]]:
     with db_connection() as connection:
         with connection.cursor() as cursor:
-            config_id = _get_content_enrichment_config_id(
-                cursor,
-                provider=provider,
-                model_name=model_name,
-                prompt_version=prompt_version,
-            )
-            if config_id is None:
-                return []
-
             cursor.execute(
                 """
                 select e.social_content_id, e.enrichment_status, e.should_enrich, e.skip_reason,
-                       e.primary_topic, e.subtopic, e.error_message, e.processed_at, c.caption_clean
-                from social_content_enrichments e
-                join social_contents c on c.id = e.social_content_id
+                       e.primary_topic, e.subtopic, e.main_entity, e.main_event, e.location, e.event_date,
+                       e.error_message, e.processed_at, c.caption_clean
+                from social_contents c
+                join lateral (
+                    select e.social_content_id, e.enrichment_status, e.should_enrich, e.skip_reason,
+                           e.primary_topic, e.subtopic, e.main_entity, e.main_event, e.location, e.event_date,
+                           e.error_message, e.processed_at, e.updated_at, e.id
+                    from social_content_enrichments e
+                    where e.social_content_id = c.id
+                    order by e.updated_at desc, e.id desc
+                    limit 1
+                ) e on true
                 where c.platform = %s
-                  and e.config_id = %s
                 order by e.updated_at desc, e.id desc
                 limit %s
                 """,
-                (platform, config_id, limit),
+                (platform, limit),
             )
             rows = cursor.fetchall()
 
@@ -392,9 +402,13 @@ def list_recent_content_enrichments(
             "skip_reason": row[3],
             "primary_topic": row[4],
             "subtopic": row[5],
-            "error_message": row[6],
-            "processed_at": row[7],
-            "caption_clean": row[8],
+            "main_entity": row[6],
+            "main_event": row[7],
+            "location": row[8],
+            "event_date": row[9],
+            "error_message": row[10],
+            "processed_at": row[11],
+            "caption_clean": row[12],
         }
         for row in rows
     ]

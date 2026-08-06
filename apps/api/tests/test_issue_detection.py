@@ -1,22 +1,51 @@
+import os
 import unittest
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
+from uuid import uuid4
 
 from app.clients.llm import LlmChatResult, LlmClientError
-from app.features.issue_detection.schemas import IssueDetectionRunRequest
+from app.config import Settings
+from app.features.issue_detection.schemas import IssueClusterGenerateRequest, IssueDetectionRunRequest
 from app.features.issue_detection.service import (
     IssueCluster,
     IssueDetectionError,
+    _build_valid_cluster,
+    _build_event_embedding_text,
+    _build_cluster_windows,
+    _check_event_consistency,
+    _cluster_member_fingerprint,
+    _cluster_contents_for_view,
+    _cluster_window_days,
+    _annotate_duplicate_preview_clusters,
+    _coerce_datetime_utc,
     _centroid,
+    _cluster_quality_metrics,
     _cohesion,
+    _extract_event_facts,
+    _group_cluster_candidates_by_window,
+    _group_key,
     _generate_issue_metadata_with_retries,
     _parse_issue_metadata,
+    _refine_cluster_members_by_event_metadata,
+    _representative_count,
+    _select_issue_metadata_representatives,
+    _best_cluster_issue_match,
+    _issue_merge_decision,
+    _score_cluster_members_against_issue,
+    _split_cluster_with_agglomerative,
     assign_existing_issues,
+    detect_and_merge_existing_issues,
+    generate_cluster_preview_issues,
     generate_issues,
+    get_pending_cluster_preview,
+    run_cluster_preview_pipeline,
 )
 from app.repositories.issue_detection_repository import (
     PROCESSING_STALE_INTERVAL,
     claim_embedding_candidates,
+    delete_social_issue,
+    list_cluster_candidates,
 )
 from app.tasks.issue_detection import enqueue_issue_detection
 
@@ -36,15 +65,22 @@ class IssueDetectionMathTests(unittest.TestCase):
             ```json
             {
               "issue_name": "Gangguan layanan publik",
-              "issue_scope": "SPECIFIC",
-              "is_valid_issue": true
+              "issue_scope": "SPECIFIC_EVENT",
+              "is_valid_issue": true,
+              "is_single_event": true,
+              "event_type": "service disruption",
+              "main_entity": "PLN",
+              "location": "Jakarta",
+              "event_date": "2026-07-23",
+              "canonical_event_summary": "Gangguan layanan PLN di Jakarta",
+              "reason": ""
             }
             ```
             """
         )
 
         self.assertTrue(parsed["is_valid_issue"])
-        self.assertEqual(parsed["issue_scope"], "SPECIFIC")
+        self.assertEqual(parsed["issue_scope"], "SPECIFIC_EVENT")
 
     def test_parse_issue_metadata_rejects_none_output(self) -> None:
         with self.assertRaises(IssueDetectionError) as context:
@@ -73,31 +109,595 @@ class IssueDetectionMathTests(unittest.TestCase):
 
     def test_parse_issue_metadata_accepts_valid_json(self) -> None:
         parsed = _parse_issue_metadata(
-            '{"issue_name":"Gangguan layanan publik","issue_scope":"GENERAL","is_valid_issue":true}'
+            '{"issue_name":"Gangguan layanan publik","issue_scope":"GENERAL","is_valid_issue":true,"is_single_event":true,"event_type":"service disruption","main_entity":"PLN","location":"Jakarta","event_date":"2026-07-23","canonical_event_summary":"Gangguan layanan PLN di Jakarta","reason":""}'
         )
 
-        self.assertEqual(
-            parsed,
-            {
-                "issue_name": "Gangguan layanan publik",
-                "issue_scope": "GENERAL",
-                "is_valid_issue": True,
-            },
+        self.assertEqual(parsed["issue_name"], "Gangguan layanan publik")
+        self.assertEqual(parsed["issue_scope"], "GENERAL_ISSUE")
+        self.assertEqual(parsed["canonical_event_summary"], "Gangguan layanan PLN di Jakarta")
+        self.assertTrue(parsed["is_single_event"])
+
+    def test_parse_issue_metadata_accepts_ongoing_case_without_single_event(self) -> None:
+        parsed = _parse_issue_metadata(
+            '{"issue_name":"Kasus dugaan korupsi proyek","issue_scope":"ONGOING_CASE","is_valid_issue":true,"is_single_event":false,"event_type":"penyelidikan kasus","canonical_event_summary":"Perkembangan kasus dugaan korupsi proyek mencakup penggeledahan, bantahan, dan penetapan tersangka.","reason":""}'
         )
+
+        self.assertTrue(parsed["is_valid_issue"])
+        self.assertFalse(parsed["is_single_event"])
+        self.assertEqual(parsed["issue_scope"], "ONGOING_CASE")
 
     def test_parse_issue_metadata_accepts_invalid_issue_with_empty_scope(self) -> None:
         parsed = _parse_issue_metadata(
-            '{"issue_name":"","issue_scope":"","is_valid_issue":false}'
+            '{"issue_name":"","issue_scope":"","is_valid_issue":false,"is_single_event":false,"event_type":"","main_entity":"","location":"","event_date":null,"canonical_event_summary":"","reason":"multi event"}'
         )
 
-        self.assertEqual(
-            parsed,
+        self.assertEqual(parsed["issue_scope"], "")
+        self.assertFalse(parsed["is_valid_issue"])
+
+    def test_build_event_embedding_text_removes_boilerplate(self) -> None:
+        cleaned = _build_event_embedding_text(
+            "Banjir merendam Mampang pagi ini. WARNING: jangan lupa follow akun kami untuk update."
+        )
+
+        self.assertIn("Banjir merendam Mampang", cleaned)
+        self.assertNotIn("follow akun", cleaned.lower())
+
+    def test_check_event_consistency_treats_single_location_mismatch_as_partial(self) -> None:
+        result = _check_event_consistency(
             {
-                "issue_name": "",
-                "issue_scope": "",
-                "is_valid_issue": False,
+                "location": "siak",
+                "main_entity": "warga",
+                "event_date": "2026-07-23",
+                "event_tokens": ["banjir", "warga", "siak"],
+            },
+            {
+                "location": "mampang",
+                "main_entity": "warga",
+                "event_date": "2026-07-23",
+                "event_tokens": ["banjir", "warga", "mampang"],
             },
         )
+
+        self.assertEqual(result["status"], "PARTIAL")
+
+    def test_check_event_consistency_marks_empty_metadata_unknown(self) -> None:
+        result = _check_event_consistency(
+            _extract_event_facts(caption="Evakuasi korban masih berlangsung."),
+            {
+                "location": "",
+                "main_entity": "",
+                "event_date": None,
+                "event_type": "",
+                "event_tokens": [],
+                "normalized_text": "",
+            },
+        )
+
+        self.assertEqual(result["status"], "UNKNOWN")
+
+    def test_check_event_consistency_allows_fuzzy_location_and_follow_up_date(self) -> None:
+        result = _check_event_consistency(
+            {
+                "location": "jakarta selatan",
+                "main_entity": "OpenAI Indonesia",
+                "event_date": "2026-07-28",
+                "event_tokens": ["evakuasi", "korban", "gangguan"],
+                "normalized_text": "update evakuasi korban gangguan layanan",
+            },
+            {
+                "location": "Jakarta",
+                "main_entity": "OpenAI",
+                "event_date": "2026-07-10",
+                "event_type": "gangguan layanan",
+                "event_tokens": ["gangguan", "layanan"],
+                "normalized_text": "gangguan layanan openai di jakarta",
+            },
+        )
+
+        self.assertEqual(result["status"], "CONSISTENT")
+
+    def test_check_event_consistency_requires_combined_conflict_for_inconsistent(self) -> None:
+        result = _check_event_consistency(
+            {
+                "location": "siak",
+                "main_entity": "warga",
+                "event_date": "2026-07-23",
+                "event_tokens": ["banjir", "warga", "siak"],
+                "normalized_text": "banjir warga siak",
+            },
+            {
+                "location": "mampang",
+                "main_entity": "pln",
+                "event_date": "2026-04-01",
+                "event_type": "kecelakaan",
+                "event_tokens": ["kecelakaan", "mampang"],
+                "normalized_text": "kecelakaan pln mampang",
+            },
+        )
+
+        self.assertEqual(result["status"], "INCONSISTENT")
+
+    def test_cluster_quality_metrics_include_p10(self) -> None:
+        metrics = _cluster_quality_metrics([[1.0, 0.0], [0.98, 0.02], [0.95, 0.05]])
+
+        self.assertIn("p10_pairwise_similarity", metrics)
+        self.assertGreater(metrics["mean_pairwise_similarity"], 0.9)
+
+    def test_build_cluster_windows_uses_non_overlapping_configured_window(self) -> None:
+        now = __import__("datetime").datetime(2026, 7, 23, 0, 0, tzinfo=__import__("datetime").UTC)
+
+        windows = _build_cluster_windows(
+            now=now,
+            range_days=14,
+            window_days=7,
+            step_days=7,
+        )
+
+        self.assertEqual(len(windows), 2)
+        self.assertEqual((windows[1][0] - windows[0][0]).days, 7)
+
+    def test_cluster_window_days_normal_mode_defaults_to_7(self) -> None:
+        payload = IssueDetectionRunRequest(batch_size=10, backfill_mode=False)
+
+        with patch("app.features.issue_detection.service.settings.issue_detection_cluster_window_days", 7):
+            self.assertEqual(_cluster_window_days(payload), 7)
+
+    def test_cluster_window_days_backfill_mode_defaults_to_30(self) -> None:
+        payload = IssueDetectionRunRequest(batch_size=10, backfill_mode=True)
+
+        with patch("app.features.issue_detection.service.settings.issue_detection_cluster_window_days", 7):
+            self.assertEqual(_cluster_window_days(payload), 30)
+
+    def test_cluster_window_days_environment_can_override_default(self) -> None:
+        with patch.dict(os.environ, {"ISSUE_DETECTION_CLUSTER_WINDOW_DAYS": "14"}, clear=False):
+            app_settings = Settings(_env_file=None)
+
+        self.assertEqual(app_settings.issue_detection_cluster_window_days, 14)
+
+    def test_group_candidates_separates_cross_date_windows(self) -> None:
+        payload = IssueDetectionRunRequest(batch_size=10, backfill_mode=True)
+        candidates = [
+            {
+                "id": 1,
+                "embedding": [1.0, 0.0],
+                "caption_clean": "Peristiwa lama",
+                "primary_topic": "LAW_CRIME",
+                "subtopic": "GENERAL",
+                "seen_at": __import__("datetime").datetime(2026, 7, 10, tzinfo=__import__("datetime").UTC),
+                "author_username": "a",
+            },
+            {
+                "id": 2,
+                "embedding": [1.0, 0.0],
+                "caption_clean": "Peristiwa baru",
+                "primary_topic": "LAW_CRIME",
+                "subtopic": "GENERAL",
+                "seen_at": __import__("datetime").datetime(2026, 7, 22, tzinfo=__import__("datetime").UTC),
+                "author_username": "b",
+            },
+        ]
+
+        with patch("app.features.issue_detection.service.settings.issue_detection_backfill_days", 20), patch(
+            "app.features.issue_detection.service.settings.issue_detection_cluster_window_days", 7
+        ):
+            grouped = _group_cluster_candidates_by_window(candidates, payload=payload)
+
+        windows_for_first = sum(1 for members in grouped.values() if any(item["id"] == 1 for item in members))
+        windows_for_second = sum(1 for members in grouped.values() if any(item["id"] == 2 for item in members))
+        self.assertGreaterEqual(windows_for_first, 1)
+        self.assertGreaterEqual(windows_for_second, 1)
+
+    def test_group_candidates_joins_same_topic_different_subtopics(self) -> None:
+        dt_module = __import__("datetime")
+        payload = IssueDetectionRunRequest(batch_size=10, backfill_mode=False)
+        seen_at = dt_module.datetime.now(dt_module.UTC) - dt_module.timedelta(days=1)
+        candidates = [
+            {
+                "id": 1,
+                "embedding": [1.0, 0.0],
+                "caption_clean": "Kasus utama",
+                "primary_topic": "LAW_CRIME",
+                "subtopic": "CORRUPTION",
+                "seen_at": seen_at,
+                "author_username": "a",
+            },
+            {
+                "id": 2,
+                "embedding": [1.0, 0.0],
+                "caption_clean": "Update penyelidikan",
+                "primary_topic": "LAW_CRIME",
+                "subtopic": "INVESTIGATION",
+                "seen_at": seen_at,
+                "author_username": "b",
+            },
+        ]
+
+        with patch("app.features.issue_detection.service.settings.issue_detection_cluster_window_days", 7):
+            grouped = _group_cluster_candidates_by_window(candidates, payload=payload)
+
+        self.assertEqual(len(grouped), 1)
+        members = next(iter(grouped.values()))
+        self.assertEqual({item["subtopic"] for item in members}, {"CORRUPTION", "INVESTIGATION"})
+
+    def test_group_candidates_keeps_different_topics_separate(self) -> None:
+        dt_module = __import__("datetime")
+        payload = IssueDetectionRunRequest(batch_size=10, backfill_mode=False)
+        seen_at = dt_module.datetime.now(dt_module.UTC) - dt_module.timedelta(days=1)
+        candidates = [
+            {"id": 1, "embedding": [1.0, 0.0], "caption_clean": "A", "primary_topic": "LAW_CRIME", "subtopic": "GENERAL", "seen_at": seen_at},
+            {"id": 2, "embedding": [1.0, 0.0], "caption_clean": "B", "primary_topic": "DISASTER", "subtopic": "GENERAL", "seen_at": seen_at},
+        ]
+
+        with patch("app.features.issue_detection.service.settings.issue_detection_cluster_window_days", 7):
+            grouped = _group_cluster_candidates_by_window(candidates, payload=payload)
+
+        self.assertEqual(len(grouped), 2)
+        self.assertEqual({key.split("|")[0] for key in grouped}, {"LAW_CRIME", "DISASTER"})
+
+    def test_group_key_does_not_include_subtopic(self) -> None:
+        dt_module = __import__("datetime")
+        start = dt_module.datetime(2026, 7, 1, tzinfo=dt_module.UTC)
+        end = dt_module.datetime(2026, 7, 8, tzinfo=dt_module.UTC)
+
+        key = _group_key("LAW_CRIME", start, end)
+
+        self.assertEqual(len(key.split("|")), 3)
+        self.assertNotIn("CORRUPTION", key)
+
+    def test_cluster_keeps_member_subtopics_and_sets_dominant_subtopic(self) -> None:
+        dt_module = __import__("datetime")
+        members = [
+            {"id": 1, "embedding": [1.0, 0.0], "caption_clean": "A", "subtopic": "CORRUPTION"},
+            {"id": 2, "embedding": [1.0, 0.0], "caption_clean": "B", "subtopic": "CORRUPTION"},
+            {"id": 3, "embedding": [1.0, 0.0], "caption_clean": "C", "subtopic": "INVESTIGATION"},
+        ]
+
+        with patch("app.features.issue_detection.service.settings.issue_detection_duplicate_dominance_threshold", 1.1):
+            cluster = _build_valid_cluster(
+                "LAW_CRIME",
+                None,
+                0,
+                members,
+                subcluster_index=1,
+                detected_subcluster_count=1,
+                window_start=dt_module.datetime(2026, 7, 1, tzinfo=dt_module.UTC),
+                window_end=dt_module.datetime(2026, 7, 8, tzinfo=dt_module.UTC),
+            )
+
+        self.assertIsNotNone(cluster)
+        assert cluster is not None
+        self.assertEqual(cluster.subtopic, "CORRUPTION")
+        self.assertEqual(cluster.subtopic_distribution, {"CORRUPTION": 2, "INVESTIGATION": 1})
+        self.assertEqual([member["subtopic"] for member in cluster.members], ["CORRUPTION", "CORRUPTION", "INVESTIGATION"])
+
+    def test_cluster_contents_for_view_preserves_low_confidence_status(self) -> None:
+        cluster = IssueCluster(
+            cluster_id="cluster-1",
+            primary_topic="LAW_CRIME",
+            subtopic="GENERAL",
+            members=[
+                {
+                    "id": 1,
+                    "embedding": [1.0, 0.0],
+                    "caption_clean": "A",
+                    "assignment_status": "LOW_CONFIDENCE",
+                }
+            ],
+            centroid=[1.0, 0.0],
+            cohesion=1.0,
+        )
+
+        contents = _cluster_contents_for_view(cluster)
+
+        self.assertEqual(contents[0]["issue_assignment_status"], "LOW_CONFIDENCE")
+
+    @patch("app.features.issue_detection.service.list_active_issues")
+    def test_febrie_ongoing_case_compares_existing_issue_across_subtopic(self, list_active_issues) -> None:
+        cluster = IssueCluster(
+            cluster_id="cluster-febrie",
+            primary_topic="LAW_CRIME",
+            subtopic="CORRUPTION",
+            members=[
+                {
+                    "id": 1,
+                    "embedding": [1.0, 0.0],
+                    "caption_clean": "Kasus korupsi eks Jampidsus Febrie Adriansson terus disidik Polri.",
+                    "main_entity": "Febrie Adriansson",
+                }
+            ],
+            centroid=[1.0, 0.0],
+            cohesion=1.0,
+        )
+        list_active_issues.return_value = [
+            {
+                "id": 77,
+                "centroid_embedding": [1.0, 0.0],
+                "canonical_embedding": [1.0, 0.0],
+                "content_count": 3,
+                "member_count": 3,
+                "issue_name": "Penyidikan Febrie Adriansson oleh Polri",
+                "issue_scope": "ONGOING_CASE",
+                "primary_topic": "LAW_CRIME",
+                "subtopic": "INVESTIGATION",
+                "event_type": "penyidikan korupsi",
+                "main_entity": "Febrie Adriansson",
+                "related_entities": ["Polri", "Kejagung"],
+                "location": None,
+                "primary_location": None,
+                "locations": [],
+                "event_date": None,
+                "event_start_date": None,
+                "event_end_date": None,
+                "canonical_event_summary": "Penyidikan kasus korupsi yang melibatkan Febrie Adriansson oleh Polri.",
+            }
+        ]
+
+        match = _best_cluster_issue_match(
+            cluster=cluster,
+            issue_metadata={
+                "issue_name": "Kasus Korupsi Eks Jampidsus Febrie Adriansson",
+                "issue_scope": "ONGOING_CASE",
+                "event_type": "kasus korupsi",
+                "main_entity": "Febrie Adriansson",
+                "canonical_event_summary": "Kasus korupsi eks Jampidsus Febrie Adriansson dalam penyidikan Polri.",
+            },
+            representation_embedding=[1.0, 0.0],
+        )
+
+        self.assertIsNotNone(match)
+        assert match is not None
+        self.assertEqual(match["issue_id"], 77)
+        self.assertIn("entity", match["shared_case_anchors"])
+
+    def test_febrie_ongoing_case_merge_allows_subtopic_mismatch_with_case_anchor(self) -> None:
+        left = {
+            "id": 1,
+            "centroid_embedding": [1.0, 0.0],
+            "canonical_embedding": [1.0, 0.0],
+            "issue_scope": "ONGOING_CASE",
+            "primary_topic": "LAW_CRIME",
+            "subtopic": "CORRUPTION",
+            "main_entity": "Febrie Adriansson",
+            "canonical_event_summary": "Kasus korupsi eks Jampidsus Febrie Adriansson.",
+            "content_count": 3,
+        }
+        right = {
+            "id": 2,
+            "centroid_embedding": [1.0, 0.0],
+            "canonical_embedding": [1.0, 0.0],
+            "issue_scope": "ONGOING_CASE",
+            "primary_topic": "LAW_CRIME",
+            "subtopic": "INVESTIGATION",
+            "main_entity": "Febrie Adriansson",
+            "canonical_event_summary": "Penyidikan Febrie Adriansson oleh Polri terkait kasus korupsi.",
+            "content_count": 3,
+        }
+
+        decision = _issue_merge_decision(left, right)
+
+        self.assertEqual(decision["decision"], "AUTO_MERGE")
+        self.assertIn("entity", decision["shared_case_anchors"])
+        self.assertIn("subtopic_mismatch_penalty", decision["conflict_reasons"])
+
+    def test_detect_and_merge_existing_issues_uses_merge_window(self) -> None:
+        with patch(
+            "app.features.issue_detection.service.list_merge_candidate_issues",
+            return_value=[],
+        ) as candidates:
+            merged = detect_and_merge_existing_issues()
+
+        self.assertEqual(merged, 0)
+        self.assertEqual(candidates.call_args.kwargs["window_days"], 90)
+
+    def test_coerce_datetime_utc_accepts_naive_and_aware(self) -> None:
+        dt_module = __import__("datetime")
+        naive = dt_module.datetime(2026, 7, 23, 10, 0, 0)
+        aware = dt_module.datetime(2026, 7, 23, 10, 0, 0, tzinfo=dt_module.UTC)
+
+        normalized_naive = _coerce_datetime_utc(naive)
+        normalized_aware = _coerce_datetime_utc(aware)
+
+        self.assertIsNotNone(normalized_naive)
+        self.assertIsNotNone(normalized_aware)
+        self.assertEqual(normalized_naive.tzinfo, dt_module.UTC)
+        self.assertEqual(normalized_aware.tzinfo, dt_module.UTC)
+
+    def test_score_cluster_members_only_assigns_relevant_members(self) -> None:
+        cluster = IssueCluster(
+            cluster_id="cluster-1",
+            primary_topic="LAW_CRIME",
+            subtopic="GENERAL",
+            members=[
+                {"id": 1, "embedding": [1.0, 0.0], "cluster_probability": 0.9, "cluster_outlier_score": 0.1, "caption_clean": "Banjir Mampang 23 Juli 2026", "published_at": None},
+                {"id": 2, "embedding": [0.8, 0.2], "cluster_probability": 0.8, "cluster_outlier_score": 0.2, "caption_clean": "Banjir Mampang 23 Juli 2026 meluas", "published_at": None},
+                {"id": 3, "embedding": [0.1, 0.9], "cluster_probability": 0.7, "cluster_outlier_score": 0.4, "caption_clean": "Kecelakaan Siak 23 Juli 2026", "published_at": None},
+            ],
+            centroid=[1.0, 0.0],
+            cohesion=0.8,
+        )
+
+        with patch("app.features.issue_detection.service.settings.issue_detection_new_issue_member_threshold", 0.82), patch(
+            "app.features.issue_detection.service.settings.issue_detection_member_borderline_threshold", 0.6
+        ):
+            results = _score_cluster_members_against_issue(
+                cluster,
+                [1.0, 0.0],
+                issue_metadata={
+                    "issue_name": "Banjir Mampang",
+                    "issue_scope": "SPECIFIC",
+                    "is_valid_issue": True,
+                    "is_single_event": True,
+                    "event_type": "banjir",
+                    "main_entity": "Mampang",
+                    "location": "Mampang",
+                    "event_date": "2026-07-23",
+                    "canonical_event_summary": "Banjir Mampang pada 23 Juli 2026",
+                },
+            )
+
+        self.assertEqual(results[0]["assignment_status"], "ASSIGNED")
+        self.assertEqual(results[1]["assignment_status"], "LOW_CONFIDENCE")
+        self.assertEqual(results[2]["assignment_status"], "PENDING")
+        self.assertEqual(results[2]["event_consistency_status"], "PARTIAL")
+
+    def test_score_cluster_members_assigns_unknown_consistency_when_similarity_passes_assignment_threshold(self) -> None:
+        cluster = IssueCluster(
+            cluster_id="cluster-unknown",
+            primary_topic="TECHNOLOGY",
+            subtopic="GENERAL",
+            members=[
+                {
+                    "id": 1,
+                    "embedding": [1.0, 0.0],
+                    "cluster_probability": 0.9,
+                    "cluster_outlier_score": 0.1,
+                    "caption_clean": "",
+                    "published_at": None,
+                    "main_entity": None,
+                    "location": None,
+                    "event_date": None,
+                },
+            ],
+            centroid=[1.0, 0.0],
+            cohesion=0.9,
+        )
+
+        with patch("app.features.issue_detection.service.settings.issue_detection_assignment_threshold", 0.82):
+            results = _score_cluster_members_against_issue(
+                cluster,
+                [1.0, 0.0],
+                issue_metadata={
+                    "issue_name": "Pembaruan produk OpenAI",
+                    "issue_scope": "SPECIFIC",
+                    "is_valid_issue": True,
+                    "is_single_event": True,
+                    "event_type": "rilis produk",
+                    "main_entity": None,
+                    "location": None,
+                    "event_date": None,
+                    "canonical_event_summary": "OpenAI merilis pembaruan produk.",
+                },
+            )
+
+        self.assertEqual(results[0]["event_consistency_status"], "UNKNOWN")
+        self.assertEqual(results[0]["assignment_status"], "ASSIGNED")
+
+    def test_score_cluster_members_assigns_related_update_with_shared_anchor(self) -> None:
+        cluster = IssueCluster(
+            cluster_id="cluster-related",
+            primary_topic="LAW_CRIME",
+            subtopic="GENERAL",
+            members=[
+                {
+                    "id": 1,
+                    "embedding": [0.75, 0.25],
+                    "cluster_probability": 0.9,
+                    "cluster_outlier_score": 0.1,
+                    "caption_clean": "Update penyelidikan kasus OpenAI di Jakarta.",
+                    "published_at": None,
+                    "main_entity": "OpenAI",
+                    "location": "Jakarta",
+                    "event_date": "2026-07-30",
+                },
+            ],
+            centroid=[1.0, 0.0],
+            cohesion=0.9,
+        )
+
+        with patch("app.features.issue_detection.service.settings.issue_detection_assignment_threshold", 0.82), patch(
+            "app.features.issue_detection.service.settings.issue_detection_member_borderline_threshold", 0.72
+        ):
+            results = _score_cluster_members_against_issue(
+                cluster,
+                [1.0, 0.0],
+                issue_metadata={
+                    "issue_name": "Kasus OpenAI Jakarta",
+                    "issue_scope": "ONGOING_CASE",
+                    "is_valid_issue": True,
+                    "is_single_event": False,
+                    "event_type": "penyelidikan kasus",
+                    "main_entity": "OpenAI",
+                    "location": "Jakarta",
+                    "event_date": "2026-07-23",
+                    "canonical_event_summary": "Perkembangan penyelidikan kasus OpenAI di Jakarta.",
+                },
+            )
+
+        self.assertEqual(results[0]["relation_type"], "RELATED_UPDATE")
+        self.assertEqual(results[0]["assignment_status"], "ASSIGNED")
+
+    def test_split_cluster_with_agglomerative_separates_bimodal_members(self) -> None:
+        members = [
+            {"id": 1, "embedding": [1.0, 0.0], "caption_clean": "Banjir Siak", "author_username": "a"},
+            {"id": 2, "embedding": [0.99, 0.01], "caption_clean": "Banjir Siak meluas", "author_username": "b"},
+            {"id": 3, "embedding": [0.0, 1.0], "caption_clean": "Kecelakaan Mampang", "author_username": "c"},
+            {"id": 4, "embedding": [0.01, 0.99], "caption_clean": "Kecelakaan Mampang terbaru", "author_username": "d"},
+        ]
+
+        with patch("app.features.issue_detection.service.settings.issue_detection_subcluster_distance_threshold", 0.05), patch(
+            "app.features.issue_detection.service.settings.issue_detection_subcluster_min_contents", 2
+        ):
+            subclusters = _split_cluster_with_agglomerative(
+                topic="LAW_CRIME",
+                subtopic="GENERAL",
+                label=0,
+                members=members,
+                window_start=__import__("datetime").datetime(2026, 7, 20, tzinfo=__import__("datetime").UTC),
+                window_end=__import__("datetime").datetime(2026, 7, 24, tzinfo=__import__("datetime").UTC),
+            )
+
+        self.assertEqual(sorted(len(group) for group in subclusters), [2, 2])
+
+    def test_refine_cluster_members_by_event_metadata_excludes_strong_conflict_only(self) -> None:
+        members = [
+            {"id": 1, "embedding": [1.0, 0.0], "caption_clean": "OpenAI update layanan", "main_entity": "OpenAI", "location": "Jakarta", "event_date": "2026-07-23"},
+            {"id": 2, "embedding": [0.99, 0.01], "caption_clean": "Update layanan OpenAI", "main_entity": "OpenAI", "location": "Jakarta Selatan", "event_date": "2026-07-24"},
+            {"id": 3, "embedding": [0.98, 0.02], "caption_clean": "Perkembangan layanan", "main_entity": "OpenAI", "location": "Jakarta", "event_date": None},
+            {"id": 4, "embedding": [0.97, 0.03], "caption_clean": "Info tambahan", "main_entity": None, "location": None, "event_date": None},
+            {"id": 5, "embedding": [0.96, 0.04], "caption_clean": "Gangguan PLN Siak", "main_entity": "PLN", "location": "Siak", "event_date": "2026-07-23"},
+        ]
+
+        refined, excluded = _refine_cluster_members_by_event_metadata(members)
+
+        self.assertEqual([item["id"] for item in refined], [1, 2, 3, 4])
+        self.assertEqual([item["id"] for item in excluded], [5])
+
+    def test_refine_cluster_members_by_event_metadata_keeps_embedding_cluster_when_refinement_too_small(self) -> None:
+        members = [
+            {"id": 1, "embedding": [1.0, 0.0], "caption_clean": "OpenAI update layanan", "main_entity": "OpenAI", "location": "Jakarta", "event_date": "2026-07-23"},
+            {"id": 2, "embedding": [0.99, 0.01], "caption_clean": "Gangguan PLN Siak", "main_entity": "PLN", "location": "Siak", "event_date": "2026-07-23"},
+            {"id": 3, "embedding": [0.98, 0.02], "caption_clean": "Gangguan PLN Siak", "main_entity": "PLN", "location": "Siak", "event_date": "2026-07-23"},
+        ]
+
+        with patch("app.features.issue_detection.service.settings.issue_detection_cluster_min_contents", 3):
+            refined, excluded = _refine_cluster_members_by_event_metadata(members)
+
+        self.assertEqual([item["id"] for item in refined], [1, 2, 3])
+        self.assertEqual(excluded, [])
+
+    def test_representative_count_is_dynamic(self) -> None:
+        self.assertEqual(_representative_count(5), 5)
+        self.assertEqual(_representative_count(6), 5)
+        self.assertEqual(_representative_count(15), 5)
+        self.assertEqual(_representative_count(16), 7)
+
+    def test_select_issue_metadata_representatives_uses_more_than_three_for_medium_cluster(self) -> None:
+        members = [
+            {"id": index, "embedding": [1.0, index / 100], "caption_clean": f"Caption informatif {index} tentang update kasus OpenAI di Jakarta.", "main_entity": "OpenAI", "location": "Jakarta", "event_date": "2026-07-23"}
+            for index in range(1, 7)
+        ]
+        cluster = IssueCluster(
+            cluster_id="cluster-representatives",
+            primary_topic="TECHNOLOGY",
+            subtopic="GENERAL",
+            members=members,
+            centroid=[1.0, 0.0],
+            cohesion=0.9,
+        )
+
+        selected = _select_issue_metadata_representatives(cluster)
+
+        self.assertEqual(len(selected), 5)
 
 
 class IssueDetectionRepositoryTests(unittest.TestCase):
@@ -135,8 +735,301 @@ class IssueDetectionRepositoryTests(unittest.TestCase):
         self.assertEqual(candidates[0]["id"], 101)
         connection.commit.assert_called_once()
 
+    @patch("app.repositories.issue_detection_repository._ensure_pending_assignments_for_completed_embeddings")
+    @patch("app.repositories.issue_detection_repository.db_connection")
+    def test_list_cluster_candidates_includes_retryable_low_confidence(self, db_connection, ensure_pending) -> None:
+        connection = MagicMock()
+        cursor = MagicMock()
+        db_connection.return_value.__enter__.return_value = connection
+        connection.cursor.return_value.__enter__.return_value = cursor
+        cursor.fetchall.return_value = [
+            (101, [1.0, 0.0], "caption", "LAW_CRIME", "GENERAL", None, None, None, None, None, "user", "LOW_CONFIDENCE", 2)
+        ]
+
+        with patch("app.repositories.issue_detection_repository.settings.issue_detection_low_confidence_cluster_retry_limit", 3):
+            candidates = list_cluster_candidates(
+                platform="instagram",
+                embedding_model="intfloat/multilingual-e5-small",
+                embedding_version="issue-embedding-v1",
+                assignment_version="issue-assignment-v1",
+                backfill_days=7,
+            )
+
+        query, params = cursor.execute.call_args.args
+        normalized = " ".join(query.lower().split())
+        self.assertIn("ass.assignment_status = 'pending'", normalized)
+        self.assertIn("ass.assignment_status = 'low_confidence'", normalized)
+        self.assertIn("ass.cluster_retry_count < %s", normalized)
+        self.assertEqual(params[0], "issue-assignment-v1")
+        self.assertEqual(params[1], "instagram")
+        self.assertEqual(params[2], "intfloat/multilingual-e5-small")
+        self.assertEqual(params[3], "issue-embedding-v1")
+        self.assertEqual(params[4], 3)
+        self.assertEqual(params[5], "7 days")
+        self.assertEqual(candidates[0]["assignment_status"], "LOW_CONFIDENCE")
+        self.assertEqual(candidates[0]["cluster_retry_count"], 2)
+        ensure_pending.assert_called_once()
+
+    @patch("app.repositories.issue_detection_repository.db_connection")
+    def test_delete_social_issue_soft_deletes_issue_and_releases_assignments(self, db_connection) -> None:
+        connection = MagicMock()
+        cursor = MagicMock()
+        db_connection.return_value.__enter__.return_value = connection
+        connection.cursor.return_value.__enter__.return_value = cursor
+        cursor.fetchone.return_value = (42,)
+        cursor.rowcount = 5
+
+        result = delete_social_issue(
+            issue_id=42,
+            platform="instagram",
+            assignment_version="issue-assignment-v1",
+        )
+
+        executed_queries = [" ".join(call.args[0].lower().split()) for call in cursor.execute.call_args_list]
+        self.assertIn("si.status <> 'deleted'", executed_queries[0])
+        self.assertIn("set assignment_status = 'pending'", executed_queries[1])
+        self.assertIn("issue_id = null", executed_queries[1])
+        self.assertIn("set status = 'deleted'", executed_queries[2])
+        self.assertEqual(result["status"], "DELETED")
+        self.assertEqual(result["released_content_count"], 5)
+        connection.commit.assert_called_once()
+
 
 class IssueDetectionServiceTests(unittest.TestCase):
+    def test_annotate_duplicate_preview_clusters_keeps_identical_member_fingerprint(self) -> None:
+        cluster = IssueCluster(
+            cluster_id="cluster-1",
+            primary_topic="LAW_CRIME",
+            subtopic="GENERAL",
+            members=[
+                {"id": 3, "embedding": [1.0, 0.0]},
+                {"id": 1, "embedding": [1.0, 0.0]},
+                {"id": 2, "embedding": [1.0, 0.0]},
+            ],
+            centroid=[1.0, 0.0],
+            cohesion=1.0,
+        )
+        payload = IssueDetectionRunRequest(batch_size=10, backfill_mode=False)
+        fingerprint = _cluster_member_fingerprint(cluster.members)
+
+        with patch(
+            "app.features.issue_detection.service.list_cluster_member_fingerprint_statuses",
+            return_value={fingerprint: "PREVIEW"},
+        ):
+            annotated = _annotate_duplicate_preview_clusters([cluster], payload)
+
+        self.assertEqual(len(annotated), 1)
+        self.assertEqual(annotated[0].cluster_id, "cluster-1")
+        self.assertEqual(annotated[0].preview_status, "PREVIEW")
+
+    def test_annotate_duplicate_preview_clusters_allows_force_reprocess(self) -> None:
+        cluster = IssueCluster(
+            cluster_id="cluster-1",
+            primary_topic="LAW_CRIME",
+            subtopic="GENERAL",
+            members=[{"id": 1, "embedding": [1.0, 0.0]}],
+            centroid=[1.0, 0.0],
+            cohesion=1.0,
+        )
+        payload = IssueDetectionRunRequest(batch_size=10, backfill_mode=False, force_reprocess=True)
+
+        with patch("app.features.issue_detection.service.list_cluster_member_fingerprint_statuses") as fingerprints:
+            annotated = _annotate_duplicate_preview_clusters([cluster], payload)
+
+        self.assertEqual(annotated, [cluster])
+        fingerprints.assert_not_called()
+
+    def test_generate_cluster_preview_issues_rejects_committed_run_without_force(self) -> None:
+        cluster_run_id = uuid4()
+        payload = IssueClusterGenerateRequest(cluster_run_id=cluster_run_id)
+
+        with patch(
+            "app.features.issue_detection.service.get_cluster_preview_run",
+            return_value={"id": cluster_run_id, "status": "COMMITTED"},
+        ):
+            with self.assertRaises(IssueDetectionError):
+                generate_cluster_preview_issues(payload, llm_client=MagicMock())
+
+    def test_generate_cluster_preview_issues_allows_selected_preview_cluster_from_committed_run(self) -> None:
+        cluster_run_id = uuid4()
+        payload = IssueClusterGenerateRequest(cluster_run_id=cluster_run_id, cluster_ids=["cluster-2"])
+        snapshot = {
+            "cluster_id": "cluster-2",
+            "primary_topic": "LAW_CRIME",
+            "subtopic": "GENERAL",
+            "members": [
+                {"id": 1, "embedding": [1.0, 0.0], "caption_clean": "caption 1"},
+                {"id": 2, "embedding": [1.0, 0.0], "caption_clean": "caption 2"},
+                {"id": 3, "embedding": [1.0, 0.0], "caption_clean": "caption 3"},
+            ],
+            "mean_pairwise_similarity": 1.0,
+            "min_pairwise_similarity": 1.0,
+            "p10_pairwise_similarity": 1.0,
+            "cluster_diameter": 0.0,
+            "detected_subcluster_count": 1,
+        }
+
+        with patch(
+            "app.features.issue_detection.service.get_cluster_preview_run",
+            return_value={"id": cluster_run_id, "status": "COMMITTED"},
+        ), patch(
+            "app.features.issue_detection.service.list_cluster_preview_snapshots",
+            side_effect=[[snapshot], []],
+        ) as snapshots, patch(
+            "app.features.issue_detection.service._generate_issues_from_clusters",
+            return_value=SimpleNamespace(
+                step="generate_cluster_preview_issues",
+                clusters=1,
+                assigned=1,
+                issues_created=1,
+            ),
+        ) as generate, patch(
+            "app.features.issue_detection.service.update_cluster_preview_run_status"
+        ) as update_status, patch(
+            "app.features.issue_detection.service.detect_and_merge_existing_issues",
+            return_value=1,
+        ) as merge:
+            result = generate_cluster_preview_issues(payload, llm_client=MagicMock())
+
+        self.assertEqual(result.step, "generate_cluster_preview_issues")
+        self.assertEqual(result.issues_updated, 1)
+        self.assertEqual(snapshots.call_args_list[0].kwargs["cluster_ids"], ["cluster-2"])
+        self.assertEqual(snapshots.call_args_list[0].kwargs["statuses"], ["PREVIEW"])
+        generate.assert_called_once()
+        merge.assert_called_once()
+        update_status.assert_called_once_with(cluster_run_id=cluster_run_id, status="COMMITTED")
+
+    def test_generate_cluster_preview_issues_keeps_run_open_when_preview_clusters_remain(self) -> None:
+        cluster_run_id = uuid4()
+        payload = IssueClusterGenerateRequest(cluster_run_id=cluster_run_id, cluster_ids=["cluster-1"])
+        selected_snapshot = {
+            "cluster_id": "cluster-1",
+            "primary_topic": "LAW_CRIME",
+            "subtopic": "GENERAL",
+            "members": [
+                {"id": 1, "embedding": [1.0, 0.0], "caption_clean": "caption 1"},
+                {"id": 2, "embedding": [1.0, 0.0], "caption_clean": "caption 2"},
+                {"id": 3, "embedding": [1.0, 0.0], "caption_clean": "caption 3"},
+            ],
+            "mean_pairwise_similarity": 1.0,
+            "min_pairwise_similarity": 1.0,
+            "p10_pairwise_similarity": 1.0,
+            "cluster_diameter": 0.0,
+            "detected_subcluster_count": 1,
+        }
+        remaining_snapshot = {**selected_snapshot, "cluster_id": "cluster-2"}
+
+        with patch(
+            "app.features.issue_detection.service.get_cluster_preview_run",
+            return_value={"id": cluster_run_id, "status": "READY"},
+        ), patch(
+            "app.features.issue_detection.service.list_cluster_preview_snapshots",
+            side_effect=[[selected_snapshot], [remaining_snapshot]],
+        ), patch(
+            "app.features.issue_detection.service._generate_issues_from_clusters",
+            return_value=SimpleNamespace(
+                step="generate_cluster_preview_issues",
+                clusters=1,
+                assigned=1,
+                issues_created=1,
+            ),
+        ), patch(
+            "app.features.issue_detection.service.update_cluster_preview_run_status"
+        ) as update_status, patch(
+            "app.features.issue_detection.service.detect_and_merge_existing_issues",
+            return_value=0,
+        ) as merge:
+            generate_cluster_preview_issues(payload, llm_client=MagicMock())
+
+        merge.assert_called_once()
+        update_status.assert_not_called()
+
+    def test_generate_cluster_preview_issues_skips_llm_when_no_committable_clusters(self) -> None:
+        cluster_run_id = uuid4()
+        payload = IssueClusterGenerateRequest(cluster_run_id=cluster_run_id)
+
+        with patch(
+            "app.features.issue_detection.service.get_cluster_preview_run",
+            return_value={"id": cluster_run_id, "status": "READY"},
+        ), patch(
+            "app.features.issue_detection.service.list_cluster_preview_snapshots",
+            return_value=[],
+        ) as snapshots, patch(
+            "app.features.issue_detection.service._generate_issues_from_clusters"
+        ) as generate, patch(
+            "app.features.issue_detection.service.update_cluster_preview_run_status"
+        ) as update_status, patch(
+            "app.features.issue_detection.service.detect_and_merge_existing_issues"
+        ) as merge:
+            result = generate_cluster_preview_issues(payload, llm_client=MagicMock())
+
+        self.assertEqual(result.step, "generate_cluster_preview_issues")
+        self.assertEqual(result.clusters, 0)
+        self.assertEqual(snapshots.call_count, 2)
+        self.assertEqual(snapshots.call_args_list[0].kwargs["statuses"], ["PREVIEW"])
+        self.assertEqual(snapshots.call_args_list[1].kwargs["statuses"], ["PREVIEW"])
+        generate.assert_not_called()
+        merge.assert_not_called()
+        update_status.assert_called_once_with(cluster_run_id=cluster_run_id, status="COMMITTED")
+
+    def test_pending_cluster_preview_includes_duplicate_diagnostic_statuses(self) -> None:
+        cluster_run_id = uuid4()
+
+        with patch(
+            "app.features.issue_detection.service.get_latest_cluster_preview_run",
+            return_value={
+                "id": cluster_run_id,
+                "created_at": None,
+                "range_start": None,
+                "range_end": None,
+                "backfill_mode": False,
+            },
+        ), patch(
+            "app.features.issue_detection.service.list_cluster_preview_snapshots",
+            return_value=[],
+        ) as snapshots:
+            preview = get_pending_cluster_preview(platform="instagram", limit=10)
+
+        self.assertEqual(preview["cluster_run_id"], cluster_run_id)
+        self.assertEqual(
+            snapshots.call_args.kwargs["statuses"],
+            ["PREVIEW", "ALREADY_PREVIEWED", "PREVIOUSLY_REJECTED", "ALREADY_PROCESSED"],
+        )
+
+    def test_run_cluster_preview_pipeline_reuses_identical_preview_run(self) -> None:
+        cluster_run_id = uuid4()
+        cluster = IssueCluster(
+            cluster_id="cluster-1",
+            primary_topic="ENTERTAINMENT_LIFEART_CULTURE",
+            subtopic="ART_CULTURE",
+            members=[
+                {"id": 1, "embedding": [1.0, 0.0]},
+                {"id": 2, "embedding": [1.0, 0.0]},
+                {"id": 3, "embedding": [1.0, 0.0]},
+            ],
+            centroid=[1.0, 0.0],
+            cohesion=1.0,
+        )
+        payload = IssueDetectionRunRequest(batch_size=10)
+
+        with patch(
+            "app.features.issue_detection.service.generate_pending_embeddings",
+            return_value=SimpleNamespace(processed=0, failed=0),
+        ), patch(
+            "app.features.issue_detection.service._cluster_pending",
+            return_value=[cluster],
+        ), patch(
+            "app.features.issue_detection.service.find_reusable_cluster_preview_run",
+            return_value=cluster_run_id,
+        ) as reusable, patch(
+            "app.features.issue_detection.service.create_cluster_preview_run"
+        ) as create:
+            result = run_cluster_preview_pipeline(payload)
+
+        self.assertEqual(result.clusters, 1)
+        reusable.assert_called_once()
+        create.assert_not_called()
+
     @patch("app.features.issue_detection.service.assign_content_to_issue")
     @patch(
         "app.features.issue_detection.service.list_active_issues",
@@ -155,7 +1048,7 @@ class IssueDetectionServiceTests(unittest.TestCase):
     )
     @patch("app.features.issue_detection.service._best_issue_match", return_value={"issue_id": 55, "similarity": 1.0})
     def test_assign_existing_issues_assigns_above_threshold(self, _match, _candidates, _issues, assign_content) -> None:
-        with patch("app.features.issue_detection.service.settings.issue_detection_assignment_threshold", 0.8), patch(
+        with patch("app.features.issue_detection.service.settings.issue_detection_existing_issue_threshold", 0.8), patch(
             "app.features.issue_detection.service.settings.issue_detection_centroid_update_threshold", 0.9
         ):
             result = assign_existing_issues(IssueDetectionRunRequest(batch_size=1))
@@ -165,7 +1058,8 @@ class IssueDetectionServiceTests(unittest.TestCase):
         self.assertEqual(assign_content.call_args.kwargs["issue_id"], 55)
         self.assertTrue(assign_content.call_args.kwargs["update_centroid"])
 
-    def test_generate_issue_metadata_retries_on_length_with_reasoning_only(self) -> None:
+    @patch("app.features.issue_detection.service.time.sleep")
+    def test_generate_issue_metadata_retries_on_length_with_reasoning_only(self, _sleep) -> None:
         cluster = IssueCluster(
             cluster_id="cluster-1",
             primary_topic="TECHNOLOGY_CYBER",
@@ -189,7 +1083,7 @@ class IssueDetectionServiceTests(unittest.TestCase):
         client.chat_completion.side_effect = [
             exc,
             LlmChatResult(
-                content='{"issue_name":"Gangguan layanan publik","issue_scope":"GENERAL","is_valid_issue":true}',
+                content='{"issue_name":"Gangguan layanan publik","issue_scope":"GENERAL","is_valid_issue":true,"is_single_event":true,"event_type":"service disruption","main_entity":"PLN","location":"Jakarta","event_date":"2026-07-23","canonical_event_summary":"Gangguan layanan PLN di Jakarta","reason":""}',
                 model="MiniMax-M2.7-highspeed",
                 provider="sumopod",
                 raw=SimpleNamespace(
@@ -203,11 +1097,12 @@ class IssueDetectionServiceTests(unittest.TestCase):
             result = _generate_issue_metadata_with_retries(cluster, client=client)
 
         self.assertIsNotNone(result)
-        self.assertEqual(result["issue_scope"], "GENERAL")
-        self.assertEqual(client.chat_completion.call_args_list[0].kwargs["max_tokens"], 512)
-        self.assertEqual(client.chat_completion.call_args_list[1].kwargs["max_tokens"], 1024)
+        self.assertEqual(result["issue_scope"], "GENERAL_ISSUE")
+        self.assertEqual(client.chat_completion.call_args_list[0].kwargs["max_tokens"], 1000)
+        self.assertEqual(client.chat_completion.call_args_list[1].kwargs["max_tokens"], 1000)
 
-    def test_generate_issue_metadata_returns_none_after_empty_retry_exhausted(self) -> None:
+    @patch("app.features.issue_detection.service.time.sleep")
+    def test_generate_issue_metadata_returns_none_after_empty_retry_exhausted(self, _sleep) -> None:
         cluster = IssueCluster(
             cluster_id="cluster-1",
             primary_topic="TECHNOLOGY_CYBER",
@@ -224,15 +1119,124 @@ class IssueDetectionServiceTests(unittest.TestCase):
         client.chat_completion.side_effect = [
             LlmClientError("empty", finish_reason="length", content="\n", content_is_empty=True, reasoning_only=True),
             LlmClientError("still empty", finish_reason="length", content="\n", content_is_empty=True, reasoning_only=True),
+            LlmClientError("still empty", finish_reason="length", content="\n", content_is_empty=True, reasoning_only=True),
         ]
 
         result = _generate_issue_metadata_with_retries(cluster, client=client)
 
         self.assertIsNone(result)
+        self.assertEqual(client.chat_completion.call_count, 3)
+
+    def test_parse_issue_metadata_rejects_truncated_json(self) -> None:
+        with self.assertRaises(IssueDetectionError) as context:
+            _parse_issue_metadata('{"issue_name":"Gangguan layanan","reason":"terpotong')
+
+        self.assertIn("bukan JSON valid", str(context.exception))
+
+    @patch("app.features.issue_detection.service.time.sleep")
+    def test_generate_issue_metadata_retry_succeeds_after_truncated_json(self, _sleep) -> None:
+        cluster = IssueCluster(
+            cluster_id="cluster-1",
+            primary_topic="TECHNOLOGY_CYBER",
+            subtopic="GENERAL",
+            members=[
+                {"id": 1, "caption_clean": "A", "embedding": [1.0, 0.0], "subtopic": "GENERAL"},
+                {"id": 2, "caption_clean": "B", "embedding": [1.0, 0.0], "subtopic": "GENERAL"},
+                {"id": 3, "caption_clean": "C", "embedding": [1.0, 0.0], "subtopic": "GENERAL"},
+            ],
+            centroid=[1.0, 0.0],
+            cohesion=0.9,
+        )
+        client = MagicMock()
+        client.chat_completion.side_effect = [
+            LlmChatResult(
+                content='{"issue_name":"Gangguan layanan publik","issue_scope":"GENERAL","is_valid_issue":true,"is_single_event":true,"event_type":"service disruption","main_entity":"PLN","location":"Jakarta","event_date":"2026-07-23","canonical_event_summary":"Gangguan layanan',
+                model="MiniMax-M2.7-highspeed",
+                provider="sumopod",
+                raw=SimpleNamespace(
+                    choices=[SimpleNamespace(finish_reason="length")],
+                    usage=SimpleNamespace(prompt_tokens=100, completion_tokens=512),
+                ),
+            ),
+            LlmChatResult(
+                content='{"issue_name":"Gangguan layanan publik","issue_scope":"GENERAL","is_valid_issue":true,"is_single_event":true,"event_type":"service disruption","main_entity":"PLN","location":"Jakarta","event_date":"2026-07-23","canonical_event_summary":"Gangguan layanan PLN di Jakarta","reason":""}',
+                model="MiniMax-M2.7-highspeed",
+                provider="sumopod",
+                raw=SimpleNamespace(
+                    choices=[SimpleNamespace(finish_reason="stop")],
+                    usage=SimpleNamespace(prompt_tokens=80, completion_tokens=40),
+                ),
+            ),
+        ]
+
+        with patch("app.features.issue_detection.service.add_issue_detection_job_tokens"):
+            result = _generate_issue_metadata_with_retries(cluster, client=client)
+
+        self.assertIsNotNone(result)
+        self.assertEqual(result["canonical_event_summary"], "Gangguan layanan PLN di Jakarta")
         self.assertEqual(client.chat_completion.call_count, 2)
+        self.assertEqual(client.chat_completion.call_args_list[1].kwargs["max_tokens"], 1000)
+
+    @patch("app.features.issue_detection.service.time.sleep")
+    def test_generate_issue_metadata_retry_exhausted_has_clear_error_logging_state(self, _sleep) -> None:
+        cluster = IssueCluster(
+            cluster_id="cluster-1",
+            primary_topic="TECHNOLOGY_CYBER",
+            subtopic="GENERAL",
+            members=[
+                {"id": 1, "caption_clean": "A", "embedding": [1.0, 0.0], "subtopic": "GENERAL"},
+                {"id": 2, "caption_clean": "B", "embedding": [1.0, 0.0], "subtopic": "GENERAL"},
+                {"id": 3, "caption_clean": "C", "embedding": [1.0, 0.0], "subtopic": "GENERAL"},
+            ],
+            centroid=[1.0, 0.0],
+            cohesion=0.9,
+        )
+        client = MagicMock()
+        broken = '{"issue_name":"Gangguan layanan publik","reason":"terpotong'
+        client.chat_completion.side_effect = [
+            LlmChatResult(
+                content=broken,
+                model="MiniMax-M2.7-highspeed",
+                provider="sumopod",
+                raw=SimpleNamespace(
+                    choices=[SimpleNamespace(finish_reason="length")],
+                    usage=SimpleNamespace(prompt_tokens=100, completion_tokens=512),
+                ),
+            ),
+            LlmChatResult(
+                content=broken,
+                model="MiniMax-M2.7-highspeed",
+                provider="sumopod",
+                raw=SimpleNamespace(
+                    choices=[SimpleNamespace(finish_reason="length")],
+                    usage=SimpleNamespace(prompt_tokens=80, completion_tokens=512),
+                ),
+            ),
+            LlmChatResult(
+                content=broken,
+                model="MiniMax-M2.7-highspeed",
+                provider="sumopod",
+                raw=SimpleNamespace(
+                    choices=[SimpleNamespace(finish_reason="stop")],
+                    usage=SimpleNamespace(prompt_tokens=60, completion_tokens=40),
+                ),
+            ),
+        ]
+
+        with patch("app.features.issue_detection.service.add_issue_detection_job_tokens"), patch(
+            "app.features.issue_detection.service.logger"
+        ) as logger:
+            result = _generate_issue_metadata_with_retries(cluster, client=client)
+
+        self.assertIsNone(result)
+        self.assertEqual(client.chat_completion.call_count, 3)
+        self.assertTrue(any("error_kind=" in str(call) for call in logger.warning.call_args_list))
+        self.assertTrue(any("raw=" in str(call) for call in logger.warning.call_args_list))
 
     @patch("app.features.issue_detection.service.mark_cluster_failed")
-    @patch("app.features.issue_detection.service.create_issue_and_assign_cluster", side_effect=[None, 77])
+    @patch("app.features.issue_detection.service.apply_issue_assignment_results", return_value={"assigned": 3, "low_confidence": 0, "pending": 0})
+    @patch("app.features.issue_detection.service.create_issue", side_effect=[77])
+    @patch("app.features.issue_detection.service._encode_texts", return_value=[[1.0, 0.0]])
     @patch("app.features.issue_detection.service._generate_issue_metadata_with_retries")
     @patch(
         "app.features.issue_detection.service.list_pending_clusters",
@@ -267,12 +1271,24 @@ class IssueDetectionServiceTests(unittest.TestCase):
         _config,
         _pending_clusters,
         generate_metadata,
+        _encode,
         _create_issue,
+        _apply_results,
         mark_cluster_failed,
     ) -> None:
         generate_metadata.side_effect = [
             None,
-            {"issue_name": "Layanan publik terganggu", "issue_scope": "GENERAL", "is_valid_issue": True},
+            {
+                "issue_name": "Layanan publik terganggu",
+                "issue_scope": "GENERAL",
+                "is_valid_issue": True,
+                "is_single_event": True,
+                "event_type": "service disruption",
+                "main_entity": "Dinas",
+                "location": "Jakarta",
+                "event_date": "2026-07-23",
+                "canonical_event_summary": "Gangguan layanan publik di Jakarta",
+            },
         ]
 
         result = generate_issues(IssueDetectionRunRequest(batch_size=10))
@@ -299,6 +1315,7 @@ class IssueDetectionTaskTests(unittest.TestCase):
                 "platform": "instagram",
                 "batch_size": 8,
                 "force_reprocess": False,
+                "backfill_mode": False,
             },
         )
 

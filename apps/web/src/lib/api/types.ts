@@ -46,6 +46,7 @@ export type UserListResponse = {
 export type SocialPlatform = {
   name: string;
   display_name: string;
+  platform_code: string;
   base_url: string;
   worker_url: string;
   is_active: boolean;
@@ -260,6 +261,10 @@ export type ContentEnrichmentItem = {
   skip_reason?: string | null;
   primary_topic?: string | null;
   subtopic?: string | null;
+  main_entity?: string | null;
+  main_event?: string | null;
+  location?: string | null;
+  event_date?: string | null;
   error_message?: string | null;
   processed_at?: string | null;
   caption_clean?: string | null;
@@ -292,6 +297,8 @@ export type IssueDetectionStep =
   | "assign_existing_issues"
   | "cluster_pending_contents"
   | "generate_issues"
+  | "generate_cluster_preview_issues"
+  | "run_cluster_preview_pipeline"
   | "run_issue_detection_pipeline"
   | "update_issue_lifecycle";
 
@@ -299,6 +306,12 @@ export type IssueDetectionRunPayload = {
   platform: PlatformName;
   batch_size: number;
   force_reprocess: boolean;
+  backfill_mode: boolean;
+};
+
+export type IssueClusterGeneratePayload = IssueDetectionRunPayload & {
+  cluster_run_id?: string | null;
+  cluster_ids?: string[] | null;
 };
 
 export type IssueDetectionRunResponse = {
@@ -307,6 +320,13 @@ export type IssueDetectionRunResponse = {
   step: IssueDetectionStep;
   requested_batch_size: number;
   force_reprocess: boolean;
+  backfill_mode: boolean;
+};
+
+export type RejectedClusterSummary = {
+  cluster_id: string;
+  members: number;
+  reason: string | null;
 };
 
 export type IssueDetectionJob = {
@@ -354,15 +374,26 @@ export type SocialIssueListItem = {
   issue_scope: string;
   primary_topic: string;
   subtopic: string | null;
-  status: "ACTIVE" | "COOLING_DOWN" | "CLOSED" | "MERGED" | "SPLIT";
+  status: "ACTIVE" | "COOLING_DOWN" | "CLOSED" | "MERGED" | "SPLIT" | "DELETED";
   content_count: number;
   first_seen_at: string;
   last_seen_at: string;
   prompt_version: string;
+  event_type: string | null;
+  main_entity: string | null;
+  location: string | null;
+  event_date: string | null;
+  canonical_event_summary: string | null;
 };
 
 export type SocialIssueListResponse = {
   items: SocialIssueListItem[];
+};
+
+export type SocialIssueDeleteResponse = {
+  issue_id: number;
+  status: "DELETED";
+  released_content_count: number;
 };
 
 export type SocialIssueContentItem = {
@@ -374,9 +405,104 @@ export type SocialIssueContentItem = {
   issue_assignment_status: string;
   assigned_at: string | null;
   similarity: number | null;
+  similarity_source: string | null;
+  event_consistency_status: string | null;
+  event_consistency_reasons: string[];
   cluster_id: string | null;
   primary_topic: string | null;
   subtopic: string | null;
+  cluster_probability: number | null;
+  cluster_outlier_score: number | null;
+  main_entity: string | null;
+  main_event: string | null;
+  location: string | null;
+  event_date: string | null;
+};
+
+export type SocialIssueClusterPoint = {
+  content_id: number;
+  x: number;
+  y: number;
+  issue_assignment_status: string;
+  similarity: number | null;
+  similarity_source: string | null;
+  event_consistency_status: string | null;
+  cluster_probability: number | null;
+  cluster_outlier_score: number | null;
+  author_username: string | null;
+  caption: string | null;
+};
+
+export type SocialIssueClusterView = {
+  method: string;
+  centroid_x: number;
+  centroid_y: number;
+  points: SocialIssueClusterPoint[];
+};
+
+export type PendingClusterPreviewItem = {
+  cluster_run_id: string | null;
+  cluster_id: string;
+  primary_topic: string;
+  subtopic: string | null;
+  status: string;
+  generated_issue_id: number | null;
+  rejection_reason: string | null;
+  member_count: number;
+  mean_similarity: number | null;
+  min_similarity: number | null;
+  p10_similarity: number | null;
+  mean_cluster_probability: number | null;
+  max_cluster_outlier_score: number | null;
+  representative_captions: string[];
+  cluster_view: SocialIssueClusterView | null;
+};
+
+export type PendingClusterPreviewMember = {
+  content_id: number;
+  author_username: string | null;
+  caption: string | null;
+  published_at: string | null;
+  cluster_probability: number | null;
+  cluster_outlier_score: number | null;
+  issue_assignment_status: string | null;
+  primary_topic: string | null;
+  subtopic: string | null;
+  main_entity: string | null;
+  main_event: string | null;
+  location: string | null;
+  event_date: string | null;
+};
+
+export type PendingClusterPreviewDetail = PendingClusterPreviewItem & {
+  members: PendingClusterPreviewMember[];
+};
+
+export type PendingClusterPreview = {
+  cluster_run_id: string | null;
+  created_at: string | null;
+  range_start: string | null;
+  range_end: string | null;
+  backfill_mode: boolean | null;
+  cluster_count: number;
+  content_count: number;
+  overall_view: SocialIssueClusterView | null;
+  items: PendingClusterPreviewItem[];
+};
+
+export type SocialIssueClusterDiagnostics = {
+  assigned_count: number;
+  low_confidence_count: number;
+  pending_count: number;
+  failed_count: number;
+  mean_similarity: number | null;
+  min_similarity: number | null;
+  p10_similarity: number | null;
+  max_similarity: number | null;
+  mean_cluster_probability: number | null;
+  max_cluster_outlier_score: number | null;
+  consistency_counts: Record<string, number>;
+  similarity_source_counts: Record<string, number>;
 };
 
 export type SocialIssueDetail = {
@@ -385,12 +511,19 @@ export type SocialIssueDetail = {
   issue_scope: string;
   primary_topic: string;
   subtopic: string | null;
-  status: "ACTIVE" | "COOLING_DOWN" | "CLOSED" | "MERGED" | "SPLIT";
+  status: "ACTIVE" | "COOLING_DOWN" | "CLOSED" | "MERGED" | "SPLIT" | "DELETED";
   content_count: number;
   first_seen_at: string;
   last_seen_at: string;
   prompt_version: string;
+  event_type: string | null;
+  main_entity: string | null;
+  location: string | null;
+  event_date: string | null;
+  canonical_event_summary: string | null;
   contents: SocialIssueContentItem[];
+  cluster_view: SocialIssueClusterView | null;
+  cluster_diagnostics: SocialIssueClusterDiagnostics | null;
 };
 
 export type SocialContentEnrichmentStatus =
@@ -423,6 +556,10 @@ export type SocialContentManagementItem = {
   skip_reason: string | null;
   primary_topic: string | null;
   subtopic: string | null;
+  main_entity: string | null;
+  main_event: string | null;
+  location: string | null;
+  event_date: string | null;
   enrichment_status: SocialContentEnrichmentStatus;
   issue_id: number | null;
   issue_name: string | null;

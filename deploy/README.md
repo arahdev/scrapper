@@ -49,6 +49,15 @@ docker compose \
   up --build -d
 ```
 
+Run database migration after the API container is up:
+
+```bash
+docker compose \
+  -f deploy/compose/docker-compose.yml \
+  -f deploy/compose/docker-compose.prod.yml \
+  exec api alembic upgrade head
+```
+
 For production-like runs, copy each `*.env.example` into the matching `*.env` file and replace secrets or hostnames before starting the stack.
 
 Database host for app services should point to `infra-postgres`, for example:
@@ -66,6 +75,10 @@ CELERY_WORKER_CONCURRENCY=2
 ```
 
 The `web` service now builds static assets with `npm run build` and serves them with Nginx. Runtime API URL is injected from `deploy/env/web.env`, so you can change `VITE_API_BASE_URL` without rebuilding application code.
+
+Image `apps/api` pada stack Compose juga sudah meng-install dependency CPU untuk issue detection saat build, termasuk `torch` CPU dan extra `.[issue-detection]`. Artinya `api`, `celery-worker`, dan `celery-beat` tidak memerlukan langkah install manual tambahan di dalam container untuk menjalankan pipeline embedding.
+
+Untuk flow operasional issue detection, mode backfill, dan daftar environment variable yang dipakai pipeline ini, lihat `docs/issue-detection.md`.
 
 Auto pipeline scheduler tidak lagi berjalan di dalam proses FastAPI. Sekarang:
 

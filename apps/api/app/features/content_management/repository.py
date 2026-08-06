@@ -54,6 +54,10 @@ def list_classified_social_contents(
                     e.skip_reason,
                     e.primary_topic,
                     e.subtopic,
+                    e.main_entity,
+                    e.main_event,
+                    e.location,
+                    e.event_date,
                     e.enrichment_status,
                     ass.issue_id,
                     si.name as issue_name,
@@ -97,6 +101,10 @@ def get_classified_social_content_detail(
                     e.skip_reason,
                     e.primary_topic,
                     e.subtopic,
+                    e.main_entity,
+                    e.main_event,
+                    e.location,
+                    e.event_date,
                     e.enrichment_status,
                     ass.issue_id,
                     si.name as issue_name,
@@ -144,6 +152,10 @@ def _base_from_sql() -> str:
             e.skip_reason,
             e.primary_topic,
             e.subtopic,
+            e.main_entity,
+            e.main_event,
+            e.location,
+            e.event_date,
             e.enrichment_status,
             to_jsonb(e) ->> 'raw_response' as raw_response,
             e.error_message,
@@ -173,7 +185,9 @@ def _base_from_sql() -> str:
         order by a.updated_at desc, a.id desc
         limit 1
     ) ass on true
-    left join social_issues si on si.id = ass.issue_id
+    left join social_issues si
+      on si.id = ass.issue_id
+     and si.status <> 'DELETED'
     """
 
 
@@ -228,37 +242,41 @@ def _row_to_list_item(row: tuple[Any, ...]) -> dict[str, Any]:
         "skip_reason": row[6],
         "primary_topic": row[7],
         "subtopic": row[8],
-        "enrichment_status": row[9],
-        "issue_id": row[10],
-        "issue_name": row[11],
-        "issue_scope": row[12],
-        "issue_status": row[13],
-        "issue_assignment_status": row[14],
+        "main_entity": row[9],
+        "main_event": row[10],
+        "location": row[11],
+        "event_date": row[12],
+        "enrichment_status": row[13],
+        "issue_id": row[14],
+        "issue_name": row[15],
+        "issue_scope": row[16],
+        "issue_status": row[17],
+        "issue_assignment_status": row[18],
     }
 
 
 def _row_to_detail(row: tuple[Any, ...]) -> dict[str, Any]:
-    item = _row_to_list_item(row[:15])
+    item = _row_to_list_item(row[:19])
     item.update(
         {
-            "content_url": row[15],
-            "content_type": row[16],
-            "media_type": row[17],
-            "media_url": row[18],
-            "like_count": row[19],
-            "comment_count": row[20],
-            "share_count": row[21],
-            "view_count": row[22],
-            "repost_count": row[23],
-            "model_provider": row[24],
-            "model_name": row[25],
-            "prompt_version": row[26],
-            "raw_response": row[27],
-            "error_message": row[28],
-            "processed_at": row[29],
-            "input_token_count": row[30],
-            "output_token_count": row[31],
-            "raw_data": row[32],
+            "content_url": row[19],
+            "content_type": row[20],
+            "media_type": row[21],
+            "media_url": row[22],
+            "like_count": row[23],
+            "comment_count": row[24],
+            "share_count": row[25],
+            "view_count": row[26],
+            "repost_count": row[27],
+            "model_provider": row[28],
+            "model_name": row[29],
+            "prompt_version": row[30],
+            "raw_response": row[31],
+            "error_message": row[32],
+            "processed_at": row[33],
+            "input_token_count": row[34],
+            "output_token_count": row[35],
+            "raw_data": row[36],
         }
     )
     return item

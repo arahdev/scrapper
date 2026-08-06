@@ -1,0 +1,1171 @@
+# Issue Detection
+
+Dokumen ini menjelaskan feature `issue_detection` yang berjalan di `apps/api` dan ditampilkan di halaman `Issue Detection` pada dashboard web.
+
+## Tujuan
+
+Feature ini mengelompokkan `social_contents` yang sudah lolos `content_enrichment` menjadi issue operasional yang bisa dipantau, tanpa membuat microservice baru.
+
+Tujuan utamanya:
+
+- mencoba memasukkan content baru ke issue existing lebih dulu
+- membuat issue baru untuk content yang merepresentasikan event, kasus berjalan, seri event, atau isu umum yang punya anchor yang sama
+- menjaga assignment tetap selektif, bukan assign borongan seluruh cluster
+- mencegah false merge saat narasi mirip tetapi lokasinya, entitasnya, atau kejadiannya berbeda
+
+## Kandidat Masuk
+
+Content hanya ikut pipeline issue detection jika:
+
+- `should_enrich = true`
+- `primary_topic` dan `subtopic` tidak null
+- enrichment terakhir berstatus `DONE`
+- `caption_clean` tersedia dan tidak kosong untuk pembuatan embedding
+
+Setelah enrichment selesai, backend menyiapkan:
+
+- `embedding_status = PENDING` di `social_content_embeddings`
+- `assignment_status = PENDING` di `social_content_issue_assignments`
+
+## Tabel Yang Dipakai
+
+### `social_content_embeddings`
+
+Menyimpan embedding per content:
+
+- `social_content_id`
+- `embedding_model`
+- `embedding_version`
+- `embedding_status`
+- `embedding`
+
+### `social_content_issue_assignments`
+
+Menyimpan status assignment issue per content dan per `assignment_version`.
+
+Field penting:
+
+- `social_content_id`
+- `assignment_version`
+- `assignment_status`
+- `issue_id`
+- `similarity`
+- `similarity_source`
+- `event_consistency_status`
+- `event_consistency_reasons`
+- `relation_type`
+- `shared_case_anchors`
+- `assignment_reason`
+- `cluster_id`
+- `cluster_probability`
+- `cluster_outlier_score`
+- `cluster_retry_count`
+
+Catatan:
+
+- uniqueness ada di `(social_content_id, assignment_version)`
+- jadi satu content hanya punya satu row assignment aktif per versi assignment
+- `LOW_CONFIDENCE` masih bisa ikut clustering ulang selama `cluster_retry_count < ISSUE_DETECTION_LOW_CONFIDENCE_CLUSTER_RETRY_LIMIT`
+
+### `social_issues`
+
+Menyimpan issue yang sudah terbentuk:
+
+- `name`
+- `issue_scope`
+- `primary_topic`
+- `subtopic`
+- `centroid_embedding`
+- `canonical_embedding`
+- `event_type`
+- `main_entity`
+- `related_entities`
+- `location`
+- `primary_location`
+- `locations`
+- `event_date`
+- `event_start_date`
+- `event_end_date`
+- `canonical_event_summary`
+- `status`
+- `merged_into_issue_id`
+- `first_seen_at`
+- `last_seen_at`
+- `content_count`
+- `member_count`
+- `prompt_version`
+
+Status issue:
+
+- `ACTIVE`
+- `COOLING_DOWN`
+- `CLOSED`
+- `MERGED`
+- `SPLIT`
+
+Catatan merge:
+
+- issue yang digabung tidak dihapus
+- satu row menjadi survivor dan tetap `ACTIVE`
+- row source berubah menjadi `MERGED`
+- `merged_into_issue_id` pada source menunjuk ke survivor
+- assignment content dari source dipindah ke survivor
+
+### `social_issue_cluster_runs`
+
+Menyimpan satu run cluster preview:
+
+- `id`
+- `platform`
+- `embedding_model`
+- `embedding_version`
+- `assignment_version`
+- `backfill_mode`
+- `range_start`
+- `range_end`
+- `status`
+- `cluster_count`
+- `content_count`
+- `source_job_id`
+- `payload_json`
+
+`COMMITTED` berarti run preview sudah tidak punya cluster `PREVIEW` yang masih bisa digenerate secara normal. Generate per cluster tetap boleh memproses snapshot yang masih `PREVIEW`, sehingga generate satu cluster tidak mengunci cluster lain dalam run yang sama.
+
+### `social_issue_cluster_snapshots`
+
+Menyimpan snapshot cluster yang tampil di tab Cluster Preview:
+
+- `cluster_run_id`
+- `cluster_id`
+- `primary_topic`
+- `subtopic`
+- `status`
+- `generated_issue_id`
+- `rejection_reason`
+- metrik kualitas cluster seperti `mean_pairwise_similarity`, `p10_pairwise_similarity`, `cluster_diameter`
+
+Status snapshot:
+
+- `PREVIEW`
+- `GENERATED`
+- `REJECTED`
+- `FAILED`
+- status diagnostik reuse seperti `ALREADY_PREVIEWED`, `PREVIOUSLY_REJECTED`, `ALREADY_PROCESSED`
+
+Jika LLM menolak cluster dengan `is_valid_issue=false`, reason LLM disimpan ke `rejection_reason` dan ikut muncul di API preview/detail.
+
+### `social_issue_cluster_snapshot_members`
+
+Menyimpan member dari tiap snapshot cluster:
+
+- `cluster_snapshot_id`
+- `social_content_id`
+- `embedding`
+- `caption_clean`
+- `author_username`
+- `published_at`
+- `primary_topic`
+- `subtopic`
+- `cluster_probability`
+- `cluster_outlier_score`
+
+### `social_issue_merge_history`
+
+Menyimpan audit merge:
+
+- `survivor_issue_id`
+- `source_issue_id`
+- `decision`
+- `merge_score`
+- `shared_case_anchors`
+- `conflict_reasons`
+- `reason`
+
+### `issue_detection_jobs`
+
+Menyimpan status Celery job issue detection.
+
+Untuk job yang sukses, `result_json` berisi ringkasan step. Jika cluster ditolak LLM, `result_json.rejected_clusters` berisi:
+
+```json
+[
+  {
+    "cluster_id": "issue-assignment-v1:LAW_CRIME:VIOLENT_CRIME:401:1747b2e96fd7",
+    "members": 4,
+    "reason": "Campuran tiga insiden berbeda..."
+  }
+]
+```
+
+`error_message` hanya terisi jika job gagal exception. Penolakan cluster oleh LLM bukan job error, jadi ditampilkan sebagai rejected cluster, bukan error.
+
+## Embedding
+
+Embedding dibuat dengan:
+
+- model `intfloat/multilingual-e5-small`
+- `sentence-transformers`
+- CPU only
+- batch internal model tetap `8`
+
+Index similarity memakai:
+
+- `faiss-cpu`
+- `IndexFlatIP`
+- path default `storage/faiss`
+
+PostgreSQL tetap menjadi source of truth. FAISS hanya cache/index runtime untuk similarity search.
+
+## Input dan Output Per Tahap
+
+Bagian ini menjelaskan kontrak logis per step, bukan hanya nama task.
+
+### Input awal dari `content_enrichment`
+
+Issue detection membaca hasil enrichment terakhir per content:
+
+- `should_enrich`
+- `primary_topic`
+- `subtopic`
+- `enrichment_status`
+
+Content hanya eligible jika enrichment terakhir:
+
+- `DONE`
+- `should_enrich = true`
+- `primary_topic is not null`
+- `subtopic is not null`
+- `caption_clean is not null`
+
+### Output step `generate_pending_embeddings`
+
+Input:
+
+- content eligible yang belum punya embedding selesai
+
+Output:
+
+- row `COMPLETED` di `social_content_embeddings`
+- row `PENDING` di `social_content_issue_assignments`
+- embedding normalized untuk tiap content
+
+### Output step `assign_existing_issues`
+
+Input:
+
+- content dengan embedding `COMPLETED`
+- assignment `PENDING`
+- issue existing aktif dalam candidate window
+
+Output:
+
+- `ASSIGNED` jika cukup mirip dengan issue existing
+- `similarity` terisi
+- `issue_id` terisi
+- metadata issue lama di-refresh dari content `ASSIGNED`
+
+### Output step `cluster_pending_contents`
+
+Input:
+
+- content dengan embedding `COMPLETED`
+- assignment `PENDING`, atau `LOW_CONFIDENCE` yang retry count-nya belum mencapai limit
+- `issue_id is null`
+
+Output:
+
+- `cluster_id`
+- `cluster_probability`
+- `cluster_outlier_score`
+
+Belum ada `issue_id` di tahap ini. Clustering hanya membentuk kandidat cluster.
+
+### Output step `generate_issues`
+
+Input:
+
+- cluster valid hasil tahap sebelumnya
+- representative captions dinamis
+- profil ringkas seluruh cluster
+- output JSON dari LLM
+
+Output:
+
+- bisa membuat row baru di `social_issues`
+- tiap member cluster bisa berakhir sebagai:
+  - `ASSIGNED`
+  - `LOW_CONFIDENCE`
+  - tetap `PENDING`
+- cluster yang ditolak LLM masuk `rejected_clusters` di job result
+- jika berasal dari preview, `social_issue_cluster_snapshots.rejection_reason` terisi
+
+## Representasi Vektor dan Similarity
+
+### Embedding content
+
+Setiap `caption_clean` tidak langsung di-encode mentah. Backend lebih dulu membentuk `event_embedding_text`, yaitu caption yang:
+
+- tetap mempertahankan fakta event utama
+- menghapus boilerplate seperti warning, ajakan follow/like/share, disclaimer, hashtag/mention yang tidak informatif
+- tidak mengubah `caption_clean` asli di database
+
+Input ke model E5 memakai format:
+
+```text
+passage: <event_embedding_text>
+```
+
+Setelah itu teks di-encode menggunakan:
+
+- `intfloat/multilingual-e5-small`
+- `sentence-transformers`
+- `normalize_embeddings=True`
+
+Karena embedding sudah dinormalisasi, panjang vektor mendekati `1.0`.
+
+### Rumus similarity
+
+Similarity yang dipakai adalah cosine similarity. Karena embedding sudah normalized, cosine similarity sama dengan dot product:
+
+```text
+cosine_similarity(a, b) = sum(a_i * b_i)
+```
+
+Di implementasi saat ini, helper `_cosine()` cukup menjumlahkan hasil perkalian elemen per elemen dari dua vektor normalized.
+
+### Field `similarity` di database
+
+Field `social_content_issue_assignments.similarity` bisa diisi dari dua jalur:
+
+1. `assign_existing_issues`
+   - `similarity = cosine(content_embedding, issue_centroid_embedding lama)`
+2. `generate_issues`
+   - `similarity = cosine(content_embedding, issue_representation_embedding baru)`
+
+Artinya `similarity` tidak selalu berarti kemiripan terhadap cluster centroid. Nilai itu selalu merepresentasikan kemiripan terhadap issue target pada jalur assignment yang dipakai.
+
+Field `similarity_source` menjelaskan asal skor:
+
+- `EXISTING_ISSUE_CENTROID`
+- `NEW_ISSUE_CANONICAL_REPRESENTATION`
+- `CLUSTER_CENTROID`
+
+## Cara Kerja `assign_existing_issues`
+
+Step ini berjalan sebelum clustering agar issue lama bisa dipakai ulang bila masih relevan.
+
+Filter issue existing:
+
+- `status = 'ACTIVE'`
+- `primary_topic` sama
+- `last_seen_at` masih di dalam `ISSUE_DETECTION_CANDIDATE_WINDOW_DAYS`
+- `centroid_embedding is not null`
+
+Algoritme:
+
+1. ambil seluruh centroid issue existing untuk topic terkait
+2. bangun `faiss.IndexFlatIP`
+3. score kandidat terhadap `canonical_embedding` dan `centroid_embedding`
+4. untuk tiap kandidat, jalankan event consistency guard berbasis fakta ringan dari caption dan metadata issue
+5. kandidat `INCONSISTENT` diturunkan skornya agar tidak auto-assign
+6. jika skor melewati `ISSUE_DETECTION_EXISTING_ISSUE_THRESHOLD`, content langsung `ASSIGNED`
+7. update dengan relation `RELATED_UPDATE` juga bisa assigned jika similarity melewati `ISSUE_DETECTION_ASSIGNMENT_THRESHOLD` dan punya shared case anchor
+
+Event consistency guard memeriksa beberapa sinyal ringan:
+
+- lokasi
+- entitas utama
+- tanggal event
+- overlap token event penting
+
+Status yang bisa dihasilkan:
+
+- `CONSISTENT`
+- `PARTIAL`
+- `UNKNOWN`
+- `INCONSISTENT`
+
+Setelah assignment, metadata issue lama di-refresh dari seluruh content `ASSIGNED`, termasuk:
+
+- `content_count`
+- `member_count`
+- `main_entity`
+- `related_entities`
+- `primary_location`
+- `locations`
+- `event_start_date`
+- `event_end_date`
+- `centroid_embedding`
+- `canonical_embedding`
+
+Content `LOW_CONFIDENCE`, `PENDING`, atau `INCONSISTENT` tidak ikut menghitung ulang metadata issue.
+
+## Clustering: Window, HDBSCAN, dan Validasi Cluster
+
+### Pemecahan window
+
+Clustering tidak lagi membaca seluruh histori sekaligus.
+
+Parameter:
+
+- `ISSUE_DETECTION_BACKFILL_DAYS`
+- `ISSUE_DETECTION_CLUSTER_WINDOW_DAYS`
+- `ISSUE_DETECTION_CLUSTER_STEP_DAYS`
+
+Konsep:
+
+- `BACKFILL_DAYS` menentukan seberapa jauh histori dibaca
+- `CLUSTER_WINDOW_DAYS` menentukan ukuran potongan waktu cluster
+- `CLUSTER_STEP_DAYS` menentukan seberapa jauh window berikutnya digeser
+
+Dengan begitu, window bisa overlap. Tujuannya agar event yang muncul di tepi window tetap punya peluang masuk cluster yang relevan, tetapi tidak perlu meng-cluster semua 365 hari sekaligus.
+
+### Grouping sebelum HDBSCAN
+
+Kandidat dikelompokkan per:
+
+- `primary_topic`
+- `subtopic`
+- `time window`
+
+Jadi content beda subtopic atau beda window tidak masuk proses cluster yang sama, walaupun masih satu `primary_topic`.
+
+### HDBSCAN dan validasi cluster
+
+Cluster awal dibentuk dengan HDBSCAN pada embedding yang sudah dinormalisasi.
+
+Parameter utama:
+
+- `ISSUE_DETECTION_CLUSTER_MIN_CONTENTS`
+- `ISSUE_DETECTION_HDBSCAN_MIN_SAMPLES`
+- `ISSUE_DETECTION_MEMBERSHIP_PROBABILITY_THRESHOLD`
+
+Member dengan `probabilities_` rendah dikeluarkan lebih dulu sebelum cluster dianggap valid.
+
+### Metrik kualitas cluster
+
+Cluster tidak cukup hanya “punya label HDBSCAN”. Cluster masih harus lolos beberapa guard:
+
+- `mean_pairwise_similarity >= ISSUE_DETECTION_CLUSTER_COHESION_THRESHOLD`
+- `p10_pairwise_similarity >= ISSUE_DETECTION_CLUSTER_P10_SIMILARITY_THRESHOLD`
+- dominant subtopic ratio memenuhi threshold
+- duplicate dominance tidak berlebihan
+
+Diagnostik yang dicatat/log:
+
+- `mean_pairwise_similarity`
+- `min_pairwise_similarity`
+- `p10_pairwise_similarity`
+- `cluster_diameter`
+- `detected_subcluster_count`
+- `representative_content_ids`
+
+`cluster_diameter` saat ini dihitung sebagai:
+
+```text
+cluster_diameter = 1 - min_pairwise_similarity
+```
+
+Semakin kecil diameter, semakin rapat cluster-nya.
+
+### Secondary subcluster validation
+
+Setelah HDBSCAN memberi cluster awal, backend masih menjalankan validasi kedua memakai `AgglomerativeClustering` dengan:
+
+- cosine distance precomputed
+- average linkage
+- `ISSUE_DETECTION_SUBCLUSTER_DISTANCE_THRESHOLD`
+- `ISSUE_DETECTION_SUBCLUSTER_MIN_CONTENTS`
+
+Jika satu cluster besar ternyata terbagi menjadi beberapa subcluster kuat, cluster itu dipecah dulu. Tujuannya mencegah dua kejadian berbeda yang sama-sama “mirip topik” tetap lolos sebagai satu issue.
+
+Kalau subcluster hasil pecahan tidak memenuhi minimum member atau kualitas cluster, subcluster tersebut tidak dibuat menjadi issue dan member-nya tetap `PENDING`.
+
+## Representative Caption
+
+LLM tidak menerima semua caption mentah dalam cluster. Untuk hemat token, backend memilih caption representatif secara dinamis:
+
+- cluster `<= 5` member: semua caption dipakai
+- cluster `6-15` member: maksimal 5 caption
+- cluster `> 15` member: maksimal `ISSUE_DETECTION_REPRESENTATIVE_MAX`, default 7
+
+Pemilihan caption tetap berbasis cluster embedding yang sudah terbentuk. Metadata event hanya menjadi sinyal tambahan untuk membuat input LLM lebih representatif.
+
+Kriteria pemilihan:
+
+- caption paling dekat centroid
+- caption paling informatif
+- caption yang mewakili entitas utama dominan
+- caption yang memuat update atau perkembangan kasus
+- anggota dekat batas cluster, misalnya probability lebih rendah
+
+Guard tambahan:
+
+- hindari caption duplikat
+- usahakan sumber/author berbeda
+- tiap caption maksimal `ISSUE_DETECTION_CAPTION_MAX_CHARS`, default 800 karakter
+- total caption maksimal sekitar `ISSUE_DETECTION_TOTAL_CAPTION_MAX_TOKENS`, default 1200 token
+- pemotongan caption dilakukan berbasis kalimat
+- kalimat yang memuat `main_entity`, `location`, `event_date`, institusi, pelaku/korban, dan tindakan utama diprioritaskan
+
+Selain caption representatif, backend juga mengirim `cluster_profile` ringkas dari seluruh anggota cluster:
+
+- maksimal 10 `main_entities`
+- maksimal 5 `locations`
+- rentang `event_date`
+- `topic`
+- `subtopic`
+- `cluster_size`
+
+## LLM Contract
+
+Prompt issue generation sekarang diarahkan untuk menjawab apakah caption representatif dan profil cluster membahas anchor issue/kasus yang sama. Valid issue tidak harus selalu satu event tunggal.
+
+Scope yang valid:
+
+- `SPECIFIC_EVENT`: satu kejadian spesifik
+- `ONGOING_CASE`: satu kasus berjalan dengan update berbeda, seperti penggeledahan, bantahan, konferensi pers, penyelidikan, penetapan tersangka, evakuasi, atau perkembangan korban
+- `EVENT_SERIES`: rangkaian event yang masih satu seri/operasi/kampanye/program
+- `GENERAL_ISSUE`: isu umum yang jelas sama tetapi tidak terikat satu event/kasus
+
+Schema JSON:
+
+```json
+{
+  "issue_name": "",
+  "issue_scope": "ONGOING_CASE",
+  "is_valid_issue": true,
+  "is_single_event": false,
+  "event_type": "",
+  "canonical_event_summary": "",
+  "reason": ""
+}
+```
+
+Catatan implementasi:
+
+- jika `is_valid_issue=false`, output itu bukan error
+- jika `issue_scope=SPECIFIC_EVENT`, `is_single_event` umumnya `true`
+- jika `issue_scope=ONGOING_CASE`, `EVENT_SERIES`, atau `GENERAL_ISSUE`, `is_single_event` boleh `false`
+- `main_entity`, `location`, dan `event_date` tidak lagi diminta sebagai output LLM issue generation; field itu diambil dari hasil content enrichment di database
+- storage menerima scope baru lewat constraint `social_issues_scope_check`
+- jika respons LLM terpotong atau JSON invalid, retry mengirim ulang prompt dan payload caption asli, bukan hanya mencoba melengkapi JSON yang terpotong
+
+### Rejection reason dan low-confidence retry
+
+Jika LLM mengembalikan `is_valid_issue=false`, backend:
+
+- tidak membuat issue baru
+- mengubah member cluster menjadi `LOW_CONFIDENCE`
+- menaikkan `cluster_retry_count` member sebesar 1
+- jika cluster berasal dari preview, snapshot menjadi `REJECTED`
+- menyimpan `reason` LLM ke `social_issue_cluster_snapshots.rejection_reason`
+- menambahkan ringkasan ke `issue_detection_jobs.result_json.rejected_clusters`
+
+Contoh reason:
+
+```text
+Campuran tiga insiden berbeda: kecelakaan di Jalan Metro Tanjung Bunga, bentrokan di Jalan Veteran Selatan, dan pencurian di Jalan Tinggi Mae.
+```
+
+Member `LOW_CONFIDENCE` masih boleh masuk clustering ulang selama:
+
+```text
+cluster_retry_count < ISSUE_DETECTION_LOW_CONFIDENCE_CLUSTER_RETRY_LIMIT
+```
+
+Default limit saat ini `3`. Setelah mencapai angka itu, content tidak lagi masuk kandidat clustering rutin kecuali `force_reprocess=true`.
+
+## Assignment Setelah Issue Baru Dibuat
+
+Issue baru tidak langsung diberikan ke semua member cluster.
+
+Langkahnya:
+
+1. backend membuat canonical issue representation text dari:
+   - `issue_name`
+   - `canonical_event_summary`
+   - ringkasan field event (`event_type`, `main_entity`, `location`, `event_date`)
+2. canonical representation ini di-embed lagi
+3. setiap member cluster di-score ulang terhadap canonical representation
+4. event consistency guard dijalankan lagi per member
+
+Threshold yang dipakai:
+
+- `ISSUE_DETECTION_ASSIGNMENT_THRESHOLD`
+- `ISSUE_DETECTION_MEMBER_BORDERLINE_THRESHOLD`
+
+Relation per member:
+
+- `CORE_EVENT`: similarity melewati assignment threshold dan tidak ada konflik eksplisit
+- `RELATED_UPDATE`: similarity sedikit lebih rendah tetapi masih melewati borderline threshold dan punya case anchor yang sama
+- `LOW_CONFIDENCE`: similarity borderline tanpa anchor kasus yang cukup kuat
+- `REJECTED`: similarity rendah atau konflik kuat
+
+Status assignment yang disimpan:
+
+- `CORE_EVENT` dan `RELATED_UPDATE` disimpan sebagai `ASSIGNED`
+- `LOW_CONFIDENCE` disimpan sebagai `LOW_CONFIDENCE`
+- `REJECTED` tetap `PENDING`
+
+`event_tokens_mismatch` tidak otomatis membuat member `LOW_CONFIDENCE`. Tanggal dan lokasi juga tidak strict, karena perkembangan kasus dapat terjadi pada hari dan tempat berbeda.
+
+Log per member mencatat:
+
+- `content_id`
+- `similarity`
+- `relation_type`
+- `shared_case_anchors`
+- `assignment_status`
+- `assignment_reason`
+
+Counter hasil `assigned` dihitung dari jumlah row yang benar-benar tersimpan sebagai `ASSIGNED` oleh repository.
+
+Jadi content dengan topic sama tetapi subtopic berbeda atau tanggal jauh berbeda tidak langsung dilempar ke cluster yang sama.
+
+### HDBSCAN
+
+Clustering memakai:
+
+- `min_cluster_size = ISSUE_DETECTION_CLUSTER_MIN_CONTENTS`
+- `min_samples = ISSUE_DETECTION_HDBSCAN_MIN_SAMPLES`
+
+Output penting dari HDBSCAN:
+
+- `labels_`
+- `probabilities_`
+- `outlier_scores_`
+
+Maknanya:
+
+- `label = -1` berarti noise, tetap `PENDING`
+- `probabilities_` mengukur seberapa kuat member berada di cluster
+- `outlier_scores_` mengukur kecenderungan titik sebagai outlier
+
+### Filter member pinggir
+
+Sebelum cluster dianggap valid, member dengan:
+
+- `cluster_probability < ISSUE_DETECTION_MEMBERSHIP_PROBABILITY_THRESHOLD`
+
+dikeluarkan terlebih dulu.
+
+Jika setelah pembersihan anggota tersisa kurang dari minimum cluster size, cluster ditolak.
+
+### Validasi cluster
+
+Cluster hanya diterima jika lolos seluruh aturan berikut:
+
+1. anggota tersisa minimal `ISSUE_DETECTION_CLUSTER_MIN_CONTENTS`
+2. cohesion cluster >= `ISSUE_DETECTION_CLUSTER_COHESION_THRESHOLD`
+3. dominant subtopic ratio >= `ISSUE_DETECTION_CLUSTER_DOMINANT_SUBTOPIC_RATIO_THRESHOLD`
+4. duplicate dominance <= `ISSUE_DETECTION_DUPLICATE_DOMINANCE_THRESHOLD`
+
+#### Cohesion
+
+Cohesion dihitung sebagai rata-rata cosine similarity semua pasangan member di cluster:
+
+```text
+cohesion = average(cosine(member_i, member_j)) untuk semua pasangan i < j
+```
+
+Semakin tinggi cohesion, semakin rapat dan konsisten cluster-nya.
+
+#### Dominant subtopic ratio
+
+Karena grouping sudah dilakukan per subtopic, metrik ini dipakai sebagai guard tambahan:
+
+```text
+dominant_subtopic_ratio = jumlah member dengan subtopic expected / total member
+```
+
+#### Duplicate dominance
+
+Dipakai untuk menolak cluster yang terlalu didominasi caption yang nyaris sama. Ini membantu mencegah satu spam wave atau duplikasi masif langsung dianggap issue yang sehat.
+
+## Pemilihan Representative Captions
+
+LLM hanya menerima caption representatif dan profil cluster ringkas agar token tetap hemat.
+
+Jumlah caption:
+
+- cluster `<= 5`: semua caption
+- cluster `6-15`: maksimal 5 caption
+- cluster `> 15`: maksimal `ISSUE_DETECTION_REPRESENTATIVE_MAX`
+
+Sinyal pemilihan:
+
+- kedekatan ke centroid
+- skor informasi caption
+- keterwakilan `main_entity`
+- konteks update/perkembangan kasus
+- anggota dekat batas cluster
+
+Prinsipnya:
+
+- dekat ke pusat cluster
+- cukup deskriptif
+- tidak saling duplikat
+
+## LLM Output dan Pembuatan Issue
+
+LLM tidak diminta membuat issue lengkap dengan assignment member. LLM hanya memberi metadata ringkas:
+
+```json
+{
+  "issue_name": "",
+  "issue_scope": "ONGOING_CASE",
+  "is_valid_issue": true,
+  "is_single_event": false,
+  "event_type": "",
+  "canonical_event_summary": "",
+  "reason": ""
+}
+```
+
+Jika `is_valid_issue = false`:
+
+- cluster tidak membuat issue baru
+- member biasanya menjadi `LOW_CONFIDENCE` atau tetap `PENDING`, tergantung jalur handling cluster tersebut
+
+Jika `is_valid_issue = true`:
+
+1. backend membuat `issue representation text` dari:
+   - `issue_name`
+   - `canonical_event_summary`
+   - ringkasan event metadata dari database
+2. text itu di-encode menjadi `issue_representation_embedding`
+3. setiap member cluster dihitung ulang similarity-nya terhadap representation ini
+4. setiap member diberi relation type: `CORE_EVENT`, `RELATED_UPDATE`, `LOW_CONFIDENCE`, atau `REJECTED`
+
+## Re-scoring Member Setelah LLM
+
+Ini lapisan penting agar seluruh cluster tidak otomatis dapat issue yang sama.
+
+Aturan:
+
+- `similarity >= ISSUE_DETECTION_ASSIGNMENT_THRESHOLD` dan tidak ada konflik eksplisit -> `CORE_EVENT`, disimpan sebagai `ASSIGNED`
+- `ISSUE_DETECTION_MEMBER_BORDERLINE_THRESHOLD <= similarity < ISSUE_DETECTION_ASSIGNMENT_THRESHOLD` dan punya shared case anchor -> `RELATED_UPDATE`, disimpan sebagai `ASSIGNED`
+- similarity borderline tanpa shared case anchor -> `LOW_CONFIDENCE`
+- `similarity < ISSUE_DETECTION_MEMBER_BORDERLINE_THRESHOLD` -> tetap `PENDING`
+
+Akibatnya:
+
+- satu cluster valid belum tentu membuat semua anggotanya assigned
+- member update kasus tetap bisa assigned walau bukan core event yang sama persis
+- member yang punya konflik eksplisit tetap tertahan
+
+Issue baru hanya dibuat jika jumlah member `ASSIGNED` setelah rescoring tetap memenuhi minimum cluster size.
+
+## Threshold Semantics
+
+Ringkasan arti threshold utama:
+
+- `ISSUE_DETECTION_ASSIGNMENT_THRESHOLD`
+  - ambang assignment tegas
+- `ISSUE_DETECTION_MEMBER_BORDERLINE_THRESHOLD`
+  - ambang area abu-abu untuk `LOW_CONFIDENCE`
+- `ISSUE_DETECTION_MEMBERSHIP_PROBABILITY_THRESHOLD`
+  - ambang untuk membuang member cluster yang terlalu pinggir
+- `ISSUE_DETECTION_CLUSTER_COHESION_THRESHOLD`
+  - ambang kerapatan cluster
+- `ISSUE_DETECTION_CLUSTER_DOMINANT_SUBTOPIC_RATIO_THRESHOLD`
+  - ambang konsistensi subtopic
+- `ISSUE_DETECTION_DUPLICATE_SIMILARITY_THRESHOLD`
+  - acuan mendeteksi member yang terlalu mirip
+- `ISSUE_DETECTION_DUPLICATE_DOMINANCE_THRESHOLD`
+  - batas seberapa besar cluster boleh didominasi near-duplicate
+- `ISSUE_DETECTION_REPRESENTATIVE_MAX`
+  - batas maksimal caption representatif untuk cluster besar
+- `ISSUE_DETECTION_CAPTION_MAX_CHARS`
+  - batas karakter per caption yang dikirim ke LLM issue generation
+- `ISSUE_DETECTION_TOTAL_CAPTION_MAX_TOKENS`
+  - estimasi batas total token caption dalam payload LLM
+- `ISSUE_DETECTION_CLUSTER_PROFILE_MAX_TOKENS`
+  - estimasi batas token profil cluster ringkas
+- `ISSUE_DETECTION_LLM_MAX_OUTPUT_TOKENS`
+  - batas output token LLM issue generation
+
+Nilai-nilai ini bukan angka universal. Mereka perlu dituning berdasarkan data nyata platform dan domain isu yang kamu monitor.
+
+## Flow Pipeline
+
+Pipeline berjalan manual melalui Celery task:
+
+- `generate_pending_embeddings`
+- `assign_existing_issues`
+- `cluster_pending_contents`
+- `generate_issues`
+- `generate_cluster_preview_issues`
+- `run_cluster_preview_pipeline`
+- `run_issue_detection_pipeline`
+- `update_issue_lifecycle`
+
+### 1. Generate Embeddings
+
+Mengambil kandidat yang:
+
+- belum punya embedding selesai, atau
+- perlu diproses ulang bila `force_reprocess = true`
+
+Output disimpan ke `social_content_embeddings`.
+
+### 2. Assign Existing Issues
+
+Sebelum clustering, content dicoba dulu ke issue existing yang:
+
+- `ACTIVE`
+- `primary_topic` sama
+- masih dalam `ISSUE_DETECTION_CANDIDATE_WINDOW_DAYS`
+- punya `centroid_embedding`
+
+Jika similarity melewati threshold:
+
+- content langsung `ASSIGNED`
+- issue lama di-refresh dari seluruh content `ASSIGNED`
+
+Konsekuensinya:
+
+- content yang sudah `ASSIGNED` tidak ikut clustering rutin
+
+### 3. Cluster Pending Contents
+
+Clustering hanya mengambil content yang:
+
+- embedding `COMPLETED`
+- assignment `PENDING`, atau `LOW_CONFIDENCE` dengan `cluster_retry_count < ISSUE_DETECTION_LOW_CONFIDENCE_CLUSTER_RETRY_LIMIT`
+- `issue_id is null`
+
+Backfill dan clustering dipisah:
+
+- `ISSUE_DETECTION_BACKFILL_DAYS=365` untuk cakupan histori
+- `ISSUE_DETECTION_CLUSTER_WINDOW_DAYS=7` untuk ukuran window cluster
+- `ISSUE_DETECTION_CLUSTER_STEP_DAYS=7` untuk pergeseran window
+
+Clustering berjalan per:
+
+- `primary_topic`
+- `subtopic`
+- time window
+
+Algoritme:
+
+- `HDBSCAN`
+- `min_cluster_size = ISSUE_DETECTION_CLUSTER_MIN_CONTENTS`
+- `min_samples = ISSUE_DETECTION_HDBSCAN_MIN_SAMPLES`
+
+Noise dengan label `-1` tetap `PENDING`.
+
+Cluster valid harus lolos:
+
+- anggota minimal 3
+- cohesion di atas threshold
+- dominant subtopic ratio di atas threshold
+- member dengan `cluster_probability` rendah dikeluarkan dulu
+- duplicate dominance tidak boleh terlalu tinggi
+
+### 4. Generate Issues
+
+Untuk cluster valid, backend memilih caption representatif secara dinamis:
+
+- cluster `<= 5`: semua caption
+- cluster `6-15`: maksimal 5 caption
+- cluster `> 15`: maksimal `ISSUE_DETECTION_REPRESENTATIVE_MAX`, default 7
+
+Caption dipilih agar beragam:
+
+- dekat centroid
+- paling informatif
+- mewakili `main_entity`
+- memuat update/perkembangan kasus
+- dekat batas cluster
+
+Payload LLM juga menyertakan profil seluruh cluster: top entities, top locations, rentang tanggal, topic/subtopic, dan cluster size.
+
+Caption itu dikirim ke LLM untuk menghasilkan JSON:
+
+- `issue_name`
+- `issue_scope`
+- `is_valid_issue`
+- `is_single_event`
+- `event_type`
+- `canonical_event_summary`
+
+Scope yang valid adalah:
+
+- `SPECIFIC_EVENT`
+- `ONGOING_CASE`
+- `EVENT_SERIES`
+- `GENERAL_ISSUE`
+
+Jika LLM menyatakan cluster valid, backend belum langsung assign semua member.
+
+Backend membentuk issue representation embedding dari:
+
+- `issue_name`
+- `canonical_event_summary`
+- `event_type`
+- metadata event dari database
+
+Lalu tiap member cluster dihitung similarity-nya ke representation ini:
+
+- `CORE_EVENT` -> `ASSIGNED`
+- `RELATED_UPDATE` -> `ASSIGNED`
+- `LOW_CONFIDENCE` -> `LOW_CONFIDENCE`
+- `REJECTED` -> `PENDING`
+
+Issue baru hanya dibuat jika jumlah member valid yang `ASSIGNED` tetap memenuhi minimal cluster size.
+
+### 5. Cluster Preview Pipeline
+
+UI manual utama memakai step `run_cluster_preview_pipeline`.
+
+Step ini menjalankan:
+
+1. `generate_pending_embeddings`
+2. `assign_existing_issues`
+3. clustering pending content
+4. simpan hasil cluster ke `social_issue_cluster_runs`, `social_issue_cluster_snapshots`, dan `social_issue_cluster_snapshot_members`
+
+Step ini belum membuat issue. Tujuannya agar user bisa review cluster dulu.
+
+Endpoint preview:
+
+```text
+GET /issue-detection/clusters/preview?platform=instagram&limit=40
+```
+
+Default limit sekarang 40 dan UI menyediakan input `Limit`. Backend tetap clamp:
+
+```text
+1 <= limit <= 100
+```
+
+### 6. Generate Cluster Preview Issues
+
+Step `generate_cluster_preview_issues` dipakai oleh tombol:
+
+- `Generate Selected`
+- `Generate All`
+- `Generate This Cluster`
+
+Jika request membawa `cluster_ids`, backend hanya memproses cluster terpilih. Generate satu cluster tidak lagi menandai seluruh run sebagai selesai selama masih ada snapshot `PREVIEW`.
+
+Run preview baru ditandai `COMMITTED` jika sudah tidak ada snapshot `PREVIEW` tersisa.
+
+Status snapshot setelah generate:
+
+- `GENERATED`: cluster berhasil membuat issue baru atau assign ke existing issue
+- `REJECTED`: LLM menilai cluster bukan issue valid, atau rescoring member kurang dari minimum
+- `FAILED`: LLM gagal setelah retry
+
+Jika snapshot `REJECTED`, `rejection_reason` ditampilkan di detail Cluster Preview.
+
+Setelah generate preview cluster selesai, backend juga menjalankan `detect_and_merge_existing_issues` agar issue duplikat yang baru terbentuk bisa langsung digabung jika memenuhi aturan merge.
+
+## Worked Example Singkat
+
+Misal ada 8 content dengan:
+
+- `primary_topic = LAW_CRIME`
+- `subtopic = CORRUPTION`
+- timestamp dalam rentang 7 hari yang overlap
+
+Flow sederhananya:
+
+1. 8 content di-embed
+2. 3 content langsung cocok ke issue existing lama -> `ASSIGNED`
+3. sisa 5 content masuk clustering
+4. HDBSCAN membentuk 1 cluster label `2` dengan 5 member
+5. 1 member punya probability rendah dan dikeluarkan
+6. tersisa 4 member, cohesion dan subtopic ratio lolos
+7. 4 caption dipilih karena cluster `<= 5`, dan profil cluster ikut dikirim ke LLM
+8. LLM memberi:
+   - `issue_name = "Kasus Febrie Adriansson di Jampidsus"`
+   - `issue_scope = "ONGOING_CASE"`
+   - `is_valid_issue = true`
+   - `is_single_event = false`
+9. issue representation dibuat dari nama issue + canonical summary + metadata event
+10. similarity tiap member terhadap representation dihitung:
+    - 2 member menjadi `CORE_EVENT` -> `ASSIGNED`
+    - 1 member menjadi `RELATED_UPDATE` -> `ASSIGNED`
+    - 1 member menjadi `LOW_CONFIDENCE`
+11. karena ada minimal 3 member `ASSIGNED`, issue baru dibuat
+
+Output akhirnya:
+
+- 1 row baru di `social_issues`
+- 3 row assignment `ASSIGNED`
+- 1 row assignment `LOW_CONFIDENCE`
+
+Ini menjelaskan kenapa:
+
+- cluster valid tidak selalu berarti seluruh member masuk issue
+- issue baru bisa terbentuk tanpa harus memaksa seluruh cluster dianggap satu cerita yang sama
+
+## Merge Existing Issues
+
+Selain `assign_existing_issues`, backend juga punya pass `detect_and_merge_existing_issues`.
+
+Tujuannya:
+
+- mendeteksi issue aktif yang sudah terlanjur dibuat terpisah
+- menggabungkan issue yang sebenarnya satu kasus berjalan atau satu seri event
+- tetap mencegah false merge untuk narasi mirip tetapi kasusnya berbeda
+
+Kandidat merge diambil dari issue:
+
+- `status = 'ACTIVE'`
+- `last_seen_at` masih dalam `ISSUE_DETECTION_MERGE_WINDOW_DAYS`
+- `centroid_embedding is not null`
+
+Window merge sengaja dipisah dari candidate assignment window:
+
+- `ISSUE_DETECTION_CANDIDATE_WINDOW_DAYS`, default 7 hari, dipakai untuk assignment content baru ke issue existing
+- `ISSUE_DETECTION_MERGE_WINDOW_DAYS`, default 90 hari, dipakai untuk membandingkan issue existing dengan issue existing
+
+Alasannya: kasus `ONGOING_CASE` bisa punya update berjarak lebih dari 7 hari, misalnya `OTT` lalu `penyidikan`.
+
+Sinyal merge:
+
+- `primary_topic` harus sama
+- subtopic harus compatible, atau boleh beda jika ada shared case anchor dan salah satu issue `ONGOING_CASE`
+- similarity `canonical_embedding`
+- similarity `centroid_embedding`
+- event consistency
+- shared case anchors seperti entity, lokasi, tanggal event, dan konteks event
+
+Keputusan:
+
+- `AUTO_MERGE`: langsung merge
+- `MERGE_CANDIDATE`: validasi dengan LLM merge validator
+- `DO_NOT_MERGE`: dicatat atau dilewati
+
+Saat merge:
+
+- row issue tidak dihapus
+- survivor dipilih dari issue dengan member/content count lebih besar; jika seri, ID lebih kecil menang
+- assignment content source dipindah ke survivor
+- source issue menjadi `MERGED`
+- `merged_into_issue_id` source menunjuk survivor
+- metadata survivor di-refresh dari gabungan content
+- audit masuk ke `social_issue_merge_history`
+
+Field `name`, `issue_scope`, `primary_topic`, `subtopic`, `event_type`, `canonical_event_summary`, dan `prompt_version` survivor tidak otomatis diregenerasi saat merge. Regenerasi nama/summary dengan LLM belum dilakukan agar tidak menambah konsumsi token.
+
+## Backfill Mode
+
+UI issue detection punya `backfill mode`.
+
+Mode ini dipakai untuk:
+
+- memproses histori sampai `ISSUE_DETECTION_BACKFILL_DAYS`
+- tetapi tetap dipecah menjadi window cluster kecil yang overlap
+
+Mode rutin tanpa backfill:
+
+- fokus ke window cluster aktif terbaru
+- lebih cocok untuk operasi harian
+
+## Issue Detection Page
+
+Halaman `Issue Detection` sekarang memiliki:
+
+- tab `Pipeline`
+- tab `Cluster Preview`
+- tab `Issues`
+
+Di tab `Pipeline` tersedia:
+
+- `Batch Size`
+- `Force reprocess`
+- `Backfill mode`
+- tombol `Run Until Cluster Preview`
+- advanced manual steps
+- `Recent Jobs`
+
+Di `Recent Jobs`, kolom `Rejected` menampilkan jumlah cluster yang ditolak dan reason pertama dari `result_json.rejected_clusters`. Kolom `Error` hanya untuk job yang gagal exception.
+
+Di tab `Cluster Preview` tersedia:
+
+- ringkasan jumlah cluster dan content
+- input `Limit` untuk jumlah cluster preview yang diambil, default 40, maksimum 100
+- tombol `Refresh Preview`
+- tombol `Generate Selected`
+- tombol `Generate All`
+- drawer detail cluster dengan metrics, representative captions, members, status, dan `Rejection Reason` jika ada
+
+Di drawer detail cluster:
+
+- `Generate This Cluster` hanya aktif untuk snapshot `PREVIEW`
+- cluster `REJECTED` akan menampilkan alasan penolakan jika tersimpan
+
+Di tab `Issues` tersedia:
+
+- daftar issue terdeteksi
+- detail issue
+- list content yang masuk ke issue tersebut
+
+## Konfigurasi Environment
+
+Variable penting:
+
+```env
+ISSUE_DETECTION_EMBEDDING_MODEL=intfloat/multilingual-e5-small
+ISSUE_DETECTION_EMBEDDING_VERSION=issue-embedding-v1
+ISSUE_DETECTION_ASSIGNMENT_VERSION=issue-assignment-v1
+ISSUE_DETECTION_PROMPT_VERSION=issue-generation-v1
+ISSUE_DETECTION_CANDIDATE_WINDOW_DAYS=7
+ISSUE_DETECTION_MERGE_WINDOW_DAYS=90
+ISSUE_DETECTION_BACKFILL_DAYS=365
+ISSUE_DETECTION_CLUSTER_WINDOW_DAYS=7
+ISSUE_DETECTION_CLUSTER_STEP_DAYS=7
+ISSUE_DETECTION_ASSIGNMENT_THRESHOLD=0.82
+ISSUE_DETECTION_EXISTING_ISSUE_THRESHOLD=0.88
+ISSUE_DETECTION_NEW_ISSUE_MEMBER_THRESHOLD=0.88
+ISSUE_DETECTION_MEMBER_BORDERLINE_THRESHOLD=0.72
+ISSUE_DETECTION_CENTROID_UPDATE_THRESHOLD=0.88
+ISSUE_DETECTION_CLUSTER_MIN_CONTENTS=3
+ISSUE_DETECTION_HDBSCAN_MIN_SAMPLES=2
+ISSUE_DETECTION_MEMBERSHIP_PROBABILITY_THRESHOLD=0.45
+ISSUE_DETECTION_CLUSTER_COHESION_THRESHOLD=0.78
+ISSUE_DETECTION_CLUSTER_P10_SIMILARITY_THRESHOLD=0.78
+ISSUE_DETECTION_CLUSTER_DOMINANT_SUBTOPIC_RATIO_THRESHOLD=0.6
+ISSUE_DETECTION_LOW_CONFIDENCE_CLUSTER_RETRY_LIMIT=3
+ISSUE_DETECTION_SUBCLUSTER_DISTANCE_THRESHOLD=0.16
+ISSUE_DETECTION_SUBCLUSTER_MIN_CONTENTS=2
+ISSUE_DETECTION_DUPLICATE_SIMILARITY_THRESHOLD=0.96
+ISSUE_DETECTION_DUPLICATE_DOMINANCE_THRESHOLD=0.6
+ISSUE_DETECTION_REPRESENTATIVE_MAX=7
+ISSUE_DETECTION_CAPTION_MAX_CHARS=800
+ISSUE_DETECTION_TOTAL_CAPTION_MAX_TOKENS=1200
+ISSUE_DETECTION_CLUSTER_PROFILE_MAX_TOKENS=250
+ISSUE_DETECTION_LLM_MAX_OUTPUT_TOKENS=1000
+ISSUE_DETECTION_MAX_EMBEDDINGS_PER_RUN=200
+ISSUE_DETECTION_MAX_ASSIGNMENTS_PER_RUN=500
+ISSUE_DETECTION_MAX_CLUSTER_CONTENTS_PER_TOPIC=500
+ISSUE_DETECTION_MAX_CLUSTERS_PER_RUN=40
+ISSUE_DETECTION_MAX_RETRIES=2
+ISSUE_DETECTION_COOLING_DOWN_AFTER_HOURS=24
+ISSUE_DETECTION_CLOSE_AFTER_HOURS=72
+```
+
+## Operasional
+
+Jika menjalankan secara lokal tanpa Docker:
+
+```bash
+cd apps/api
+python -m pip install torch --index-url https://download.pytorch.org/whl/cpu
+python -m pip install -e ".[issue-detection]" -c constraints.issue-detection-cpu.txt
+alembic upgrade head
+```
+
+Jika menjalankan via Compose:
+
+- dependency issue detection sudah ikut saat build image API
+- tetapi migration tetap harus dijalankan ke database target
+
+```bash
+docker compose exec api alembic upgrade head
+```

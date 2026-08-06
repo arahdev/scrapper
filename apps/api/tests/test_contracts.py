@@ -23,6 +23,7 @@ from app.features.pipeline.schemas import (
     PipelineCrawlSettings,
     PipelineExecutionSummary,
     PipelineLimits,
+    PipelineStatusResponse,
     PipelineStageConfigSelection,
     PipelineStageProgress,
 )
@@ -45,6 +46,8 @@ from app.services.content.schedule import (
     schedule_next_detail_crawl,
 )
 from app.repositories.content_repository import finalize_comment_crawl, upsert_comments, upsert_post_details
+from app.repositories.job_repository import DatabaseJobStore
+from app.repositories.pipeline_repository import DatabasePipelineStore
 from app.services.pipeline.validation import validate_pipeline_payload
 from app.services.pipeline.execution import (
     discover_execution_options as _discover_execution_options,
@@ -365,6 +368,29 @@ class AutoPipelineServiceTests(unittest.TestCase):
         _, kwargs = start_auto.call_args
         self.assertEqual(kwargs["auto_payload"], payload)
         self.assertEqual(kwargs["message"], "Auto Pipeline aktif dan siap memproses target yang dipilih.")
+
+    def test_manual_activity_keeps_auto_mode_when_schedule_exists(self) -> None:
+        store = DatabasePipelineStore()
+        now = datetime.now(UTC)
+        current = PipelineStatusResponse(
+            mode="manual",
+            started_at=now - timedelta(hours=12),
+            last_scheduled_run_at=now - timedelta(hours=6),
+            next_scheduled_run_at=now + timedelta(hours=6),
+            interval_label="every 6 hours",
+            message="Auto Pipeline aktif.",
+        )
+
+        with (
+            patch.object(store, "get_status", return_value=current),
+            patch.object(store, "_upsert_status", side_effect=lambda _platform, status: status) as upsert_status,
+        ):
+            status = store.mark_manual_activity("instagram", "Run Full Pipeline Once masuk queue.")
+
+        self.assertEqual(status.mode, "auto_running")
+        self.assertEqual(status.next_scheduled_run_at, current.next_scheduled_run_at)
+        self.assertEqual(status.message, "Run Full Pipeline Once masuk queue.")
+        upsert_status.assert_called_once()
 
 
 class ManualPipelineQueueDispatchTests(unittest.TestCase):
@@ -867,14 +893,15 @@ class CommentCrawlFinalizationTests(unittest.TestCase):
 
 
 class CommentPersistenceTests(unittest.TestCase):
+    @patch("app.repositories.content_repository.require_social_platform")
     @patch("app.repositories.content_repository.db_connection")
-    def test_upsert_comments_links_social_user(self, db_connection) -> None:
+    def test_upsert_comments_links_social_user(self, db_connection, require_social_platform) -> None:
         connection = MagicMock()
         cursor = MagicMock()
         db_connection.return_value.__enter__.return_value = connection
         connection.cursor.return_value.__enter__.return_value = cursor
+        require_social_platform.return_value = MagicMock(platform_code="IG")
         cursor.fetchone.side_effect = [
-            (77,),
             (501,),
             (1,),
         ]
@@ -896,27 +923,29 @@ class CommentPersistenceTests(unittest.TestCase):
         self.assertEqual(metrics["processed"], 1)
         self.assertEqual(metrics["collected_comments"], 1)
         self.assertEqual(metrics["failed"], 0)
-        social_user_sql, social_user_args = cursor.execute.call_args_list[1][0]
+        social_user_sql, social_user_args = cursor.execute.call_args_list[0][0]
         self.assertIn("insert into social_user", social_user_sql.lower())
         self.assertEqual(social_user_args[0], "instagram")
         self.assertEqual(social_user_args[1], "alice")
 
-        comment_sql, comment_args = cursor.execute.call_args_list[2][0]
+        comment_sql, comment_args = cursor.execute.call_args_list[1][0]
         self.assertIn("insert into social_comments", comment_sql.lower())
         self.assertEqual(comment_args[2], 501)
-        self.assertEqual(comment_args[3], "77-comment-1")
+        self.assertEqual(comment_args[3], "IG-comment-1")
         self.assertEqual(comment_args[5], "alice")
         self.assertEqual(comment_args[6], "https://cdn.example.com/alice.jpg")
         connection.commit.assert_called_once()
 
 
 class PostDetailPersistenceTests(unittest.TestCase):
+    @patch("app.repositories.content_repository.require_social_platform")
     @patch("app.repositories.content_repository.db_connection")
-    def test_upsert_post_details_persists_clean_caption(self, db_connection) -> None:
+    def test_upsert_post_details_persists_clean_caption(self, db_connection, require_social_platform) -> None:
         connection = MagicMock()
         cursor = MagicMock()
         db_connection.return_value.__enter__.return_value = connection
         connection.cursor.return_value.__enter__.return_value = cursor
+        require_social_platform.return_value = MagicMock(platform_code="IG")
         cursor.fetchone.return_value = None
 
         metrics = upsert_post_details(
@@ -939,6 +968,7 @@ class PostDetailPersistenceTests(unittest.TestCase):
         self.assertEqual(metrics["succeeded"], 1)
         insert_sql, insert_args = cursor.execute.call_args_list[1][0]
         self.assertIn("caption_clean", insert_sql)
+        self.assertEqual(insert_args[2], "IG-abc123")
         self.assertEqual(insert_args[7], "Halo dunia @alice #tag https://example.com\n\nLink di bio")
         self.assertEqual(insert_args[8], "Halo dunia alice")
         connection.commit.assert_called_once()
@@ -951,6 +981,30 @@ class LabLockTests(unittest.TestCase):
                 ensure_lab_unlocked("instagram")
 
         self.assertEqual(str(context.exception), ACTIVE_JOB_CONFLICT_DETAIL)
+
+    @patch("app.repositories.job_repository.settings.content_crawl_job_stale_after_hours", 6)
+    @patch("app.repositories.job_repository.db_connection")
+    def test_active_job_check_marks_stale_jobs_failed_first(self, db_connection) -> None:
+        connection = MagicMock()
+        cursor = MagicMock()
+        cursor.rowcount = 1
+        cursor.fetchone.return_value = None
+        db_connection.return_value.__enter__.return_value = connection
+        connection.cursor.return_value.__enter__.return_value = cursor
+
+        has_active_jobs = DatabaseJobStore().has_active_jobs("instagram")
+
+        self.assertFalse(has_active_jobs)
+        cleanup_sql, cleanup_args = cursor.execute.call_args_list[0].args
+        active_sql, active_args = cursor.execute.call_args_list[1].args
+        self.assertIn("update content_crawl_jobs", cleanup_sql)
+        self.assertIn("status in ('queued', 'running')", cleanup_sql)
+        self.assertIn("coalesce(started_at, created_at)", cleanup_sql)
+        self.assertEqual(cleanup_args[1], 6)
+        self.assertEqual(cleanup_args[2:], ("instagram", "instagram"))
+        self.assertIn("from content_crawl_jobs", active_sql)
+        self.assertEqual(active_args, ("instagram", ["queued", "running"]))
+        connection.commit.assert_called_once()
 
 
 class WorkerClientTests(unittest.TestCase):

@@ -2,9 +2,11 @@ from __future__ import annotations
 
 import json
 from datetime import UTC, datetime
+from hashlib import sha1
 from typing import Any
 from uuid import UUID, uuid4
 
+from app.config import settings
 from app.db import db_connection
 
 PROCESSING_STALE_INTERVAL = "30 minutes"
@@ -12,6 +14,11 @@ PROCESSING_STALE_INTERVAL = "30 minutes"
 
 class SocialIssueNotFoundError(Exception):
     pass
+
+
+def _cluster_member_fingerprint(content_ids: list[int]) -> str:
+    raw = ",".join(str(int(content_id)) for content_id in sorted(content_ids))
+    return sha1(raw.encode("utf-8")).hexdigest()
 
 
 def create_issue_detection_job(
@@ -387,7 +394,19 @@ def list_social_issues(*, platform: str, assignment_version: str, limit: int = 1
                     count(distinct ass.social_content_id) as content_count,
                     si.first_seen_at,
                     si.last_seen_at,
-                    si.prompt_version
+                    si.prompt_version,
+                    si.event_type,
+                    si.main_entity,
+                    si.related_entities,
+                    si.location,
+                    si.primary_location,
+                    si.locations,
+                    si.event_date,
+                    si.event_start_date,
+                    si.event_end_date,
+                    si.canonical_event_summary,
+                    si.member_count,
+                    si.merged_into_issue_id
                 from social_issues si
                 join social_content_issue_assignments ass
                   on ass.issue_id = si.id
@@ -396,9 +415,14 @@ def list_social_issues(*, platform: str, assignment_version: str, limit: int = 1
                 join social_contents c
                   on c.id = ass.social_content_id
                  and c.platform = %s
+                where si.status <> 'DELETED'
                 group by
                     si.id, si.name, si.issue_scope, si.primary_topic, si.subtopic,
-                    si.status, si.first_seen_at, si.last_seen_at, si.prompt_version
+                    si.status, si.first_seen_at, si.last_seen_at, si.prompt_version,
+                    si.event_type, si.main_entity, si.related_entities, si.location,
+                    si.primary_location, si.locations, si.event_date, si.event_start_date,
+                    si.event_end_date, si.canonical_event_summary, si.member_count,
+                    si.merged_into_issue_id
                 order by si.last_seen_at desc, si.id desc
                 limit %s
                 """,
@@ -417,6 +441,18 @@ def list_social_issues(*, platform: str, assignment_version: str, limit: int = 1
             "first_seen_at": row[7],
             "last_seen_at": row[8],
             "prompt_version": row[9],
+            "event_type": row[10],
+            "main_entity": row[11],
+            "related_entities": row[12] or [],
+            "location": row[13],
+            "primary_location": row[14],
+            "locations": row[15] or [],
+            "event_date": row[16],
+            "event_start_date": row[17],
+            "event_end_date": row[18],
+            "canonical_event_summary": row[19],
+            "member_count": int(row[20] or row[6] or 0),
+            "merged_into_issue_id": row[21],
         }
         for row in rows
     ]
@@ -437,7 +473,19 @@ def get_social_issue_detail(*, issue_id: int, platform: str, assignment_version:
                     count(distinct ass.social_content_id) as content_count,
                     si.first_seen_at,
                     si.last_seen_at,
-                    si.prompt_version
+                    si.prompt_version,
+                    si.event_type,
+                    si.main_entity,
+                    si.related_entities,
+                    si.location,
+                    si.primary_location,
+                    si.locations,
+                    si.event_date,
+                    si.event_start_date,
+                    si.event_end_date,
+                    si.canonical_event_summary,
+                    si.member_count,
+                    si.merged_into_issue_id
                 from social_issues si
                 join social_content_issue_assignments ass
                   on ass.issue_id = si.id
@@ -447,9 +495,14 @@ def get_social_issue_detail(*, issue_id: int, platform: str, assignment_version:
                   on c.id = ass.social_content_id
                  and c.platform = %s
                 where si.id = %s
+                  and si.status <> 'DELETED'
                 group by
                     si.id, si.name, si.issue_scope, si.primary_topic, si.subtopic,
-                    si.status, si.first_seen_at, si.last_seen_at, si.prompt_version
+                    si.status, si.first_seen_at, si.last_seen_at, si.prompt_version,
+                    si.event_type, si.main_entity, si.related_entities, si.location,
+                    si.primary_location, si.locations, si.event_date, si.event_start_date,
+                    si.event_end_date, si.canonical_event_summary, si.member_count,
+                    si.merged_into_issue_id
                 """,
                 (assignment_version, platform, issue_id),
             )
@@ -462,21 +515,37 @@ def get_social_issue_detail(*, issue_id: int, platform: str, assignment_version:
                 select
                     c.id,
                     c.author_username,
-                    c.caption,
+                    coalesce(nullif(btrim(c.caption), ''), c.caption_clean),
                     c.published_at,
                     c.content_url,
                     ass.assignment_status,
                     ass.assigned_at,
                     ass.similarity,
+                    ass.similarity_source,
+                    ass.event_consistency_status,
+                    ass.event_consistency_reasons,
                     ass.cluster_id,
+                    ass.cluster_probability,
+                    ass.cluster_outlier_score,
+                    emb.embedding,
                     e.primary_topic,
-                    e.subtopic
+                    e.subtopic,
+                    e.main_entity,
+                    e.main_event,
+                    e.location,
+                    e.event_date
                 from social_content_issue_assignments ass
                 join social_contents c
                   on c.id = ass.social_content_id
                  and c.platform = %s
+                join social_content_embeddings emb
+                  on emb.social_content_id = c.id
+                 and emb.embedding_model = %s
+                 and emb.embedding_version = %s
+                 and emb.embedding_status = 'COMPLETED'
+                 and emb.embedding is not null
                 left join lateral (
-                    select e.primary_topic, e.subtopic, e.id
+                    select e.primary_topic, e.subtopic, e.main_entity, e.main_event, e.location, e.event_date, e.id
                     from social_content_enrichments e
                     where e.social_content_id = c.id
                     order by e.processed_at desc nulls last, e.id desc
@@ -487,7 +556,13 @@ def get_social_issue_detail(*, issue_id: int, platform: str, assignment_version:
                   and ass.assignment_status = 'ASSIGNED'
                 order by ass.assigned_at desc nulls last, c.published_at desc nulls last, c.id desc
                 """,
-                (platform, issue_id, assignment_version),
+                (
+                    platform,
+                    settings.issue_detection_embedding_model,
+                    settings.issue_detection_embedding_version,
+                    issue_id,
+                    assignment_version,
+                ),
             )
             content_rows = cursor.fetchall()
 
@@ -502,6 +577,18 @@ def get_social_issue_detail(*, issue_id: int, platform: str, assignment_version:
         "first_seen_at": issue_row[7],
         "last_seen_at": issue_row[8],
         "prompt_version": issue_row[9],
+        "event_type": issue_row[10],
+        "main_entity": issue_row[11],
+        "related_entities": issue_row[12] or [],
+        "location": issue_row[13],
+        "primary_location": issue_row[14],
+        "locations": issue_row[15] or [],
+        "event_date": issue_row[16],
+        "event_start_date": issue_row[17],
+        "event_end_date": issue_row[18],
+        "canonical_event_summary": issue_row[19],
+        "member_count": int(issue_row[20] or issue_row[6] or 0),
+        "merged_into_issue_id": issue_row[21],
         "contents": [
             {
                 "content_id": int(row[0]),
@@ -512,12 +599,89 @@ def get_social_issue_detail(*, issue_id: int, platform: str, assignment_version:
                 "issue_assignment_status": row[5],
                 "assigned_at": row[6],
                 "similarity": float(row[7]) if row[7] is not None else None,
-                "cluster_id": row[8],
-                "primary_topic": row[9],
-                "subtopic": row[10],
+                "similarity_source": row[8],
+                "event_consistency_status": row[9],
+                "event_consistency_reasons": row[10] or [],
+                "cluster_id": row[11],
+                "cluster_probability": float(row[12]) if row[12] is not None else None,
+                "cluster_outlier_score": float(row[13]) if row[13] is not None else None,
+                "embedding": list(row[14]),
+                "primary_topic": row[15],
+                "subtopic": row[16],
+                "main_entity": row[17],
+                "main_event": row[18],
+                "location": row[19],
+                "event_date": row[20],
             }
             for row in content_rows
         ],
+    }
+
+
+def delete_social_issue(*, issue_id: int, platform: str, assignment_version: str) -> dict[str, Any]:
+    with db_connection() as connection:
+        with connection.cursor() as cursor:
+            cursor.execute(
+                """
+                select si.id
+                from social_issues si
+                join social_content_issue_assignments ass
+                  on ass.issue_id = si.id
+                 and ass.assignment_version = %s
+                 and ass.assignment_status = 'ASSIGNED'
+                join social_contents c
+                  on c.id = ass.social_content_id
+                 and c.platform = %s
+                where si.id = %s
+                  and si.status <> 'DELETED'
+                limit 1
+                """,
+                (assignment_version, platform, issue_id),
+            )
+            if cursor.fetchone() is None:
+                raise SocialIssueNotFoundError("Issue tidak ditemukan untuk platform ini.")
+
+            cursor.execute(
+                """
+                update social_content_issue_assignments ass
+                set assignment_status = 'PENDING',
+                    issue_id = null,
+                    similarity = null,
+                    similarity_source = null,
+                    event_consistency_status = null,
+                    event_consistency_reasons = '[]'::jsonb,
+                    relation_type = null,
+                    shared_case_anchors = '[]'::jsonb,
+                    assignment_reason = 'Issue deleted by user',
+                    assigned_at = null,
+                    updated_at = now()
+                from social_contents c
+                where ass.issue_id = %s
+                  and ass.assignment_version = %s
+                  and ass.assignment_status = 'ASSIGNED'
+                  and c.id = ass.social_content_id
+                  and c.platform = %s
+                """,
+                (issue_id, assignment_version, platform),
+            )
+            released_content_count = int(cursor.rowcount or 0)
+
+            cursor.execute(
+                """
+                update social_issues
+                set status = 'DELETED',
+                    content_count = 0,
+                    member_count = 0,
+                    updated_at = now()
+                where id = %s
+                """,
+                (issue_id,),
+            )
+        connection.commit()
+    return {
+        "issue_id": issue_id,
+        "status": "DELETED",
+        "released_content_count": released_content_count,
     }
 
 
@@ -797,14 +961,24 @@ def list_assignment_candidates(
         with connection.cursor() as cursor:
             cursor.execute(
                 f"""
-                select c.id, emb.embedding, e.primary_topic, e.subtopic, c.published_at
+                select
+                    c.id,
+                    emb.embedding,
+                    e.primary_topic,
+                    e.subtopic,
+                    c.published_at,
+                    c.caption_clean,
+                    e.main_entity,
+                    e.main_event,
+                    e.location,
+                    e.event_date
                 from social_contents c
                 join social_content_embeddings emb on emb.social_content_id = c.id
                 join social_content_issue_assignments ass
                   on ass.social_content_id = c.id
                  and ass.assignment_version = %s
                 join lateral (
-                    select e.primary_topic, e.subtopic
+                    select e.primary_topic, e.subtopic, e.main_entity, e.main_event, e.location, e.event_date
                     from social_content_enrichments e
                     where e.social_content_id = c.id
                       and e.enrichment_status = 'DONE'
@@ -835,6 +1009,11 @@ def list_assignment_candidates(
             "primary_topic": row[2],
             "subtopic": row[3],
             "published_at": row[4],
+            "caption_clean": row[5],
+            "main_entity": row[6],
+            "main_event": row[7],
+            "location": row[8],
+            "event_date": row[9],
         }
         for row in rows
     ]
@@ -845,10 +1024,29 @@ def list_active_issues(*, primary_topic: str, window_days: int) -> list[dict[str
         with connection.cursor() as cursor:
             cursor.execute(
                 """
-                select id, centroid_embedding, content_count
+                select
+                    id,
+                    centroid_embedding,
+                    canonical_embedding,
+                    content_count,
+                    member_count,
+                    name,
+                    issue_scope,
+                    primary_topic,
+                    subtopic,
+                    event_type,
+                    main_entity,
+                    related_entities,
+                    location,
+                    primary_location,
+                    locations,
+                    event_date,
+                    event_start_date,
+                    event_end_date,
+                    canonical_event_summary
                 from social_issues
                 where primary_topic = %s
-                  and status in ('ACTIVE', 'COOLING_DOWN')
+                  and status = 'ACTIVE'
                   and last_seen_at >= now() - %s::interval
                   and centroid_embedding is not null
                 order by last_seen_at desc, id desc
@@ -860,10 +1058,189 @@ def list_active_issues(*, primary_topic: str, window_days: int) -> list[dict[str
         {
             "id": int(row[0]),
             "centroid_embedding": list(row[1]),
-            "content_count": int(row[2] or 0),
+            "canonical_embedding": list(row[2]) if row[2] is not None else list(row[1]),
+            "content_count": int(row[3] or 0),
+            "member_count": int(row[4] or row[3] or 0),
+            "issue_name": row[5],
+            "issue_scope": row[6],
+            "primary_topic": row[7],
+            "subtopic": row[8],
+            "event_type": row[9],
+            "main_entity": row[10],
+            "related_entities": row[11] or [],
+            "location": row[12],
+            "primary_location": row[13],
+            "locations": row[14] or [],
+            "event_date": row[15],
+            "event_start_date": row[16],
+            "event_end_date": row[17],
+            "canonical_event_summary": row[18],
         }
         for row in rows
     ]
+
+
+def list_merge_candidate_issues(*, window_days: int, limit: int = 200) -> list[dict[str, Any]]:
+    with db_connection() as connection:
+        with connection.cursor() as cursor:
+            cursor.execute(
+                """
+                select
+                    id,
+                    centroid_embedding,
+                    canonical_embedding,
+                    content_count,
+                    member_count,
+                    name,
+                    issue_scope,
+                    primary_topic,
+                    subtopic,
+                    event_type,
+                    main_entity,
+                    related_entities,
+                    primary_location,
+                    locations,
+                    event_date,
+                    event_start_date,
+                    event_end_date,
+                    canonical_event_summary,
+                    first_seen_at,
+                    last_seen_at
+                from social_issues
+                where status = 'ACTIVE'
+                  and last_seen_at >= now() - %s::interval
+                  and centroid_embedding is not null
+                order by primary_topic asc, subtopic asc nulls last, last_seen_at desc, id desc
+                limit %s
+                """,
+                (f"{window_days} days", limit),
+            )
+            rows = cursor.fetchall()
+    return [
+        {
+            "id": int(row[0]),
+            "centroid_embedding": list(row[1]),
+            "canonical_embedding": list(row[2]) if row[2] is not None else list(row[1]),
+            "content_count": int(row[3] or 0),
+            "member_count": int(row[4] or row[3] or 0),
+            "issue_name": row[5],
+            "issue_scope": row[6],
+            "primary_topic": row[7],
+            "subtopic": row[8],
+            "event_type": row[9],
+            "main_entity": row[10],
+            "related_entities": row[11] or [],
+            "primary_location": row[12],
+            "locations": row[13] or [],
+            "event_date": row[14],
+            "event_start_date": row[15],
+            "event_end_date": row[16],
+            "canonical_event_summary": row[17],
+            "first_seen_at": row[18],
+            "last_seen_at": row[19],
+        }
+        for row in rows
+    ]
+
+
+def merge_issues(
+    *,
+    survivor_issue_id: int,
+    source_issue_id: int,
+    assignment_version: str,
+    merge_score: float,
+    shared_case_anchors: list[str],
+    conflict_reasons: list[str],
+    reason: str,
+) -> None:
+    if survivor_issue_id == source_issue_id:
+        return
+    with db_connection() as connection:
+        with connection.cursor() as cursor:
+            cursor.execute(
+                """
+                update social_content_issue_assignments
+                set issue_id = %s,
+                    updated_at = now()
+                where issue_id = %s
+                  and assignment_version = %s
+                  and assignment_status = 'ASSIGNED'
+                """,
+                (survivor_issue_id, source_issue_id, assignment_version),
+            )
+            cursor.execute(
+                """
+                update social_issues
+                set status = 'MERGED',
+                    merged_into_issue_id = %s,
+                    updated_at = now()
+                where id = %s
+                """,
+                (survivor_issue_id, source_issue_id),
+            )
+            cursor.execute(
+                """
+                insert into social_issue_merge_history (
+                    survivor_issue_id, source_issue_id, decision, merge_score,
+                    shared_case_anchors, conflict_reasons, reason
+                ) values (
+                    %s, %s, 'AUTO_MERGE', %s,
+                    %s::jsonb, %s::jsonb, %s
+                )
+                """,
+                (
+                    survivor_issue_id,
+                    source_issue_id,
+                    merge_score,
+                    json.dumps(shared_case_anchors),
+                    json.dumps(conflict_reasons),
+                    reason,
+                ),
+            )
+            _refresh_issue_metadata_in_cursor(
+                cursor,
+                issue_id=survivor_issue_id,
+                assignment_version=assignment_version,
+                canonical_embedding=None,
+            )
+        connection.commit()
+
+
+def record_issue_merge_decision(
+    *,
+    left_issue_id: int,
+    right_issue_id: int,
+    decision: str,
+    merge_score: float,
+    shared_case_anchors: list[str],
+    conflict_reasons: list[str],
+    reason: str,
+) -> None:
+    survivor_issue_id = min(left_issue_id, right_issue_id)
+    source_issue_id = max(left_issue_id, right_issue_id)
+    with db_connection() as connection:
+        with connection.cursor() as cursor:
+            cursor.execute(
+                """
+                insert into social_issue_merge_history (
+                    survivor_issue_id, source_issue_id, decision, merge_score,
+                    shared_case_anchors, conflict_reasons, reason
+                ) values (
+                    %s, %s, %s, %s,
+                    %s::jsonb, %s::jsonb, %s
+                )
+                """,
+                (
+                    survivor_issue_id,
+                    source_issue_id,
+                    decision,
+                    merge_score,
+                    json.dumps(shared_case_anchors),
+                    json.dumps(conflict_reasons),
+                    reason,
+                ),
+            )
+        connection.commit()
 
 
 def _ensure_pending_assignments_for_completed_embeddings(
@@ -923,6 +1300,165 @@ def _ensure_pending_assignments_for_completed_embeddings(
     return inserted
 
 
+def _normalize_metadata_value(value: Any) -> str:
+    raw = str(value or "").strip().casefold()
+    if raw in {"", "none", "null", "-"}:
+        return ""
+    return " ".join(raw.split())
+
+
+def _top_labels(rows: list[tuple[str, str]], *, limit: int) -> list[str]:
+    counts: dict[str, dict[str, Any]] = {}
+    for key, label in rows:
+        if not key:
+            continue
+        entry = counts.setdefault(key, {"label": label or key, "count": 0})
+        entry["count"] += 1
+    ordered = sorted(counts.values(), key=lambda item: int(item["count"]), reverse=True)
+    return [str(item["label"])[:180] for item in ordered[:limit]]
+
+
+def _mean_vector(vectors: list[list[float]]) -> list[float] | None:
+    if not vectors:
+        return None
+    width = len(vectors[0])
+    if width == 0:
+        return None
+    return [float(sum(vector[index] for vector in vectors) / len(vectors)) for index in range(width)]
+
+
+def _refresh_issue_metadata_in_cursor(
+    cursor: Any,
+    *,
+    issue_id: int,
+    assignment_version: str,
+    canonical_embedding: list[float] | None,
+) -> None:
+    cursor.execute(
+        """
+        select
+            c.published_at,
+            c.created_at,
+            emb.embedding,
+            e.main_entity,
+            e.location,
+            e.event_date
+        from social_content_issue_assignments ass
+        join social_contents c on c.id = ass.social_content_id
+        join social_content_embeddings emb
+          on emb.social_content_id = c.id
+         and emb.embedding_model = %s
+         and emb.embedding_version = %s
+         and emb.embedding_status = 'COMPLETED'
+         and emb.embedding is not null
+        left join lateral (
+            select e.main_entity, e.location, e.event_date
+            from social_content_enrichments e
+            where e.social_content_id = c.id
+              and e.enrichment_status = 'DONE'
+              and e.should_enrich = true
+            order by e.processed_at desc nulls last, e.id desc
+            limit 1
+        ) e on true
+        where ass.issue_id = %s
+          and ass.assignment_version = %s
+          and ass.assignment_status = 'ASSIGNED'
+        """,
+        (
+            settings.issue_detection_embedding_model,
+            settings.issue_detection_embedding_version,
+            issue_id,
+            assignment_version,
+        ),
+    )
+    rows = cursor.fetchall()
+    if not rows:
+        return
+    vectors = [list(row[2]) for row in rows if row[2] is not None]
+    centroid_embedding = _mean_vector(vectors)
+    entities = [
+        (_normalize_metadata_value(row[3]), str(row[3] or "").strip())
+        for row in rows
+        if _normalize_metadata_value(row[3])
+    ]
+    locations = [
+        (_normalize_metadata_value(row[4]), str(row[4] or "").strip())
+        for row in rows
+        if _normalize_metadata_value(row[4])
+    ]
+    event_dates = [row[5].isoformat() if hasattr(row[5], "isoformat") else str(row[5]) for row in rows if row[5]]
+    seen_values = [row[0] or row[1] for row in rows if row[0] is not None or row[1] is not None]
+    top_entities = _top_labels(entities, limit=10)
+    top_locations = _top_labels(locations, limit=10)
+    main_entity = top_entities[0] if top_entities else None
+    primary_location = top_locations[0] if top_locations else None
+    event_start_date = min(event_dates) if event_dates else None
+    event_end_date = max(event_dates) if event_dates else None
+    event_date = event_start_date if event_start_date == event_end_date else None
+    update_parts = [
+        "content_count = %s",
+        "member_count = %s",
+        "main_entity = %s",
+        "related_entities = %s::jsonb",
+        "location = %s",
+        "primary_location = %s",
+        "locations = %s::jsonb",
+        "event_date = %s::date",
+        "event_start_date = %s::date",
+        "event_end_date = %s::date",
+        "first_seen_at = %s",
+        "last_seen_at = %s",
+        "updated_at = now()",
+    ]
+    params: list[Any] = [
+        len(rows),
+        len(rows),
+        main_entity,
+        json.dumps(top_entities),
+        primary_location,
+        primary_location,
+        json.dumps(top_locations),
+        event_date,
+        event_start_date,
+        event_end_date,
+        min(seen_values) if seen_values else None,
+        max(seen_values) if seen_values else None,
+    ]
+    if centroid_embedding is not None:
+        update_parts.append("centroid_embedding = %s")
+        params.append(centroid_embedding)
+    refreshed_canonical_embedding = canonical_embedding or centroid_embedding
+    if refreshed_canonical_embedding is not None:
+        update_parts.append("canonical_embedding = %s")
+        params.append(refreshed_canonical_embedding)
+    params.append(issue_id)
+    cursor.execute(
+        f"""
+        update social_issues
+        set {", ".join(update_parts)}
+        where id = %s
+        """,
+        params,
+    )
+
+
+def refresh_issue_metadata(
+    *,
+    issue_id: int,
+    assignment_version: str,
+    canonical_embedding: list[float] | None = None,
+) -> None:
+    with db_connection() as connection:
+        with connection.cursor() as cursor:
+            _refresh_issue_metadata_in_cursor(
+                cursor,
+                issue_id=issue_id,
+                assignment_version=assignment_version,
+                canonical_embedding=canonical_embedding,
+            )
+        connection.commit()
+
+
 def assign_content_to_issue(
     *,
     content_id: int,
@@ -931,6 +1467,12 @@ def assign_content_to_issue(
     assignment_version: str,
     update_centroid: bool,
     content_embedding: list[float],
+    similarity_source: str | None = None,
+    event_consistency_status: str | None = None,
+    event_consistency_reasons: list[str] | None = None,
+    relation_type: str | None = None,
+    shared_case_anchors: list[str] | None = None,
+    assignment_reason: str | None = None,
 ) -> None:
     now = datetime.now(UTC)
     with db_connection() as connection:
@@ -939,15 +1481,25 @@ def assign_content_to_issue(
                 """
                 insert into social_content_issue_assignments (
                     social_content_id, assignment_version, assignment_status,
-                    issue_id, similarity, cluster_id, assigned_at, created_at, updated_at
+                    issue_id, similarity, similarity_source, event_consistency_status,
+                    event_consistency_reasons, relation_type, shared_case_anchors,
+                    assignment_reason, cluster_id, assigned_at, created_at, updated_at
                 ) values (
                     %s, %s, 'ASSIGNED',
-                    %s, %s, null, %s, %s, %s
+                    %s, %s, %s, %s,
+                    %s::jsonb, %s, %s::jsonb,
+                    %s, null, %s, %s, %s
                 )
                 on conflict (social_content_id, assignment_version) do update
                 set assignment_status = 'ASSIGNED',
                     issue_id = excluded.issue_id,
                     similarity = excluded.similarity,
+                    similarity_source = excluded.similarity_source,
+                    event_consistency_status = excluded.event_consistency_status,
+                    event_consistency_reasons = excluded.event_consistency_reasons,
+                    relation_type = excluded.relation_type,
+                    shared_case_anchors = excluded.shared_case_anchors,
+                    assignment_reason = excluded.assignment_reason,
                     cluster_id = null,
                     assigned_at = excluded.assigned_at,
                     updated_at = excluded.updated_at
@@ -955,7 +1507,21 @@ def assign_content_to_issue(
                    or social_content_issue_assignments.issue_id = excluded.issue_id
                 returning id
                 """,
-                (content_id, assignment_version, issue_id, similarity, now, now, now),
+                (
+                    content_id,
+                    assignment_version,
+                    issue_id,
+                    similarity,
+                    similarity_source,
+                    event_consistency_status,
+                    json.dumps(event_consistency_reasons or []),
+                    relation_type,
+                    json.dumps(shared_case_anchors or []),
+                    assignment_reason,
+                    now,
+                    now,
+                    now,
+                ),
             )
             if cursor.fetchone() is not None:
                 if update_centroid:
@@ -963,7 +1529,7 @@ def assign_content_to_issue(
                         """
                         update social_issues
                         set centroid_embedding = (
-                                select array_agg(((old.value * content_count) + new.value) / (content_count + 1) order by old.idx)
+                                select array_agg(((old.value * 0.90) + (new.value * 0.10)) order by old.idx)
                                 from unnest(centroid_embedding) with ordinality old(value, idx)
                                 join unnest(%s::double precision[]) with ordinality new(value, idx)
                                   on old.idx = new.idx
@@ -986,6 +1552,12 @@ def assign_content_to_issue(
                         """,
                         (now, now, issue_id),
                     )
+                _refresh_issue_metadata_in_cursor(
+                    cursor,
+                    issue_id=issue_id,
+                    assignment_version=assignment_version,
+                    canonical_embedding=None,
+                )
         connection.commit()
 
 
@@ -995,27 +1567,59 @@ def list_cluster_candidates(
     embedding_model: str,
     embedding_version: str,
     assignment_version: str,
-    window_days: int,
-    limit_per_topic: int,
-) -> dict[str, list[dict[str, Any]]]:
+    backfill_days: int,
+    limit: int | None = None,
+    force_reprocess: bool = False,
+) -> list[dict[str, Any]]:
     _ensure_pending_assignments_for_completed_embeddings(
         platform=platform,
         embedding_model=embedding_model,
         embedding_version=embedding_version,
         assignment_version=assignment_version,
     )
+    assignment_clause = (
+        "true"
+        if force_reprocess
+        else """
+             ass.issue_id is null
+             and (
+               ass.assignment_status = 'PENDING'
+               or (
+                 ass.assignment_status = 'LOW_CONFIDENCE'
+                 and ass.cluster_retry_count < %s
+               )
+             )
+        """
+    )
+    params: list[Any] = [assignment_version, platform, embedding_model, embedding_version]
+    if not force_reprocess:
+        params.append(settings.issue_detection_low_confidence_cluster_retry_limit)
+    params.append(f"{backfill_days} days")
     with db_connection() as connection:
         with connection.cursor() as cursor:
             cursor.execute(
-                """
-                select c.id, emb.embedding, c.caption_clean, e.primary_topic, e.subtopic, coalesce(c.published_at, c.created_at)
+                f"""
+                select
+                    c.id,
+                    emb.embedding,
+                    c.caption_clean,
+                    e.primary_topic,
+                    e.subtopic,
+                    e.main_entity,
+                    e.main_event,
+                    e.location,
+                    e.event_date,
+                    coalesce(c.published_at, c.created_at),
+                    c.author_username,
+                    ass.assignment_status,
+                    ass.cluster_retry_count
                 from social_contents c
                 join social_content_embeddings emb on emb.social_content_id = c.id
                 join social_content_issue_assignments ass
                   on ass.social_content_id = c.id
                  and ass.assignment_version = %s
                 join lateral (
-                    select e.primary_topic, e.subtopic
+                    select e.primary_topic, e.subtopic, e.main_entity, e.main_event, e.location, e.event_date
                     from social_content_enrichments e
                     where e.social_content_id = c.id
                       and e.enrichment_status = 'DONE'
@@ -1030,50 +1634,567 @@ def list_cluster_candidates(
                   and emb.embedding_version = %s
                   and emb.embedding_status = 'COMPLETED'
                   and emb.embedding is not null
-                  and ass.assignment_status = 'PENDING'
-                  and ass.issue_id is null
+                  and {assignment_clause}
                   and coalesce(c.published_at, c.created_at) >= now() - %s::interval
-                order by e.primary_topic asc, c.id asc
+                order by e.primary_topic asc, e.subtopic asc nulls last, coalesce(c.published_at, c.created_at) asc, c.id asc
                 """,
-                (assignment_version, platform, embedding_model, embedding_version, f"{window_days} days"),
+                params,
             )
             rows = cursor.fetchall()
 
-    grouped: dict[str, list[dict[str, Any]]] = {}
-    for row in rows:
-        topic = str(row[3])
-        bucket = grouped.setdefault(topic, [])
-        if len(bucket) >= limit_per_topic:
-            continue
-        bucket.append(
-            {
-                "id": int(row[0]),
-                "embedding": list(row[1]),
-                "caption_clean": row[2],
-                "primary_topic": topic,
-                "subtopic": row[4],
-                "seen_at": row[5],
-            }
-        )
-    return grouped
+    candidates = [
+        {
+            "id": int(row[0]),
+            "embedding": list(row[1]),
+            "caption_clean": row[2],
+            "primary_topic": str(row[3]),
+            "subtopic": row[4],
+            "main_entity": row[5],
+            "main_event": row[6],
+            "location": row[7],
+            "event_date": row[8],
+            "seen_at": row[9],
+            "author_username": row[10],
+            "assignment_status": row[11],
+            "cluster_retry_count": int(row[12] or 0),
+        }
+        for row in rows
+    ]
+    if limit is not None:
+        return candidates[:limit]
+    return candidates
 
 
-def mark_cluster_members(*, cluster_id: str, content_ids: list[int], assignment_version: str) -> None:
-    if not content_ids:
+def mark_cluster_members(
+    *,
+    cluster_id: str,
+    members: list[dict[str, Any]],
+    assignment_version: str,
+) -> None:
+    if not members:
         return
+    with db_connection() as connection:
+        with connection.cursor() as cursor:
+            cursor.executemany(
+                """
+                update social_content_issue_assignments
+                set cluster_id = %s,
+                    cluster_probability = %s,
+                    cluster_outlier_score = %s,
+                    updated_at = now()
+                where social_content_id = %s
+                  and assignment_version = %s
+                  and issue_id is null
+                  and (
+                    assignment_status = 'PENDING'
+                    or (
+                      assignment_status = 'LOW_CONFIDENCE'
+                      and cluster_retry_count < %s
+                    )
+                  )
+                """,
+                [
+                    (
+                        cluster_id,
+                        item.get("cluster_probability"),
+                        item.get("cluster_outlier_score"),
+                        int(item["id"]),
+                        assignment_version,
+                        settings.issue_detection_low_confidence_cluster_retry_limit,
+                    )
+                    for item in members
+                ],
+            )
+        connection.commit()
+
+
+def list_cluster_member_fingerprints(
+    *,
+    platform: str,
+    embedding_model: str,
+    embedding_version: str,
+    assignment_version: str,
+) -> set[str]:
     with db_connection() as connection:
         with connection.cursor() as cursor:
             cursor.execute(
                 """
-                update social_content_issue_assignments
-                set cluster_id = %s,
-                    updated_at = now()
-                where social_content_id = any(%s)
-                  and assignment_version = %s
-                  and assignment_status = 'PENDING'
-                  and issue_id is null
+                select array_agg(m.social_content_id order by m.social_content_id)
+                from social_issue_cluster_runs r
+                join social_issue_cluster_snapshots s on s.cluster_run_id = r.id
+                join social_issue_cluster_snapshot_members m on m.cluster_snapshot_id = s.id
+                where r.platform = %s
+                  and r.embedding_model = %s
+                  and r.embedding_version = %s
+                  and r.assignment_version = %s
+                group by s.id
                 """,
-                (cluster_id, content_ids, assignment_version),
+                (platform, embedding_model, embedding_version, assignment_version),
+            )
+            rows = cursor.fetchall()
+    return {_cluster_member_fingerprint(list(row[0] or [])) for row in rows}
+
+
+def list_cluster_member_fingerprint_statuses(
+    *,
+    platform: str,
+    embedding_model: str,
+    embedding_version: str,
+    assignment_version: str,
+) -> dict[str, str]:
+    with db_connection() as connection:
+        with connection.cursor() as cursor:
+            cursor.execute(
+                """
+                select s.status, array_agg(m.social_content_id order by m.social_content_id)
+                from social_issue_cluster_runs r
+                join social_issue_cluster_snapshots s on s.cluster_run_id = r.id
+                join social_issue_cluster_snapshot_members m on m.cluster_snapshot_id = s.id
+                where r.platform = %s
+                  and r.embedding_model = %s
+                  and r.embedding_version = %s
+                  and r.assignment_version = %s
+                group by s.id, s.status, s.created_at
+                order by s.created_at desc
+                """,
+                (platform, embedding_model, embedding_version, assignment_version),
+            )
+            rows = cursor.fetchall()
+    statuses: dict[str, str] = {}
+    for status, content_ids in rows:
+        fingerprint = _cluster_member_fingerprint(list(content_ids or []))
+        statuses.setdefault(fingerprint, str(status))
+    return statuses
+
+
+def find_reusable_cluster_preview_run(
+    *,
+    platform: str,
+    embedding_model: str,
+    embedding_version: str,
+    assignment_version: str,
+    backfill_mode: bool,
+    range_start: datetime | None,
+    range_end: datetime | None,
+    source_job_id: UUID | None,
+    payload: dict[str, Any],
+    clusters: list[dict[str, Any]],
+) -> UUID | None:
+    if not clusters:
+        return None
+    target_fingerprints = sorted(
+        _cluster_member_fingerprint([int(member["id"]) for member in cluster["members"]])
+        for cluster in clusters
+    )
+    reusable_statuses = {"PREVIEW", "ALREADY_PREVIEWED", "PREVIOUSLY_REJECTED", "ALREADY_PROCESSED"}
+    preview_match: UUID | None = None
+    diagnostic_match: UUID | None = None
+    with db_connection() as connection:
+        with connection.cursor() as cursor:
+            cursor.execute(
+                """
+                select
+                    r.id,
+                    s.status,
+                    array_agg(m.social_content_id order by m.social_content_id)
+                from social_issue_cluster_runs r
+                join social_issue_cluster_snapshots s on s.cluster_run_id = r.id
+                join social_issue_cluster_snapshot_members m on m.cluster_snapshot_id = s.id
+                where r.platform = %s
+                  and r.embedding_model = %s
+                  and r.embedding_version = %s
+                  and r.assignment_version = %s
+                  and r.backfill_mode = %s
+                  and r.status <> 'COMMITTED'
+                group by r.id, s.id, s.status, r.updated_at, r.created_at
+                order by r.updated_at desc, r.created_at desc
+                """,
+                (platform, embedding_model, embedding_version, assignment_version, backfill_mode),
+            )
+            rows = cursor.fetchall()
+
+            grouped: dict[UUID, list[tuple[str, str]]] = {}
+            for run_id, status, content_ids in rows:
+                fingerprint = _cluster_member_fingerprint(list(content_ids or []))
+                grouped.setdefault(run_id, []).append((fingerprint, str(status)))
+
+            for run_id, snapshots in grouped.items():
+                fingerprints = sorted(fingerprint for fingerprint, _status in snapshots)
+                statuses = {status for _fingerprint, status in snapshots}
+                if fingerprints != target_fingerprints or not statuses.issubset(reusable_statuses):
+                    continue
+                if statuses == {"PREVIEW"}:
+                    preview_match = run_id
+                    break
+                if diagnostic_match is None:
+                    diagnostic_match = run_id
+
+            reusable_run_id = preview_match or diagnostic_match
+            if reusable_run_id is None:
+                return None
+            cursor.execute(
+                """
+                update social_issue_cluster_runs
+                set range_start = %s,
+                    range_end = %s,
+                    source_job_id = %s,
+                    payload_json = %s::jsonb,
+                    updated_at = now()
+                where id = %s
+                """,
+                (range_start, range_end, source_job_id, json.dumps(payload), reusable_run_id),
+            )
+        connection.commit()
+    return reusable_run_id
+
+
+def create_cluster_preview_run(
+    *,
+    platform: str,
+    embedding_model: str,
+    embedding_version: str,
+    assignment_version: str,
+    backfill_mode: bool,
+    range_start: datetime | None,
+    range_end: datetime | None,
+    source_job_id: UUID | None,
+    payload: dict[str, Any],
+    clusters: list[dict[str, Any]],
+) -> UUID:
+    run_id = uuid4()
+    now = datetime.now(UTC)
+    content_count = sum(len(cluster["members"]) for cluster in clusters)
+    with db_connection() as connection:
+        with connection.cursor() as cursor:
+            cursor.execute(
+                """
+                insert into social_issue_cluster_runs (
+                    id, platform, embedding_model, embedding_version, assignment_version,
+                    backfill_mode, range_start, range_end, status, cluster_count,
+                    content_count, source_job_id, payload_json, created_at, updated_at
+                ) values (
+                    %s, %s, %s, %s, %s,
+                    %s, %s, %s, 'READY', %s,
+                    %s, %s, %s::jsonb, %s, %s
+                )
+                """,
+                (
+                    run_id,
+                    platform,
+                    embedding_model,
+                    embedding_version,
+                    assignment_version,
+                    backfill_mode,
+                    range_start,
+                    range_end,
+                    len(clusters),
+                    content_count,
+                    source_job_id,
+                    json.dumps(payload),
+                    now,
+                    now,
+                ),
+            )
+            for cluster in clusters:
+                cursor.execute(
+                    """
+                    insert into social_issue_cluster_snapshots (
+                        cluster_run_id, cluster_id, primary_topic, subtopic, status,
+                        mean_pairwise_similarity, min_pairwise_similarity,
+                        p10_pairwise_similarity, cluster_diameter,
+                        detected_subcluster_count, created_at, updated_at
+                    ) values (
+                        %s, %s, %s, %s, %s,
+                        %s, %s,
+                        %s, %s,
+                        %s, %s, %s
+                    )
+                    returning id
+                    """,
+                    (
+                        run_id,
+                        cluster["cluster_id"],
+                        cluster["primary_topic"],
+                        cluster.get("subtopic"),
+                        cluster.get("status") or "PREVIEW",
+                        cluster.get("mean_pairwise_similarity"),
+                        cluster.get("min_pairwise_similarity"),
+                        cluster.get("p10_pairwise_similarity"),
+                        cluster.get("cluster_diameter"),
+                        cluster.get("detected_subcluster_count") or 1,
+                        now,
+                        now,
+                    ),
+                )
+                row = cursor.fetchone()
+                if row is None:
+                    continue
+                snapshot_id = int(row[0])
+                cursor.executemany(
+                    """
+                    insert into social_issue_cluster_snapshot_members (
+                        cluster_snapshot_id, social_content_id, embedding, caption_clean,
+                        author_username, published_at, primary_topic, subtopic,
+                        cluster_probability, cluster_outlier_score, created_at
+                    ) values (
+                        %s, %s, %s, %s,
+                        %s, %s, %s, %s,
+                        %s, %s, %s
+                    )
+                    on conflict (cluster_snapshot_id, social_content_id) do nothing
+                    """,
+                    [
+                        (
+                            snapshot_id,
+                            int(member["id"]),
+                            member["embedding"],
+                            member.get("caption_clean"),
+                            member.get("author_username"),
+                            member.get("published_at") or member.get("seen_at"),
+                            member.get("primary_topic") or cluster["primary_topic"],
+                            member.get("subtopic") or cluster.get("subtopic"),
+                            member.get("cluster_probability"),
+                            member.get("cluster_outlier_score"),
+                            now,
+                        )
+                        for member in cluster["members"]
+                    ],
+                )
+        connection.commit()
+    return run_id
+
+
+def get_latest_cluster_preview_run(
+    *,
+    platform: str,
+    embedding_model: str,
+    embedding_version: str,
+    assignment_version: str,
+) -> dict[str, Any] | None:
+    with db_connection() as connection:
+        with connection.cursor() as cursor:
+            cursor.execute(
+                """
+                select id, platform, embedding_model, embedding_version, assignment_version,
+                       backfill_mode, range_start, range_end, status, cluster_count,
+                       content_count, source_job_id, payload_json, created_at, updated_at
+                from social_issue_cluster_runs
+                where platform = %s
+                  and embedding_model = %s
+                  and embedding_version = %s
+                  and assignment_version = %s
+                order by updated_at desc, created_at desc
+                limit 1
+                """,
+                (platform, embedding_model, embedding_version, assignment_version),
+            )
+            row = cursor.fetchone()
+    if row is None:
+        return None
+    return {
+        "id": row[0],
+        "platform": row[1],
+        "embedding_model": row[2],
+        "embedding_version": row[3],
+        "assignment_version": row[4],
+        "backfill_mode": bool(row[5]),
+        "range_start": row[6],
+        "range_end": row[7],
+        "status": row[8],
+        "cluster_count": int(row[9]),
+        "content_count": int(row[10]),
+        "source_job_id": row[11],
+        "payload": row[12] or {},
+        "created_at": row[13],
+        "updated_at": row[14],
+    }
+
+
+def get_cluster_preview_run(*, cluster_run_id: UUID) -> dict[str, Any] | None:
+    with db_connection() as connection:
+        with connection.cursor() as cursor:
+            cursor.execute(
+                """
+                select id, platform, embedding_model, embedding_version, assignment_version,
+                       backfill_mode, range_start, range_end, status, cluster_count,
+                       content_count, source_job_id, payload_json, created_at, updated_at
+                from social_issue_cluster_runs
+                where id = %s
+                limit 1
+                """,
+                (cluster_run_id,),
+            )
+            row = cursor.fetchone()
+    if row is None:
+        return None
+    return {
+        "id": row[0],
+        "platform": row[1],
+        "embedding_model": row[2],
+        "embedding_version": row[3],
+        "assignment_version": row[4],
+        "backfill_mode": bool(row[5]),
+        "range_start": row[6],
+        "range_end": row[7],
+        "status": row[8],
+        "cluster_count": int(row[9]),
+        "content_count": int(row[10]),
+        "source_job_id": row[11],
+        "payload": row[12] or {},
+        "created_at": row[13],
+        "updated_at": row[14],
+    }
+
+
+def update_cluster_preview_run_status(*, cluster_run_id: UUID, status: str) -> None:
+    with db_connection() as connection:
+        with connection.cursor() as cursor:
+            cursor.execute(
+                """
+                update social_issue_cluster_runs
+                set status = %s,
+                    updated_at = now()
+                where id = %s
+                """,
+                (status, cluster_run_id),
+            )
+        connection.commit()
+
+
+def list_cluster_preview_snapshots(
+    *,
+    cluster_run_id: UUID,
+    limit: int,
+    statuses: list[str] | None = None,
+    cluster_ids: list[str] | None = None,
+) -> list[dict[str, Any]]:
+    params: list[Any] = [cluster_run_id]
+    filters = ["s.cluster_run_id = %s"]
+    if statuses:
+        filters.append("s.status = any(%s)")
+        params.append(statuses)
+    if cluster_ids:
+        filters.append("s.cluster_id = any(%s)")
+        params.append(cluster_ids)
+    where_clause = " and ".join(filters)
+    with db_connection() as connection:
+        with connection.cursor() as cursor:
+            cursor.execute(
+                f"""
+                select
+                    s.id,
+                    s.cluster_id,
+                    s.primary_topic,
+                    s.subtopic,
+                    s.status,
+                    s.generated_issue_id,
+                    s.rejection_reason,
+                    s.mean_pairwise_similarity,
+                    s.min_pairwise_similarity,
+                    s.p10_pairwise_similarity,
+                    s.cluster_diameter,
+                    s.detected_subcluster_count,
+                    m.social_content_id,
+                    m.embedding,
+                    m.caption_clean,
+                    m.primary_topic,
+                    m.subtopic,
+                    m.cluster_probability,
+                    m.cluster_outlier_score,
+                    m.author_username,
+                    m.published_at,
+                    ass.assignment_status,
+                    ass.cluster_retry_count,
+                    e.main_entity,
+                    e.main_event,
+                    e.location,
+                    e.event_date
+                from social_issue_cluster_snapshots s
+                join social_issue_cluster_runs r on r.id = s.cluster_run_id
+                join social_issue_cluster_snapshot_members m
+                  on m.cluster_snapshot_id = s.id
+                left join social_content_issue_assignments ass
+                  on ass.social_content_id = m.social_content_id
+                 and ass.assignment_version = r.assignment_version
+                left join lateral (
+                    select e.main_entity, e.main_event, e.location, e.event_date
+                    from social_content_enrichments e
+                    where e.social_content_id = m.social_content_id
+                    order by e.processed_at desc nulls last, e.id desc
+                    limit 1
+                ) e on true
+                where {where_clause}
+                order by s.created_at asc, s.cluster_id asc, m.social_content_id asc
+                """,
+                params,
+            )
+            rows = cursor.fetchall()
+
+    grouped: dict[str, dict[str, Any]] = {}
+    for row in rows:
+        cluster_id = str(row[1])
+        if cluster_id not in grouped:
+            if len(grouped) >= limit:
+                continue
+            grouped[cluster_id] = {
+                "snapshot_id": int(row[0]),
+                "cluster_run_id": cluster_run_id,
+                "cluster_id": cluster_id,
+                "primary_topic": row[2],
+                "subtopic": row[3],
+                "status": row[4],
+                "generated_issue_id": int(row[5]) if row[5] is not None else None,
+                "rejection_reason": row[6],
+                "mean_pairwise_similarity": float(row[7]) if row[7] is not None else None,
+                "min_pairwise_similarity": float(row[8]) if row[8] is not None else None,
+                "p10_pairwise_similarity": float(row[9]) if row[9] is not None else None,
+                "cluster_diameter": float(row[10]) if row[10] is not None else None,
+                "detected_subcluster_count": int(row[11] or 1),
+                "members": [],
+            }
+        grouped[cluster_id]["members"].append(
+            {
+                "id": int(row[12]),
+                "embedding": list(row[13]),
+                "caption_clean": row[14],
+                "primary_topic": row[15],
+                "subtopic": row[16],
+                "cluster_probability": float(row[17]) if row[17] is not None else None,
+                "cluster_outlier_score": float(row[18]) if row[18] is not None else None,
+                "author_username": row[19],
+                "published_at": row[20],
+                "assignment_status": row[21] or "PENDING",
+                "cluster_retry_count": int(row[22] or 0),
+                "main_entity": row[23],
+                "main_event": row[24],
+                "location": row[25],
+                "event_date": row[26],
+            }
+        )
+    return list(grouped.values())
+
+
+def update_cluster_preview_snapshot_status(
+    *,
+    cluster_run_id: UUID,
+    cluster_id: str,
+    status: str,
+    generated_issue_id: int | None = None,
+    rejection_reason: str | None = None,
+) -> None:
+    with db_connection() as connection:
+        with connection.cursor() as cursor:
+            cursor.execute(
+                """
+                update social_issue_cluster_snapshots
+                set status = %s,
+                    generated_issue_id = coalesce(%s, generated_issue_id),
+                    rejection_reason = %s,
+                    updated_at = now()
+                where cluster_run_id = %s
+                  and cluster_id = %s
+                """,
+                (status, generated_issue_id, rejection_reason, cluster_run_id, cluster_id),
             )
         connection.commit()
 
@@ -1090,14 +2211,33 @@ def list_pending_clusters(
         with connection.cursor() as cursor:
             cursor.execute(
                 """
-                select ass.cluster_id, c.id, emb.embedding, c.caption_clean, e.primary_topic, e.subtopic
+                select
+                    ass.cluster_id,
+                    c.id,
+                    emb.embedding,
+                    c.caption_clean,
+                    e.primary_topic,
+                    e.subtopic,
+                    ass.cluster_probability,
+                    ass.cluster_outlier_score,
+                    c.author_username,
+                    c.published_at,
+                    e.main_entity,
+                    e.main_event,
+                    e.location,
+                    e.event_date,
+                    ass.similarity_source,
+                    ass.event_consistency_status,
+                    ass.event_consistency_reasons,
+                    ass.assignment_status,
+                    ass.cluster_retry_count
                 from social_contents c
                 join social_content_embeddings emb on emb.social_content_id = c.id
                 join social_content_issue_assignments ass
                   on ass.social_content_id = c.id
                  and ass.assignment_version = %s
                 join lateral (
-                    select e.primary_topic, e.subtopic
+                    select e.primary_topic, e.subtopic, e.main_entity, e.main_event, e.location, e.event_date
                     from social_content_enrichments e
                     where e.social_content_id = c.id
                       and e.enrichment_status = 'DONE'
@@ -1111,11 +2251,23 @@ def list_pending_clusters(
                   and emb.embedding_version = %s
                   and emb.embedding_status = 'COMPLETED'
                   and emb.embedding is not null
-                  and ass.assignment_status = 'PENDING'
                   and ass.issue_id is null
+                  and (
+                    ass.assignment_status = 'PENDING'
+                    or (
+                      ass.assignment_status = 'LOW_CONFIDENCE'
+                      and ass.cluster_retry_count < %s
+                    )
+                  )
                 order by ass.cluster_id asc, c.id asc
                 """,
-                (assignment_version, platform, embedding_model, embedding_version),
+                (
+                    assignment_version,
+                    platform,
+                    embedding_model,
+                    embedding_version,
+                    settings.issue_detection_low_confidence_cluster_retry_limit,
+                ),
             )
             rows = cursor.fetchall()
 
@@ -1138,12 +2290,25 @@ def list_pending_clusters(
                 "caption_clean": row[3],
                 "primary_topic": row[4],
                 "subtopic": row[5],
+                "cluster_probability": float(row[6]) if row[6] is not None else None,
+                "cluster_outlier_score": float(row[7]) if row[7] is not None else None,
+                "author_username": row[8],
+                "published_at": row[9],
+                "main_entity": row[10],
+                "main_event": row[11],
+                "location": row[12],
+                "event_date": row[13],
+                "similarity_source": row[14],
+                "event_consistency_status": row[15],
+                "event_consistency_reasons": row[16] or [],
+                "assignment_status": row[17] or "PENDING",
+                "cluster_retry_count": int(row[18] or 0),
             }
         )
     return list(grouped.values())
 
 
-def create_issue_and_assign_cluster(
+def create_issue(
     *,
     name: str,
     issue_scope: str,
@@ -1151,10 +2316,15 @@ def create_issue_and_assign_cluster(
     subtopic: str | None,
     centroid_embedding: list[float],
     prompt_version: str,
-    content_ids: list[int],
-    assignment_version: str,
+    content_count: int,
+    canonical_embedding: list[float] | None = None,
+    event_type: str | None = None,
+    main_entity: str | None = None,
+    location: str | None = None,
+    event_date: str | None = None,
+    canonical_event_summary: str | None = None,
 ) -> int | None:
-    if not content_ids:
+    if content_count < 1:
         return None
     now = datetime.now(UTC)
     with db_connection() as connection:
@@ -1162,12 +2332,16 @@ def create_issue_and_assign_cluster(
             cursor.execute(
                 """
                 insert into social_issues (
-                    name, issue_scope, primary_topic, subtopic, centroid_embedding,
-                    status, first_seen_at, last_seen_at, content_count, prompt_version,
+                    name, issue_scope, primary_topic, subtopic, centroid_embedding, canonical_embedding,
+                    status, first_seen_at, last_seen_at, content_count, member_count, prompt_version,
+                    event_type, main_entity, location, event_date, canonical_event_summary,
+                    primary_location, locations, related_entities, event_start_date, event_end_date,
                     created_at, updated_at
                 ) values (
-                    %s, %s, %s, %s, %s,
-                    'ACTIVE', %s, %s, %s, %s,
+                    %s, %s, %s, %s, %s, %s,
+                    'ACTIVE', %s, %s, %s, %s, %s,
+                    %s, %s, %s, %s::date, %s,
+                    %s, %s::jsonb, %s::jsonb, %s::date, %s::date,
                     %s, %s
                 )
                 returning id
@@ -1178,33 +2352,113 @@ def create_issue_and_assign_cluster(
                     primary_topic,
                     subtopic,
                     centroid_embedding,
+                    canonical_embedding or centroid_embedding,
                     now,
                     now,
-                    len(content_ids),
+                    content_count,
+                    content_count,
                     prompt_version,
+                    event_type,
+                    main_entity,
+                    location,
+                    event_date,
+                    canonical_event_summary,
+                    location,
+                    json.dumps([location] if location else []),
+                    json.dumps([main_entity] if main_entity else []),
+                    event_date,
+                    event_date,
                     now,
                     now,
                 ),
             )
             row = cursor.fetchone()
-            issue_id = int(row[0])
-            cursor.execute(
-                """
-                update social_content_issue_assignments
-                set issue_id = %s,
-                    assignment_status = 'ASSIGNED',
-                    similarity = null,
-                    assigned_at = %s,
-                    updated_at = %s
-                where social_content_id = any(%s)
-                  and assignment_version = %s
-                  and issue_id is null
-                  and assignment_status = 'PENDING'
-                """,
-                (issue_id, now, now, content_ids, assignment_version),
-            )
+            issue_id = int(row[0]) if row is not None else None
         connection.commit()
     return issue_id
+
+
+def apply_issue_assignment_results(
+    *,
+    issue_id: int | None,
+    cluster_id: str,
+    assignment_version: str,
+    results: list[dict[str, Any]],
+) -> dict[str, int]:
+    if not results:
+        return {"assigned": 0, "low_confidence": 0, "pending": 0}
+    now = datetime.now(UTC)
+    assigned_count = 0
+    low_confidence_count = 0
+    pending_count = 0
+    with db_connection() as connection:
+        with connection.cursor() as cursor:
+            cursor.executemany(
+                """
+                update social_content_issue_assignments
+                set assignment_status = %s,
+                    issue_id = %s,
+                    similarity = %s,
+                    similarity_source = %s,
+                    event_consistency_status = %s,
+                    event_consistency_reasons = %s::jsonb,
+                    relation_type = %s,
+                    shared_case_anchors = %s::jsonb,
+                    assignment_reason = %s,
+                    cluster_id = %s,
+                    cluster_probability = %s,
+                    cluster_outlier_score = %s,
+                    cluster_retry_count = cluster_retry_count + case when %s = 'LOW_CONFIDENCE' then 1 else 0 end,
+                    assigned_at = %s,
+                    updated_at = %s
+                where social_content_id = %s
+                  and assignment_version = %s
+                """,
+                [
+                    (
+                        item["assignment_status"],
+                        issue_id if item["assignment_status"] == "ASSIGNED" else None,
+                        item.get("similarity"),
+                        item.get("similarity_source"),
+                        item.get("event_consistency_status"),
+                        json.dumps(item.get("event_consistency_reasons") or []),
+                        item.get("relation_type"),
+                        json.dumps(item.get("shared_case_anchors") or []),
+                        item.get("assignment_reason"),
+                        cluster_id,
+                        item.get("cluster_probability"),
+                        item.get("cluster_outlier_score"),
+                        item["assignment_status"],
+                        now if item["assignment_status"] == "ASSIGNED" else None,
+                        now,
+                        int(item["id"]),
+                        assignment_version,
+                    )
+                    for item in results
+                ],
+            )
+            for item in results:
+                status = str(item["assignment_status"])
+                if status == "ASSIGNED":
+                    assigned_count += 1
+                elif status == "LOW_CONFIDENCE":
+                    low_confidence_count += 1
+                else:
+                    pending_count += 1
+
+            if issue_id is not None and assigned_count > 0:
+                _refresh_issue_metadata_in_cursor(
+                    cursor,
+                    issue_id=issue_id,
+                    assignment_version=assignment_version,
+                    canonical_embedding=None,
+                )
+        connection.commit()
+    return {
+        "assigned": assigned_count,
+        "low_confidence": low_confidence_count,
+        "pending": pending_count,
+    }
 
 
 def mark_cluster_low_confidence(*, content_ids: list[int], assignment_version: str) -> None:
@@ -1216,11 +2470,12 @@ def mark_cluster_low_confidence(*, content_ids: list[int], assignment_version: s
                 """
                 update social_content_issue_assignments
                 set assignment_status = 'LOW_CONFIDENCE',
+                    cluster_retry_count = cluster_retry_count + 1,
                     updated_at = now()
                 where social_content_id = any(%s)
                   and assignment_version = %s
                   and issue_id is null
-                  and assignment_status = 'PENDING'
+                  and assignment_status in ('PENDING', 'LOW_CONFIDENCE')
                 """,
                 (content_ids, assignment_version),
             )
