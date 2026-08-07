@@ -182,6 +182,17 @@ Default-nya `1`, artinya batch yang timeout tidak di-retry langsung dalam execut
 
 Jika suatu saat ingin retry langsung, naikkan nilai `CONTENT_ENRICHMENT_TIMEOUT_MAX_ATTEMPTS`, misalnya `2` atau `3`. Retry timeout memakai exponential backoff.
 
+`CONTENT_ENRICHMENT_TIMEOUT_MAX_ATTEMPTS` bukan counter permanen lintas cycle. Jika batch timeout dan berakhir `FAILED`, content tersebut tetap bisa masuk lagi pada cycle berikutnya.
+
+Perbedaan dengan `CONTENT_ENRICHMENT_MAX_RETRIES`:
+
+| Env | Berlaku untuk | Scope |
+| --- | --- | --- |
+| `CONTENT_ENRICHMENT_TIMEOUT_MAX_ATTEMPTS` | Timeout request LLM | Attempt batch dalam satu execution |
+| `CONTENT_ENRICHMENT_MAX_RETRIES` | Output LLM rusak, JSON parse error, atau output terpotong | Retry/split batch dalam satu execution |
+
+Keduanya tidak membatasi total kegagalan lintas cycle. Jika dibutuhkan limit permanen seperti "content gagal 2 kali total lalu jangan diproses lagi", perlu counter attempt tersendiri di database.
+
 ## Progress Job 4
 
 Progress disimpan di `pipeline_runs.stage_progress_json.job_4`.
