@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import logging
+import time
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Iterable, Literal
 
@@ -39,6 +40,7 @@ class LlmProviderConfig:
     base_url: str | None
     model: str
     timeout_seconds: float
+    read_timeout_seconds: float
     max_retries: int
     default_max_tokens: int
     default_temperature: float
@@ -74,6 +76,12 @@ class LlmClientError(Exception):
         }
 
 
+class LlmTimeoutError(LlmClientError):
+    def __init__(self, message: str, *, timeout_seconds: float | None = None) -> None:
+        super().__init__(message)
+        self.timeout_seconds = timeout_seconds
+
+
 def build_llm_provider_config(app_settings: Settings = settings) -> LlmProviderConfig:
     provider = app_settings.llm_provider.strip().lower()
     base_url = app_settings.llm_base_url.strip() or OPENAI_COMPATIBLE_BASE_URLS.get(provider)
@@ -97,6 +105,7 @@ def build_llm_provider_config(app_settings: Settings = settings) -> LlmProviderC
         base_url=base_url,
         model=model,
         timeout_seconds=app_settings.llm_request_timeout_seconds,
+        read_timeout_seconds=app_settings.llm_read_timeout_seconds,
         max_retries=app_settings.llm_max_retries,
         default_max_tokens=app_settings.llm_default_max_tokens,
         default_temperature=app_settings.llm_default_temperature,
@@ -157,17 +166,26 @@ class LlmClient:
             provider_options,
         )
 
+        started_at = time.monotonic()
         try:
             response = self._client.chat.completions.create(**request_payload)
         except Exception as exc:
+            duration_seconds = time.monotonic() - started_at
+            if _is_openai_timeout_exception(exc):
+                raise LlmTimeoutError(
+                    f"LLM provider timed out after {self.config.read_timeout_seconds} seconds: {exc}",
+                    timeout_seconds=self.config.read_timeout_seconds,
+                ) from exc
             if _is_openai_exception(exc):
                 raise LlmClientError(f"LLM provider request failed: {exc}") from exc
             raise
+        duration_seconds = time.monotonic() - started_at
 
         logger.warning(
-            "LLM raw response: provider=%s model=%s body=%s",
+            "LLM raw response: provider=%s model=%s duration_seconds=%.3f body=%s",
             self.config.provider,
             selected_model,
+            duration_seconds,
             _truncate_log_text(_safe_raw_response_dump(response)),
         )
         first_choice = _extract_first_choice(response)
@@ -342,17 +360,28 @@ def _truncate_log_text(text: str, *, limit: int = 12_000) -> str:
 def _create_openai_client(config: LlmProviderConfig) -> "OpenAI":
     try:
         from openai import OpenAI
+        import httpx
     except ImportError as exc:
         raise LlmClientError(
-            "Package 'openai' belum ter-install. Jalankan install dependency apps/api dulu."
+            "Package 'openai' atau 'httpx' belum ter-install. Jalankan install dependency apps/api dulu."
         ) from exc
 
     return OpenAI(
         api_key=config.api_key,
         base_url=config.base_url,
-        timeout=config.timeout_seconds,
-        max_retries=config.max_retries,
+        timeout=httpx.Timeout(
+            timeout=config.timeout_seconds,
+            connect=config.timeout_seconds,
+            read=config.read_timeout_seconds,
+            write=config.timeout_seconds,
+            pool=config.timeout_seconds,
+        ),
+        max_retries=0,
     )
+
+
+def _is_openai_timeout_exception(exc: Exception) -> bool:
+    return _is_openai_exception(exc) and exc.__class__.__name__ == "APITimeoutError"
 
 
 def _is_openai_exception(exc: Exception) -> bool:

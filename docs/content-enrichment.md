@@ -173,6 +173,15 @@ Tujuannya agar manual enrichment dan Job 4 tidak memproses kandidat yang sama pa
 
 Dalam satu execution, content yang sudah dicoba tidak diambil lagi di batch berikutnya. Jika content gagal, statusnya tetap retryable untuk run berikutnya.
 
+## Timeout dan Retry LLM
+
+Request LLM memakai `LLM_READ_TIMEOUT_SECONDS` dengan default `180` detik.
+
+Timeout batch dikontrol oleh `CONTENT_ENRICHMENT_TIMEOUT_MAX_ATTEMPTS`.
+Default-nya `1`, artinya batch yang timeout tidak di-retry langsung dalam execution yang sama. Batch tersebut di-mark `FAILED`, lalu content-nya akan masuk lagi sebagai kandidat retryable pada manual run atau Job 4 cycle berikutnya.
+
+Jika suatu saat ingin retry langsung, naikkan nilai `CONTENT_ENRICHMENT_TIMEOUT_MAX_ATTEMPTS`, misalnya `2` atau `3`. Retry timeout memakai exponential backoff.
+
 ## Progress Job 4
 
 Progress disimpan di `pipeline_runs.stage_progress_json.job_4`.

@@ -4,6 +4,7 @@ import hashlib
 import json
 import logging
 import re
+import time
 from dataclasses import dataclass
 from datetime import date, datetime
 from pathlib import Path
@@ -13,6 +14,7 @@ from app.clients.llm import (
     ChatMessage,
     LlmClient,
     LlmClientError,
+    LlmTimeoutError,
     OPENAI_COMPATIBLE_BASE_URLS,
     build_llm_provider_config,
 )
@@ -440,10 +442,11 @@ def _process_llm_batch(
     split_depth: int = 0,
 ) -> ContentEnrichmentBatchResult:
     try:
-        parsed_results, token_counts, finish_reason, output_length = _request_and_parse_llm_batch(
+        parsed_results, token_counts, finish_reason, output_length = _request_and_parse_llm_batch_with_timeout_retries(
             batch,
             client=client,
             system_prompt=system_prompt,
+            model_name=model_name,
             retry_attempt=retry_attempt,
             split_depth=split_depth,
         )
@@ -488,6 +491,23 @@ def _process_llm_batch(
             output_text=exc.output_text,
         )
     except ContentEnrichmentError as exc:
+        _mark_batch_failed(
+            exc,
+            batch,
+            platform=platform,
+            provider=provider,
+            model_name=model_name,
+            prompt_version=prompt_version,
+            batch_number=batch_number,
+            retry_attempt=retry_attempt,
+            split_depth=split_depth,
+            finish_reason=None,
+            token_counts={"input_token_count": None, "output_token_count": None},
+            output_length=None,
+            output_text=None,
+        )
+        return ContentEnrichmentBatchResult(0, 0, 0, len(batch.content_ids), 1)
+    except LlmTimeoutError as exc:
         _mark_batch_failed(
             exc,
             batch,
@@ -569,6 +589,62 @@ def _process_llm_batch(
         failed=0,
         llm_batches_started=1,
     )
+
+
+def _request_and_parse_llm_batch_with_timeout_retries(
+    batch: ContentEnrichmentBatch,
+    *,
+    client: LlmClient,
+    system_prompt: str,
+    model_name: str,
+    retry_attempt: int,
+    split_depth: int,
+) -> tuple[list[dict[str, Any]], dict[str, int | None], str | None, int]:
+    timeout_seconds = getattr(getattr(client, "config", None), "read_timeout_seconds", None)
+    max_attempts = max(1, settings.content_enrichment_timeout_max_attempts)
+    for timeout_attempt in range(1, max_attempts + 1):
+        started_at = time.monotonic()
+        try:
+            result = _request_and_parse_llm_batch(
+                batch,
+                client=client,
+                system_prompt=system_prompt,
+                retry_attempt=retry_attempt,
+                split_depth=split_depth,
+            )
+            duration = time.monotonic() - started_at
+            logger.warning(
+                "Content enrichment LLM batch completed: model=%s batch_size=%s prompt_chars=%s "
+                "timeout_attempt=%s timeout_seconds=%s duration_seconds=%.3f",
+                model_name,
+                len(batch.candidates),
+                len(batch.prompt_input),
+                timeout_attempt,
+                timeout_seconds,
+                duration,
+            )
+            return result
+        except LlmTimeoutError as exc:
+            duration = time.monotonic() - started_at
+            logger.warning(
+                "Content enrichment LLM timeout: model=%s batch_size=%s prompt_chars=%s "
+                "timeout_attempt=%s timeout_max_attempts=%s timeout_seconds=%s "
+                "duration_seconds=%.3f status=%s error=%s",
+                model_name,
+                len(batch.candidates),
+                len(batch.prompt_input),
+                timeout_attempt,
+                max_attempts,
+                getattr(exc, "timeout_seconds", None) or timeout_seconds,
+                duration,
+                "retrying" if timeout_attempt < max_attempts else "exhausted",
+                exc,
+            )
+            if timeout_attempt >= max_attempts:
+                raise
+            time.sleep(2 ** (timeout_attempt - 1))
+
+    raise LlmTimeoutError("LLM timeout retry exhausted.", timeout_seconds=timeout_seconds)
 
 
 def _request_and_parse_llm_batch(

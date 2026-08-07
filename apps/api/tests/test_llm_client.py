@@ -5,6 +5,7 @@ from app.clients.llm import (
     ChatMessage,
     LlmClient,
     LlmClientError,
+    LlmTimeoutError,
     LlmProviderConfig,
     build_llm_provider_config,
 )
@@ -42,6 +43,11 @@ class LlmProviderConfigTests(unittest.TestCase):
 
         self.assertEqual(config.base_url, "https://llm.example.test/v1")
 
+    def test_read_timeout_uses_default_180_seconds(self) -> None:
+        config = build_llm_provider_config(self._settings())
+
+        self.assertEqual(config.read_timeout_seconds, 180.0)
+
 
 class FakeCompletions:
     def __init__(self, response=None) -> None:
@@ -65,6 +71,23 @@ class FakeOpenAIClient:
         self.chat = SimpleNamespace(completions=self.completions)
 
 
+class APITimeoutError(Exception):
+    pass
+
+
+APITimeoutError.__module__ = "openai"
+
+
+class TimeoutCompletions:
+    def create(self, **kwargs):
+        raise APITimeoutError("read timed out")
+
+
+class TimeoutOpenAIClient:
+    def __init__(self) -> None:
+        self.chat = SimpleNamespace(completions=TimeoutCompletions())
+
+
 class LlmClientTests(unittest.TestCase):
     def _config(self) -> LlmProviderConfig:
         return LlmProviderConfig(
@@ -73,6 +96,7 @@ class LlmClientTests(unittest.TestCase):
             base_url="https://ai.sumopod.com/v1",
             model="gpt-4o-mini",
             timeout_seconds=60,
+            read_timeout_seconds=180,
             max_retries=2,
             default_max_tokens=512,
             default_temperature=0.7,
@@ -164,3 +188,12 @@ class LlmClientTests(unittest.TestCase):
 
         with self.assertRaises(LlmClientError):
             llm_client.chat_completion([{"role": "developer", "content": "Nope"}])
+
+    def test_chat_completion_maps_openai_timeout(self) -> None:
+        llm_client = LlmClient(self._config(), openai_client=TimeoutOpenAIClient())
+
+        with self.assertRaises(LlmTimeoutError) as context:
+            llm_client.chat_completion([ChatMessage(role="user", content="Say hello")])
+
+        self.assertEqual(context.exception.timeout_seconds, 180)
+        self.assertIn("timed out", str(context.exception))

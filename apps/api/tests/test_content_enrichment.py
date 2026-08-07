@@ -3,7 +3,7 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import MagicMock, patch
 
-from app.clients.llm import LlmChatResult, LlmProviderConfig
+from app.clients.llm import LlmChatResult, LlmProviderConfig, LlmTimeoutError
 from app.features.content_enrichment.schemas import ContentEnrichmentRunRequest
 from app.features.content_enrichment.schemas import ContentEnrichmentSummary
 from app.features.content_enrichment.router import run_content_enrichment as dispatch_content_enrichment
@@ -643,6 +643,79 @@ class ContentEnrichmentServiceTests(unittest.TestCase):
         mark_failed.assert_called_once()
         self.assertEqual(mark_failed.call_args.kwargs["content_ids"], [2])
 
+    @patch("app.features.content_enrichment.service.time.sleep")
+    @patch("app.features.content_enrichment.service.mark_content_enrichments_failed")
+    @patch("app.features.content_enrichment.service.save_content_enrichment_results")
+    def test_timeout_retry_succeeds_when_configured_without_splitting(self, save_results, mark_failed, sleep) -> None:
+        candidates = [
+            {"id": 1, "caption_clean": "AI"},
+            {"id": 2, "caption_clean": "Keamanan siber"},
+        ]
+        batch = _build_llm_batch(candidates, system_prompt="Prompt")
+        client = SequencedLlmClient(
+            [
+                LlmTimeoutError("timeout", timeout_seconds=180),
+                llm_result(result_json([1, 2])),
+            ]
+        )
+
+        with patch("app.features.content_enrichment.service.settings.content_enrichment_timeout_max_attempts", 2):
+            result = _process_llm_batch(
+                batch,
+                client=client,
+                system_prompt="Prompt",
+                platform="instagram",
+                provider="sumopod",
+                model_name="gpt-4o-mini",
+                prompt_version="content-enrichment-v4",
+                batch_number=1,
+                input_text_hashes={1: "hash-1", 2: "hash-2"},
+            )
+
+        self.assertEqual([request_content_ids(request) for request in client.requests], [[1, 2], [1, 2]])
+        self.assertEqual(result.processed, 2)
+        self.assertEqual(result.failed, 0)
+        save_results.assert_called_once()
+        mark_failed.assert_not_called()
+        sleep.assert_called_once_with(1)
+
+    @patch("app.features.content_enrichment.service.time.sleep")
+    @patch("app.features.content_enrichment.service.mark_content_enrichments_failed")
+    @patch("app.features.content_enrichment.service.save_content_enrichment_results")
+    def test_timeout_default_marks_batch_failed_without_retry(self, save_results, mark_failed, sleep) -> None:
+        candidates = [
+            {"id": 1, "caption_clean": "AI"},
+            {"id": 2, "caption_clean": "Keamanan siber"},
+        ]
+        batch = _build_llm_batch(candidates, system_prompt="Prompt")
+        client = SequencedLlmClient(
+            [
+                LlmTimeoutError("timeout 1", timeout_seconds=180),
+                LlmTimeoutError("timeout 2", timeout_seconds=180),
+                LlmTimeoutError("timeout 3", timeout_seconds=180),
+            ]
+        )
+
+        result = _process_llm_batch(
+            batch,
+            client=client,
+            system_prompt="Prompt",
+            platform="instagram",
+            provider="sumopod",
+            model_name="gpt-4o-mini",
+            prompt_version="content-enrichment-v4",
+            batch_number=1,
+            input_text_hashes={1: "hash-1", 2: "hash-2"},
+        )
+
+        self.assertEqual([request_content_ids(request) for request in client.requests], [[1, 2]])
+        self.assertEqual(result.processed, 0)
+        self.assertEqual(result.failed, 2)
+        save_results.assert_not_called()
+        mark_failed.assert_called_once()
+        self.assertEqual(mark_failed.call_args.kwargs["content_ids"], [1, 2])
+        sleep.assert_not_called()
+
     @patch("app.features.content_enrichment.service._load_prompt", return_value="Prompt")
     @patch("app.features.content_enrichment.service._get_recent_items", return_value=[])
     @patch(
@@ -675,6 +748,7 @@ class ContentEnrichmentServiceTests(unittest.TestCase):
             base_url="https://ai.sumopod.com/v1",
             model="gpt-4o-mini",
             timeout_seconds=60,
+            read_timeout_seconds=180,
             max_retries=2,
             default_max_tokens=512,
             default_temperature=0.7,
