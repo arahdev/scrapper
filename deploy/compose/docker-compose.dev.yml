@@ -3,7 +3,11 @@ services:
     environment:
       APP_ENV: development
 
-  instagram-worker:
+  instagram-worker-1:
+    environment:
+      APP_ENV: development
+
+  instagram-worker-2:
     environment:
       APP_ENV: development
 
@@ -24,7 +28,7 @@ services:
     ports:
       - "127.0.0.1:5173:5173"
 
-  landing:
+  portal:
     healthcheck:
       test:
         - CMD-SHELL

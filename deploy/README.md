@@ -9,6 +9,7 @@ Deployment assets live under `deploy/` as the primary home for Compose-based run
 - `compose/docker-compose.prod.yml`: production web override
 - `env/api.env`: backend API runtime variables
 - `env/web.env`: frontend runtime variables
+- `env/portal.env`: public portal runtime variables
 - `env/instagram-worker.env`: Instagram worker runtime variables
 - `celery-worker` dan `celery-beat` memakai `env/api.env` yang sama dengan API
 - stack ini mencontohkan pool `instagram-worker-1` dan `instagram-worker-2` dari codebase yang sama
@@ -76,6 +77,8 @@ CELERY_WORKER_CONCURRENCY=2
 
 The `web` service now builds static assets with `npm run build` and serves them with Nginx. Runtime API URL is injected from `deploy/env/web.env`, so you can change `VITE_API_BASE_URL` without rebuilding application code.
 
+The `portal` service serves the public landing page and authenticated analytics portal. It proxies browser calls from `/api/*` to the backend API service and injects `PORTAL_API_BASE_URL` plus `GOOGLE_OAUTH_CLIENT_ID` into `env-config.js` at container start.
+
 Image `apps/api` pada stack Compose juga sudah meng-install dependency CPU untuk issue detection saat build, termasuk `torch` CPU dan extra `.[issue-detection]`. Artinya `api`, `celery-worker`, dan `celery-beat` tidak memerlukan langkah install manual tambahan di dalam container untuk menjalankan pipeline embedding.
 
 Untuk flow operasional issue detection, mode backfill, dan daftar environment variable yang dipakai pipeline ini, lihat `docs/issue-detection.md`.
@@ -102,5 +105,6 @@ Security notes:
 
 - `AUTH_JWT_SECRET` must be replaced before the API starts. Placeholder secrets now fail fast at startup.
 - `API_CORS_ALLOWED_ORIGINS` must list explicit frontend origins. Wildcard `*` is rejected.
-- Refresh tokens are issued via `HttpOnly` cookie settings controlled by `AUTH_REFRESH_COOKIE_*`.
+- Google Sign-In requires `GOOGLE_OAUTH_CLIENT_ID` on both `api` and `portal`.
+- Access and refresh tokens are issued via `HttpOnly` cookie settings controlled by `AUTH_ACCESS_COOKIE_*` and `AUTH_REFRESH_COOKIE_*`.
 - Login throttling is controlled by `AUTH_LOGIN_MAX_FAILURES`, `AUTH_LOGIN_WINDOW_MINUTES`, and `AUTH_LOGIN_LOCKOUT_MINUTES`.

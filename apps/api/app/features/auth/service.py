@@ -1,11 +1,17 @@
 from __future__ import annotations
 
 from datetime import UTC, datetime
+from dataclasses import dataclass
+import json
 import re
+from urllib.parse import urlencode
+from urllib.request import urlopen
+from urllib.error import HTTPError, URLError
 from uuid import UUID
 
 from fastapi import HTTPException, status
 
+from app.config import settings
 from app.repositories import user_repository
 from app.features.auth import repository as auth_repository
 from app.features.auth.schemas import (
@@ -14,6 +20,7 @@ from app.features.auth.schemas import (
     AuthRefreshRequest,
     AuthTokenResponse,
     AuthUserResponse,
+    GoogleLoginRequest,
 )
 from app.features.auth.security import (
     create_access_token,
@@ -30,6 +37,14 @@ from app.features.auth.login_throttle import (
 )
 
 EMAIL_PATTERN = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
+
+
+@dataclass(frozen=True)
+class GoogleIdentity:
+    sub: str
+    email: str
+    name: str | None
+    picture_url: str | None
 
 
 def normalize_email(email: str) -> str:
@@ -132,6 +147,79 @@ def authenticate_user(payload: AuthLoginRequest, *, client_ip: str | None = None
     user = user_repository.update_last_login_at(user.id) or user
     response, _ = _issue_session(user)
     return response
+
+
+def authenticate_google_user(payload: GoogleLoginRequest) -> AuthTokenResponse:
+    identity = verify_google_id_token(payload.credential)
+    user = user_repository.upsert_google_user(
+        google_sub=identity.sub,
+        email=identity.email,
+        display_name=identity.name,
+        picture_url=identity.picture_url,
+    )
+    if not user.is_active:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="User tidak aktif.",
+        )
+    response, _ = _issue_session(user)
+    return response
+
+
+def verify_google_id_token(id_token: str) -> GoogleIdentity:
+    client_id = settings.google_oauth_client_id.strip()
+    if not client_id:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="GOOGLE_OAUTH_CLIENT_ID belum dikonfigurasi.",
+        )
+
+    tokeninfo_url = "https://oauth2.googleapis.com/tokeninfo?" + urlencode({"id_token": id_token})
+    try:
+        with urlopen(tokeninfo_url, timeout=settings.google_tokeninfo_timeout_seconds) as response:
+            payload = json.loads(response.read().decode("utf-8"))
+    except HTTPError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Google credential tidak valid.",
+            headers={"WWW-Authenticate": "Bearer"},
+        ) from exc
+    except (URLError, TimeoutError, json.JSONDecodeError) as exc:
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail="Verifikasi Google credential gagal.",
+        ) from exc
+
+    audience = str(payload.get("aud") or "")
+    email_verified = payload.get("email_verified")
+    if audience != client_id:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Audience Google credential tidak sesuai.",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+    if email_verified not in (True, "true", "True", "1", 1):
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Email Google belum terverifikasi.",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+
+    google_sub = str(payload.get("sub") or "").strip()
+    email = normalize_email(str(payload.get("email") or ""))
+    if not google_sub:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Google credential tidak memiliki subject.",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+
+    return GoogleIdentity(
+        sub=google_sub,
+        email=email,
+        name=str(payload.get("name") or "").strip() or None,
+        picture_url=str(payload.get("picture") or "").strip() or None,
+    )
 
 
 def refresh_auth_session(

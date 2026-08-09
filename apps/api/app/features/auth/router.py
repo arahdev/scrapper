@@ -12,10 +12,12 @@ from app.features.auth.schemas import (
     AuthRefreshRequest,
     AuthTokenResponse,
     AuthUserResponse,
+    GoogleLoginRequest,
 )
-from app.features.auth.security import refresh_cookie_max_age
+from app.features.auth.security import access_cookie_max_age, refresh_cookie_max_age
 from app.features.auth.service import (
     authenticate_user,
+    authenticate_google_user,
     bootstrap_admin,
     refresh_auth_session,
     revoke_refresh_token,
@@ -41,7 +43,19 @@ def _set_refresh_cookie(response: Response, refresh_token: str) -> None:
         httponly=True,
         secure=settings.auth_refresh_cookie_secure,
         samesite=settings.auth_refresh_cookie_samesite,
-        path="/auth",
+        path="/",
+    )
+
+
+def _set_access_cookie(response: Response, access_token: str) -> None:
+    response.set_cookie(
+        key=settings.auth_access_cookie_name,
+        value=access_token,
+        max_age=access_cookie_max_age(),
+        httponly=True,
+        secure=settings.auth_access_cookie_secure,
+        samesite=settings.auth_access_cookie_samesite,
+        path="/",
     )
 
 
@@ -51,7 +65,17 @@ def _clear_refresh_cookie(response: Response) -> None:
         httponly=True,
         secure=settings.auth_refresh_cookie_secure,
         samesite=settings.auth_refresh_cookie_samesite,
-        path="/auth",
+        path="/",
+    )
+
+
+def _clear_access_cookie(response: Response) -> None:
+    response.delete_cookie(
+        key=settings.auth_access_cookie_name,
+        httponly=True,
+        secure=settings.auth_access_cookie_secure,
+        samesite=settings.auth_access_cookie_samesite,
+        path="/",
     )
 
 
@@ -59,6 +83,7 @@ def _clear_refresh_cookie(response: Response) -> None:
 def bootstrap(payload: AuthBootstrapRequest) -> Response:
     auth_response = bootstrap_admin(payload)
     response = created_response(auth_response, message="Bootstrap admin berhasil.")
+    _set_access_cookie(response, auth_response.access_token)
     _set_refresh_cookie(response, auth_response.refresh_token)
     return response
 
@@ -67,6 +92,16 @@ def bootstrap(payload: AuthBootstrapRequest) -> Response:
 def login(payload: AuthLoginRequest, request: Request) -> Response:
     auth_response = authenticate_user(payload, client_ip=_client_ip_from_request(request))
     response = success_response(auth_response, message="Login berhasil.")
+    _set_access_cookie(response, auth_response.access_token)
+    _set_refresh_cookie(response, auth_response.refresh_token)
+    return response
+
+
+@router.post("/google", response_model=ApiSuccessResponse[AuthTokenResponse])
+def google_login(payload: GoogleLoginRequest) -> Response:
+    auth_response = authenticate_google_user(payload)
+    response = success_response(auth_response, message="Login Google berhasil.")
+    _set_access_cookie(response, auth_response.access_token)
     _set_refresh_cookie(response, auth_response.refresh_token)
     return response
 
@@ -78,6 +113,7 @@ def refresh(
 ) -> Response:
     auth_response = refresh_auth_session(payload, refresh_token_from_cookie=refresh_token_cookie)
     response = success_response(auth_response, message="Token berhasil diperbarui.")
+    _set_access_cookie(response, auth_response.access_token)
     _set_refresh_cookie(response, auth_response.refresh_token)
     return response
 
@@ -94,5 +130,6 @@ def logout(
 ) -> Response:
     revoke_refresh_token((payload.refresh_token if payload else None) or refresh_token_cookie)
     response = success_response(AuthLogoutResponse(logged_out=True), message="Logout berhasil.")
+    _clear_access_cookie(response)
     _clear_refresh_cookie(response)
     return response

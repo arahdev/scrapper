@@ -151,13 +151,21 @@ services:
     networks:
       - app_network
 
-  landing:
-    image: scrapper-landing:latest
+  portal:
+    image: scrapper-portal:latest
     build:
       context: ../..
-      dockerfile: apps/landing/Dockerfile
-    container_name: scrapper_landing
+      dockerfile: apps/portal/Dockerfile
+    container_name: scrapper_portal
     restart: unless-stopped
+    env_file:
+      - ../env/portal.env
+    environment:
+      PORTAL_API_BASE_URL: ${PORTAL_API_BASE_URL:-/api}
+      GOOGLE_OAUTH_CLIENT_ID: ${GOOGLE_OAUTH_CLIENT_ID:-}
+    depends_on:
+      api:
+        condition: service_healthy
     ports:
       - "127.0.0.1:4173:80"
     networks:

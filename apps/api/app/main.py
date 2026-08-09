@@ -13,6 +13,7 @@ from app.response import (
     success_response,
     unhandled_exception_handler,
 )
+from app.features.analytics.router import router as analytics_router
 from app.features.accounts.router import router as accounts_router
 from app.features.auth.router import router as auth_router
 from app.features.content_management.router import public_router as public_content_management_router, router as content_management_router
@@ -42,6 +43,7 @@ app.add_middleware(
 
 app.include_router(auth_router)
 app.include_router(accounts_router, dependencies=[Depends(get_current_user)])
+app.include_router(analytics_router, dependencies=[Depends(get_current_user)])
 app.include_router(public_content_management_router)
 app.include_router(content_management_router, dependencies=[Depends(get_current_user)])
 app.include_router(content_enrichment_router, dependencies=[Depends(get_current_user)])

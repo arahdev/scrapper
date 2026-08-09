@@ -50,7 +50,7 @@ def hash_password(password: str) -> str:
     )
 
 
-def verify_password(password: str, password_hash: str) -> bool:
+def verify_password(password: str, password_hash: str | None) -> bool:
     try:
         algorithm, iterations_text, salt_text, digest_text = password_hash.split("$", 3)
         if algorithm != PASSWORD_HASH_ALGORITHM:
@@ -58,7 +58,7 @@ def verify_password(password: str, password_hash: str) -> bool:
         iterations = int(iterations_text)
         salt = _base64url_decode(salt_text)
         expected_digest = _base64url_decode(digest_text)
-    except (ValueError, TypeError):
+    except (AttributeError, ValueError, TypeError):
         return False
 
     actual_digest = hashlib.pbkdf2_hmac(
@@ -109,6 +109,10 @@ def refresh_token_expires_at() -> datetime:
 
 def refresh_cookie_max_age() -> int:
     return settings.auth_refresh_token_ttl_days * 24 * 60 * 60
+
+
+def access_cookie_max_age() -> int:
+    return settings.auth_access_token_ttl_minutes * 60
 
 
 def decode_access_token(token: str) -> dict[str, Any]:

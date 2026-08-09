@@ -11,6 +11,10 @@ class AuthLoginRequest(BaseModel):
     password: str = Field(min_length=1, max_length=256)
 
 
+class GoogleLoginRequest(BaseModel):
+    credential: str = Field(min_length=20, max_length=4096)
+
+
 class AuthBootstrapRequest(BaseModel):
     email: str = Field(min_length=3, max_length=320)
     password: str = Field(min_length=12, max_length=256)
@@ -19,9 +23,13 @@ class AuthBootstrapRequest(BaseModel):
 
 class AuthUserResponse(BaseModel):
     id: UUID
+    google_sub: str | None = None
     email: str
+    name: str | None = None
     display_name: str | None
+    picture_url: str | None = None
     role: str
+    status: str = "ACTIVE"
     is_active: bool
     last_login_at: datetime | None
     created_at: datetime
