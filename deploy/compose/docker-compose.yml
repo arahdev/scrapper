@@ -160,9 +160,6 @@ services:
     restart: unless-stopped
     env_file:
       - ../env/portal.env
-    environment:
-      PORTAL_API_BASE_URL: ${PORTAL_API_BASE_URL:-/api}
-      GOOGLE_OAUTH_CLIENT_ID: ${GOOGLE_OAUTH_CLIENT_ID:-}
     depends_on:
       api:
         condition: service_healthy
