@@ -861,7 +861,7 @@ def _mark_batch_failed(
         exc,
         _truncate_log_text(batch.prompt_input),
         _truncate_log_text(output_text or ""),
-        exc_info=True,
+        exc_info=not isinstance(exc, (ContentEnrichmentError, LlmClientError)),
     )
     mark_content_enrichments_failed(
         content_ids=batch.content_ids,
