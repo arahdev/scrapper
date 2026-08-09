@@ -42,6 +42,10 @@ def get_overview(query: AnalyticsQuery) -> dict[str, Any]:
     return repository.get_overview(resolve_filters(query))
 
 
+def get_public_landing_summary(query: AnalyticsQuery) -> dict[str, Any]:
+    return repository.get_public_landing_summary(resolve_filters(query))
+
+
 def get_topics(query: AnalyticsQuery, *, limit: int) -> dict[str, Any]:
     return repository.get_breakdown(resolve_filters(query), "topics", limit=_safe_limit(limit))
 

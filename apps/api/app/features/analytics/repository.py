@@ -67,6 +67,28 @@ def get_overview(filters: AnalyticsFilters) -> dict[str, Any]:
     }
 
 
+def get_public_landing_summary(filters: AnalyticsFilters) -> dict[str, Any]:
+    with db_connection() as connection:
+        with connection.cursor() as cursor:
+            current = _fetch_summary(cursor, filters)
+            previous = _fetch_summary(cursor, _previous_period(filters))
+            content_volume = _fetch_time_series(cursor, filters)
+            topic_distribution = _fetch_breakdown(cursor, filters, "primary_topic", TOP_LIMIT)
+            top_entities = _fetch_breakdown(cursor, filters, "main_entity", TOP_LIMIT)
+            coverage = _fetch_coverage(cursor, filters)
+            public_counts = _fetch_public_counts(cursor, filters)
+
+    return {
+        "filters": filters,
+        "kpis": _build_kpis(current, previous),
+        "content_volume": content_volume,
+        "topic_distribution": topic_distribution,
+        "top_entities": top_entities,
+        "enrichment_coverage": coverage,
+        **public_counts,
+    }
+
+
 def get_breakdown(filters: AnalyticsFilters, dimension: str, *, limit: int = 20) -> dict[str, Any]:
     field_by_dimension = {
         "topics": "primary_topic",
@@ -361,6 +383,25 @@ def _fetch_coverage(cursor: Any, filters: AnalyticsFilters) -> dict[str, Any]:
         "pending": pending,
         "total": total,
         "coverage_rate": round(((relevant + skipped) / total * 100) if total else 0, 1),
+    }
+
+
+def _fetch_public_counts(cursor: Any, filters: AnalyticsFilters) -> dict[str, int]:
+    cte, params = _filtered_cte(filters)
+    cursor.execute(
+        cte
+        + """
+        select
+            count(distinct nullif(trim(author_username), ''))::integer as source_count,
+            count(distinct nullif(trim(primary_topic), ''))::integer as topic_count
+        from filtered
+        """,
+        params,
+    )
+    row = cursor.fetchone() or (0, 0)
+    return {
+        "source_count": int(row[0] or 0),
+        "topic_count": int(row[1] or 0),
     }
 
 

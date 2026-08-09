@@ -11,11 +11,13 @@ from app.features.analytics.schemas import (
     AnalyticsOverviewResponse,
     AnalyticsQuery,
     AnalyticsSourcesResponse,
+    PublicLandingSummaryResponse,
 )
 from app.features.shared.response import ApiSuccessResponse, STANDARD_ERROR_RESPONSES
 from app.response import success_response
 
 router = APIRouter(prefix="/analytics", tags=["analytics"], responses=STANDARD_ERROR_RESPONSES)
+public_router = APIRouter(prefix="/public", tags=["public-portal"], responses=STANDARD_ERROR_RESPONSES)
 
 
 def analytics_query(
@@ -41,6 +43,11 @@ def analytics_query(
 @router.get("/overview", response_model=ApiSuccessResponse[AnalyticsOverviewResponse])
 def overview(query: AnalyticsQuery = Depends(analytics_query)) -> Response:
     return success_response(service.get_overview(query), message="Overview analytics berhasil diambil.")
+
+
+@public_router.get("/landing-summary", response_model=ApiSuccessResponse[PublicLandingSummaryResponse])
+def landing_summary(query: AnalyticsQuery = Depends(analytics_query)) -> Response:
+    return success_response(service.get_public_landing_summary(query), message="Ringkasan landing berhasil diambil.")
 
 
 @router.get("/topics", response_model=ApiSuccessResponse[AnalyticsBreakdownResponse])

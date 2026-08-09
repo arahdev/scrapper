@@ -85,6 +85,17 @@ class AnalyticsOverviewResponse(BaseModel):
     engagement_over_time: list[AnalyticsPoint]
 
 
+class PublicLandingSummaryResponse(BaseModel):
+    filters: AnalyticsFilters
+    kpis: list[AnalyticsKpi]
+    content_volume: list[AnalyticsPoint]
+    topic_distribution: list[AnalyticsBreakdownItem]
+    top_entities: list[AnalyticsBreakdownItem]
+    enrichment_coverage: EnrichmentCoverage
+    source_count: int
+    topic_count: int
+
+
 class AnalyticsBreakdownResponse(BaseModel):
     filters: AnalyticsFilters
     items: list[AnalyticsBreakdownItem]

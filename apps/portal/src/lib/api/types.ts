@@ -108,3 +108,14 @@ export type AnalyticsOverview = {
   enrichment_coverage: EnrichmentCoverage;
   engagement_over_time: AnalyticsPoint[];
 };
+
+export type PublicLandingSummary = {
+  filters: AnalyticsFilters;
+  kpis: AnalyticsKpi[];
+  content_volume: AnalyticsPoint[];
+  topic_distribution: BreakdownItem[];
+  top_entities: BreakdownItem[];
+  enrichment_coverage: EnrichmentCoverage;
+  source_count: number;
+  topic_count: number;
+};

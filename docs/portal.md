@@ -243,6 +243,26 @@ Endpoint backend asli:
 
 Semua endpoint analytics dipasang dengan dependency `get_current_user`, sehingga tidak bisa diakses anonymous.
 
+Landing public memakai endpoint agregat khusus:
+
+- `GET /api/public/landing-summary`
+
+Endpoint backend asli:
+
+- `GET /public/landing-summary`
+
+Endpoint ini tidak memakai auth karena tampil di halaman public, tetapi response dibatasi ke data agregat aman:
+
+- KPI ringkas
+- trend volume konten
+- distribusi topik
+- top entities
+- cakupan AI/relevansi
+- jumlah source unik
+- jumlah kategori topik
+
+Endpoint public tidak mengembalikan caption, user detail, token, konfigurasi internal, atau data sensitif lain.
+
 Filter yang didukung:
 
 - `date_from`
