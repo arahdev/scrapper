@@ -35,7 +35,7 @@ Keduanya memakai logic yang sama untuk:
 - batching dinamis
 - request LLM
 - parsing JSON
-- retry/split batch saat output bermasalah
+- request LLM tanpa retry otomatis untuk output bermasalah
 - simpan hasil enrichment
 - mark failed per content jika batch gagal
 
@@ -43,6 +43,10 @@ Jangan membuat implementasi LLM/prompt/parsing/batching baru di pipeline. Pipeli
 
 Model LLM untuk enrichment dikontrol oleh `CONTENT_ENRICHMENT_LLM_MODEL`.
 Default saat ini adalah `qwen3.7-flash`, sehingga enrichment tidak harus memakai `LLM_MODEL` global yang juga dipakai feature LLM lain.
+
+`CONTENT_ENRICHMENT_REASONING_ENABLED=false` mematikan thinking/reasoning hanya untuk model/provider yang parameternya dikenali aman. Untuk model non-reasoning seperti `qwen3.7-flash`, backend tidak mengirim parameter reasoning tambahan.
+
+Parser enrichment selalu memakai final answer dari `message.content`. `reasoning_content` hanya diperlakukan sebagai metadata/debug. Jika `message.content` kosong tetapi response punya `reasoning_content`, batch dikembalikan ke `PENDING` dan tidak di-parse sebagai JSON.
 
 ## Mode Manual
 
@@ -187,14 +191,14 @@ Jika suatu saat ingin retry langsung, naikkan nilai `CONTENT_ENRICHMENT_TIMEOUT_
 
 `CONTENT_ENRICHMENT_TIMEOUT_MAX_ATTEMPTS` bukan counter permanen lintas cycle. Jika batch timeout dan berakhir `FAILED`, content tersebut tetap bisa masuk lagi pada cycle berikutnya.
 
-Perbedaan dengan `CONTENT_ENRICHMENT_MAX_RETRIES`:
+Catatan retry enrichment:
 
 | Env | Berlaku untuk | Scope |
 | --- | --- | --- |
 | `CONTENT_ENRICHMENT_TIMEOUT_MAX_ATTEMPTS` | Timeout request LLM | Attempt batch dalam satu execution |
-| `CONTENT_ENRICHMENT_MAX_RETRIES` | Output LLM rusak, JSON parse error, atau output terpotong | Retry/split batch dalam satu execution |
+| `CONTENT_ENRICHMENT_MAX_RETRIES` | Legacy config | Tidak dipakai untuk retry/split output enrichment saat ini |
 
-Keduanya tidak membatasi total kegagalan lintas cycle. Jika dibutuhkan limit permanen seperti "content gagal 2 kali total lalu jangan diproses lagi", perlu counter attempt tersendiri di database.
+Output LLM rusak, JSON parse error, `finish_reason=length`, dan content kosong/reasoning-only dikembalikan ke `PENDING` tanpa retry otomatis. Jika dibutuhkan limit permanen seperti "content gagal 2 kali total lalu jangan diproses lagi", perlu counter attempt tersendiri di database.
 
 ## Progress Job 4
 

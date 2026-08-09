@@ -57,6 +57,7 @@ class Settings(BaseSettings):
     content_enrichment_max_retries: int = 2
     content_enrichment_timeout_max_attempts: int = 1
     content_enrichment_llm_model: str = "qwen3.7-flash"
+    content_enrichment_reasoning_enabled: bool = False
     issue_detection_embedding_model: str = "intfloat/multilingual-e5-small"
     issue_detection_embedding_version: str = "issue-embedding-v1"
     issue_detection_embedding_batch_size: int = 8

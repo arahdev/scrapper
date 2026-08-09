@@ -33,6 +33,7 @@ from app.repositories.content_enrichment_repository import (
     get_content_enrichment_summary,
     list_recent_content_enrichments,
     mark_content_enrichments_failed,
+    mark_content_enrichments_pending,
     save_content_enrichment_results,
 )
 
@@ -42,6 +43,15 @@ LOG_TEXT_LIMIT = 12_000
 GLOBAL_JOB_BATCH_SIZE = 30
 
 logger = logging.getLogger(__name__)
+
+REASONING_MODEL_CONFIGS = (
+    {
+        "providers": {"sumopod", "openrouter"},
+        "model_prefixes": ("qwen3",),
+        "non_reasoning_markers": ("flash",),
+        "disable_options": {"extra_body": {"enable_thinking": False}},
+    },
+)
 
 
 class ContentEnrichmentError(Exception):
@@ -344,6 +354,32 @@ def _build_content_enrichment_llm_config() -> LlmProviderConfig:
     return replace(config, model=enrichment_model)
 
 
+def _content_enrichment_provider_options(config: LlmProviderConfig | None) -> dict[str, Any] | None:
+    if config is None:
+        return None
+    if settings.content_enrichment_reasoning_enabled:
+        return None
+    return _reasoning_disable_options(config.provider, config.model)
+
+
+def _reasoning_disable_options(provider: str, model: str) -> dict[str, Any] | None:
+    normalized_provider = provider.strip().lower()
+    normalized_model = model.strip().lower()
+    for item in REASONING_MODEL_CONFIGS:
+        if normalized_provider not in item["providers"]:
+            continue
+        if not normalized_model.startswith(item["model_prefixes"]):
+            continue
+        if any(marker in normalized_model for marker in item["non_reasoning_markers"]):
+            return None
+        return dict(item["disable_options"])
+    return None
+
+
+def _is_temporary_llm_response_failure(exc: LlmClientError) -> bool:
+    return bool(getattr(exc, "content_is_empty", False)) or getattr(exc, "finish_reason", None) == "length"
+
+
 def _get_summary(platform: str, provider: str, model: str) -> ContentEnrichmentSummary:
     return ContentEnrichmentSummary(
         **get_content_enrichment_summary(
@@ -461,45 +497,39 @@ def _process_llm_batch(
             split_depth=split_depth,
         )
     except ContentEnrichmentJsonParseError as exc:
-        return _handle_retryable_batch_failure(
+        _mark_batch_pending(
             exc,
             batch,
-            client=client,
-            system_prompt=system_prompt,
             platform=platform,
             provider=provider,
             model_name=model_name,
             prompt_version=prompt_version,
             batch_number=batch_number,
-            input_text_hashes=input_text_hashes,
             retry_attempt=retry_attempt,
             split_depth=split_depth,
-            retryable=exc.is_truncated or not exc.finish_reason,
             finish_reason=getattr(exc, "finish_reason", None),
             token_counts=exc.token_counts,
             output_length=getattr(exc, "output_length", None),
             output_text=getattr(exc, "output_text", None),
         )
+        return ContentEnrichmentBatchResult(0, 0, 0, len(batch.content_ids), 1)
     except LLMOutputTruncatedError as exc:
-        return _handle_retryable_batch_failure(
+        _mark_batch_pending(
             exc,
             batch,
-            client=client,
-            system_prompt=system_prompt,
             platform=platform,
             provider=provider,
             model_name=model_name,
             prompt_version=prompt_version,
             batch_number=batch_number,
-            input_text_hashes=input_text_hashes,
             retry_attempt=retry_attempt,
             split_depth=split_depth,
-            retryable=True,
             finish_reason=exc.finish_reason,
             token_counts=exc.token_counts,
             output_length=exc.output_length,
             output_text=exc.output_text,
         )
+        return ContentEnrichmentBatchResult(0, 0, 0, len(batch.content_ids), 1)
     except ContentEnrichmentError as exc:
         _mark_batch_failed(
             exc,
@@ -535,6 +565,24 @@ def _process_llm_batch(
         )
         return ContentEnrichmentBatchResult(0, 0, 0, len(batch.content_ids), 1)
     except LlmClientError as exc:
+        if _is_temporary_llm_response_failure(exc):
+            _mark_batch_pending(
+                exc,
+                batch,
+                platform=platform,
+                provider=provider,
+                model_name=model_name,
+                prompt_version=prompt_version,
+                batch_number=batch_number,
+                retry_attempt=retry_attempt,
+                split_depth=split_depth,
+                finish_reason=getattr(exc, "finish_reason", None),
+                token_counts=getattr(exc, "token_counts", None)
+                or {"input_token_count": None, "output_token_count": None},
+                output_length=len(getattr(exc, "content", "") or ""),
+                output_text=getattr(exc, "content", None),
+            )
+            return ContentEnrichmentBatchResult(0, 0, 0, len(batch.content_ids), 1)
         _mark_batch_failed(
             exc,
             batch,
@@ -688,6 +736,7 @@ def _request_and_parse_llm_batch(
         ],
         max_tokens=batch.requested_output_tokens,
         temperature=0,
+        provider_options=_content_enrichment_provider_options(getattr(client, "config", None)),
     )
     finish_reason = _extract_finish_reason(llm_result.raw)
     token_counts = _extract_token_counts(llm_result.raw)
@@ -732,103 +781,6 @@ def _request_and_parse_llm_batch(
         exc.output_text = llm_result.content
         raise
     return parsed_results, token_counts, finish_reason, output_length
-
-
-def _handle_retryable_batch_failure(
-    exc: Exception,
-    batch: ContentEnrichmentBatch,
-    *,
-    client: LlmClient,
-    system_prompt: str,
-    platform: str,
-    provider: str,
-    model_name: str,
-    prompt_version: str,
-    batch_number: int,
-    input_text_hashes: dict[int, str],
-    retry_attempt: int,
-    split_depth: int,
-    retryable: bool,
-    finish_reason: str | None,
-    token_counts: dict[str, int | None],
-    output_length: int | None,
-    output_text: str | None,
-) -> ContentEnrichmentBatchResult:
-    if retryable and len(batch.candidates) > 1 and retry_attempt < settings.content_enrichment_max_retries:
-        logger.warning(
-            "Content enrichment batch split retry: platform=%s provider=%s model=%s "
-            "prompt_version=%s batch_number=%s batch_size=%s content_ids=%s "
-            "estimated_input_tokens=%s requested_output_tokens=%s actual_prompt_tokens=%s "
-            "actual_completion_tokens=%s finish_reason=%s retry_attempt=%s split_depth=%s "
-            "output_length=%s status=split_retry error=%s",
-            platform,
-            provider,
-            model_name,
-            prompt_version,
-            batch_number,
-            len(batch.candidates),
-            batch.content_ids,
-            batch.estimated_input_tokens,
-            batch.requested_output_tokens,
-            token_counts["input_token_count"],
-            token_counts["output_token_count"],
-            finish_reason,
-            retry_attempt,
-            split_depth,
-            output_length,
-            exc,
-        )
-        left, right = _split_batch(batch, system_prompt=system_prompt)
-        left_result = _process_llm_batch(
-            left,
-            client=client,
-            system_prompt=system_prompt,
-            platform=platform,
-            provider=provider,
-            model_name=model_name,
-            prompt_version=prompt_version,
-            batch_number=batch_number,
-            input_text_hashes=input_text_hashes,
-            retry_attempt=retry_attempt + 1,
-            split_depth=split_depth + 1,
-        )
-        right_result = _process_llm_batch(
-            right,
-            client=client,
-            system_prompt=system_prompt,
-            platform=platform,
-            provider=provider,
-            model_name=model_name,
-            prompt_version=prompt_version,
-            batch_number=batch_number + left_result.llm_batches_started,
-            input_text_hashes=input_text_hashes,
-            retry_attempt=retry_attempt + 1,
-            split_depth=split_depth + 1,
-        )
-        return ContentEnrichmentBatchResult(
-            processed=left_result.processed + right_result.processed,
-            enriched=left_result.enriched + right_result.enriched,
-            skipped=left_result.skipped + right_result.skipped,
-            failed=left_result.failed + right_result.failed,
-            llm_batches_started=left_result.llm_batches_started + right_result.llm_batches_started,
-        )
-
-    _mark_batch_failed(
-        exc,
-        batch,
-        platform=platform,
-        provider=provider,
-        model_name=model_name,
-        prompt_version=prompt_version,
-        batch_number=batch_number,
-        retry_attempt=retry_attempt,
-        split_depth=split_depth,
-        finish_reason=finish_reason,
-        token_counts=token_counts,
-        output_length=output_length,
-        output_text=output_text,
-    )
-    return ContentEnrichmentBatchResult(0, 0, 0, len(batch.content_ids), 1)
 
 
 def _mark_batch_failed(
@@ -882,15 +834,54 @@ def _mark_batch_failed(
     )
 
 
-def _split_batch(
+def _mark_batch_pending(
+    exc: Exception,
     batch: ContentEnrichmentBatch,
     *,
-    system_prompt: str,
-) -> tuple[ContentEnrichmentBatch, ContentEnrichmentBatch]:
-    middle = max(1, len(batch.candidates) // 2)
-    return (
-        _build_llm_batch(batch.candidates[:middle], system_prompt=system_prompt),
-        _build_llm_batch(batch.candidates[middle:], system_prompt=system_prompt),
+    platform: str,
+    provider: str,
+    model_name: str,
+    prompt_version: str,
+    batch_number: int,
+    retry_attempt: int,
+    split_depth: int,
+    finish_reason: str | None,
+    token_counts: dict[str, int | None],
+    output_length: int | None,
+    output_text: str | None,
+) -> None:
+    logger.warning(
+        "Content enrichment batch temporary failure: platform=%s provider=%s model=%s "
+        "prompt_version=%s batch_number=%s batch_size=%s content_ids=%s "
+        "estimated_input_tokens=%s requested_output_tokens=%s actual_prompt_tokens=%s "
+        "actual_completion_tokens=%s finish_reason=%s retry_attempt=%s split_depth=%s "
+        "output_length=%s status=pending error=%s prompt_input=%s llm_output=%s",
+        platform,
+        provider,
+        model_name,
+        prompt_version,
+        batch_number,
+        len(batch.candidates),
+        batch.content_ids,
+        batch.estimated_input_tokens,
+        batch.requested_output_tokens,
+        token_counts["input_token_count"],
+        token_counts["output_token_count"],
+        finish_reason,
+        retry_attempt,
+        split_depth,
+        output_length,
+        exc,
+        _truncate_log_text(batch.prompt_input),
+        _truncate_log_text(output_text or ""),
+        exc_info=False,
+    )
+    mark_content_enrichments_pending(
+        content_ids=batch.content_ids,
+        provider=provider,
+        model_name=model_name,
+        prompt_version=prompt_version,
+        error_message=str(exc),
     )
 
 

@@ -437,6 +437,55 @@ def mark_content_enrichments_failed(
         connection.commit()
 
 
+def mark_content_enrichments_pending(
+    *,
+    content_ids: list[int],
+    provider: str,
+    model_name: str,
+    prompt_version: str,
+    error_message: str,
+) -> None:
+    if not content_ids:
+        return
+
+    now = datetime.now(UTC)
+    with db_connection() as connection:
+        with connection.cursor() as cursor:
+            config_id = _ensure_content_enrichment_config(
+                cursor,
+                provider=provider,
+                model_name=model_name,
+                prompt_version=prompt_version,
+                now=now,
+            )
+            cursor.executemany(
+                """
+                insert into social_content_enrichments (
+                    social_content_id, config_id, enrichment_status, error_message,
+                    created_at, updated_at
+                ) values (
+                    %s, %s, 'PENDING', %s, %s, %s
+                )
+                on conflict (social_content_id) do update
+                set enrichment_status = 'PENDING',
+                    config_id = excluded.config_id,
+                    error_message = excluded.error_message,
+                    updated_at = excluded.updated_at
+                """,
+                [
+                    (
+                        content_id,
+                        config_id,
+                        error_message[:2_000],
+                        now,
+                        now,
+                    )
+                    for content_id in content_ids
+                ],
+            )
+        connection.commit()
+
+
 def get_content_enrichment_summary(
     *,
     platform: PlatformName,
