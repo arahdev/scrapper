@@ -8,4 +8,6 @@ COPY apps/portal/env-config.js /usr/share/nginx/html/env-config.js
 COPY apps/portal/styles.css /usr/share/nginx/html/styles.css
 COPY apps/portal/script.js /usr/share/nginx/html/script.js
 
+RUN chmod +x /docker-entrypoint.d/40-env-config.sh
+
 EXPOSE 80
