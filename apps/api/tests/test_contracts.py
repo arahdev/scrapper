@@ -52,6 +52,7 @@ from app.services.pipeline.validation import validate_pipeline_payload
 from app.services.pipeline.execution import (
     discover_execution_options as _discover_execution_options,
     followup_content_limit as _followup_content_limit,
+    try_finalize_pipeline_cycle,
 )
 from app.services.pipeline.scheduler import run_due_auto_pipeline_for_platform
 
@@ -1005,6 +1006,114 @@ class LabLockTests(unittest.TestCase):
         self.assertIn("from content_crawl_jobs", active_sql)
         self.assertEqual(active_args, ("instagram", ["queued", "running"]))
         connection.commit.assert_called_once()
+
+
+class PipelineCycleTests(unittest.TestCase):
+    @patch("app.repositories.pipeline_repository.db_connection")
+    def test_cycle_with_running_target_does_not_create_content_enrichment_job(self, db_connection) -> None:
+        connection = MagicMock()
+        cursor = MagicMock()
+        db_connection.return_value.__enter__.return_value = connection
+        connection.cursor.return_value.__enter__.return_value = cursor
+        cursor.fetchone.return_value = None
+        cycle_id = uuid4()
+
+        summary = DatabasePipelineStore().create_cycle_content_enrichment_execution(
+            cycle_id=cycle_id,
+            platform="instagram",
+        )
+
+        query, params = cursor.execute.call_args.args
+        self.assertIn("status in ('queued', 'pending', 'running')", query.lower())
+        self.assertIn("cycle_state.active_count = 0", query)
+        self.assertEqual(params[0:2], (cycle_id, "instagram"))
+        self.assertIsNone(summary)
+        connection.commit.assert_called_once()
+
+    @patch("app.repositories.pipeline_repository.db_connection")
+    def test_cycle_terminal_targets_create_one_global_content_enrichment_job(self, db_connection) -> None:
+        connection = MagicMock()
+        cursor = MagicMock()
+        db_connection.return_value.__enter__.return_value = connection
+        connection.cursor.return_value.__enter__.return_value = cursor
+        cycle_id = uuid4()
+        job_id = uuid4()
+        cursor.fetchone.return_value = (
+            job_id,
+            cycle_id,
+            "instagram",
+            "manual_once",
+            "content_enrichment",
+            None,
+            "Global Content Enrichment",
+            "queued",
+            None,
+            datetime.now(UTC),
+            None,
+            {},
+            None,
+            None,
+            None,
+            None,
+            0,
+            0,
+        )
+
+        summary = DatabasePipelineStore().create_cycle_content_enrichment_execution(
+            cycle_id=cycle_id,
+            platform="instagram",
+        )
+
+        query, _params = cursor.execute.call_args.args
+        self.assertIn("count(*) filter (where job_type = 'full_pipeline')", query.lower())
+        self.assertIn("job_type = 'content_enrichment'", query.lower())
+        self.assertNotIn("status = 'succeeded'", query.lower())
+        self.assertIn("target_account, status", query.lower())
+        self.assertIsNotNone(summary)
+        self.assertEqual(summary.job_id, job_id)
+        self.assertEqual(summary.cycle_id, cycle_id)
+        self.assertEqual(summary.job_type, "content_enrichment")
+        self.assertIsNone(summary.target_account_id)
+
+    @patch("app.repositories.pipeline_repository.db_connection")
+    def test_cycle_content_enrichment_insert_is_race_safe(self, db_connection) -> None:
+        connection = MagicMock()
+        cursor = MagicMock()
+        db_connection.return_value.__enter__.return_value = connection
+        connection.cursor.return_value.__enter__.return_value = cursor
+        cursor.fetchone.return_value = None
+
+        DatabasePipelineStore().create_cycle_content_enrichment_execution(
+            cycle_id=uuid4(),
+            platform="instagram",
+        )
+
+        query, _params = cursor.execute.call_args.args
+        self.assertIn("on conflict do nothing", query.lower())
+
+    @patch("app.tasks.content_enrichment.enqueue_pipeline_content_enrichment")
+    @patch("app.services.pipeline.execution.pipeline_store")
+    def test_try_finalize_pipeline_cycle_enqueues_job4_once(self, pipeline_store_mock, enqueue) -> None:
+        cycle_id = uuid4()
+        job_id = uuid4()
+        pipeline_store_mock.create_cycle_content_enrichment_execution.return_value = PipelineExecutionSummary(
+            job_id=job_id,
+            cycle_id=cycle_id,
+            execution_type="manual_once",
+            job_type="content_enrichment",
+            target_account_id=None,
+            target_account="Global Content Enrichment",
+            status="queued",
+        )
+
+        summary = try_finalize_pipeline_cycle(cycle_id, "instagram")
+
+        self.assertEqual(summary.job_id, job_id)
+        enqueue.assert_called_once_with(
+            platform="instagram",
+            cycle_id=str(cycle_id),
+            job_id=str(job_id),
+        )
 
 
 class WorkerClientTests(unittest.TestCase):

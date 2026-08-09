@@ -42,7 +42,7 @@ import {
   type SocialPlatform,
 } from "../../../lib/api";
 import { buildApiUrl } from "../../../lib/api/client";
-import { formatDate, platformLabel } from "../../../lib/app-helpers";
+import { formatDate, formatDateOnly, platformLabel } from "../../../lib/app-helpers";
 
 const { Paragraph, Text, Title } = Typography;
 
@@ -119,7 +119,7 @@ type FilterFormValues = {
 };
 
 function formatEventDate(value: string | null | undefined) {
-  return value ? formatDate(value) : "-";
+  return formatDateOnly(value);
 }
 
 export type ContentManagementPageProps = {

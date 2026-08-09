@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from datetime import datetime
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 from app.celery_app import celery_app
 from app.clients.worker_client import (
@@ -36,23 +36,34 @@ def enqueue_continue_full_pipeline(
     execution_id: str,
     started_at: datetime,
     worker_url: str | None = None,
+    cycle_id: str | None = None,
+    execution_type: str = "manual_once",
 ) -> None:
     continue_full_pipeline_once_task.delay(
         payload.model_dump(mode="json"),
         execution_id,
         started_at.isoformat(),
         worker_url,
+        cycle_id,
+        execution_type,
     )
 
 
 def enqueue_scheduled_full_pipeline(
     payload: PipelineActionRequest,
     *,
+    execution_id: str,
+    started_at: datetime,
+    cycle_id: str,
     worker_url: str | None = None,
 ) -> None:
-    continue_scheduled_full_pipeline_task.delay(
+    continue_full_pipeline_once_task.delay(
         payload.model_dump(mode="json"),
+        execution_id,
+        started_at.isoformat(),
         worker_url,
+        cycle_id,
+        "scheduled",
     )
 
 
@@ -88,6 +99,8 @@ def continue_full_pipeline_once_task(
     execution_id: str,
     started_at: str,
     worker_url: str | None = None,
+    cycle_id: str | None = None,
+    execution_type: str = "manual_once",
 ) -> None:
     request_payload = PipelineActionRequest.model_validate(payload)
     reservation_key = f"pipeline-execution:{execution_id}"
@@ -99,6 +112,9 @@ def continue_full_pipeline_once_task(
             execution_id,
             datetime.fromisoformat(started_at),
             assigned_worker=assigned_worker,
+            cycle_id=UUID(cycle_id) if cycle_id else None,
+            execution_type=execution_type,
+            mark_manual_activity=execution_type != "scheduled",
         )
     finally:
         if token is not None:

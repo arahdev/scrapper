@@ -43,10 +43,11 @@ class Settings(BaseSettings):
     llm_base_url: str = ""
     llm_model: str = "gpt-4o-mini"
     llm_request_timeout_seconds: float = 60.0
+    llm_read_timeout_seconds: float = 180.0
     llm_max_retries: int = 2
     llm_default_max_tokens: int = 512
     llm_default_temperature: float = 0.7
-    content_enrichment_max_items_per_batch: int = 20
+    content_enrichment_max_items_per_batch: int = 30
     content_enrichment_max_input_tokens: int = 12000
     content_enrichment_max_text_tokens_per_item: int = 600
     content_enrichment_output_base_tokens: int = 1000
@@ -54,6 +55,10 @@ class Settings(BaseSettings):
     content_enrichment_max_output_tokens: int = 5000
     content_enrichment_token_safety_margin: int = 1000
     content_enrichment_max_retries: int = 2
+    content_enrichment_timeout_max_attempts: int = 1
+    content_enrichment_llm_model: str = "MiniMax-M2.7-highspeed"
+    content_enrichment_reasoning_enabled: bool = True
+    content_enrichment_reasoning_disable_mode: Literal["none", "qwen_enable_thinking"] = "none"
     issue_detection_embedding_model: str = "intfloat/multilingual-e5-small"
     issue_detection_embedding_version: str = "issue-embedding-v1"
     issue_detection_embedding_batch_size: int = 8
@@ -172,6 +177,8 @@ class Settings(BaseSettings):
             raise ValueError("REDIS_KEY_PREFIX wajib diisi.")
         if self.llm_request_timeout_seconds <= 0:
             raise ValueError("LLM_REQUEST_TIMEOUT_SECONDS harus lebih besar dari 0.")
+        if self.llm_read_timeout_seconds <= 0:
+            raise ValueError("LLM_READ_TIMEOUT_SECONDS harus lebih besar dari 0.")
         if self.llm_max_retries < 0:
             raise ValueError("LLM_MAX_RETRIES minimal 0.")
         if self.llm_default_max_tokens < 1:
@@ -194,6 +201,8 @@ class Settings(BaseSettings):
             raise ValueError("CONTENT_ENRICHMENT_TOKEN_SAFETY_MARGIN minimal 0.")
         if self.content_enrichment_max_retries < 0:
             raise ValueError("CONTENT_ENRICHMENT_MAX_RETRIES minimal 0.")
+        if self.content_enrichment_timeout_max_attempts < 1:
+            raise ValueError("CONTENT_ENRICHMENT_TIMEOUT_MAX_ATTEMPTS minimal 1.")
         if not self.issue_detection_embedding_model.strip():
             raise ValueError("ISSUE_DETECTION_EMBEDDING_MODEL wajib diisi.")
         if not self.issue_detection_embedding_version.strip():

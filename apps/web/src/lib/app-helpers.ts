@@ -55,6 +55,30 @@ export function formatDate(value: string | null) {
   }).format(date);
 }
 
+export function formatDateOnly(value: string | null | undefined) {
+  if (!value) {
+    return "-";
+  }
+
+  const dateOnlyMatch = value.match(/^(\d{4})-(\d{2})-(\d{2})/);
+  if (dateOnlyMatch) {
+    const [, year, month, day] = dateOnlyMatch;
+    return new Intl.DateTimeFormat("id-ID", {
+      dateStyle: "medium",
+      timeZone: "UTC",
+    }).format(Date.UTC(Number(year), Number(month) - 1, Number(day)));
+  }
+
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) {
+    return value;
+  }
+
+  return new Intl.DateTimeFormat("id-ID", {
+    dateStyle: "medium",
+  }).format(date);
+}
+
 export function platformLabel(platform: PlatformName, platforms: SocialPlatform[]) {
   return platforms.find((item) => item.name === platform)?.display_name || platform;
 }

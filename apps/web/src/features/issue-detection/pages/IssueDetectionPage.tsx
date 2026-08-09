@@ -37,7 +37,7 @@ import {
   type SocialIssueListItem,
   type SocialPlatform,
 } from "../../../lib/api";
-import { platformLabel } from "../../../lib/app-helpers";
+import { formatDateOnly, platformLabel } from "../../../lib/app-helpers";
 
 const { Paragraph, Text, Title } = Typography;
 
@@ -453,7 +453,7 @@ export default function IssueDetectionPage({
             <Text>{item.main_entity || "-"}</Text>
             <Text type="secondary">{item.main_event || "-"}</Text>
             <Text type="secondary">{item.location || "-"}</Text>
-            <Text type="secondary">{item.event_date ? new Date(item.event_date).toLocaleDateString() : "-"}</Text>
+            <Text type="secondary">{formatDateOnly(item.event_date)}</Text>
           </Flex>
         ),
       },
@@ -520,7 +520,7 @@ export default function IssueDetectionPage({
             <Text>{item.main_entity || "-"}</Text>
             <Text type="secondary">{item.main_event || "-"}</Text>
             <Text type="secondary">{item.location || "-"}</Text>
-            <Text type="secondary">{item.event_date ? new Date(item.event_date).toLocaleDateString() : "-"}</Text>
+            <Text type="secondary">{formatDateOnly(item.event_date)}</Text>
           </Flex>
         ),
       },
@@ -1439,7 +1439,7 @@ export default function IssueDetectionPage({
               <Descriptions.Item label="Main Entity">{selectedIssue.main_entity || "-"}</Descriptions.Item>
               <Descriptions.Item label="Location">{selectedIssue.location || "-"}</Descriptions.Item>
               <Descriptions.Item label="Event Date">
-                {selectedIssue.event_date ? new Date(selectedIssue.event_date).toLocaleDateString() : "-"}
+                {formatDateOnly(selectedIssue.event_date)}
               </Descriptions.Item>
               <Descriptions.Item label="Content Count">{selectedIssue.content_count}</Descriptions.Item>
               <Descriptions.Item label="First Seen">{new Date(selectedIssue.first_seen_at).toLocaleString()}</Descriptions.Item>

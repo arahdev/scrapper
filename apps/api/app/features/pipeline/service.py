@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from uuid import UUID
+from uuid import uuid4
 
 from app.clients.worker_client import WorkerClientError
 from app.features.jobs.repository import job_store
@@ -86,16 +87,26 @@ def _submit_full_pipeline(
         )
 
     targets = available_targets
+    cycle_id = uuid4()
     items: list[PipelineExecutionSummary] = []
     for target in targets:
         target_payload = payload_for_target(payload, target.id)
-        summary = submit_full_pipeline_once(target_payload, assigned_worker=None)
-        enqueue_continue_full_pipeline(
+        summary = submit_full_pipeline_once(
             target_payload,
-            execution_id=str(summary.job_id),
-            started_at=summary.started_at,
+            assigned_worker=None,
+            cycle_id=cycle_id,
+            mark_manual_activity=False,
         )
         items.append(summary)
+    pipeline_store.mark_manual_activity(payload.platform, "Run Full Pipeline Once masuk queue.")
+    for item, target in zip(items, targets, strict=False):
+        target_payload = payload_for_target(payload, target.id)
+        enqueue_continue_full_pipeline(
+            target_payload,
+            execution_id=str(item.job_id),
+            started_at=item.started_at,
+            cycle_id=str(cycle_id),
+        )
     return PipelineDispatchResponse(
         items=items,
         total_targets=len(items),
