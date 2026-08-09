@@ -165,6 +165,12 @@ class LlmClient:
             stop,
             provider_options,
         )
+        logger.warning(
+            "LLM request reasoning payload: provider=%s model=%s reasoning_payload=%s",
+            self.config.provider,
+            selected_model,
+            _extract_reasoning_request_payload(request_payload),
+        )
 
         started_at = time.monotonic()
         try:
@@ -294,6 +300,17 @@ def _extract_message_field(message: Any, field: str) -> Any:
 
 def _extract_reasoning_content(message: Any) -> Any:
     return _extract_message_field(message, "reasoning_content")
+
+
+def _extract_reasoning_request_payload(payload: dict[str, Any]) -> dict[str, Any]:
+    keys = (
+        "extra_body",
+        "reasoning",
+        "reasoning_effort",
+        "enable_thinking",
+        "thinking",
+    )
+    return {key: payload[key] for key in keys if key in payload}
 
 
 def _extract_tool_calls(message: Any) -> Any:

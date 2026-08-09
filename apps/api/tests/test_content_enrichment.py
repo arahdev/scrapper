@@ -59,68 +59,29 @@ class ContentEnrichmentParserTests(unittest.TestCase):
             self.assertEqual(_configured_provider_and_model(), ("sumopod", "qwen3.7-flash"))
 
     def test_qwen_flash_disables_thinking_when_configured(self) -> None:
-        config = LlmProviderConfig(
-            provider="sumopod",
-            api_key="sk-test",
-            base_url="https://ai.sumopod.com/v1",
-            model="qwen3.7-flash",
-            timeout_seconds=60,
-            read_timeout_seconds=180,
-            max_retries=2,
-            default_max_tokens=512,
-            default_temperature=0.7,
-        )
-
-        with patch("app.features.content_enrichment.service.settings.content_enrichment_reasoning_enabled", False):
-            self.assertEqual(_content_enrichment_provider_options(config), {"extra_body": {"enable_thinking": False}})
+        with patch("app.features.content_enrichment.service.settings.content_enrichment_reasoning_enabled", False), patch(
+            "app.features.content_enrichment.service.settings.content_enrichment_reasoning_disable_mode",
+            "qwen_enable_thinking",
+        ):
+            self.assertEqual(_content_enrichment_provider_options(), {"extra_body": {"enable_thinking": False}})
 
     def test_reasoning_disabled_sends_disable_thinking_without_model_detection(self) -> None:
-        config = LlmProviderConfig(
-            provider="sumopod",
-            api_key="sk-test",
-            base_url="https://ai.sumopod.com/v1",
-            model="gpt-4o-mini",
-            timeout_seconds=60,
-            read_timeout_seconds=180,
-            max_retries=2,
-            default_max_tokens=512,
-            default_temperature=0.7,
-        )
+        with patch("app.features.content_enrichment.service.settings.content_enrichment_reasoning_enabled", False), patch(
+            "app.features.content_enrichment.service.settings.content_enrichment_reasoning_disable_mode",
+            "qwen_enable_thinking",
+        ):
+            self.assertEqual(_content_enrichment_provider_options(), {"extra_body": {"enable_thinking": False}})
 
-        with patch("app.features.content_enrichment.service.settings.content_enrichment_reasoning_enabled", False):
-            self.assertEqual(_content_enrichment_provider_options(config), {"extra_body": {"enable_thinking": False}})
-
-    def test_reasoning_model_can_disable_thinking_when_configured(self) -> None:
-        config = LlmProviderConfig(
-            provider="sumopod",
-            api_key="sk-test",
-            base_url="https://ai.sumopod.com/v1",
-            model="qwen3-max",
-            timeout_seconds=60,
-            read_timeout_seconds=180,
-            max_retries=2,
-            default_max_tokens=512,
-            default_temperature=0.7,
-        )
-
-        with patch("app.features.content_enrichment.service.settings.content_enrichment_reasoning_enabled", False):
-            self.assertEqual(_content_enrichment_provider_options(config), {"extra_body": {"enable_thinking": False}})
+    def test_reasoning_disable_mode_none_does_not_send_disable_thinking(self) -> None:
+        with patch("app.features.content_enrichment.service.settings.content_enrichment_reasoning_enabled", False), patch(
+            "app.features.content_enrichment.service.settings.content_enrichment_reasoning_disable_mode",
+            "none",
+        ):
+            self.assertIsNone(_content_enrichment_provider_options())
 
     def test_reasoning_enabled_does_not_send_disable_thinking(self) -> None:
-        config = LlmProviderConfig(
-            provider="sumopod",
-            api_key="sk-test",
-            base_url="https://ai.sumopod.com/v1",
-            model="qwen3-max",
-            timeout_seconds=60,
-            read_timeout_seconds=180,
-            max_retries=2,
-            default_max_tokens=512,
-            default_temperature=0.7,
-        )
-
         with patch("app.features.content_enrichment.service.settings.content_enrichment_reasoning_enabled", True):
-            self.assertIsNone(_content_enrichment_provider_options(config))
+            self.assertIsNone(_content_enrichment_provider_options())
 
     def test_truncate_log_text_keeps_short_text(self) -> None:
         self.assertEqual(_truncate_log_text("abc", limit=10), "abc")
@@ -357,13 +318,18 @@ class SequencedLlmClient:
         return response
 
 
-def llm_result(content: str, *, finish_reason: str = "stop") -> LlmChatResult:
+def llm_result(content: str, *, finish_reason: str = "stop", reasoning_content: str | None = None) -> LlmChatResult:
     return LlmChatResult(
         content=content,
         model="gpt-4o-mini",
         provider="sumopod",
         raw=SimpleNamespace(
-            choices=[SimpleNamespace(finish_reason=finish_reason)],
+            choices=[
+                SimpleNamespace(
+                    finish_reason=finish_reason,
+                    message=SimpleNamespace(content=content, reasoning_content=reasoning_content),
+                )
+            ],
             usage=SimpleNamespace(prompt_tokens=100, completion_tokens=40),
         ),
     )
@@ -522,6 +488,45 @@ class ContentEnrichmentServiceTests(unittest.TestCase):
                 retry_attempt=0,
                 split_depth=0,
             )
+
+    def test_request_forwards_reasoning_disable_provider_options(self) -> None:
+        batch = _build_llm_batch([{"id": 1, "caption_clean": "AI"}], system_prompt="Prompt")
+        client = SequencedLlmClient([llm_result(result_json([1]))])
+
+        with patch("app.features.content_enrichment.service.settings.content_enrichment_reasoning_enabled", False), patch(
+            "app.features.content_enrichment.service.settings.content_enrichment_reasoning_disable_mode",
+            "qwen_enable_thinking",
+        ):
+            _request_and_parse_llm_batch(
+                batch,
+                client=client,
+                system_prompt="Prompt",
+                retry_attempt=0,
+                split_depth=0,
+            )
+
+        _messages, kwargs = client.requests[0]
+        self.assertEqual(kwargs["provider_options"], {"extra_body": {"enable_thinking": False}})
+
+    def test_reasoning_content_after_disable_logs_warning(self) -> None:
+        batch = _build_llm_batch([{"id": 1, "caption_clean": "AI"}], system_prompt="Prompt")
+        client = SequencedLlmClient(
+            [llm_result(result_json([1]), reasoning_content="still thinking")]
+        )
+
+        with patch("app.features.content_enrichment.service.settings.content_enrichment_reasoning_enabled", False), patch(
+            "app.features.content_enrichment.service.settings.content_enrichment_reasoning_disable_mode",
+            "qwen_enable_thinking",
+        ), self.assertLogs("app.features.content_enrichment.service", level="WARNING") as logs:
+            _request_and_parse_llm_batch(
+                batch,
+                client=client,
+                system_prompt="Prompt",
+                retry_attempt=0,
+                split_depth=0,
+            )
+
+        self.assertIn("reasoning_disable_not_applied", "\n".join(logs.output))
 
     def test_prompt_input_includes_published_at_context(self) -> None:
         payload = json.loads(

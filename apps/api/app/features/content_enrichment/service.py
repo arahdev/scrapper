@@ -344,10 +344,10 @@ def _build_content_enrichment_llm_config() -> LlmProviderConfig:
     return replace(config, model=enrichment_model)
 
 
-def _content_enrichment_provider_options(config: LlmProviderConfig | None) -> dict[str, Any] | None:
-    if config is None:
-        return None
+def _content_enrichment_provider_options() -> dict[str, Any] | None:
     if settings.content_enrichment_reasoning_enabled:
+        return None
+    if settings.content_enrichment_reasoning_disable_mode == "none":
         return None
     return {"extra_body": {"enable_thinking": False}}
 
@@ -705,6 +705,16 @@ def _request_and_parse_llm_batch(
         split_depth,
         _truncate_log_text(batch.prompt_input),
     )
+    provider_options = _content_enrichment_provider_options()
+    logger.warning(
+        "Content enrichment reasoning request options: provider=%s model=%s "
+        "reasoning_enabled=%s reasoning_disable_mode=%s provider_options=%s",
+        getattr(getattr(client, "config", None), "provider", None),
+        getattr(getattr(client, "config", None), "model", None),
+        settings.content_enrichment_reasoning_enabled,
+        settings.content_enrichment_reasoning_disable_mode,
+        provider_options,
+    )
     llm_result = client.chat_completion(
         [
             ChatMessage(role="system", content=system_prompt),
@@ -712,11 +722,24 @@ def _request_and_parse_llm_batch(
         ],
         max_tokens=batch.requested_output_tokens,
         temperature=0,
-        provider_options=_content_enrichment_provider_options(getattr(client, "config", None)),
+        provider_options=provider_options,
     )
     finish_reason = _extract_finish_reason(llm_result.raw)
     token_counts = _extract_token_counts(llm_result.raw)
     output_length = len(llm_result.content)
+    reasoning_content = _extract_reasoning_content(llm_result.raw)
+    reasoning_content_present = bool(reasoning_content)
+    logger.warning(
+        "Content enrichment reasoning response: reasoning_enabled=%s "
+        "reasoning_disable_mode=%s reasoning_content_present=%s reasoning_content_length=%s status=%s",
+        settings.content_enrichment_reasoning_enabled,
+        settings.content_enrichment_reasoning_disable_mode,
+        reasoning_content_present,
+        len(str(reasoning_content or "")),
+        "reasoning_disable_not_applied"
+        if not settings.content_enrichment_reasoning_enabled and reasoning_content_present
+        else "ok",
+    )
     logger.info(
         "Content enrichment LLM response: batch_size=%s content_ids=%s "
         "estimated_input_tokens=%s requested_output_tokens=%s actual_prompt_tokens=%s "
@@ -1152,10 +1175,29 @@ def _extract_token_counts(raw_response: Any) -> dict[str, int | None]:
 
 def _extract_finish_reason(raw_response: Any) -> str | None:
     choices = getattr(raw_response, "choices", None)
+    if choices is None and isinstance(raw_response, dict):
+        choices = raw_response.get("choices")
     if not choices:
         return None
     first_choice = choices[0]
+    if isinstance(first_choice, dict):
+        return first_choice.get("finish_reason")
     return getattr(first_choice, "finish_reason", None)
+
+
+def _extract_reasoning_content(raw_response: Any) -> Any:
+    choices = getattr(raw_response, "choices", None)
+    if choices is None and isinstance(raw_response, dict):
+        choices = raw_response.get("choices")
+    if not choices:
+        return None
+    first_choice = choices[0]
+    message = first_choice.get("message") if isinstance(first_choice, dict) else getattr(first_choice, "message", None)
+    if message is None:
+        return None
+    if isinstance(message, dict):
+        return message.get("reasoning_content")
+    return getattr(message, "reasoning_content", None)
 
 
 def _sha256_text(text: str) -> str:
