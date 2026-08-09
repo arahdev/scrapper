@@ -1,4 +1,4 @@
-<!DOCTYPE html>
+<!doctype html>
 <html lang="id">
   <head>
     <meta charset="UTF-8" />
@@ -8,12 +8,11 @@
       name="description"
       content="Social Intelligence membantu organisasi memahami percakapan publik dari media sosial dengan dashboard analytics yang aman dan terautentikasi."
     />
-    <link rel="stylesheet" href="./styles.css" />
-    <script src="./env-config.js?v=20260809-google-auth"></script>
+    <script src="/env-config.js?v=20260809-google-auth"></script>
     <script src="https://accounts.google.com/gsi/client" async defer></script>
   </head>
   <body>
-    <div id="app"></div>
-    <script src="./script.js"></script>
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>

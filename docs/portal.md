@@ -4,7 +4,7 @@ Dokumen ini menjelaskan public portal dan authenticated analytics portal di serv
 
 ## Boundary
 
-- `apps/portal` adalah static Nginx app untuk public landing, Google Login, dan analytics portal.
+- `apps/portal` adalah React/Vite app yang di-build menjadi static assets dan disajikan oleh Nginx.
 - `apps/portal` tidak menjalankan backend auth sendiri.
 - `apps/portal` memanggil `apps/api` melalui proxy Nginx `/api/*`.
 - `apps/web` tetap menjadi operational console dan tidak diubah menjadi portal.
@@ -42,9 +42,24 @@ Service Compose:
 Source:
 
 - `apps/portal/index.html`
-- `apps/portal/styles.css`
-- `apps/portal/script.js`
+- `apps/portal/src/main.tsx`
+- `apps/portal/src/App.tsx`
+- `apps/portal/src/features/landing`
+- `apps/portal/src/features/auth`
+- `apps/portal/src/features/analytics`
+- `apps/portal/src/lib/api`
 - `apps/portal/nginx/default.conf`
+
+Frontend stack:
+
+- React 18
+- TypeScript
+- Vite
+- Ant Design 5
+- `@ant-design/icons`
+- ECharts + `echarts-for-react`
+
+Struktur dibuat mengikuti pola `apps/web`, tetapi boundary menu dan fitur tetap khusus portal.
 
 Base compose memakai:
 

@@ -16,7 +16,9 @@ Project ini diarahkan menjadi dashboard analytics dengan beberapa collector/scra
 
 ### `apps/portal`
 
-- Static Nginx app
+- React + TypeScript + Vite
+- Ant Design + ECharts
+- Static assets served by Nginx
 - Public landing page
 - Google Login
 - Authenticated analytics portal
