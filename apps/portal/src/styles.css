@@ -13,6 +13,7 @@
   --purple: #7c3aed;
   --red: #ef4444;
   --shadow: 0 10px 30px rgba(26, 43, 84, 0.08);
+  --page-max: 1360px;
   font-family: "Inter", "Plus Jakarta Sans", "Segoe UI", Arial, sans-serif;
 }
 
@@ -79,23 +80,36 @@ button {
   gap: 10px;
   padding: 0;
   color: var(--text);
+  font-size: 1rem;
   font-weight: 850;
   border: 0;
   background: transparent;
+  white-space: nowrap;
 }
 
 .brand-mark {
   width: 38px;
   height: 38px;
+  position: relative;
   display: inline-grid;
   place-items: center;
   flex: 0 0 auto;
   color: #fff;
+  font-size: 0;
   font-weight: 900;
   line-height: 1;
-  border-radius: 12px;
-  background: linear-gradient(145deg, #5265ff, #244df1);
+  border-radius: 15px;
+  background: linear-gradient(145deg, #5d6bff 0%, #244df1 100%);
   box-shadow: 0 10px 24px rgba(36, 92, 255, 0.22);
+}
+
+.brand-mark::before {
+  width: 26px;
+  height: 20px;
+  display: block;
+  content: "";
+  background: center / contain no-repeat
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 24'%3E%3Ccircle cx='7' cy='14' r='3' fill='white' fill-opacity='.96'/%3E%3Cpath d='M5 15c4-8 8-8 12 0l1.2 2.4C21 10 24.5 7.5 28 9' fill='none' stroke='white' stroke-width='3.2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
 }
 
 .login-card {
@@ -186,7 +200,7 @@ button {
 }
 
 .public-topbar-inner {
-  width: min(1440px, calc(100% - 56px));
+  width: min(var(--page-max), calc(100% - 40px));
   min-height: 62px;
   margin: 0 auto;
 }
@@ -218,14 +232,18 @@ button {
 }
 
 .hero-section {
-  width: min(1440px, calc(100% - 56px));
-  min-height: 410px;
+  width: min(var(--page-max), calc(100% - 40px));
+  min-height: 440px;
   margin: 0 auto;
-  padding: 36px 0 28px;
+  padding: 46px 0 30px;
 }
 
 .hero-row {
   width: 100%;
+}
+
+.hero-copy {
+  max-width: 660px;
 }
 
 .hero-pill {
@@ -243,8 +261,9 @@ button {
 
 .hero-copy h1.ant-typography {
   margin: 16px 0 14px;
-  font-size: clamp(2.4rem, 5vw, 4rem);
-  line-height: 1.02;
+  color: #17203b;
+  font-size: clamp(2.45rem, 4.1vw, 3.65rem);
+  line-height: 1.06;
   letter-spacing: 0;
 }
 
@@ -254,7 +273,7 @@ button {
 }
 
 .hero-copy .ant-typography {
-  max-width: 680px;
+  max-width: 620px;
   color: #394663;
   font-size: 1rem;
   line-height: 1.62;
@@ -276,10 +295,28 @@ button {
   box-shadow: var(--shadow);
 }
 
+.hero-preview {
+  width: 100%;
+  max-width: 640px;
+  margin-left: auto;
+  overflow: hidden;
+  border-radius: 8px;
+}
+
+.hero-preview .ant-card-head {
+  min-height: 54px;
+  padding: 0 20px;
+}
+
+.hero-preview .ant-card-body {
+  padding: 16px;
+}
+
 .mention-row {
   padding: 12px;
   border: 1px solid var(--line-soft);
   border-radius: 8px;
+  background: #fff;
 }
 
 .mention-row .ant-statistic-title,
@@ -289,7 +326,7 @@ button {
 }
 
 .mention-row .ant-statistic-content {
-  font-size: 1.75rem;
+  font-size: 1.65rem;
   font-weight: 850;
 }
 
@@ -301,7 +338,7 @@ button {
 }
 
 .mini-chart {
-  height: 128px !important;
+  height: 124px !important;
 }
 
 .preview-grid {
@@ -310,26 +347,37 @@ button {
 
 .preview-subpanel {
   height: 100%;
+  min-height: 180px;
   padding: 12px;
+  overflow: hidden;
   border: 1px solid var(--line-soft);
   border-radius: 8px;
   background: #fff;
 }
 
 .donut-chart {
-  height: 144px !important;
+  height: 154px !important;
 }
 
 .stat-strip,
 .insight-panel,
 .workflow-section,
 .public-footer {
-  width: min(1440px, calc(100% - 56px));
+  width: min(var(--page-max), calc(100% - 40px));
   margin: 0 auto;
 }
 
 .stat-strip {
   margin-bottom: 18px;
+}
+
+.stat-strip .ant-col {
+  display: flex;
+}
+
+.stat-card {
+  width: 100%;
+  height: 100%;
 }
 
 .stat-card .ant-card-body {
@@ -425,29 +473,31 @@ button {
 }
 
 .public-progress-row {
+  display: grid !important;
+  grid-template-columns: minmax(112px, 1.15fr) minmax(76px, 1fr) 58px;
+  align-items: center;
   width: 100%;
   min-width: 0;
 }
 
 .public-progress-label {
-  flex: 0 1 44%;
-  min-width: 112px;
+  min-width: 0;
   color: #1d2946;
   font-size: 0.84rem;
   font-weight: 750;
 }
 
 .public-progress-row .ant-progress {
-  flex: 1 1 auto;
-  min-width: 90px;
+  min-width: 0;
 }
 
 .public-progress-value {
-  width: 42px;
+  width: auto;
   color: #1d2946;
   text-align: right;
   font-size: 0.84rem;
   font-weight: 820;
+  white-space: nowrap;
 }
 
 .entity-list .ant-list-item {
@@ -482,7 +532,8 @@ button {
 }
 
 .workflow-section {
-  margin-bottom: 16px;
+  margin-bottom: 18px;
+  padding-top: 4px;
 }
 
 .workflow-section h2.ant-typography {
@@ -494,6 +545,7 @@ button {
 }
 
 .workflow-steps .ant-steps-item-title {
+  color: var(--text) !important;
   font-weight: 850;
 }
 
@@ -849,9 +901,36 @@ button {
 }
 
 @media (max-width: 1180px) {
+  .hero-section {
+    padding-top: 38px;
+  }
+
+  .hero-copy {
+    max-width: 760px;
+  }
+
+  .hero-copy h1.ant-typography {
+    font-size: clamp(2.35rem, 5.4vw, 3.35rem);
+  }
+
+  .hero-preview {
+    max-width: 760px;
+    margin: 0 auto;
+  }
+
+  .analytics-content {
+    padding: 20px 18px 34px;
+  }
+
+  .dashboard-chart {
+    height: 230px !important;
+  }
+}
+
+@media (max-width: 900px) {
   .public-topbar-inner {
     min-height: auto;
-    padding: 14px 0;
+    padding: 12px 0;
   }
 
   .public-nav {
@@ -868,14 +947,6 @@ button {
   .updated-label {
     margin-left: 0;
   }
-
-  .analytics-content {
-    padding: 20px 18px 34px;
-  }
-
-  .dashboard-chart {
-    height: 230px !important;
-  }
 }
 
 @media (max-width: 820px) {
@@ -884,11 +955,11 @@ button {
   .insight-panel,
   .workflow-section,
   .public-footer {
-    width: min(100% - 28px, 1440px);
+    width: min(100% - 28px, var(--page-max));
   }
 
   .hero-copy h1.ant-typography {
-    font-size: 2.45rem;
+    font-size: 2.35rem;
   }
 
   .public-footer {
@@ -933,16 +1004,62 @@ button {
   }
 
   .public-progress-row {
-    flex-wrap: wrap;
+    grid-template-columns: minmax(0, 1fr) 58px;
     gap: 6px 10px;
   }
 
   .public-progress-label {
-    flex: 1 1 calc(100% - 54px);
+    min-width: 0;
   }
 
   .public-progress-row .ant-progress {
-    order: 3;
-    flex-basis: 100%;
+    grid-column: 1 / -1;
+  }
+}
+
+@media (max-width: 560px) {
+  .public-topbar-inner {
+    width: min(100% - 24px, var(--page-max));
+    gap: 12px;
+  }
+
+  .brand-mark {
+    width: 34px;
+    height: 34px;
+    border-radius: 13px;
+  }
+
+  .brand-button {
+    font-size: 0.92rem;
+  }
+
+  .public-login-button {
+    width: 100%;
+    margin-left: 0;
+  }
+
+  .public-nav {
+    justify-content: space-between;
+    gap: 12px;
+  }
+
+  .hero-section {
+    padding: 30px 0 22px;
+  }
+
+  .hero-copy h1.ant-typography {
+    font-size: 2.05rem;
+  }
+
+  .hero-preview .ant-card-head {
+    padding: 0 14px;
+  }
+
+  .hero-preview .ant-card-body {
+    padding: 12px;
+  }
+
+  .mention-row {
+    padding: 10px;
   }
 }

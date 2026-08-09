@@ -139,10 +139,10 @@ export default function LandingPage({ isAuthenticated, navigate }: LandingPagePr
         </Flex>
       </Layout.Header>
 
-      <Layout.Content>
+  <Layout.Content>
         <section className="hero-section" id="home">
           <Row className="hero-row" gutter={[48, 28]} align="middle">
-            <Col xs={24} lg={13}>
+            <Col xs={24} xl={12}>
               <div className="hero-copy">
                 <Tag className="hero-pill" icon={<SafetyOutlined />} color="blue">
                   AI-Powered Social Media Intelligence
@@ -169,8 +169,8 @@ export default function LandingPage({ isAuthenticated, navigate }: LandingPagePr
               </div>
             </Col>
 
-            <Col xs={24} lg={11}>
-              <Card className="hero-preview" title="Ringkasan Percakapan" extra={<Button size="small">7 Hari Terakhir</Button>}>
+            <Col xs={24} xl={12}>
+              <Card className="hero-preview" title="Ringkasan Percakapan" extra={<Tag color="blue">7 Hari Terakhir</Tag>}>
                 <Skeleton loading={loading && !summary} active paragraph={{ rows: 8 }}>
                   {error ? <Alert className="landing-alert" type="warning" showIcon message={error} /> : null}
                   <Row className="mention-row" gutter={[18, 12]} align="middle">
@@ -243,7 +243,7 @@ export default function LandingPage({ isAuthenticated, navigate }: LandingPagePr
 
         <section className="workflow-section">
           <Typography.Title level={2}>Cara Kerja Social Intelligence</Typography.Title>
-          <Steps className="workflow-steps" responsive items={workflowSteps} />
+          <Steps className="workflow-steps" current={3} responsive items={workflowSteps} />
         </section>
       </Layout.Content>
 
@@ -335,7 +335,7 @@ function TopicBars({ items }: { items: BreakdownItem[] }) {
         <List.Item>
           <Flex className="public-progress-row" gap={12} align="center">
             <Typography.Text ellipsis className="public-progress-label">
-              {topic.label}
+              {formatLabel(topic.label)}
             </Typography.Text>
             <Progress
               percent={(topic.value / maxValue) * 100}
@@ -363,7 +363,7 @@ function EntityList({ items }: { items: BreakdownItem[] }) {
         <List.Item>
           <List.Item.Meta
             avatar={<Avatar size={26}>{index + 1}</Avatar>}
-            title={entity.label}
+            title={formatLabel(entity.label)}
             description={`${formatNumber(entity.value)} mentions`}
           />
           <Typography.Text className="entity-delta">{formatNumber(entity.percent)}%</Typography.Text>
@@ -442,6 +442,21 @@ function deltaText(kpi: AnalyticsKpi) {
   const delta = kpi.delta_percent ?? kpi.delta_points ?? 0;
   const positive = delta >= 0;
   return `${positive ? "+" : ""}${formatNumber(delta)}${kpi.delta_points == null ? "%" : " pp"} vs 7 hari sebelumnya`;
+}
+
+function formatLabel(value: string) {
+  const cleaned = (value || "Tidak diketahui").replace(/[_-]+/g, " ").replace(/\s+/g, " ").trim();
+  if (!cleaned) {
+    return "Tidak diketahui";
+  }
+  if (cleaned.toLowerCase() === "tidak diketahui") {
+    return "Tidak diketahui";
+  }
+  return cleaned
+    .toLowerCase()
+    .split(" ")
+    .map((word) => word.charAt(0).toUpperCase() + word.slice(1))
+    .join(" ");
 }
 
 function formatNumber(value: number | string) {
