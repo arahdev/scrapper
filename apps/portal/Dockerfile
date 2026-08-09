@@ -4,6 +4,7 @@ COPY apps/portal/nginx/default.conf /etc/nginx/conf.d/default.conf
 COPY apps/portal/nginx/40-env-config.sh /docker-entrypoint.d/40-env-config.sh
 COPY apps/portal/nginx/env-config.js.template /usr/share/nginx/html/env-config.js.template
 COPY apps/portal/index.html /usr/share/nginx/html/index.html
+COPY apps/portal/env-config.js /usr/share/nginx/html/env-config.js
 COPY apps/portal/styles.css /usr/share/nginx/html/styles.css
 COPY apps/portal/script.js /usr/share/nginx/html/script.js
 
