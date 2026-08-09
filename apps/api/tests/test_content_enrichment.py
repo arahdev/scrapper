@@ -46,6 +46,16 @@ class ContentEnrichmentParserTests(unittest.TestCase):
         self.assertEqual(PROMPT_PATH.parent.name, "content_enrichment")
         self.assertTrue(PROMPT_PATH.exists())
 
+    def test_configured_model_uses_content_enrichment_override(self) -> None:
+        from app.features.content_enrichment.service import _configured_provider_and_model
+
+        with patch("app.features.content_enrichment.service.settings.llm_model", "MiniMax-M2.7-highspeed"), patch(
+            "app.features.content_enrichment.service.settings.content_enrichment_llm_model", "qwen3.7-flash"
+        ), patch("app.features.content_enrichment.service.settings.llm_api_key", "sk-test"), patch(
+            "app.features.content_enrichment.service.settings.llm_base_url", "https://ai.sumopod.com/v1"
+        ):
+            self.assertEqual(_configured_provider_and_model(), ("sumopod", "qwen3.7-flash"))
+
     def test_truncate_log_text_keeps_short_text(self) -> None:
         self.assertEqual(_truncate_log_text("abc", limit=10), "abc")
 

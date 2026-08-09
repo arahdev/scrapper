@@ -41,6 +41,9 @@ Keduanya memakai logic yang sama untuk:
 
 Jangan membuat implementasi LLM/prompt/parsing/batching baru di pipeline. Pipeline hanya boleh mengorkestrasi core ini.
 
+Model LLM untuk enrichment dikontrol oleh `CONTENT_ENRICHMENT_LLM_MODEL`.
+Default saat ini adalah `qwen3.7-flash`, sehingga enrichment tidak harus memakai `LLM_MODEL` global yang juga dipakai feature LLM lain.
+
 ## Mode Manual
 
 Mode manual berjalan dari halaman `Content Enrichment` melalui:

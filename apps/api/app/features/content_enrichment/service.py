@@ -5,7 +5,7 @@ import json
 import logging
 import re
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date, datetime
 from pathlib import Path
 from typing import Any
@@ -14,6 +14,7 @@ from app.clients.llm import (
     ChatMessage,
     LlmClient,
     LlmClientError,
+    LlmProviderConfig,
     LlmTimeoutError,
     OPENAI_COMPATIBLE_BASE_URLS,
     build_llm_provider_config,
@@ -170,7 +171,7 @@ def _run_content_enrichment_core(
     force_batch_size: bool = False,
     llm_client: LlmClient | None = None,
 ) -> ContentEnrichmentRunResponse:
-    config = build_llm_provider_config(settings)
+    config = _build_content_enrichment_llm_config()
     client = llm_client or LlmClient(config)
     prompt = _load_prompt()
     processed = 0
@@ -327,11 +328,20 @@ def _build_status_response(
 
 
 def _configured_provider_and_model() -> tuple[str, str]:
-    provider = settings.llm_provider.strip().lower() or "sumopod"
-    model = settings.llm_model.strip() or "gpt-4o-mini"
+    config = _build_content_enrichment_llm_config()
+    provider = config.provider
+    model = config.model
     if not settings.llm_base_url.strip() and provider not in OPENAI_COMPATIBLE_BASE_URLS:
         provider = f"{provider} (custom base URL unset)"
     return provider, model
+
+
+def _build_content_enrichment_llm_config() -> LlmProviderConfig:
+    config = build_llm_provider_config(settings)
+    enrichment_model = settings.content_enrichment_llm_model.strip()
+    if not enrichment_model:
+        return config
+    return replace(config, model=enrichment_model)
 
 
 def _get_summary(platform: str, provider: str, model: str) -> ContentEnrichmentSummary:
