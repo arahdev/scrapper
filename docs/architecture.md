@@ -9,10 +9,18 @@ Project ini diarahkan menjadi dashboard analytics dengan beberapa collector/scra
 ### `apps/web`
 
 - React + TypeScript + Vite
-- Dashboard analytics
+- Operational console
 - Trigger job scraping
 - Monitoring status job
 - Menampilkan hasil agregasi
+
+### `apps/portal`
+
+- Static Nginx app
+- Public landing page
+- Google Login
+- Authenticated analytics portal
+- Detail route, env, deploy, dan troubleshooting ada di `docs/portal.md`
 
 ### `apps/api`
 
