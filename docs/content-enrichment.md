@@ -44,7 +44,7 @@ Jangan membuat implementasi LLM/prompt/parsing/batching baru di pipeline. Pipeli
 Model LLM untuk enrichment dikontrol oleh `CONTENT_ENRICHMENT_LLM_MODEL`.
 Default saat ini adalah `qwen3.7-flash`, sehingga enrichment tidak harus memakai `LLM_MODEL` global yang juga dipakai feature LLM lain.
 
-`CONTENT_ENRICHMENT_REASONING_ENABLED=false` mematikan thinking/reasoning hanya untuk model/provider yang parameternya dikenali aman. Untuk model non-reasoning seperti `qwen3.7-flash`, backend tidak mengirim parameter reasoning tambahan.
+`CONTENT_ENRICHMENT_REASONING_ENABLED=false` mengirim `extra_body.enable_thinking=false` pada request enrichment. Logic ini tidak lagi menebak dari nama model.
 
 Parser enrichment selalu memakai final answer dari `message.content`. `reasoning_content` hanya diperlakukan sebagai metadata/debug. Jika `message.content` kosong tetapi response punya `reasoning_content`, batch dikembalikan ke `PENDING` dan tidak di-parse sebagai JSON.
 

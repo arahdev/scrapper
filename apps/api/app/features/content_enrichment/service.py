@@ -44,16 +44,6 @@ GLOBAL_JOB_BATCH_SIZE = 30
 
 logger = logging.getLogger(__name__)
 
-REASONING_MODEL_CONFIGS = (
-    {
-        "providers": {"sumopod", "openrouter"},
-        "model_prefixes": ("qwen3",),
-        "non_reasoning_markers": ("flash",),
-        "disable_options": {"extra_body": {"enable_thinking": False}},
-    },
-)
-
-
 class ContentEnrichmentError(Exception):
     pass
 
@@ -359,21 +349,7 @@ def _content_enrichment_provider_options(config: LlmProviderConfig | None) -> di
         return None
     if settings.content_enrichment_reasoning_enabled:
         return None
-    return _reasoning_disable_options(config.provider, config.model)
-
-
-def _reasoning_disable_options(provider: str, model: str) -> dict[str, Any] | None:
-    normalized_provider = provider.strip().lower()
-    normalized_model = model.strip().lower()
-    for item in REASONING_MODEL_CONFIGS:
-        if normalized_provider not in item["providers"]:
-            continue
-        if not normalized_model.startswith(item["model_prefixes"]):
-            continue
-        if any(marker in normalized_model for marker in item["non_reasoning_markers"]):
-            return None
-        return dict(item["disable_options"])
-    return None
+    return {"extra_body": {"enable_thinking": False}}
 
 
 def _is_temporary_llm_response_failure(exc: LlmClientError) -> bool:

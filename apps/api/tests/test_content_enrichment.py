@@ -58,7 +58,7 @@ class ContentEnrichmentParserTests(unittest.TestCase):
         ):
             self.assertEqual(_configured_provider_and_model(), ("sumopod", "qwen3.7-flash"))
 
-    def test_non_reasoning_model_does_not_receive_reasoning_options(self) -> None:
+    def test_qwen_flash_disables_thinking_when_configured(self) -> None:
         config = LlmProviderConfig(
             provider="sumopod",
             api_key="sk-test",
@@ -71,7 +71,24 @@ class ContentEnrichmentParserTests(unittest.TestCase):
             default_temperature=0.7,
         )
 
-        self.assertIsNone(_content_enrichment_provider_options(config))
+        with patch("app.features.content_enrichment.service.settings.content_enrichment_reasoning_enabled", False):
+            self.assertEqual(_content_enrichment_provider_options(config), {"extra_body": {"enable_thinking": False}})
+
+    def test_reasoning_disabled_sends_disable_thinking_without_model_detection(self) -> None:
+        config = LlmProviderConfig(
+            provider="sumopod",
+            api_key="sk-test",
+            base_url="https://ai.sumopod.com/v1",
+            model="gpt-4o-mini",
+            timeout_seconds=60,
+            read_timeout_seconds=180,
+            max_retries=2,
+            default_max_tokens=512,
+            default_temperature=0.7,
+        )
+
+        with patch("app.features.content_enrichment.service.settings.content_enrichment_reasoning_enabled", False):
+            self.assertEqual(_content_enrichment_provider_options(config), {"extra_body": {"enable_thinking": False}})
 
     def test_reasoning_model_can_disable_thinking_when_configured(self) -> None:
         config = LlmProviderConfig(
