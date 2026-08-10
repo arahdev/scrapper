@@ -2,7 +2,7 @@ import { Empty, Flex, List, Progress, Typography } from "antd";
 
 import type { BreakdownItem } from "@/lib/api/types";
 
-import { formatNumber } from "../formatters";
+import { formatLabel, formatNumber } from "../formatters";
 
 export function BarList({ items, valueKey = "percent" }: { items: BreakdownItem[]; valueKey?: "percent" | "value" }) {
   if (!items.length) {
@@ -17,7 +17,7 @@ export function BarList({ items, valueKey = "percent" }: { items: BreakdownItem[
         <List.Item>
           <Flex className="progress-item" gap={12} align="center">
             <Typography.Text ellipsis className="progress-label">
-              {item.label}
+              {formatLabel(item.label)}
             </Typography.Text>
             <Progress
               percent={Math.max(4, (item[valueKey] / maxValue) * 100)}
@@ -34,4 +34,3 @@ export function BarList({ items, valueKey = "percent" }: { items: BreakdownItem[
     />
   );
 }
-

@@ -226,22 +226,33 @@ docker compose \
 Portal analytics memakai endpoint:
 
 - `GET /api/analytics/overview`
-- `GET /api/analytics/topics`
-- `GET /api/analytics/entities`
-- `GET /api/analytics/locations`
-- `GET /api/analytics/sources`
+- `GET /api/analytics/topics?page=1&page_size=20`
+- `GET /api/analytics/entities?page=1&page_size=20`
+- `GET /api/analytics/locations?page=1&page_size=20`
+- `GET /api/analytics/sources?page=1&page_size=20`
 - `GET /api/analytics/engagement`
 
 Endpoint backend asli:
 
 - `GET /analytics/overview`
-- `GET /analytics/topics`
-- `GET /analytics/entities`
-- `GET /analytics/locations`
-- `GET /analytics/sources`
+- `GET /analytics/topics?page=1&page_size=20`
+- `GET /analytics/entities?page=1&page_size=20`
+- `GET /analytics/locations?page=1&page_size=20`
+- `GET /analytics/sources?page=1&page_size=20`
 - `GET /analytics/engagement`
 
 Semua endpoint analytics dipasang dengan dependency `get_current_user`, sehingga tidak bisa diakses anonymous.
+
+Halaman `Topics`, `Entities`, `Locations`, dan `Sources` memakai endpoint detail paginated, bukan potongan top 5 dari overview. Response detail berisi:
+
+- `items`
+- `total`
+- `page`
+- `page_size`
+
+`page_size` maksimum 100. Overview tetap membatasi daftar ringkas untuk menjaga dashboard cepat terbaca.
+
+Menu `Reports` dibuat dari data overview filter aktif dan menyediakan tombol export CSV/JSON di browser.
 
 Landing public memakai endpoint agregat khusus:
 

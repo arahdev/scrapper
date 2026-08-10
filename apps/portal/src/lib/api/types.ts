@@ -65,6 +65,10 @@ export type BreakdownItem = {
   label: string;
   value: number;
   percent: number;
+  relevant?: number;
+  relevance_rate?: number;
+  comments?: number;
+  engagement?: number;
 };
 
 export type TopicTrendSeries = {
@@ -107,6 +111,27 @@ export type AnalyticsOverview = {
   top_sources: SourceAccountItem[];
   enrichment_coverage: EnrichmentCoverage;
   engagement_over_time: AnalyticsPoint[];
+};
+
+export type AnalyticsBreakdownResponse = {
+  filters: AnalyticsFilters;
+  items: BreakdownItem[];
+  total: number;
+  page: number;
+  page_size: number;
+};
+
+export type AnalyticsSourcesResponse = {
+  filters: AnalyticsFilters;
+  items: SourceAccountItem[];
+  total: number;
+  page: number;
+  page_size: number;
+};
+
+export type AnalyticsEngagementResponse = {
+  filters: AnalyticsFilters;
+  items: AnalyticsPoint[];
 };
 
 export type PublicLandingSummary = {

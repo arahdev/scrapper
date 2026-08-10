@@ -69,7 +69,7 @@ export default function AnalyticsPortal({ activePath, currentUser, navigate, onL
           }
         />
       ) : null}
-      {overview ? <AnalyticsContent activePath={activePath} overview={overview} /> : null}
+      {overview ? <AnalyticsContent activePath={activePath} overview={overview} query={query} /> : null}
     </AnalyticsShell>
   );
 }

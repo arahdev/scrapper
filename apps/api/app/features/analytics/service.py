@@ -10,7 +10,7 @@ from app.features.analytics.schemas import AnalyticsFilters, AnalyticsQuery
 
 DEFAULT_RANGE_DAYS = 7
 MAX_RANGE_DAYS = 90
-MAX_TOP_LIMIT = 50
+MAX_PAGE_SIZE = 100
 
 
 def resolve_filters(query: AnalyticsQuery) -> AnalyticsFilters:
@@ -46,25 +46,37 @@ def get_public_landing_summary(query: AnalyticsQuery) -> dict[str, Any]:
     return repository.get_public_landing_summary(resolve_filters(query))
 
 
-def get_topics(query: AnalyticsQuery, *, limit: int) -> dict[str, Any]:
-    return repository.get_breakdown(resolve_filters(query), "topics", limit=_safe_limit(limit))
+def get_topics(query: AnalyticsQuery, *, page: int, page_size: int) -> dict[str, Any]:
+    return _paginated(repository.get_breakdown, resolve_filters(query), "topics", page=page, page_size=page_size)
 
 
-def get_entities(query: AnalyticsQuery, *, limit: int) -> dict[str, Any]:
-    return repository.get_breakdown(resolve_filters(query), "entities", limit=_safe_limit(limit))
+def get_entities(query: AnalyticsQuery, *, page: int, page_size: int) -> dict[str, Any]:
+    return _paginated(repository.get_breakdown, resolve_filters(query), "entities", page=page, page_size=page_size)
 
 
-def get_locations(query: AnalyticsQuery, *, limit: int) -> dict[str, Any]:
-    return repository.get_breakdown(resolve_filters(query), "locations", limit=_safe_limit(limit))
+def get_locations(query: AnalyticsQuery, *, page: int, page_size: int) -> dict[str, Any]:
+    return _paginated(repository.get_breakdown, resolve_filters(query), "locations", page=page, page_size=page_size)
 
 
-def get_sources(query: AnalyticsQuery, *, limit: int) -> dict[str, Any]:
-    return repository.get_sources(resolve_filters(query), limit=_safe_limit(limit))
+def get_sources(query: AnalyticsQuery, *, page: int, page_size: int) -> dict[str, Any]:
+    filters = resolve_filters(query)
+    normalized_page, normalized_page_size, offset = _pagination(page, page_size)
+    response = repository.get_sources(filters, limit=normalized_page_size, offset=offset)
+    return {**response, "page": normalized_page, "page_size": normalized_page_size}
 
 
 def get_engagement(query: AnalyticsQuery) -> dict[str, Any]:
     return repository.get_engagement(resolve_filters(query))
 
 
-def _safe_limit(limit: int) -> int:
-    return min(max(limit, 1), MAX_TOP_LIMIT)
+def _paginated(fetcher: Any, filters: AnalyticsFilters, dimension: str, *, page: int, page_size: int) -> dict[str, Any]:
+    normalized_page, normalized_page_size, offset = _pagination(page, page_size)
+    response = fetcher(filters, dimension, limit=normalized_page_size, offset=offset)
+    return {**response, "page": normalized_page, "page_size": normalized_page_size}
+
+
+def _pagination(page: int, page_size: int) -> tuple[int, int, int]:
+    normalized_page = max(page, 1)
+    normalized_page_size = min(max(page_size, 1), MAX_PAGE_SIZE)
+    offset = (normalized_page - 1) * normalized_page_size
+    return normalized_page, normalized_page_size, offset

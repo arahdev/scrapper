@@ -53,33 +53,37 @@ def landing_summary(query: AnalyticsQuery = Depends(analytics_query)) -> Respons
 @router.get("/topics", response_model=ApiSuccessResponse[AnalyticsBreakdownResponse])
 def topics(
     query: AnalyticsQuery = Depends(analytics_query),
-    limit: int = Query(default=20, ge=1, le=50),
+    page: int = Query(default=1, ge=1),
+    page_size: int = Query(default=20, ge=1, le=100),
 ) -> Response:
-    return success_response(service.get_topics(query, limit=limit), message="Topik analytics berhasil diambil.")
+    return success_response(service.get_topics(query, page=page, page_size=page_size), message="Topik analytics berhasil diambil.")
 
 
 @router.get("/entities", response_model=ApiSuccessResponse[AnalyticsBreakdownResponse])
 def entities(
     query: AnalyticsQuery = Depends(analytics_query),
-    limit: int = Query(default=20, ge=1, le=50),
+    page: int = Query(default=1, ge=1),
+    page_size: int = Query(default=20, ge=1, le=100),
 ) -> Response:
-    return success_response(service.get_entities(query, limit=limit), message="Entity analytics berhasil diambil.")
+    return success_response(service.get_entities(query, page=page, page_size=page_size), message="Entity analytics berhasil diambil.")
 
 
 @router.get("/locations", response_model=ApiSuccessResponse[AnalyticsBreakdownResponse])
 def locations(
     query: AnalyticsQuery = Depends(analytics_query),
-    limit: int = Query(default=20, ge=1, le=50),
+    page: int = Query(default=1, ge=1),
+    page_size: int = Query(default=20, ge=1, le=100),
 ) -> Response:
-    return success_response(service.get_locations(query, limit=limit), message="Lokasi analytics berhasil diambil.")
+    return success_response(service.get_locations(query, page=page, page_size=page_size), message="Lokasi analytics berhasil diambil.")
 
 
 @router.get("/sources", response_model=ApiSuccessResponse[AnalyticsSourcesResponse])
 def sources(
     query: AnalyticsQuery = Depends(analytics_query),
-    limit: int = Query(default=20, ge=1, le=50),
+    page: int = Query(default=1, ge=1),
+    page_size: int = Query(default=20, ge=1, le=100),
 ) -> Response:
-    return success_response(service.get_sources(query, limit=limit), message="Source analytics berhasil diambil.")
+    return success_response(service.get_sources(query, page=page, page_size=page_size), message="Source analytics berhasil diambil.")
 
 
 @router.get("/engagement", response_model=ApiSuccessResponse[AnalyticsEngagementResponse])

@@ -1,4 +1,5 @@
-import { Avatar, Button, Card, Flex, Input, Layout, Menu, Typography } from "antd";
+import { useState, type ReactNode } from "react";
+import { Avatar, Button, Card, Descriptions, Flex, Input, Layout, Menu, Modal, Typography } from "antd";
 import {
   BankOutlined,
   DatabaseOutlined,
@@ -11,7 +12,6 @@ import {
   SettingOutlined,
   UsergroupAddOutlined,
 } from "@ant-design/icons";
-import type { ReactNode } from "react";
 
 import type { PortalUser } from "@/lib/api/types";
 
@@ -52,9 +52,11 @@ export function AnalyticsShell({
   pageTitle: string;
   search: string;
 }) {
+  const [settingsOpen, setSettingsOpen] = useState(false);
+
   return (
     <Layout className="analytics-app">
-      <Layout.Sider className="analytics-sidebar" width={220} breakpoint="lg" collapsedWidth={0}>
+      <Layout.Sider className="analytics-sidebar" width={244} breakpoint="lg" collapsedWidth={0}>
         <button className="brand-button" onClick={() => navigate("/")}>
           <span className="brand-mark">m</span>
           <span>Social Intelligence</span>
@@ -79,7 +81,7 @@ export function AnalyticsShell({
             <span>{currentUser.role}</span>
           </div>
         </Card>
-        <button className="sidebar-action">
+        <button className="sidebar-action" onClick={() => setSettingsOpen(true)}>
           <SettingOutlined />
           <span>Pengaturan</span>
         </button>
@@ -108,7 +110,24 @@ export function AnalyticsShell({
 
         {children}
       </Layout.Content>
+
+      <Modal
+        title="Pengaturan Portal"
+        open={settingsOpen}
+        onCancel={() => setSettingsOpen(false)}
+        footer={
+          <Button type="primary" onClick={() => setSettingsOpen(false)}>
+            Tutup
+          </Button>
+        }
+      >
+        <Descriptions column={1} size="small" bordered>
+          <Descriptions.Item label="User">{currentUser.name || currentUser.display_name || currentUser.email}</Descriptions.Item>
+          <Descriptions.Item label="Email">{currentUser.email}</Descriptions.Item>
+          <Descriptions.Item label="Role">{currentUser.role}</Descriptions.Item>
+          <Descriptions.Item label="Status">{currentUser.status}</Descriptions.Item>
+        </Descriptions>
+      </Modal>
     </Layout>
   );
 }
-

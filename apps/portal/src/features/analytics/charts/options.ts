@@ -1,7 +1,7 @@
 import type { AnalyticsPoint, EnrichmentCoverage, TopicTrendSeries } from "@/lib/api/types";
 
 import type { EngagementMetric } from "../constants";
-import { formatNumber, formatShortDate } from "../formatters";
+import { formatLabel, formatNumber, formatShortDate } from "../formatters";
 
 export function lineOption(points: AnalyticsPoint[], key: keyof AnalyticsPoint, color: string) {
   return {
@@ -44,7 +44,7 @@ export function topicTrendOption(series: TopicTrendSeries[]) {
     xAxis: { type: "category", boundaryGap: false, data: dates, axisLabel: { color: "#66708b" } },
     yAxis: { type: "value", splitLine: { lineStyle: { color: "#edf2fb" } }, axisLabel: { color: "#66708b" } },
     series: series.map((item) => ({
-      name: item.topic,
+      name: formatLabel(item.topic),
       type: "line",
       smooth: true,
       symbolSize: 5,
@@ -110,4 +110,3 @@ export function coverageOption(coverage: EnrichmentCoverage) {
     ],
   };
 }
-

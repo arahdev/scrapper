@@ -1,5 +1,5 @@
 import { request } from "./client";
-import type { AnalyticsOverview } from "./types";
+import type { AnalyticsBreakdownResponse, AnalyticsEngagementResponse, AnalyticsOverview, AnalyticsSourcesResponse } from "./types";
 
 export type AnalyticsQuery = {
   dateRange: string;
@@ -42,4 +42,26 @@ export function buildAnalyticsParams(query: AnalyticsQuery) {
 
 export function getAnalyticsOverview(query: AnalyticsQuery) {
   return request<AnalyticsOverview>(`/analytics/overview?${buildAnalyticsParams(query).toString()}`);
+}
+
+export function getAnalyticsBreakdown(
+  dimension: "topics" | "entities" | "locations",
+  query: AnalyticsQuery,
+  pagination: { page: number; pageSize: number },
+) {
+  const params = buildAnalyticsParams(query);
+  params.set("page", String(pagination.page));
+  params.set("page_size", String(pagination.pageSize));
+  return request<AnalyticsBreakdownResponse>(`/analytics/${dimension}?${params.toString()}`);
+}
+
+export function getAnalyticsSources(query: AnalyticsQuery, pagination: { page: number; pageSize: number }) {
+  const params = buildAnalyticsParams(query);
+  params.set("page", String(pagination.page));
+  params.set("page_size", String(pagination.pageSize));
+  return request<AnalyticsSourcesResponse>(`/analytics/sources?${params.toString()}`);
+}
+
+export function getAnalyticsEngagement(query: AnalyticsQuery) {
+  return request<AnalyticsEngagementResponse>(`/analytics/engagement?${buildAnalyticsParams(query).toString()}`);
 }

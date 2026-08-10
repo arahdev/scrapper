@@ -89,7 +89,7 @@ def get_public_landing_summary(filters: AnalyticsFilters) -> dict[str, Any]:
     }
 
 
-def get_breakdown(filters: AnalyticsFilters, dimension: str, *, limit: int = 20) -> dict[str, Any]:
+def get_breakdown(filters: AnalyticsFilters, dimension: str, *, limit: int = 20, offset: int = 0) -> dict[str, Any]:
     field_by_dimension = {
         "topics": "primary_topic",
         "entities": "main_entity",
@@ -97,15 +97,15 @@ def get_breakdown(filters: AnalyticsFilters, dimension: str, *, limit: int = 20)
     }
     with db_connection() as connection:
         with connection.cursor() as cursor:
-            items = _fetch_breakdown(cursor, filters, field_by_dimension[dimension], limit)
-    return {"filters": filters, "items": items}
+            items, total = _fetch_breakdown_page(cursor, filters, field_by_dimension[dimension], limit, offset)
+    return {"filters": filters, "items": items, "total": total}
 
 
-def get_sources(filters: AnalyticsFilters, *, limit: int = 20) -> dict[str, Any]:
+def get_sources(filters: AnalyticsFilters, *, limit: int = 20, offset: int = 0) -> dict[str, Any]:
     with db_connection() as connection:
         with connection.cursor() as cursor:
-            items = _fetch_sources(cursor, filters, limit)
-    return {"filters": filters, "items": items}
+            items, total = _fetch_sources_page(cursor, filters, limit, offset)
+    return {"filters": filters, "items": items, "total": total}
 
 
 def get_engagement(filters: AnalyticsFilters) -> dict[str, Any]:
@@ -263,27 +263,73 @@ def _fetch_time_series(cursor: Any, filters: AnalyticsFilters) -> list[dict[str,
 
 
 def _fetch_breakdown(cursor: Any, filters: AnalyticsFilters, field: str, limit: int) -> list[dict[str, Any]]:
+    items, _total = _fetch_breakdown_page(cursor, filters, field, limit, 0)
+    return items
+
+
+def _fetch_breakdown_page(
+    cursor: Any,
+    filters: AnalyticsFilters,
+    field: str,
+    limit: int,
+    offset: int,
+) -> tuple[list[dict[str, Any]], int]:
     if field not in {"primary_topic", "main_entity", "location"}:
         raise ValueError("Unsupported analytics breakdown field.")
     cte, params = _filtered_cte(filters)
     cursor.execute(
         cte
         + f"""
+        , grouped as (
+            select
+                coalesce(nullif(trim({field}), ''), 'Tidak diketahui') as label,
+                count(*)::integer as value,
+                count(*) filter (where should_enrich is true)::integer as relevant,
+                coalesce(sum(comments), 0)::integer as comments,
+                coalesce(sum(likes + comments + shares + views + reposts), 0)::integer as engagement
+            from filtered
+            group by label
+        ),
+        totals as (
+            select
+                coalesce(sum(value), 0)::integer as total_value,
+                count(*)::integer as total_groups
+            from grouped
+        )
         select
-            coalesce(nullif(trim({field}), ''), 'Tidak diketahui') as label,
-            count(*)::integer as value,
-            round((count(*) * 100.0 / nullif(sum(count(*)) over (), 0))::numeric, 1) as percent
-        from filtered
-        group by label
+            grouped.label,
+            grouped.value,
+            round((grouped.value * 100.0 / nullif(totals.total_value, 0))::numeric, 1) as percent,
+            grouped.relevant,
+            round((grouped.relevant * 100.0 / nullif(grouped.value, 0))::numeric, 1) as relevance_rate,
+            grouped.comments,
+            grouped.engagement,
+            totals.total_groups
+        from grouped
+        cross join totals
         order by value desc, label asc
         limit %s
+        offset %s
         """,
-        [*params, limit],
+        [*params, limit, offset],
     )
-    return [
-        {"label": row[0], "value": int(row[1] or 0), "percent": float(row[2] or 0)}
-        for row in cursor.fetchall()
-    ]
+    rows = cursor.fetchall()
+    total = int(rows[0][7] or 0) if rows else 0
+    return (
+        [
+            {
+                "label": row[0],
+                "value": int(row[1] or 0),
+                "percent": float(row[2] or 0),
+                "relevant": int(row[3] or 0),
+                "relevance_rate": float(row[4] or 0),
+                "comments": int(row[5] or 0),
+                "engagement": int(row[6] or 0),
+            }
+            for row in rows
+        ],
+        total,
+    )
 
 
 def _fetch_topic_trend(cursor: Any, filters: AnalyticsFilters, topics: list[str]) -> list[dict[str, Any]]:
@@ -326,24 +372,46 @@ def _fetch_topic_trend(cursor: Any, filters: AnalyticsFilters, topics: list[str]
 
 
 def _fetch_sources(cursor: Any, filters: AnalyticsFilters, limit: int) -> list[dict[str, Any]]:
+    items, _total = _fetch_sources_page(cursor, filters, limit, 0)
+    return items
+
+
+def _fetch_sources_page(
+    cursor: Any,
+    filters: AnalyticsFilters,
+    limit: int,
+    offset: int,
+) -> tuple[list[dict[str, Any]], int]:
     cte, params = _filtered_cte(filters)
     cursor.execute(
         cte
         + """
+        , grouped as (
+            select
+                coalesce(nullif(trim(author_username), ''), 'Tidak diketahui') as account,
+                count(*)::integer as content,
+                count(*) filter (where should_enrich is true)::integer as relevant,
+                coalesce(sum(likes + comments + shares + views + reposts), 0)::integer as engagement
+            from filtered
+            group by account
+        )
         select
-            coalesce(nullif(trim(author_username), ''), 'Tidak diketahui') as account,
-            count(*)::integer as content,
-            count(*) filter (where should_enrich is true)::integer as relevant,
-            coalesce(sum(likes + comments + shares + views + reposts), 0)::integer as engagement
-        from filtered
-        group by account
+            account,
+            content,
+            relevant,
+            engagement,
+            count(*) over ()::integer as total_groups
+        from grouped
         order by content desc, engagement desc, account asc
         limit %s
+        offset %s
         """,
-        [*params, limit],
+        [*params, limit, offset],
     )
     items = []
-    for row in cursor.fetchall():
+    rows = cursor.fetchall()
+    total = int(rows[0][4] or 0) if rows else 0
+    for row in rows:
         content = int(row[1] or 0)
         relevant = int(row[2] or 0)
         items.append(
@@ -355,7 +423,7 @@ def _fetch_sources(cursor: Any, filters: AnalyticsFilters, limit: int) -> list[d
                 "engagement": int(row[3] or 0),
             }
         )
-    return items
+    return items, total
 
 
 def _fetch_coverage(cursor: Any, filters: AnalyticsFilters) -> dict[str, Any]:

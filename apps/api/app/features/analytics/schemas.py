@@ -41,6 +41,10 @@ class AnalyticsBreakdownItem(BaseModel):
     label: str
     value: int
     percent: float
+    relevant: int = 0
+    relevance_rate: float = 0
+    comments: int = 0
+    engagement: int = 0
 
 
 class TopicTrendSeries(BaseModel):
@@ -99,11 +103,17 @@ class PublicLandingSummaryResponse(BaseModel):
 class AnalyticsBreakdownResponse(BaseModel):
     filters: AnalyticsFilters
     items: list[AnalyticsBreakdownItem]
+    total: int = 0
+    page: int = 1
+    page_size: int = 20
 
 
 class AnalyticsSourcesResponse(BaseModel):
     filters: AnalyticsFilters
     items: list[SourceAccountItem]
+    total: int = 0
+    page: int = 1
+    page_size: int = 20
 
 
 class AnalyticsEngagementResponse(BaseModel):
