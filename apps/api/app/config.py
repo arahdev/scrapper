@@ -63,6 +63,7 @@ class Settings(BaseSettings):
     content_enrichment_max_retries: int = 2
     content_enrichment_timeout_max_attempts: int = 1
     content_enrichment_llm_model: str = "MiniMax-M2.7-highspeed"
+    content_enrichment_log_llm_payloads: bool = False
     content_enrichment_reasoning_enabled: bool = True
     content_enrichment_reasoning_disable_mode: Literal["none", "qwen_enable_thinking"] = "none"
     issue_detection_embedding_model: str = "intfloat/multilingual-e5-small"

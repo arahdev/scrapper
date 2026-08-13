@@ -689,11 +689,13 @@ def _request_and_parse_llm_batch(
     retry_attempt: int,
     split_depth: int,
 ) -> tuple[list[dict[str, Any]], dict[str, int | None], str | None, int]:
-    logger.info(
+    request_log_message = (
         "Content enrichment LLM request: batch_size=%s content_ids=%s "
         "estimated_input_tokens=%s requested_output_tokens=%s actual_prompt_tokens=%s "
         "actual_completion_tokens=%s finish_reason=%s retry_attempt=%s split_depth=%s "
-        "status=request prompt_input=%s",
+        "status=request"
+    )
+    request_log_args: list[Any] = [
         len(batch.candidates),
         batch.content_ids,
         batch.estimated_input_tokens,
@@ -703,8 +705,11 @@ def _request_and_parse_llm_batch(
         None,
         retry_attempt,
         split_depth,
-        _truncate_log_text(batch.prompt_input),
-    )
+    ]
+    if settings.content_enrichment_log_llm_payloads:
+        request_log_message += " prompt_input=%s"
+        request_log_args.append(_truncate_log_text(batch.prompt_input))
+    logger.info(request_log_message, *request_log_args)
     provider_options = _content_enrichment_provider_options()
     logger.warning(
         "Content enrichment reasoning request options: provider=%s model=%s "
@@ -740,11 +745,13 @@ def _request_and_parse_llm_batch(
         if not settings.content_enrichment_reasoning_enabled and reasoning_content_present
         else "ok",
     )
-    logger.info(
+    response_log_message = (
         "Content enrichment LLM response: batch_size=%s content_ids=%s "
         "estimated_input_tokens=%s requested_output_tokens=%s actual_prompt_tokens=%s "
         "actual_completion_tokens=%s finish_reason=%s retry_attempt=%s split_depth=%s "
-        "output_length=%s status=response response=%s",
+        "output_length=%s status=response"
+    )
+    response_log_args: list[Any] = [
         len(batch.candidates),
         batch.content_ids,
         batch.estimated_input_tokens,
@@ -755,8 +762,11 @@ def _request_and_parse_llm_batch(
         retry_attempt,
         split_depth,
         output_length,
-        _truncate_log_text(llm_result.content),
-    )
+    ]
+    if settings.content_enrichment_log_llm_payloads:
+        response_log_message += " response=%s"
+        response_log_args.append(_truncate_log_text(llm_result.content))
+    logger.info(response_log_message, *response_log_args)
     if finish_reason == "length":
         exc = LLMOutputTruncatedError("LLM response terpotong karena finish_reason=length.")
         exc.token_counts = token_counts
@@ -798,12 +808,14 @@ def _mark_batch_failed(
     output_length: int | None,
     output_text: str | None,
 ) -> None:
-    logger.warning(
+    failure_log_message = (
         "Content enrichment batch failed: platform=%s provider=%s model=%s "
         "prompt_version=%s batch_number=%s batch_size=%s content_ids=%s "
         "estimated_input_tokens=%s requested_output_tokens=%s actual_prompt_tokens=%s "
         "actual_completion_tokens=%s finish_reason=%s retry_attempt=%s split_depth=%s "
-        "output_length=%s status=failed error=%s prompt_input=%s llm_output=%s",
+        "output_length=%s status=failed error=%s"
+    )
+    failure_log_args: list[Any] = [
         platform,
         provider,
         model_name,
@@ -820,8 +832,18 @@ def _mark_batch_failed(
         split_depth,
         output_length,
         exc,
-        _truncate_log_text(batch.prompt_input),
-        _truncate_log_text(output_text or ""),
+    ]
+    if settings.content_enrichment_log_llm_payloads:
+        failure_log_message += " prompt_input=%s llm_output=%s"
+        failure_log_args.extend(
+            [
+                _truncate_log_text(batch.prompt_input),
+                _truncate_log_text(output_text or ""),
+            ]
+        )
+    logger.warning(
+        failure_log_message,
+        *failure_log_args,
         exc_info=not isinstance(exc, (ContentEnrichmentError, LlmClientError)),
     )
     mark_content_enrichments_failed(
@@ -849,12 +871,14 @@ def _mark_batch_pending(
     output_length: int | None,
     output_text: str | None,
 ) -> None:
-    logger.warning(
+    pending_log_message = (
         "Content enrichment batch temporary failure: platform=%s provider=%s model=%s "
         "prompt_version=%s batch_number=%s batch_size=%s content_ids=%s "
         "estimated_input_tokens=%s requested_output_tokens=%s actual_prompt_tokens=%s "
         "actual_completion_tokens=%s finish_reason=%s retry_attempt=%s split_depth=%s "
-        "output_length=%s status=pending error=%s prompt_input=%s llm_output=%s",
+        "output_length=%s status=pending error=%s"
+    )
+    pending_log_args: list[Any] = [
         platform,
         provider,
         model_name,
@@ -871,8 +895,18 @@ def _mark_batch_pending(
         split_depth,
         output_length,
         exc,
-        _truncate_log_text(batch.prompt_input),
-        _truncate_log_text(output_text or ""),
+    ]
+    if settings.content_enrichment_log_llm_payloads:
+        pending_log_message += " prompt_input=%s llm_output=%s"
+        pending_log_args.extend(
+            [
+                _truncate_log_text(batch.prompt_input),
+                _truncate_log_text(output_text or ""),
+            ]
+        )
+    logger.warning(
+        pending_log_message,
+        *pending_log_args,
         exc_info=False,
     )
     mark_content_enrichments_pending(
