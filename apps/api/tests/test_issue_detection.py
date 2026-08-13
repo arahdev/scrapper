@@ -725,6 +725,7 @@ class IssueDetectionRepositoryTests(unittest.TestCase):
         self.assertIn("e.enrichment_status = 'done'", normalized)
         self.assertIn("e.should_enrich = true", normalized)
         self.assertIn("ass.issue_id is null", normalized)
+        self.assertIn("order by coalesce(c.published_at, c.created_at) desc, c.id desc", normalized)
         self.assertIn("for update of c skip locked", normalized)
         self.assertEqual(params[0], "intfloat/multilingual-e5-small")
         self.assertEqual(params[1], "issue-embedding-v1")

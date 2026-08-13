@@ -748,7 +748,7 @@ def claim_embedding_candidates(
                       and c.platform = %s
                       and c.caption_clean is not null
                       and btrim(c.caption_clean) <> ''
-                    order by c.id asc
+                    order by coalesce(c.published_at, c.created_at) desc, c.id desc
                     limit %s
                     for update of c skip locked
                 ),
@@ -788,7 +788,7 @@ def claim_embedding_candidates(
                     order by e.processed_at desc nulls last, e.id desc
                     limit 1
                 ) e on true
-                order by c.id asc
+                order by coalesce(c.published_at, c.created_at) desc, c.id desc
                 """,
                 (
                     embedding_model,
@@ -995,7 +995,7 @@ def list_assignment_candidates(
                   and emb.embedding is not null
                   and {assignment_clause}
                   and coalesce(c.published_at, c.created_at) >= now() - %s::interval
-                order by c.id asc
+                order by coalesce(c.published_at, c.created_at) desc, c.id desc
                 limit %s
                 """,
                 (assignment_version, platform, embedding_model, embedding_version, f"{window_days} days", limit),
