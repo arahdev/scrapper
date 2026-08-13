@@ -180,9 +180,9 @@ npm run dev
 
 Frontend sekarang sudah disiapkan untuk fondasi `Tailwind CSS + shadcn/ui` style components. Setelah pull perubahan terbaru, jalankan `npm install` lagi di `apps/web` untuk mengunduh dependency baru sebelum `npm run dev`.
 
-### Landing Page
+### Portal
 ```bash
-cd apps/landing
+cd apps/portal
 python3 -m http.server 4173
 ```
 

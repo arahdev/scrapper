@@ -98,6 +98,8 @@ services:
     restart: unless-stopped
     env_file:
       - ../env/api.env
+    environment:
+      - TZ=Asia/Jakarta
     command:
       - sh
       - -c
@@ -122,6 +124,8 @@ services:
     restart: unless-stopped
     env_file:
       - ../env/api.env
+    environment:
+      - TZ=Asia/Jakarta
     command: ["celery", "-A", "app.celery_app.celery_app", "beat", "--loglevel=INFO"]
     depends_on:
       instagram-worker-1:
@@ -151,13 +155,18 @@ services:
     networks:
       - app_network
 
-  landing:
-    image: scrapper-landing:latest
+  portal:
+    image: scrapper-portal:latest
     build:
       context: ../..
-      dockerfile: apps/landing/Dockerfile
-    container_name: scrapper_landing
+      dockerfile: apps/portal/Dockerfile
+    container_name: scrapper_portal
     restart: unless-stopped
+    env_file:
+      - ../env/portal.env
+    depends_on:
+      api:
+        condition: service_healthy
     ports:
       - "127.0.0.1:4173:80"
     networks:

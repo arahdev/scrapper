@@ -12,8 +12,12 @@ class Settings(BaseSettings):
     database_url: str = "postgresql://postgres:postgres@localhost:5432/analytics"
     redis_url: str = "redis://localhost:6379/0"
     redis_key_prefix: str = "scraping_data:"
+    celery_timezone: str = "Asia/Jakarta"
     auth_jwt_secret: str = ""
     auth_access_token_ttl_minutes: int = 60
+    auth_access_cookie_name: str = "analytics_access_token"
+    auth_access_cookie_secure: bool = True
+    auth_access_cookie_samesite: Literal["lax", "strict", "none"] = "lax"
     auth_refresh_token_ttl_days: int = 30
     auth_refresh_cookie_name: str = "analytics_refresh_token"
     auth_refresh_cookie_secure: bool = True
@@ -22,6 +26,8 @@ class Settings(BaseSettings):
     auth_login_window_minutes: int = 15
     auth_login_lockout_minutes: int = 15
     api_cors_allowed_origins: str = ""
+    google_oauth_client_id: str = ""
+    google_tokeninfo_timeout_seconds: float = 5.0
     worker_request_timeout_seconds: int = 1500
     content_crawl_job_stale_after_hours: int = 6
     instagram_worker_url: str = "http://localhost:8010"
@@ -47,6 +53,7 @@ class Settings(BaseSettings):
     llm_max_retries: int = 2
     llm_default_max_tokens: int = 512
     llm_default_temperature: float = 0.7
+    llm_log_payloads: bool = False
     content_enrichment_max_items_per_batch: int = 30
     content_enrichment_max_input_tokens: int = 12000
     content_enrichment_max_text_tokens_per_item: int = 600
@@ -57,6 +64,7 @@ class Settings(BaseSettings):
     content_enrichment_max_retries: int = 2
     content_enrichment_timeout_max_attempts: int = 1
     content_enrichment_llm_model: str = "MiniMax-M2.7-highspeed"
+    content_enrichment_log_llm_payloads: bool = False
     content_enrichment_reasoning_enabled: bool = True
     content_enrichment_reasoning_disable_mode: Literal["none", "qwen_enable_thinking"] = "none"
     issue_detection_embedding_model: str = "intfloat/multilingual-e5-small"
@@ -160,6 +168,8 @@ class Settings(BaseSettings):
 
         if self.auth_refresh_cookie_samesite == "none" and not self.auth_refresh_cookie_secure:
             raise ValueError("AUTH_REFRESH_COOKIE_SECURE wajib true saat SameSite=None dipakai.")
+        if self.auth_access_cookie_samesite == "none" and not self.auth_access_cookie_secure:
+            raise ValueError("AUTH_ACCESS_COOKIE_SECURE wajib true saat SameSite=None dipakai.")
 
         if self.auth_login_max_failures < 1:
             raise ValueError("AUTH_LOGIN_MAX_FAILURES minimal 1.")
@@ -167,6 +177,8 @@ class Settings(BaseSettings):
             raise ValueError("AUTH_LOGIN_WINDOW_MINUTES minimal 1.")
         if self.auth_login_lockout_minutes < 1:
             raise ValueError("AUTH_LOGIN_LOCKOUT_MINUTES minimal 1.")
+        if self.google_tokeninfo_timeout_seconds <= 0:
+            raise ValueError("GOOGLE_TOKENINFO_TIMEOUT_SECONDS harus lebih besar dari 0.")
         if self.pipeline_auto_interval_hours < 1:
             raise ValueError("PIPELINE_AUTO_INTERVAL_HOURS minimal 1.")
         if self.pipeline_scheduler_poll_seconds < 1:

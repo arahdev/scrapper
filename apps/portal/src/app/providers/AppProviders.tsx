@@ -1,0 +1,15 @@
+import type { ReactNode } from "react";
+import { App as AntApp, ConfigProvider } from "antd";
+import { portalTheme } from "../theme/antdTheme";
+
+type AppProvidersProps = {
+  children: ReactNode;
+};
+
+export default function AppProviders({ children }: AppProvidersProps) {
+  return (
+    <ConfigProvider theme={portalTheme} componentSize="middle">
+      <AntApp>{children}</AntApp>
+    </ConfigProvider>
+  );
+}
