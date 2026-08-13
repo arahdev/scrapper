@@ -1820,10 +1820,15 @@ def _cluster_pending(payload: IssueDetectionRunRequest) -> list[IssueCluster]:
                     window_end=window_end,
                 )
                 if cluster is not None:
-                    clusters.append(cluster)
-                    clustered_content_ids.update(int(item["id"]) for item in cluster.members)
+                    refined_clusters = _refine_candidate_clusters([cluster])
+                    clusters.extend(refined_clusters)
+                    clustered_content_ids.update(
+                        int(item["id"])
+                        for refined_cluster in refined_clusters
+                        for item in refined_cluster.members
+                    )
                     if len(clusters) >= settings.issue_detection_max_clusters_per_run:
-                        return clusters
+                        return clusters[: settings.issue_detection_max_clusters_per_run]
     return clusters
 
 
@@ -2043,6 +2048,171 @@ def _cluster_from_stored(item: dict[str, Any]) -> IssueCluster:
         cluster_diameter=metrics["cluster_diameter"],
         detected_subcluster_count=int(item.get("detected_subcluster_count") or 1),
         representative_content_ids=[int(member["id"]) for member in representatives],
+        subtopic_distribution=_subtopic_distribution(members),
+        subtopic_consistency_ratio=_subtopic_consistency_ratio(members),
+    )
+
+
+def _refine_candidate_clusters(clusters: list[IssueCluster]) -> list[IssueCluster]:
+    if not clusters:
+        return []
+    refined: list[IssueCluster] = []
+    unchanged = 0
+    split = 0
+    singleton_pending = 0
+    groups_below_min_size = 0
+    for cluster in clusters:
+        groups = _refined_member_groups(cluster.members)
+        eligible_groups = [
+            group
+            for group in groups
+            if len(group) >= settings.issue_refinement_min_group_size
+        ]
+        singleton_pending += sum(1 for group in groups if len(group) == 1)
+        groups_below_min_size += sum(1 for group in groups if 1 < len(group) < settings.issue_refinement_min_group_size)
+        if len(eligible_groups) == 1 and len(eligible_groups[0]) == len(cluster.members):
+            unchanged += 1
+            refined.append(cluster)
+            continue
+        split += 1
+        logger.warning(
+            "Issue detection cluster refinement split: coarse_cluster_id=%s original_member_ids=%s refined_groups=%s min_group_size=%s",
+            cluster.cluster_id,
+            [int(item["id"]) for item in cluster.members],
+            [[int(item["id"]) for item in group] for group in groups],
+            settings.issue_refinement_min_group_size,
+        )
+        for index, group in enumerate(eligible_groups, start=1):
+            refined.append(_refined_cluster_from_members(cluster, group, index=index, group_count=len(groups)))
+    logger.warning(
+        "Issue detection cluster refinement finished: coarse_clusters=%s coarse_members=%s clusters_unchanged=%s clusters_split=%s refined_clusters=%s refined_members=%s singleton_pending=%s groups_below_min_size=%s",
+        len(clusters),
+        sum(len(cluster.members) for cluster in clusters),
+        unchanged,
+        split,
+        len(refined),
+        sum(len(cluster.members) for cluster in refined),
+        singleton_pending,
+        groups_below_min_size,
+    )
+    return refined
+
+
+def _refined_member_groups(members: list[dict[str, Any]]) -> list[list[dict[str, Any]]]:
+    if len(members) < settings.issue_refinement_min_group_size:
+        return [members]
+    try:
+        vectors = _encode_texts(
+            [_build_embedding_input(_refinement_event_representation(member)) for member in members]
+        )
+    except Exception:
+        logger.exception(
+            "Issue detection cluster refinement skipped: reason=event_representation_embedding_failed member_ids=%s",
+            [int(item["id"]) for item in members],
+        )
+        return [members]
+    adjacency: dict[int, set[int]] = {index: set() for index in range(len(members))}
+    for left_index, left in enumerate(members):
+        for right_index in range(left_index + 1, len(members)):
+            right = members[right_index]
+            similarity = _cosine(vectors[left_index], vectors[right_index])
+            anchors = _refinement_shared_anchors(left, right)
+            if similarity >= settings.issue_refinement_similarity_high or (
+                similarity >= settings.issue_refinement_similarity_low and anchors
+            ):
+                adjacency[left_index].add(right_index)
+                adjacency[right_index].add(left_index)
+    groups: list[list[dict[str, Any]]] = []
+    visited: set[int] = set()
+    for index in range(len(members)):
+        if index in visited:
+            continue
+        stack = [index]
+        component: list[int] = []
+        visited.add(index)
+        while stack:
+            current = stack.pop()
+            component.append(current)
+            for neighbor in sorted(adjacency[current]):
+                if neighbor in visited:
+                    continue
+                visited.add(neighbor)
+                stack.append(neighbor)
+        groups.append([members[item_index] for item_index in sorted(component)])
+    return groups
+
+
+def _refinement_event_representation(member: dict[str, Any]) -> str:
+    parts = [
+        f"event: {str(member.get('main_event') or '').strip()}",
+        f"entity: {str(member.get('main_entity') or '').strip()}",
+        f"location: {str(member.get('location') or '').strip()}",
+        f"date: {_normalize_event_date(member.get('event_date')) or ''}",
+    ]
+    if not str(member.get("main_event") or "").strip():
+        parts.append(f"text: {_limit_text_tokens(str(member.get('caption_clean') or ''), 80)}")
+    return "\n".join(parts)
+
+
+def _refinement_shared_anchors(left: dict[str, Any], right: dict[str, Any]) -> list[str]:
+    anchors: list[str] = []
+    left_event = _normalize_fact_text(left.get("main_event"))
+    right_event = _normalize_fact_text(right.get("main_event"))
+    if left_event and right_event:
+        left_tokens = set(_fact_tokens(left_event))
+        right_tokens = set(_fact_tokens(right_event))
+        if left_tokens and right_tokens:
+            overlap = len(left_tokens & right_tokens) / max(1, min(len(left_tokens), len(right_tokens)))
+            if overlap >= 0.25:
+                anchors.append("event_context")
+    left_location = _normalize_fact_text(left.get("location"))
+    right_location = _normalize_fact_text(right.get("location"))
+    if left_location and right_location and _facts_similar(left_location, right_location):
+        anchors.append("location")
+    date_relation = _event_date_relation(left.get("event_date"), right.get("event_date"))
+    if date_relation == "CONSISTENT":
+        anchors.append("event_date")
+    left_entity = _normalize_fact_text(left.get("main_entity"))
+    right_entity = _normalize_fact_text(right.get("main_entity"))
+    if left_entity and right_entity and _facts_similar(left_entity, right_entity):
+        anchors.append("entity")
+    return anchors
+
+
+def _refined_cluster_from_members(
+    cluster: IssueCluster,
+    members: list[dict[str, Any]],
+    *,
+    index: int,
+    group_count: int,
+) -> IssueCluster:
+    vectors = [member["embedding"] for member in members]
+    metrics = _cluster_quality_metrics(vectors)
+    centroid = _centroid(vectors)
+    representatives = _representative_members(members, centroid)
+    window_start = cluster.window_start or datetime.now(UTC)
+    window_end = cluster.window_end or window_start
+    label = int(sha1(f"{cluster.cluster_id}:{index}".encode("utf-8")).hexdigest()[:6], 16)
+    return replace(
+        cluster,
+        cluster_id=_build_cluster_id(
+            topic=cluster.primary_topic,
+            subtopic=_dominant_subtopic(members),
+            window_start=window_start,
+            window_end=window_end,
+            label=label,
+            members=members,
+        ),
+        subtopic=_dominant_subtopic(members),
+        members=members,
+        centroid=centroid,
+        cohesion=metrics["mean_pairwise_similarity"],
+        mean_pairwise_similarity=metrics["mean_pairwise_similarity"],
+        min_pairwise_similarity=metrics["min_pairwise_similarity"],
+        p10_pairwise_similarity=metrics["p10_pairwise_similarity"],
+        cluster_diameter=metrics["cluster_diameter"],
+        detected_subcluster_count=max(cluster.detected_subcluster_count, group_count),
+        representative_content_ids=[int(item["id"]) for item in representatives],
         subtopic_distribution=_subtopic_distribution(members),
         subtopic_consistency_ratio=_subtopic_consistency_ratio(members),
     )

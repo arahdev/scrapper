@@ -92,6 +92,9 @@ class Settings(BaseSettings):
     issue_detection_low_confidence_cluster_retry_limit: int = 3
     issue_detection_subcluster_distance_threshold: float = 0.16
     issue_detection_subcluster_min_contents: int = 2
+    issue_refinement_similarity_high: float = 0.88
+    issue_refinement_similarity_low: float = 0.72
+    issue_refinement_min_group_size: int = 3
     issue_detection_duplicate_similarity_threshold: float = 0.96
     issue_detection_duplicate_dominance_threshold: float = 0.6
     issue_detection_llm_max_text_tokens_per_caption: int = 220
@@ -267,6 +270,14 @@ class Settings(BaseSettings):
             raise ValueError("ISSUE_DETECTION_SUBCLUSTER_DISTANCE_THRESHOLD harus berada di rentang 0 sampai 2.")
         if self.issue_detection_subcluster_min_contents < 2:
             raise ValueError("ISSUE_DETECTION_SUBCLUSTER_MIN_CONTENTS minimal 2.")
+        if not 0 <= self.issue_refinement_similarity_low <= 1:
+            raise ValueError("ISSUE_REFINEMENT_SIMILARITY_LOW harus berada di rentang 0 sampai 1.")
+        if not 0 <= self.issue_refinement_similarity_high <= 1:
+            raise ValueError("ISSUE_REFINEMENT_SIMILARITY_HIGH harus berada di rentang 0 sampai 1.")
+        if self.issue_refinement_similarity_low > self.issue_refinement_similarity_high:
+            raise ValueError("ISSUE_REFINEMENT_SIMILARITY_LOW harus <= ISSUE_REFINEMENT_SIMILARITY_HIGH.")
+        if self.issue_refinement_min_group_size < 2:
+            raise ValueError("ISSUE_REFINEMENT_MIN_GROUP_SIZE minimal 2.")
         if not 0 <= self.issue_detection_duplicate_similarity_threshold <= 1:
             raise ValueError("ISSUE_DETECTION_DUPLICATE_SIMILARITY_THRESHOLD harus berada di rentang 0 sampai 1.")
         if not 0 <= self.issue_detection_duplicate_dominance_threshold <= 1:

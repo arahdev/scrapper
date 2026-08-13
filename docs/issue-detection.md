@@ -481,6 +481,33 @@ Jika satu cluster besar ternyata terbagi menjadi beberapa subcluster kuat, clust
 
 Kalau subcluster hasil pecahan tidak memenuhi minimum member atau kualitas cluster, subcluster tersebut tidak dibuat menjadi issue dan member-nya tetap `PENDING`.
 
+### Refinement candidate cluster
+
+Setelah HDBSCAN dan secondary subcluster validation menghasilkan coarse cluster yang valid, backend menjalankan refinement tambahan di service layer sebelum cluster disimpan sebagai preview atau dikirim ke LLM.
+
+Refinement ini hanya boleh:
+
+- mempertahankan coarse cluster apa adanya
+- memecah coarse cluster menjadi beberapa refined group
+
+Refinement tidak melakukan merge antar coarse cluster berbeda.
+
+Sinyal utama refinement berasal dari metadata enrichment:
+
+- `main_event`
+- `main_entity`
+- `location`
+- `event_date`
+
+`primary_topic` dan `subtopic` tetap dipakai untuk grouping HDBSCAN, tetapi tidak dipakai sebagai bukti bahwa dua content adalah kasus yang sama. Entity juga tidak harus exact match karena satu ongoing case bisa memiliki aktor berbeda pada tiap update.
+
+Backend membuat event representation ringkas untuk tiap member, meng-encode dengan model embedding issue detection existing, lalu membangun graph similarity antar member dalam coarse cluster yang sama. Dua member dihubungkan jika:
+
+- similarity event representation melewati `ISSUE_REFINEMENT_SIMILARITY_HIGH`, atau
+- similarity melewati `ISSUE_REFINEMENT_SIMILARITY_LOW` dan ada shared anchor seperti event context, lokasi, tanggal, atau entity
+
+Connected components dari graph menjadi refined groups. Group dengan size di bawah `ISSUE_REFINEMENT_MIN_GROUP_SIZE` tidak diteruskan ke preview/LLM; member tetap `PENDING` dan `issue_id` tetap null agar masih bisa bertemu pasangan pada crawl berikutnya.
+
 ## Representative Caption
 
 LLM tidak menerima semua caption mentah dalam cluster. Untuk hemat token, backend memilih caption representatif secara dinamis:
@@ -785,6 +812,12 @@ Ringkasan arti threshold utama:
   - estimasi batas token profil cluster ringkas
 - `ISSUE_DETECTION_LLM_MAX_OUTPUT_TOKENS`
   - batas output token LLM issue generation
+- `ISSUE_REFINEMENT_SIMILARITY_HIGH`
+  - threshold event representation untuk menghubungkan dua member tanpa anchor tambahan
+- `ISSUE_REFINEMENT_SIMILARITY_LOW`
+  - threshold event representation bawah yang masih membutuhkan shared anchor
+- `ISSUE_REFINEMENT_MIN_GROUP_SIZE`
+  - minimum member refined group agar diteruskan ke preview/LLM
 
 Nilai-nilai ini bukan angka universal. Mereka perlu dituning berdasarkan data nyata platform dan domain isu yang kamu monitor.
 
@@ -1134,6 +1167,9 @@ ISSUE_DETECTION_CLUSTER_DOMINANT_SUBTOPIC_RATIO_THRESHOLD=0.6
 ISSUE_DETECTION_LOW_CONFIDENCE_CLUSTER_RETRY_LIMIT=3
 ISSUE_DETECTION_SUBCLUSTER_DISTANCE_THRESHOLD=0.16
 ISSUE_DETECTION_SUBCLUSTER_MIN_CONTENTS=2
+ISSUE_REFINEMENT_SIMILARITY_HIGH=0.88
+ISSUE_REFINEMENT_SIMILARITY_LOW=0.72
+ISSUE_REFINEMENT_MIN_GROUP_SIZE=3
 ISSUE_DETECTION_DUPLICATE_SIMILARITY_THRESHOLD=0.96
 ISSUE_DETECTION_DUPLICATE_DOMINANCE_THRESHOLD=0.6
 ISSUE_DETECTION_REPRESENTATIVE_MAX=7

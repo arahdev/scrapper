@@ -32,6 +32,7 @@ from app.features.issue_detection.service import (
     _select_issue_metadata_representatives,
     _best_cluster_issue_match,
     _issue_merge_decision,
+    _refine_candidate_clusters,
     _score_cluster_members_against_issue,
     _split_cluster_with_agglomerative,
     assign_existing_issues,
@@ -698,6 +699,135 @@ class IssueDetectionMathTests(unittest.TestCase):
         selected = _select_issue_metadata_representatives(cluster)
 
         self.assertEqual(len(selected), 5)
+
+    def test_refine_candidate_clusters_splits_unrelated_legal_cases_to_pending_singletons(self) -> None:
+        cluster = self._refinement_cluster(
+            [
+                self._refinement_member(1, "pembocoran operasi KPK terkait Raja Juli", "KPK", "Jakarta", "2026-08-09"),
+                self._refinement_member(2, "korupsi kuota haji", "Yaqut", "Jakarta", "2026-08-09"),
+                self._refinement_member(3, "korupsi proyek Tanjung Perak", "Pelindo", "Surabaya", "2026-08-09"),
+                self._refinement_member(4, "putusan MK penghinaan presiden", "Mahkamah Konstitusi", "Jakarta", "2026-08-09"),
+            ]
+        )
+
+        with patch("app.features.issue_detection.service.settings.issue_refinement_min_group_size", 3), patch(
+            "app.features.issue_detection.service.settings.issue_refinement_similarity_high", 0.88
+        ), patch("app.features.issue_detection.service.settings.issue_refinement_similarity_low", 0.72), patch(
+            "app.features.issue_detection.service._encode_texts",
+            return_value=[[1.0, 0.0], [0.0, 1.0], [-1.0, 0.0], [0.0, -1.0]],
+        ):
+            refined = _refine_candidate_clusters([cluster])
+
+        self.assertEqual(refined, [])
+
+    def test_refine_candidate_clusters_keeps_same_ongoing_case_with_connectivity(self) -> None:
+        cluster = self._refinement_cluster(
+            [
+                self._refinement_member(1, "challenge Quran berhadiah miras", "The Sounds Project", "Jakarta", "2026-08-09"),
+                self._refinement_member(2, "polisi mencari pelaku challenge Quran", "Polisi", "Jakarta", "2026-08-10"),
+                self._refinement_member(3, "polisi menangkap pelaku challenge Quran", "Polres", "Jakarta", "2026-08-11"),
+                self._refinement_member(4, "perkembangan penyelidikan challenge Quran", "Penyelenggara", "Jakarta", "2026-08-12"),
+            ]
+        )
+
+        with patch("app.features.issue_detection.service.settings.issue_refinement_min_group_size", 3), patch(
+            "app.features.issue_detection.service.settings.issue_refinement_similarity_high", 0.95
+        ), patch("app.features.issue_detection.service.settings.issue_refinement_similarity_low", 0.70), patch(
+            "app.features.issue_detection.service._encode_texts",
+            return_value=[
+                [1.0, 0.0, 0.0],
+                [0.8, 0.6, 0.0],
+                [0.28, 0.96, 0.0],
+                [-0.352, 0.936, 0.0],
+            ],
+        ):
+            refined = _refine_candidate_clusters([cluster])
+
+        self.assertEqual(len(refined), 1)
+        self.assertEqual([item["id"] for item in refined[0].members], [1, 2, 3, 4])
+
+    def test_refine_candidate_clusters_does_not_group_by_topic_only(self) -> None:
+        cluster = self._refinement_cluster(
+            [
+                self._refinement_member(1, "kebakaran gudang", "Pemadam", "Jakarta", "2026-08-09"),
+                self._refinement_member(2, "banjir permukiman", "BPBD", "Bekasi", "2026-08-09"),
+                self._refinement_member(3, "gempa wilayah timur", "BMKG", "Maluku", "2026-08-09"),
+            ],
+            topic="ENVIRONMENT_DISASTER",
+            subtopic="NATURAL_DISASTER",
+        )
+
+        with patch("app.features.issue_detection.service.settings.issue_refinement_min_group_size", 3), patch(
+            "app.features.issue_detection.service.settings.issue_refinement_similarity_high", 0.88
+        ), patch("app.features.issue_detection.service.settings.issue_refinement_similarity_low", 0.72), patch(
+            "app.features.issue_detection.service._encode_texts",
+            return_value=[[1.0, 0.0], [0.0, 1.0], [-1.0, 0.0]],
+        ):
+            refined = _refine_candidate_clusters([cluster])
+
+        self.assertEqual(refined, [])
+
+    def test_refine_candidate_clusters_keeps_same_case_with_different_entity(self) -> None:
+        cluster = self._refinement_cluster(
+            [
+                self._refinement_member(1, "penyelidikan challenge Quran berhadiah miras", "Polisi", "Jakarta", "2026-08-09"),
+                self._refinement_member(2, "penyelidikan challenge Quran berhadiah miras", "Penyelenggara", "Jakarta", "2026-08-09"),
+                self._refinement_member(3, "penyelidikan challenge Quran berhadiah miras", "Pelaku", "Jakarta", "2026-08-09"),
+            ]
+        )
+
+        with patch("app.features.issue_detection.service.settings.issue_refinement_min_group_size", 3), patch(
+            "app.features.issue_detection.service.settings.issue_refinement_similarity_high", 0.88
+        ), patch("app.features.issue_detection.service.settings.issue_refinement_similarity_low", 0.72), patch(
+            "app.features.issue_detection.service._encode_texts",
+            return_value=[[1.0, 0.0], [0.75, 0.6614], [0.76, 0.6499]],
+        ):
+            refined = _refine_candidate_clusters([cluster])
+
+        self.assertEqual(len(refined), 1)
+        self.assertEqual([item["id"] for item in refined[0].members], [1, 2, 3])
+
+    def _refinement_member(
+        self,
+        content_id: int,
+        main_event: str,
+        main_entity: str,
+        location: str,
+        event_date: str,
+        *,
+        topic: str = "LAW_CRIME",
+        subtopic: str = "CORRUPTION",
+    ) -> dict[str, object]:
+        return {
+            "id": content_id,
+            "caption_clean": main_event,
+            "embedding": [1.0, 0.0],
+            "primary_topic": topic,
+            "subtopic": subtopic,
+            "main_event": main_event,
+            "main_entity": main_entity,
+            "location": location,
+            "event_date": event_date,
+        }
+
+    def _refinement_cluster(
+        self,
+        members: list[dict[str, object]],
+        *,
+        topic: str = "LAW_CRIME",
+        subtopic: str = "CORRUPTION",
+    ) -> IssueCluster:
+        dt = __import__("datetime")
+        return IssueCluster(
+            cluster_id=f"coarse-{topic}",
+            primary_topic=topic,
+            subtopic=subtopic,
+            members=members,
+            centroid=[1.0, 0.0],
+            cohesion=0.9,
+            window_start=dt.datetime(2026, 8, 9, tzinfo=dt.UTC),
+            window_end=dt.datetime(2026, 8, 16, tzinfo=dt.UTC),
+        )
 
 
 class IssueDetectionRepositoryTests(unittest.TestCase):
