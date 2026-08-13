@@ -187,27 +187,37 @@ class LlmClient:
             raise
         duration_seconds = time.monotonic() - started_at
 
-        logger.warning(
-            "LLM raw response: provider=%s model=%s duration_seconds=%.3f body=%s",
-            self.config.provider,
-            selected_model,
-            duration_seconds,
-            _truncate_log_text(_safe_raw_response_dump(response)),
-        )
         first_choice = _extract_first_choice(response)
         message = _extract_choice_message(first_choice)
         finish_reason = _extract_finish_reason(response)
         usage = _extract_usage(response)
-        logger.warning(
-            "LLM response choice: provider=%s model=%s message=%r finish_reason=%s usage=%s reasoning_content=%r tool_calls=%r",
-            self.config.provider,
-            selected_model,
-            message,
-            finish_reason,
-            usage,
-            _extract_reasoning_content(message),
-            _extract_tool_calls(message),
-        )
+        if settings.llm_log_payloads:
+            logger.warning(
+                "LLM raw response: provider=%s model=%s duration_seconds=%.3f body=%s",
+                self.config.provider,
+                selected_model,
+                duration_seconds,
+                _truncate_log_text(_safe_raw_response_dump(response)),
+            )
+            logger.warning(
+                "LLM response choice: provider=%s model=%s message=%r finish_reason=%s usage=%s reasoning_content=%r tool_calls=%r",
+                self.config.provider,
+                selected_model,
+                message,
+                finish_reason,
+                usage,
+                _extract_reasoning_content(message),
+                _extract_tool_calls(message),
+            )
+        else:
+            logger.warning(
+                "LLM response received: provider=%s model=%s duration_seconds=%.3f finish_reason=%s usage=%s",
+                self.config.provider,
+                selected_model,
+                duration_seconds,
+                finish_reason,
+                usage,
+            )
 
         content = _extract_chat_response_content(response)
         reasoning_only = bool(_extract_reasoning_content(message)) and not bool(content.strip())
