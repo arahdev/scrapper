@@ -37,6 +37,6 @@ celery_app.conf.update(
     accept_content=["json"],
     task_serializer="json",
     result_serializer="json",
-    timezone="UTC",
+    timezone=settings.celery_timezone,
     enable_utc=True,
 )

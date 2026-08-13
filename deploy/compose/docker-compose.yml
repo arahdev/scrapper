@@ -98,6 +98,8 @@ services:
     restart: unless-stopped
     env_file:
       - ../env/api.env
+    environment:
+      - TZ=Asia/Jakarta
     command:
       - sh
       - -c
@@ -122,6 +124,8 @@ services:
     restart: unless-stopped
     env_file:
       - ../env/api.env
+    environment:
+      - TZ=Asia/Jakarta
     command: ["celery", "-A", "app.celery_app.celery_app", "beat", "--loglevel=INFO"]
     depends_on:
       instagram-worker-1:

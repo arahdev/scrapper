@@ -12,6 +12,7 @@ class Settings(BaseSettings):
     database_url: str = "postgresql://postgres:postgres@localhost:5432/analytics"
     redis_url: str = "redis://localhost:6379/0"
     redis_key_prefix: str = "scraping_data:"
+    celery_timezone: str = "Asia/Jakarta"
     auth_jwt_secret: str = ""
     auth_access_token_ttl_minutes: int = 60
     auth_access_cookie_name: str = "analytics_access_token"
