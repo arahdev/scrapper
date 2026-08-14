@@ -508,6 +508,17 @@ Backend membuat event representation ringkas untuk tiap member, meng-encode deng
 
 Edge anchor yang cukup saat ini adalah event context spesifik atau lokasi spesifik. Entity tetap dihitung sebagai diagnostic anchor, tetapi entity saja tidak cukup untuk membuat edge karena orang/lembaga yang sama bisa muncul di beberapa isu berbeda. `event_date`, `primary_topic`, dan `subtopic` hanya supporting evidence. Field tersebut tidak cukup untuk menghubungkan dua member jika berdiri sendiri. Strong anchor dihitung dari specificity token di candidate cluster: token yang terlalu umum di cluster otomatis turun bobot, sementara acronym, token unik panjang, token dengan angka non-tahun, named-entity style token dari caption, dan token dari field structured seperti entity/lokasi lebih kuat ketika jarang muncul. Dengan pola ini istilah umum seperti kategori institusi, topik besar, atau lokasi terlalu luas tidak perlu dipelihara lewat stoplist manual.
 
+Prinsip penting refinement:
+
+- cosine similarity adalah sinyal semantik, bukan bukti tunggal bahwa dua content adalah issue yang sama
+- high similarity tetap membutuhkan edge anchor yang cukup
+- single shared token generik tidak cukup menjadi event context, misalnya sama-sama membahas `kebakaran`, `kecelakaan`, `transportasi`, `pemerintah`, atau tanggal/tahun yang sama
+- tahun biasa seperti `2026` tidak dihitung sebagai identifier anchor
+- identifier yang spesifik seperti acronym, nomor perkara, kode indeks, nama rute/proyek, atau named entity yang muncul di caption dapat menjadi anchor jika konsisten
+- lokasi spesifik harus cukup overlap; lokasi luas seperti negara/provinsi/kota besar tidak boleh mudah menyambungkan isu yang berbeda
+- entity-only tidak cukup untuk edge karena tokoh/lembaga yang sama bisa muncul pada beberapa isu berbeda di hari yang sama
+- member yang keluar dari refined group tetap `PENDING`; jika subgroup hasil split berukuran di bawah `ISSUE_REFINEMENT_MIN_GROUP_SIZE`, subgroup itu tidak masuk preview/LLM
+
 Connected components dari graph belum langsung menjadi refined groups final. Backend menjalankan component purity check:
 
 1. hitung average event similarity tiap member terhadap member lain dalam component
@@ -517,6 +528,29 @@ Connected components dari graph belum langsung menjadi refined groups final. Bac
 5. member yang dilepas membentuk singleton atau subgroup lain jika masih saling related
 
 Group dengan size di bawah `ISSUE_REFINEMENT_MIN_GROUP_SIZE` tidak diteruskan ke preview/LLM; member tetap `PENDING` dan `issue_id` tetap null agar masih bisa bertemu pasangan pada crawl berikutnya.
+
+#### Regression expectations
+
+Contoh acuan dari audit `cluster-preview.txt`:
+
+- Kebakaran Imogiri/Toko Dua Putra dan Citra Sudiang Makassar harus split. Hanya refined group Imogiri berukuran 3 yang boleh masuk preview; Makassar berukuran 2 tetap `PENDING`.
+- Karhutla berukuran 2 dan biodiversitas Leuser berukuran 1 harus split; tidak ada group yang masuk preview karena semua di bawah minimum 3.
+- Cluster MSCI August Review boleh mempertahankan berita MSCI/IHSG yang terkait review/status Emerging Markets, tetapi ETF Emas harus keluar.
+- Pajak kontrakan, dividen Danantara, dan Danantara menjadi pemegang saham BEI harus pecah; tokoh yang sama atau tanggal sama tidak cukup sebagai anchor.
+- Tiga berita LRT Jakarta dapat menjadi satu group; transportasi laut Kepulauan Seribu/TransJakarta harus keluar.
+- Cluster transportasi campur seperti kecelakaan Ring Road Selatan, anak di KRL, bus Transjakarta mogok, phantom traffic, Jalan Solo, Jalan Bogem, dan Pasar Ngijon tidak boleh menjadi satu preview hanya karena sama-sama `TRAFFIC` atau sama-sama memakai kata `kecelakaan`.
+- Raja Juli/KPK/amplop/Kuansing tetap satu kasus; Yaqut/kuota haji harus keluar.
+- Sutrimo/ekshumasi dan Tio/aborsi harus split; hasil 2+1 tidak masuk preview.
+- HUT RI/upacara dan Sidang Tahunan MPR/pemutaran lagu harus split; hasil 2+1 tidak masuk preview.
+- Jembatan/air bersih, insentif motor listrik, Perpres ojol, dan analisis pidato harus pecah; tidak ada subgroup yang masuk preview jika tidak mencapai minimum 3.
+
+Positive control yang harus tetap lolos:
+
+- BNN/MR alias Bos Gendut/Kampung Bahari tetap satu ongoing case meski ada pengembangan lokasi.
+- The Sounds Project/challenge Quran/miras/Newport/pencarian/penangkapan/tersangka/respons Yusril tetap satu ongoing case.
+- Putusan MK Nomor 275/PUU-XXIII/2025 tentang penghinaan Presiden/Wapres tetap satu issue.
+- Kaesang/Pileg 2029/Dapil Jawa Tengah V dan respons terkait tetap satu issue.
+- Pengajuan/pencalonan pimpinan Bank Indonesia oleh Presiden tetap satu rangkaian issue.
 
 ## Representative Caption
 
@@ -586,7 +620,13 @@ Catatan implementasi:
 - jika `issue_scope=ONGOING_CASE`, `EVENT_SERIES`, atau `GENERAL_ISSUE`, `is_single_event` boleh `false`
 - `main_entity`, `location`, dan `event_date` tidak lagi diminta sebagai output LLM issue generation; field itu diambil dari hasil content enrichment di database
 - storage menerima scope baru lewat constraint `social_issues_scope_check`
-- jika respons LLM terpotong atau JSON invalid, retry mengirim ulang prompt dan payload caption asli, bukan hanya mencoba melengkapi JSON yang terpotong
+- issue generation dan merge validator memakai config model khusus `ISSUE_DETECTION_LLM_MODEL`, sehingga tidak otomatis mengikuti `LLM_MODEL` global yang mungkin dipakai feature lain
+- default `ISSUE_DETECTION_LLM_MODEL` saat ini `MiniMax-M2.7-highspeed`; belum ada fallback model untuk flow ini
+- request issue generation memakai `response_format={"type":"json_object"}` agar provider yang mendukung mode JSON diarahkan ke output terstruktur
+- prompt "tanpa reasoning" hanya mengatur visible output; reasoning internal harus dikontrol melalui provider options jika provider/model mendukung
+- `ISSUE_DETECTION_REASONING_ENABLED=false` dengan `ISSUE_DETECTION_REASONING_DISABLE_MODE=qwen_enable_thinking` akan mengirim `extra_body.enable_thinking=false`
+- jika respons LLM terpotong tetapi masih punya content JSON, retry mengirim ulang prompt dan payload caption asli
+- jika respons LLM `finish_reason=length`, content kosong, dan hanya berisi reasoning, backend mengklasifikasikan sebagai `reasoning_budget_exhausted`, tidak mengulang request identik, dan cluster gagal tanpa pindah model
 
 ### Rejection reason dan low-confidence retry
 
@@ -820,14 +860,18 @@ Ringkasan arti threshold utama:
   - estimasi batas total token caption dalam payload LLM
 - `ISSUE_DETECTION_CLUSTER_PROFILE_MAX_TOKENS`
   - estimasi batas token profil cluster ringkas
+- `ISSUE_DETECTION_LLM_MODEL`
+  - model LLM khusus issue generation dan merge validator; default `MiniMax-M2.7-highspeed`
+- `ISSUE_GENERATION_MAX_TOKENS`
+  - batas output token attempt awal issue generation
 - `ISSUE_DETECTION_LLM_MAX_OUTPUT_TOKENS`
-  - batas output token LLM issue generation
+  - batas output token retry akhir issue generation dan merge validator
 - `ISSUE_REFINEMENT_SIMILARITY_HIGH`
-  - threshold event representation untuk menghubungkan dua member tanpa anchor tambahan
+  - threshold event representation atas; tetap membutuhkan edge anchor yang cukup
 - `ISSUE_REFINEMENT_SIMILARITY_LOW`
-  - threshold event representation bawah yang masih membutuhkan shared anchor
+  - threshold event representation bawah; membutuhkan edge anchor yang cukup
 - `ISSUE_REFINEMENT_MEMBER_MIN_SIMILARITY`
-  - threshold purity check untuk menentukan apakah member cukup coherent terhadap medoid jika memiliki strong anchor
+  - threshold purity check untuk menentukan apakah member cukup coherent terhadap medoid jika memiliki edge anchor yang cukup
 - `ISSUE_REFINEMENT_MIN_GROUP_SIZE`
   - minimum member refined group agar diteruskan ke preview/LLM
 
@@ -973,6 +1017,8 @@ Step ini menjalankan:
 4. simpan hasil cluster ke `social_issue_cluster_runs`, `social_issue_cluster_snapshots`, dan `social_issue_cluster_snapshot_members`
 
 Step ini belum membuat issue. Tujuannya agar user bisa review cluster dulu.
+
+Snapshot preview menyimpan explicit member dari final refined cluster, bukan mengambil ulang semua member raw/coarse HDBSCAN berdasarkan `cluster_id`. Jika logic refinement berubah, snapshot lama tidak ikut berubah otomatis. Untuk QA setelah perubahan logic, buat preview run baru atau gunakan `force_reprocess=true` agar UI tidak masih menampilkan hasil run lama.
 
 Endpoint preview:
 
@@ -1185,6 +1231,10 @@ ISSUE_REFINEMENT_MEMBER_MIN_SIMILARITY=0.70
 ISSUE_REFINEMENT_MIN_GROUP_SIZE=3
 ISSUE_DETECTION_DUPLICATE_SIMILARITY_THRESHOLD=0.96
 ISSUE_DETECTION_DUPLICATE_DOMINANCE_THRESHOLD=0.6
+ISSUE_DETECTION_LLM_MODEL=MiniMax-M2.7-highspeed
+ISSUE_DETECTION_REASONING_ENABLED=true
+ISSUE_DETECTION_REASONING_DISABLE_MODE=none
+ISSUE_GENERATION_MAX_TOKENS=512
 ISSUE_DETECTION_REPRESENTATIVE_MAX=7
 ISSUE_DETECTION_CAPTION_MAX_CHARS=800
 ISSUE_DETECTION_TOTAL_CAPTION_MAX_TOKENS=1200

@@ -12,7 +12,7 @@ from hashlib import sha1
 from pathlib import Path
 from typing import Any
 
-from app.clients.llm import ChatMessage, LlmClient, LlmClientError, build_llm_provider_config
+from app.clients.llm import ChatMessage, LlmClient, LlmClientError, LlmProviderConfig, build_llm_provider_config
 from app.config import settings
 from app.features.issue_detection.schemas import (
     IssueClusterGenerateRequest,
@@ -66,6 +66,22 @@ ISSUE_METADATA_RETRY_SAME_REQUEST_PROMPT = (
     "Balas ulang satu JSON object valid, minified, tanpa markdown, tanpa teks lain."
 )
 VALID_ISSUE_SCOPES = {"SPECIFIC_EVENT", "ONGOING_CASE", "EVENT_SERIES", "GENERAL_ISSUE", "GENERAL", "SPECIFIC"}
+
+
+def _build_issue_detection_llm_config() -> LlmProviderConfig:
+    config = build_llm_provider_config(settings)
+    issue_model = settings.issue_detection_llm_model.strip()
+    if not issue_model:
+        return config
+    return replace(config, model=issue_model)
+
+
+def _issue_detection_provider_options() -> dict[str, Any] | None:
+    if settings.issue_detection_reasoning_enabled:
+        return None
+    if settings.issue_detection_reasoning_disable_mode == "none":
+        return None
+    return {"extra_body": {"enable_thinking": False}}
 
 
 class IssueDetectionError(Exception):
@@ -485,8 +501,9 @@ def _generate_issues_from_clusters(
     job_id: Any | None,
     cluster_run_id: Any | None = None,
 ) -> IssueDetectionRunResponse:
-    config = build_llm_provider_config(settings)
-    client = llm_client or LlmClient(config)
+    client = llm_client
+    if client is None:
+        client = LlmClient(_build_issue_detection_llm_config())
     created = 0
     assigned = 0
     low_confidence = 0
@@ -1206,7 +1223,9 @@ def _validate_ambiguous_merge_with_llm(
     llm_client: LlmClient | None,
 ) -> str:
     try:
-        client = llm_client or LlmClient(build_llm_provider_config(settings))
+        client = llm_client
+        if client is None:
+            client = LlmClient(_build_issue_detection_llm_config())
     except LlmClientError as exc:
         logger.warning(
             "Issue detection merge LLM skipped: left_issue_id=%s right_issue_id=%s reason=%s",
@@ -1234,6 +1253,19 @@ def _validate_ambiguous_merge_with_llm(
         "allowed_decisions": ["AUTO_MERGE", "DO_NOT_MERGE"],
     }
     try:
+        provider_options = _issue_detection_provider_options()
+        logger.warning(
+            "Issue detection merge LLM request options: left_issue_id=%s right_issue_id=%s provider=%s model=%s max_tokens=%s reasoning_enabled=%s reasoning_disable_mode=%s provider_options=%s response_format=%s",
+            left["id"],
+            right["id"],
+            getattr(getattr(client, "config", None), "provider", None),
+            getattr(getattr(client, "config", None), "model", None),
+            min(400, settings.issue_detection_llm_max_output_tokens),
+            settings.issue_detection_reasoning_enabled,
+            settings.issue_detection_reasoning_disable_mode,
+            provider_options,
+            {"type": "json_object"},
+        )
         result = client.chat_completion(
             [
                 ChatMessage(role="system", content="You are a careful news issue merge validator."),
@@ -1242,6 +1274,7 @@ def _validate_ambiguous_merge_with_llm(
             max_tokens=min(400, settings.issue_detection_llm_max_output_tokens),
             temperature=0.0,
             response_format={"type": "json_object"},
+            provider_options=provider_options,
         )
         parsed = json.loads(result.content)
     except (LlmClientError, json.JSONDecodeError, TypeError) as exc:
@@ -3117,11 +3150,12 @@ def _generate_issue_metadata_with_retries(
     client: LlmClient,
     job_id: Any | None = None,
 ) -> dict[str, Any] | None:
-    base_max_tokens = max(500, settings.issue_detection_llm_max_output_tokens)
+    base_max_tokens = max(128, settings.issue_generation_max_tokens)
+    expanded_max_tokens = max(base_max_tokens, settings.issue_detection_llm_max_output_tokens)
     attempts = [
         {"label": "generate-1", "max_tokens": base_max_tokens, "mode": "generate"},
         {"label": "generate-retry-1", "max_tokens": base_max_tokens, "mode": "generate_retry"},
-        {"label": "generate-retry-2", "max_tokens": max(1200, base_max_tokens), "mode": "generate_retry"},
+        {"label": "generate-retry-2", "max_tokens": expanded_max_tokens, "mode": "generate_retry"},
     ]
     last_raw_content: str | None = None
     last_error_kind: str | None = None
@@ -3162,6 +3196,14 @@ def _generate_issue_metadata_with_retries(
                 exc,
                 attempt_mode=str(attempt["mode"]),
             )
+            known_output_error = last_error_kind in {
+                "reasoning_budget_exhausted",
+                "provider_empty_response",
+                "provider_length_response",
+                "truncated_json",
+                "invalid_json",
+                "schema_invalid",
+            }
             logger.warning(
                 "Issue detection LLM cluster attempt failed: cluster_id=%s attempt=%s mode=%s error_kind=%s max_attempts=%s max_tokens=%s finish_reason=%s content_empty=%s reasoning_only=%s will_retry=%s error=%s raw=%r",
                 cluster.cluster_id,
@@ -3176,7 +3218,7 @@ def _generate_issue_metadata_with_retries(
                 should_retry,
                 exc,
                 _truncate_raw_content(last_raw_content),
-                exc_info=not should_retry,
+                exc_info=not should_retry and not known_output_error,
             )
             if not should_retry:
                 return None
@@ -3269,12 +3311,28 @@ def _request_issue_metadata(
     max_tokens: int,
     messages: list[ChatMessage],
 ) -> dict[str, Any]:
+    provider_options = _issue_detection_provider_options()
+    response_format = {"type": "json_object"}
+    logger.warning(
+        "Issue detection LLM cluster request options: cluster_id=%s attempt=%s provider=%s model=%s max_tokens=%s reasoning_enabled=%s reasoning_disable_mode=%s provider_options=%s response_format=%s",
+        cluster.cluster_id,
+        attempt,
+        getattr(getattr(client, "config", None), "provider", None),
+        getattr(getattr(client, "config", None), "model", None),
+        max_tokens,
+        settings.issue_detection_reasoning_enabled,
+        settings.issue_detection_reasoning_disable_mode,
+        provider_options,
+        response_format,
+    )
     result = client.chat_completion(
         [
             *messages,
         ],
         max_tokens=max_tokens,
         temperature=0,
+        response_format=response_format,
+        provider_options=provider_options,
     )
     token_counts = _extract_token_counts(result.raw)
     finish_reason = _extract_finish_reason(result.raw)
@@ -3488,7 +3546,7 @@ def _should_compare_despite_subtopic_mismatch(
 
 def _should_retry_issue_metadata_attempt(exc: Exception, *, attempt_mode: str) -> bool:
     error_kind = _issue_metadata_error_kind(exc)
-    if error_kind == "non_retryable":
+    if error_kind in {"non_retryable", "reasoning_budget_exhausted"}:
         return False
     if attempt_mode == "generate":
         return error_kind in {"provider_empty_response", "truncated_json", "invalid_json", "schema_invalid"}
@@ -3502,7 +3560,10 @@ def _should_retry_issue_metadata_attempt(exc: Exception, *, attempt_mode: str) -
 def _issue_metadata_error_kind(exc: Exception) -> str:
     finish_reason = getattr(exc, "finish_reason", None)
     content_is_empty = bool(getattr(exc, "content_is_empty", False))
+    reasoning_only = bool(getattr(exc, "reasoning_only", False))
     if isinstance(exc, LlmClientError):
+        if finish_reason == "length" and content_is_empty and reasoning_only:
+            return "reasoning_budget_exhausted"
         if content_is_empty:
             return "provider_empty_response"
         if finish_reason == "length":

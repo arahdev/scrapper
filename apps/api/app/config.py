@@ -67,6 +67,9 @@ class Settings(BaseSettings):
     content_enrichment_log_llm_payloads: bool = False
     content_enrichment_reasoning_enabled: bool = True
     content_enrichment_reasoning_disable_mode: Literal["none", "qwen_enable_thinking"] = "none"
+    issue_detection_llm_model: str = "MiniMax-M2.7-highspeed"
+    issue_detection_reasoning_enabled: bool = True
+    issue_detection_reasoning_disable_mode: Literal["none", "qwen_enable_thinking"] = "none"
     issue_detection_embedding_model: str = "intfloat/multilingual-e5-small"
     issue_detection_embedding_version: str = "issue-embedding-v1"
     issue_detection_embedding_batch_size: int = 8
