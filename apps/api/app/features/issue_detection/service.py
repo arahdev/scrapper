@@ -39,6 +39,7 @@ from app.repositories.issue_detection_repository import (
     list_merge_candidate_issues,
     list_pending_clusters,
     merge_issues,
+    clear_pending_cluster_members,
     mark_cluster_low_confidence,
     mark_cluster_failed,
     mark_cluster_members,
@@ -287,12 +288,7 @@ def cluster_pending_contents(payload: IssueDetectionRunRequest) -> IssueDetectio
         settings.issue_detection_cluster_cohesion_threshold,
     )
     clusters = _cluster_pending(payload)
-    for cluster in clusters:
-        mark_cluster_members(
-            cluster_id=cluster.cluster_id,
-            members=cluster.members,
-            assignment_version=settings.issue_detection_assignment_version,
-        )
+    _replace_pending_cluster_members(payload, clusters)
     logger.warning(
         "Issue detection clustering finished: platform=%s clusters=%s clustered_contents=%s",
         payload.platform,
@@ -325,19 +321,33 @@ def generate_issues(
         assignment_version=settings.issue_detection_assignment_version,
         limit=settings.issue_detection_max_clusters_per_run,
     )
-    clusters = [
+    stored_cluster_candidates = [
         _cluster_from_stored(item)
         for item in stored_clusters
         if len(item["members"]) >= settings.issue_detection_cluster_min_contents
     ]
+    clusters = _refine_candidate_clusters(stored_cluster_candidates)
+    if _cluster_member_id_groups(clusters) != _cluster_member_id_groups(stored_cluster_candidates):
+        logger.warning(
+            "Issue detection stored pending clusters refined before generation: platform=%s stored_clusters=%s stored_members=%s refined_clusters=%s refined_members=%s",
+            payload.platform,
+            len(stored_cluster_candidates),
+            sum(len(cluster.members) for cluster in stored_cluster_candidates),
+            len(clusters),
+            sum(len(cluster.members) for cluster in clusters),
+        )
+        _replace_pending_cluster_members(
+            payload,
+            clusters,
+            content_ids=[
+                int(member["id"])
+                for cluster in stored_cluster_candidates
+                for member in cluster.members
+            ],
+        )
     if not clusters:
         clusters = _cluster_pending(payload)
-        for cluster in clusters:
-            mark_cluster_members(
-                cluster_id=cluster.cluster_id,
-                members=cluster.members,
-                assignment_version=settings.issue_detection_assignment_version,
-            )
+        _replace_pending_cluster_members(payload, clusters)
 
     if not clusters:
         logger.warning("Issue detection issue generation no clusters: platform=%s", payload.platform)
@@ -349,6 +359,35 @@ def generate_issues(
         response_step="generate_issues",
         llm_client=llm_client,
         job_id=job_id,
+    )
+
+
+def _replace_pending_cluster_members(
+    payload: IssueDetectionRunRequest,
+    clusters: list[IssueCluster],
+    *,
+    content_ids: list[int] | None = None,
+) -> None:
+    clear_pending_cluster_members(
+        platform=payload.platform,
+        embedding_model=settings.issue_detection_embedding_model,
+        embedding_version=settings.issue_detection_embedding_version,
+        assignment_version=settings.issue_detection_assignment_version,
+        backfill_days=settings.issue_detection_backfill_days if payload.backfill_mode else _cluster_window_days(payload),
+        content_ids=content_ids,
+    )
+    for cluster in clusters:
+        mark_cluster_members(
+            cluster_id=cluster.cluster_id,
+            members=cluster.members,
+            assignment_version=settings.issue_detection_assignment_version,
+        )
+
+
+def _cluster_member_id_groups(clusters: list[IssueCluster]) -> list[tuple[int, ...]]:
+    return sorted(
+        tuple(sorted(int(member["id"]) for member in cluster.members))
+        for cluster in clusters
     )
 
 

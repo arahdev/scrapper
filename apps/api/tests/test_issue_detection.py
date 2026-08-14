@@ -38,6 +38,7 @@ from app.features.issue_detection.service import (
     _score_cluster_members_against_issue,
     _split_cluster_with_agglomerative,
     assign_existing_issues,
+    cluster_pending_contents,
     detect_and_merge_existing_issues,
     generate_cluster_preview_issues,
     generate_issues,
@@ -47,6 +48,7 @@ from app.features.issue_detection.service import (
 from app.repositories.issue_detection_repository import (
     PROCESSING_STALE_INTERVAL,
     claim_embedding_candidates,
+    clear_pending_cluster_members,
     delete_social_issue,
     list_cluster_candidates,
 )
@@ -991,6 +993,63 @@ class IssueDetectionRepositoryTests(unittest.TestCase):
         ensure_pending.assert_called_once()
 
     @patch("app.repositories.issue_detection_repository.db_connection")
+    def test_clear_pending_cluster_members_resets_only_unassigned_retryable_clusters(self, db_connection) -> None:
+        connection = MagicMock()
+        cursor = MagicMock()
+        cursor.rowcount = 4
+        db_connection.return_value.__enter__.return_value = connection
+        connection.cursor.return_value.__enter__.return_value = cursor
+
+        cleared = clear_pending_cluster_members(
+            platform="instagram",
+            embedding_model="intfloat/multilingual-e5-small",
+            embedding_version="issue-embedding-v1",
+            assignment_version="issue-assignment-v1",
+            content_ids=[101, 102],
+        )
+
+        query, params = cursor.execute.call_args.args
+        normalized = " ".join(query.lower().split())
+        self.assertIn("set cluster_id = null", normalized)
+        self.assertIn("cluster_probability = null", normalized)
+        self.assertIn("cluster_outlier_score = null", normalized)
+        self.assertIn("ass.issue_id is null", normalized)
+        self.assertIn("ass.cluster_id is not null", normalized)
+        self.assertIn("ass.assignment_status = 'pending'", normalized)
+        self.assertIn("ass.assignment_status = 'low_confidence'", normalized)
+        self.assertIn("ass.social_content_id = any(%s)", normalized)
+        self.assertEqual(params[0], "instagram")
+        self.assertEqual(params[1], "intfloat/multilingual-e5-small")
+        self.assertEqual(params[2], "issue-embedding-v1")
+        self.assertEqual(params[3], "issue-assignment-v1")
+        self.assertEqual(params[5], [101, 102])
+        self.assertEqual(cleared, 4)
+        connection.commit.assert_called_once()
+
+    @patch("app.repositories.issue_detection_repository.db_connection")
+    def test_clear_pending_cluster_members_can_scope_reset_by_window(self, db_connection) -> None:
+        connection = MagicMock()
+        cursor = MagicMock()
+        cursor.rowcount = 2
+        db_connection.return_value.__enter__.return_value = connection
+        connection.cursor.return_value.__enter__.return_value = cursor
+
+        cleared = clear_pending_cluster_members(
+            platform="instagram",
+            embedding_model="intfloat/multilingual-e5-small",
+            embedding_version="issue-embedding-v1",
+            assignment_version="issue-assignment-v1",
+            backfill_days=7,
+        )
+
+        query, params = cursor.execute.call_args.args
+        normalized = " ".join(query.lower().split())
+        self.assertIn("coalesce(c.published_at, c.created_at) >= now() - %s::interval", normalized)
+        self.assertEqual(params[5], "7 days")
+        self.assertEqual(cleared, 2)
+        connection.commit.assert_called_once()
+
+    @patch("app.repositories.issue_detection_repository.db_connection")
     def test_delete_social_issue_soft_deletes_issue_and_releases_assignments(self, db_connection) -> None:
         connection = MagicMock()
         cursor = MagicMock()
@@ -1249,6 +1308,127 @@ class IssueDetectionServiceTests(unittest.TestCase):
         self.assertEqual(result.clusters, 1)
         reusable.assert_called_once()
         create.assert_not_called()
+
+    def test_run_cluster_preview_pipeline_persists_refined_cluster_members(self) -> None:
+        cluster_run_id = uuid4()
+        refined_cluster = IssueCluster(
+            cluster_id="refined-imogiri",
+            primary_topic="ENVIRONMENT_DISASTER",
+            subtopic="FIRE_DISASTER",
+            members=[
+                {"id": 1, "embedding": [1.0, 0.0]},
+                {"id": 2, "embedding": [1.0, 0.0]},
+                {"id": 3, "embedding": [1.0, 0.0]},
+            ],
+            centroid=[1.0, 0.0],
+            cohesion=1.0,
+        )
+        payload = IssueDetectionRunRequest(batch_size=10, force_reprocess=True)
+
+        with patch(
+            "app.features.issue_detection.service.generate_pending_embeddings",
+            return_value=SimpleNamespace(processed=0, failed=0),
+        ), patch(
+            "app.features.issue_detection.service._cluster_pending",
+            return_value=[refined_cluster],
+        ), patch(
+            "app.features.issue_detection.service.create_cluster_preview_run",
+            return_value=cluster_run_id,
+        ) as create:
+            result = run_cluster_preview_pipeline(payload)
+
+        self.assertEqual(result.clusters, 1)
+        persisted_clusters = create.call_args.kwargs["clusters"]
+        self.assertEqual(len(persisted_clusters), 1)
+        self.assertEqual(
+            [member["id"] for member in persisted_clusters[0]["members"]],
+            [1, 2, 3],
+        )
+
+    def test_cluster_pending_contents_replaces_stale_cluster_members_before_marking(self) -> None:
+        cluster = IssueCluster(
+            cluster_id="refined-cluster-1",
+            primary_topic="ENVIRONMENT_DISASTER",
+            subtopic="FIRE_DISASTER",
+            members=[
+                {"id": 1, "embedding": [1.0, 0.0]},
+                {"id": 2, "embedding": [1.0, 0.0]},
+                {"id": 3, "embedding": [1.0, 0.0]},
+            ],
+            centroid=[1.0, 0.0],
+            cohesion=1.0,
+        )
+
+        with patch(
+            "app.features.issue_detection.service._cluster_pending",
+            return_value=[cluster],
+        ), patch(
+            "app.features.issue_detection.service.clear_pending_cluster_members"
+        ) as clear, patch(
+            "app.features.issue_detection.service.mark_cluster_members"
+        ) as mark:
+            result = cluster_pending_contents(IssueDetectionRunRequest(batch_size=10))
+
+        self.assertEqual(result.clusters, 1)
+        clear.assert_called_once_with(
+            platform="instagram",
+            embedding_model="intfloat/multilingual-e5-small",
+            embedding_version="issue-embedding-v1",
+            assignment_version="issue-assignment-v1",
+            backfill_days=7,
+            content_ids=None,
+        )
+        mark.assert_called_once_with(
+            cluster_id="refined-cluster-1",
+            members=cluster.members,
+            assignment_version="issue-assignment-v1",
+        )
+
+    def test_generate_issues_refines_stored_pending_clusters_before_llm(self) -> None:
+        stored = {
+            "cluster_id": "coarse-cluster",
+            "primary_topic": "ENVIRONMENT_DISASTER",
+            "subtopic": "FIRE_DISASTER",
+            "members": [
+                {"id": 1, "caption_clean": "Imogiri 1", "embedding": [1.0, 0.0], "subtopic": "FIRE_DISASTER"},
+                {"id": 2, "caption_clean": "Imogiri 2", "embedding": [1.0, 0.0], "subtopic": "FIRE_DISASTER"},
+                {"id": 3, "caption_clean": "Imogiri 3", "embedding": [1.0, 0.0], "subtopic": "FIRE_DISASTER"},
+                {"id": 4, "caption_clean": "Makassar 1", "embedding": [0.0, 1.0], "subtopic": "FIRE_DISASTER"},
+                {"id": 5, "caption_clean": "Makassar 2", "embedding": [0.0, 1.0], "subtopic": "FIRE_DISASTER"},
+            ],
+        }
+        refined = IssueCluster(
+            cluster_id="refined-imogiri",
+            primary_topic="ENVIRONMENT_DISASTER",
+            subtopic="FIRE_DISASTER",
+            members=stored["members"][:3],
+            centroid=[1.0, 0.0],
+            cohesion=1.0,
+        )
+
+        with patch(
+            "app.features.issue_detection.service.list_pending_clusters",
+            return_value=[stored],
+        ), patch(
+            "app.features.issue_detection.service._refine_candidate_clusters",
+            return_value=[refined],
+        ) as refine, patch(
+            "app.features.issue_detection.service._replace_pending_cluster_members"
+        ) as replace, patch(
+            "app.features.issue_detection.service._generate_issues_from_clusters",
+            return_value=SimpleNamespace(step="generate_issues", clusters=1),
+        ) as generate:
+            result = generate_issues(IssueDetectionRunRequest(batch_size=10), llm_client=MagicMock())
+
+        self.assertEqual(result.clusters, 1)
+        refine.assert_called_once()
+        replace.assert_called_once_with(
+            IssueDetectionRunRequest(batch_size=10),
+            [refined],
+            content_ids=[1, 2, 3, 4, 5],
+        )
+        generate.assert_called_once()
+        self.assertEqual(generate.call_args.kwargs["clusters"], [refined])
 
     @patch("app.features.issue_detection.service.assign_content_to_issue")
     @patch(

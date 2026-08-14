@@ -1665,6 +1665,68 @@ def list_cluster_candidates(
     return candidates
 
 
+def clear_pending_cluster_members(
+    *,
+    platform: str,
+    embedding_model: str,
+    embedding_version: str,
+    assignment_version: str,
+    backfill_days: int | None = None,
+    content_ids: list[int] | None = None,
+) -> int:
+    if content_ids is not None and not content_ids:
+        return 0
+    filters = [
+        "c.platform = %s",
+        "emb.embedding_model = %s",
+        "emb.embedding_version = %s",
+        "emb.embedding_status = 'COMPLETED'",
+        "ass.assignment_version = %s",
+        "ass.issue_id is null",
+        "ass.cluster_id is not null",
+        """(
+            ass.assignment_status = 'PENDING'
+            or (
+              ass.assignment_status = 'LOW_CONFIDENCE'
+              and ass.cluster_retry_count < %s
+            )
+        )""",
+    ]
+    params: list[Any] = [
+        platform,
+        embedding_model,
+        embedding_version,
+        assignment_version,
+        settings.issue_detection_low_confidence_cluster_retry_limit,
+    ]
+    if content_ids is not None:
+        filters.append("ass.social_content_id = any(%s)")
+        params.append([int(content_id) for content_id in content_ids])
+    elif backfill_days is not None:
+        filters.append("coalesce(c.published_at, c.created_at) >= now() - %s::interval")
+        params.append(f"{int(backfill_days)} days")
+    with db_connection() as connection:
+        with connection.cursor() as cursor:
+            cursor.execute(
+                f"""
+                update social_content_issue_assignments ass
+                set cluster_id = null,
+                    cluster_probability = null,
+                    cluster_outlier_score = null,
+                    updated_at = now()
+                from social_contents c
+                join social_content_embeddings emb
+                  on emb.social_content_id = c.id
+                where ass.social_content_id = c.id
+                  and {" and ".join(filters)}
+                """,
+                params,
+            )
+            cleared = int(cursor.rowcount or 0)
+        connection.commit()
+    return cleared
+
+
 def mark_cluster_members(
     *,
     cluster_id: str,
