@@ -28,6 +28,8 @@ from app.features.issue_detection.service import (
     _generate_issue_metadata_with_retries,
     _parse_issue_metadata,
     _refine_cluster_members_by_event_metadata,
+    _refinement_shared_anchors,
+    _refinement_token_profile,
     _representative_count,
     _select_issue_metadata_representatives,
     _best_cluster_issue_match,
@@ -738,13 +740,100 @@ class IssueDetectionMathTests(unittest.TestCase):
                 [1.0, 0.0, 0.0],
                 [0.8, 0.6, 0.0],
                 [0.28, 0.96, 0.0],
-                [-0.352, 0.936, 0.0],
+                [0.55, 0.835, 0.0],
             ],
         ):
             refined = _refine_candidate_clusters([cluster])
 
         self.assertEqual(len(refined), 1)
         self.assertEqual([item["id"] for item in refined[0].members], [1, 2, 3, 4])
+
+    def test_refine_candidate_clusters_removes_false_bridge_by_medoid_purity(self) -> None:
+        cluster = self._refinement_cluster(
+            [
+                self._refinement_member(1, "kasus alpha operasi hukum", "KPK", "Jakarta", "2026-08-09"),
+                self._refinement_member(2, "kasus alpha penyelidikan", "KPK", "Jakarta", "2026-08-10"),
+                self._refinement_member(3, "kasus alpha penindakan", "KPK", "Jakarta", "2026-08-11"),
+                self._refinement_member(4, "agenda konservasi hutan", "Taman Nasional", "Aceh", "2026-08-11"),
+            ]
+        )
+
+        with patch("app.features.issue_detection.service.settings.issue_refinement_min_group_size", 3), patch(
+            "app.features.issue_detection.service.settings.issue_refinement_similarity_high", 0.90
+        ), patch("app.features.issue_detection.service.settings.issue_refinement_similarity_low", 0.70), patch(
+            "app.features.issue_detection.service.settings.issue_refinement_member_min_similarity", 0.70
+        ), patch(
+            "app.features.issue_detection.service._encode_texts",
+            return_value=[
+                [1.0, 0.0],
+                [0.8, 0.6],
+                [0.28, 0.96],
+                [-0.352, 0.936],
+            ],
+        ):
+            refined = _refine_candidate_clusters([cluster])
+
+        self.assertEqual(len(refined), 1)
+        self.assertEqual([item["id"] for item in refined[0].members], [1, 2, 3])
+
+    def test_refine_candidate_clusters_removes_biodiversity_false_bridge_from_karhutla(self) -> None:
+        cluster = self._refinement_cluster(
+            [
+                self._refinement_member(1, "sekolah diliburkan akibat dampak karhutla", "Istana", "Jakarta", "2026-08-09", topic="ENVIRONMENT_DISASTER", subtopic="FIRE_DISASTER"),
+                self._refinement_member(2, "Hari Konservasi Alam Nasional menampilkan satwa liar", "Taman Nasional Gunung Leuser", "Taman Nasional Gunung Leuser", "2026-08-09", topic="ENVIRONMENT_DISASTER", subtopic="CONSERVATION"),
+                self._refinement_member(3, "pemadaman karhutla di berbagai wilayah", "Manggala Agni", "Kalimantan", "2026-08-09", topic="ENVIRONMENT_DISASTER", subtopic="FIRE_DISASTER"),
+                self._refinement_member(4, "relawan kecewa saat kebakaran hutan di TNGGP", "Relawan", "Taman Nasional Gunung Gede Pangrango", "2026-08-09", topic="ENVIRONMENT_DISASTER", subtopic="FIRE_DISASTER"),
+            ],
+            topic="ENVIRONMENT_DISASTER",
+            subtopic="FIRE_DISASTER",
+        )
+
+        with patch("app.features.issue_detection.service.settings.issue_refinement_min_group_size", 3), patch(
+            "app.features.issue_detection.service.settings.issue_refinement_similarity_high", 0.90
+        ), patch("app.features.issue_detection.service.settings.issue_refinement_similarity_low", 0.70), patch(
+            "app.features.issue_detection.service.settings.issue_refinement_member_min_similarity", 0.70
+        ), patch(
+            "app.features.issue_detection.service._encode_texts",
+            return_value=[
+                [1.0, 0.0],
+                [-0.05, 0.9987],
+                [0.8, 0.6],
+                [0.55, 0.835],
+            ],
+        ):
+            refined = _refine_candidate_clusters([cluster])
+
+        self.assertEqual(len(refined), 1)
+        self.assertEqual([item["id"] for item in refined[0].members], [1, 3, 4])
+
+    def test_refinement_anchor_specificity_keeps_short_acronym_anchor(self) -> None:
+        members = [
+            self._refinement_member(1, "operasi tangkap tangan KPK", "KPK", "Jakarta", "2026-08-09"),
+            self._refinement_member(2, "penyidikan lanjutan KPK", "KPK", "Jakarta", "2026-08-10"),
+        ]
+
+        anchors = _refinement_shared_anchors(
+            members[0],
+            members[1],
+            token_profile=_refinement_token_profile(members),
+        )
+
+        self.assertIn("entity", anchors)
+
+    def test_refinement_anchor_specificity_demotes_cluster_common_event_token(self) -> None:
+        members = [
+            self._refinement_member(1, "kebakaran hutan di lereng gunung", "Pemadam", "Bogor", "2026-08-09"),
+            self._refinement_member(2, "konservasi hutan bersama komunitas", "Komunitas", "Bandung", "2026-08-09"),
+            self._refinement_member(3, "edukasi hutan untuk sekolah", "Sekolah", "Depok", "2026-08-09"),
+        ]
+
+        anchors = _refinement_shared_anchors(
+            members[0],
+            members[1],
+            token_profile=_refinement_token_profile(members),
+        )
+
+        self.assertNotIn("event_context", anchors)
 
     def test_refine_candidate_clusters_does_not_group_by_topic_only(self) -> None:
         cluster = self._refinement_cluster(

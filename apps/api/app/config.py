@@ -94,6 +94,7 @@ class Settings(BaseSettings):
     issue_detection_subcluster_min_contents: int = 2
     issue_refinement_similarity_high: float = 0.88
     issue_refinement_similarity_low: float = 0.72
+    issue_refinement_member_min_similarity: float = 0.70
     issue_refinement_min_group_size: int = 3
     issue_detection_duplicate_similarity_threshold: float = 0.96
     issue_detection_duplicate_dominance_threshold: float = 0.6
@@ -276,6 +277,8 @@ class Settings(BaseSettings):
             raise ValueError("ISSUE_REFINEMENT_SIMILARITY_HIGH harus berada di rentang 0 sampai 1.")
         if self.issue_refinement_similarity_low > self.issue_refinement_similarity_high:
             raise ValueError("ISSUE_REFINEMENT_SIMILARITY_LOW harus <= ISSUE_REFINEMENT_SIMILARITY_HIGH.")
+        if not 0 <= self.issue_refinement_member_min_similarity <= 1:
+            raise ValueError("ISSUE_REFINEMENT_MEMBER_MIN_SIMILARITY harus berada di rentang 0 sampai 1.")
         if self.issue_refinement_min_group_size < 2:
             raise ValueError("ISSUE_REFINEMENT_MIN_GROUP_SIZE minimal 2.")
         if not 0 <= self.issue_detection_duplicate_similarity_threshold <= 1:

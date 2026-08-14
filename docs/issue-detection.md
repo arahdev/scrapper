@@ -504,9 +504,19 @@ Sinyal utama refinement berasal dari metadata enrichment:
 Backend membuat event representation ringkas untuk tiap member, meng-encode dengan model embedding issue detection existing, lalu membangun graph similarity antar member dalam coarse cluster yang sama. Dua member dihubungkan jika:
 
 - similarity event representation melewati `ISSUE_REFINEMENT_SIMILARITY_HIGH`, atau
-- similarity melewati `ISSUE_REFINEMENT_SIMILARITY_LOW` dan ada shared anchor seperti event context, lokasi, tanggal, atau entity
+- similarity melewati `ISSUE_REFINEMENT_SIMILARITY_LOW` dan ada strong shared anchor seperti event context spesifik, lokasi spesifik, atau entity spesifik
 
-Connected components dari graph menjadi refined groups. Group dengan size di bawah `ISSUE_REFINEMENT_MIN_GROUP_SIZE` tidak diteruskan ke preview/LLM; member tetap `PENDING` dan `issue_id` tetap null agar masih bisa bertemu pasangan pada crawl berikutnya.
+`event_date`, `primary_topic`, dan `subtopic` hanya supporting evidence. Field tersebut tidak cukup untuk menghubungkan dua member jika berdiri sendiri. Strong anchor dihitung dari specificity token di candidate cluster: token yang terlalu umum di cluster otomatis turun bobot, sementara acronym, token unik panjang, token dengan angka, dan token dari field structured seperti entity/lokasi lebih kuat ketika jarang muncul. Dengan pola ini istilah umum seperti kategori institusi, topik besar, atau lokasi terlalu luas tidak perlu dipelihara lewat stoplist manual.
+
+Connected components dari graph belum langsung menjadi refined groups final. Backend menjalankan component purity check:
+
+1. hitung average event similarity tiap member terhadap member lain dalam component
+2. pilih medoid, yaitu member aktual dengan average similarity tertinggi
+3. evaluasi tiap member terhadap medoid
+4. member dipertahankan jika similarity ke medoid melewati `ISSUE_REFINEMENT_SIMILARITY_HIGH`, atau melewati `ISSUE_REFINEMENT_MEMBER_MIN_SIMILARITY` dengan strong anchor
+5. member yang dilepas membentuk singleton atau subgroup lain jika masih saling related
+
+Group dengan size di bawah `ISSUE_REFINEMENT_MIN_GROUP_SIZE` tidak diteruskan ke preview/LLM; member tetap `PENDING` dan `issue_id` tetap null agar masih bisa bertemu pasangan pada crawl berikutnya.
 
 ## Representative Caption
 
@@ -816,6 +826,8 @@ Ringkasan arti threshold utama:
   - threshold event representation untuk menghubungkan dua member tanpa anchor tambahan
 - `ISSUE_REFINEMENT_SIMILARITY_LOW`
   - threshold event representation bawah yang masih membutuhkan shared anchor
+- `ISSUE_REFINEMENT_MEMBER_MIN_SIMILARITY`
+  - threshold purity check untuk menentukan apakah member cukup coherent terhadap medoid jika memiliki strong anchor
 - `ISSUE_REFINEMENT_MIN_GROUP_SIZE`
   - minimum member refined group agar diteruskan ke preview/LLM
 
@@ -1169,6 +1181,7 @@ ISSUE_DETECTION_SUBCLUSTER_DISTANCE_THRESHOLD=0.16
 ISSUE_DETECTION_SUBCLUSTER_MIN_CONTENTS=2
 ISSUE_REFINEMENT_SIMILARITY_HIGH=0.88
 ISSUE_REFINEMENT_SIMILARITY_LOW=0.72
+ISSUE_REFINEMENT_MEMBER_MIN_SIMILARITY=0.70
 ISSUE_REFINEMENT_MIN_GROUP_SIZE=3
 ISSUE_DETECTION_DUPLICATE_SIMILARITY_THRESHOLD=0.96
 ISSUE_DETECTION_DUPLICATE_DOMINANCE_THRESHOLD=0.6
