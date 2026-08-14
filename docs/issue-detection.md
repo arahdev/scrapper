@@ -503,17 +503,17 @@ Sinyal utama refinement berasal dari metadata enrichment:
 
 Backend membuat event representation ringkas untuk tiap member, meng-encode dengan model embedding issue detection existing, lalu membangun graph similarity antar member dalam coarse cluster yang sama. Dua member dihubungkan jika:
 
-- similarity event representation melewati `ISSUE_REFINEMENT_SIMILARITY_HIGH`, atau
-- similarity melewati `ISSUE_REFINEMENT_SIMILARITY_LOW` dan ada strong shared anchor seperti event context spesifik, lokasi spesifik, atau entity spesifik
+- similarity event representation melewati `ISSUE_REFINEMENT_SIMILARITY_HIGH` dan ada edge anchor yang cukup, atau
+- similarity melewati `ISSUE_REFINEMENT_SIMILARITY_LOW` dan ada edge anchor yang cukup
 
-`event_date`, `primary_topic`, dan `subtopic` hanya supporting evidence. Field tersebut tidak cukup untuk menghubungkan dua member jika berdiri sendiri. Strong anchor dihitung dari specificity token di candidate cluster: token yang terlalu umum di cluster otomatis turun bobot, sementara acronym, token unik panjang, token dengan angka, dan token dari field structured seperti entity/lokasi lebih kuat ketika jarang muncul. Dengan pola ini istilah umum seperti kategori institusi, topik besar, atau lokasi terlalu luas tidak perlu dipelihara lewat stoplist manual.
+Edge anchor yang cukup saat ini adalah event context spesifik atau lokasi spesifik. Entity tetap dihitung sebagai diagnostic anchor, tetapi entity saja tidak cukup untuk membuat edge karena orang/lembaga yang sama bisa muncul di beberapa isu berbeda. `event_date`, `primary_topic`, dan `subtopic` hanya supporting evidence. Field tersebut tidak cukup untuk menghubungkan dua member jika berdiri sendiri. Strong anchor dihitung dari specificity token di candidate cluster: token yang terlalu umum di cluster otomatis turun bobot, sementara acronym, token unik panjang, token dengan angka non-tahun, named-entity style token dari caption, dan token dari field structured seperti entity/lokasi lebih kuat ketika jarang muncul. Dengan pola ini istilah umum seperti kategori institusi, topik besar, atau lokasi terlalu luas tidak perlu dipelihara lewat stoplist manual.
 
 Connected components dari graph belum langsung menjadi refined groups final. Backend menjalankan component purity check:
 
 1. hitung average event similarity tiap member terhadap member lain dalam component
 2. pilih medoid, yaitu member aktual dengan average similarity tertinggi
 3. evaluasi tiap member terhadap medoid
-4. member dipertahankan jika similarity ke medoid melewati `ISSUE_REFINEMENT_SIMILARITY_HIGH`, atau melewati `ISSUE_REFINEMENT_MEMBER_MIN_SIMILARITY` dengan strong anchor
+4. member dipertahankan jika similarity ke medoid melewati `ISSUE_REFINEMENT_SIMILARITY_HIGH` dengan edge anchor yang cukup, atau melewati `ISSUE_REFINEMENT_MEMBER_MIN_SIMILARITY` dengan edge anchor yang cukup
 5. member yang dilepas membentuk singleton atau subgroup lain jika masih saling related
 
 Group dengan size di bawah `ISSUE_REFINEMENT_MIN_GROUP_SIZE` tidak diteruskan ke preview/LLM; member tetap `PENDING` dan `issue_id` tetap null agar masih bisa bertemu pasangan pada crawl berikutnya.

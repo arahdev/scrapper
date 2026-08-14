@@ -2202,11 +2202,18 @@ def _refined_member_groups(members: list[dict[str, Any]]) -> list[list[dict[str,
 
 
 def _refinement_connected_reason(*, similarity: float, anchors: list[str]) -> str | None:
+    if not _refinement_anchors_support_edge(anchors):
+        return None
     if similarity >= settings.issue_refinement_similarity_high:
-        return "high_similarity"
-    if similarity >= settings.issue_refinement_similarity_low and anchors:
+        return "high_similarity_with_strong_anchor"
+    if similarity >= settings.issue_refinement_similarity_low:
         return "low_similarity_with_strong_anchor"
     return None
+
+
+def _refinement_anchors_support_edge(anchors: list[str]) -> bool:
+    anchor_set = set(anchors)
+    return "event_context" in anchor_set or "location" in anchor_set
 
 
 def _refinement_pair_detail(
@@ -2253,8 +2260,9 @@ def _purify_refinement_component(
         detail = _refinement_pair_detail(pair_details, index, medoid)
         similarity = float(detail["similarity"])
         anchors = list(detail.get("shared_anchor") or [])
-        keep = similarity >= settings.issue_refinement_similarity_high or (
-            similarity >= settings.issue_refinement_member_min_similarity and bool(anchors)
+        keep = _refinement_anchors_support_edge(anchors) and (
+            similarity >= settings.issue_refinement_similarity_high
+            or similarity >= settings.issue_refinement_member_min_similarity
         )
         if keep:
             kept.append(index)
@@ -2342,17 +2350,63 @@ def _refinement_shared_anchors(
     token_profile: dict[str, Any] | None = None,
 ) -> list[str]:
     anchors: list[str] = []
-    if _event_context_similar(left.get("main_event"), right.get("main_event"), token_profile=token_profile):
+    if _event_context_similar(
+        left.get("main_event"),
+        right.get("main_event"),
+        token_profile=token_profile,
+    ) or _member_context_similar(left, right, token_profile=token_profile):
         anchors.append("event_context")
     left_location = _normalize_fact_text(left.get("location"))
     right_location = _normalize_fact_text(right.get("location"))
-    if left_location and right_location and _specific_facts_similar(left_location, right_location, token_profile=token_profile):
+    if left_location and right_location and _specific_locations_similar(
+        left_location,
+        right_location,
+        token_profile=token_profile,
+    ):
         anchors.append("location")
     left_entity = _normalize_fact_text(left.get("main_entity"))
     right_entity = _normalize_fact_text(right.get("main_entity"))
-    if left_entity and right_entity and _specific_facts_similar(left_entity, right_entity, token_profile=token_profile):
+    if left_entity and right_entity and _specific_facts_similar(
+        left_entity,
+        right_entity,
+        token_profile=token_profile,
+    ):
         anchors.append("entity")
     return anchors
+
+
+def _member_context_similar(
+    left: dict[str, Any],
+    right: dict[str, Any],
+    *,
+    token_profile: dict[str, Any] | None = None,
+) -> bool:
+    left_tokens = _member_context_anchor_tokens(left, token_profile=token_profile)
+    right_tokens = _member_context_anchor_tokens(right, token_profile=token_profile)
+    shared_tokens = left_tokens & right_tokens
+    if len(shared_tokens) >= 2:
+        return True
+    return bool(shared_tokens) and any(
+        _is_identifier_context_token(token, token_profile=token_profile)
+        for token in shared_tokens
+    )
+
+
+def _member_context_anchor_tokens(
+    member: dict[str, Any],
+    *,
+    token_profile: dict[str, Any] | None = None,
+) -> set[str]:
+    context_tokens = set(_specific_anchor_tokens(member.get("main_event"), token_profile=token_profile))
+    context_tokens.update(_raw_named_anchor_tokens(member.get("main_event")))
+    context_tokens.update(_raw_named_anchor_tokens(member.get("caption_clean")))
+    excluded_tokens = set(_fact_tokens(member.get("main_entity"))) | set(_fact_tokens(member.get("location")))
+    acronym_tokens = set((token_profile or {}).get("acronym_tokens") or set())
+    return {
+        token
+        for token in context_tokens
+        if token in acronym_tokens or token not in excluded_tokens
+    }
 
 
 def _event_context_similar(
@@ -2368,24 +2422,56 @@ def _event_context_similar(
     left_tokens = set(_specific_anchor_tokens(left, token_profile=token_profile))
     right_tokens = set(_specific_anchor_tokens(right, token_profile=token_profile))
     if left_tokens and right_tokens:
-        overlap = len(left_tokens & right_tokens) / max(1, min(len(left_tokens), len(right_tokens)))
-        if overlap >= 0.25:
+        shared_tokens = left_tokens & right_tokens
+        overlap = len(shared_tokens) / max(1, min(len(left_tokens), len(right_tokens)))
+        if overlap >= 0.25 and _shared_context_tokens_sufficient(shared_tokens, token_profile=token_profile):
             return True
     shared_tokens = {
         token
         for token in set(_fact_tokens(left_text)) & set(_fact_tokens(right_text))
         if len(token) >= 4
     }
-    return len(shared_tokens) >= 2 and any(_is_distinctive_event_token(token, token_profile=token_profile) for token in shared_tokens)
+    return len(shared_tokens) >= 2 and any(
+        _is_distinctive_event_token(token, token_profile=token_profile)
+        for token in shared_tokens
+    )
+
+
+def _shared_context_tokens_sufficient(
+    tokens: set[str],
+    *,
+    token_profile: dict[str, Any] | None = None,
+) -> bool:
+    if len(tokens) >= 2:
+        return True
+    return bool(tokens) and any(
+        _is_identifier_context_token(token, token_profile=token_profile)
+        for token in tokens
+    )
 
 
 def _is_distinctive_event_token(token: str, *, token_profile: dict[str, Any] | None = None) -> bool:
     acronym_tokens = set((token_profile or {}).get("acronym_tokens") or set())
     if token in acronym_tokens:
         return True
-    if any(char.isdigit() for char in token):
+    if any(char.isdigit() for char in token) and not _is_plain_year_token(token):
         return True
-    return len(token) >= 7
+    return len(token) >= 5
+
+
+def _is_identifier_context_token(
+    token: str,
+    *,
+    token_profile: dict[str, Any] | None = None,
+) -> bool:
+    acronym_tokens = set((token_profile or {}).get("acronym_tokens") or set())
+    if token in acronym_tokens:
+        return True
+    return any(char.isdigit() for char in token) and not _is_plain_year_token(token)
+
+
+def _is_plain_year_token(token: str) -> bool:
+    return bool(re.fullmatch(r"(?:19|20)\d{2}", token))
 
 
 def _refinement_supporting_evidence(left: dict[str, Any], right: dict[str, Any]) -> list[str]:
@@ -2416,6 +2502,38 @@ def _specific_facts_similar(
     )
 
 
+def _specific_locations_similar(
+    left: str,
+    right: str,
+    *,
+    token_profile: dict[str, Any] | None = None,
+) -> bool:
+    left_tokens = set(_specific_anchor_tokens(left, token_profile=token_profile))
+    right_tokens = set(_specific_anchor_tokens(right, token_profile=token_profile))
+    if not left_tokens or not right_tokens:
+        return False
+    shared_tokens = left_tokens & right_tokens
+    if not shared_tokens:
+        left_compact = "".join(left_tokens)
+        right_compact = "".join(right_tokens)
+        return len(left_compact) >= 5 and len(right_compact) >= 5 and (
+            left_compact in right_compact or right_compact in left_compact
+        )
+    left_all_tokens = set(_fact_tokens(left))
+    right_all_tokens = set(_fact_tokens(right))
+    overlap = len(shared_tokens) / max(1, min(len(left_all_tokens), len(right_all_tokens)))
+    if overlap < 0.8:
+        return False
+    if len(shared_tokens) >= 2:
+        return True
+    token = next(iter(shared_tokens))
+    cluster_size = int((token_profile or {}).get("cluster_size") or 0)
+    document_frequency = dict((token_profile or {}).get("document_frequency") or {})
+    df = int(document_frequency.get(token) or 0)
+    frequency_ratio = (df / cluster_size) if cluster_size > 0 else 0.0
+    return cluster_size == 0 or frequency_ratio < 0.5
+
+
 def _refinement_token_profile(members: list[dict[str, Any]]) -> dict[str, Any]:
     document_frequency: dict[str, int] = {}
     source_fields: dict[str, set[str]] = {}
@@ -2427,6 +2545,7 @@ def _refinement_token_profile(members: list[dict[str, Any]]) -> dict[str, Any]:
             for token in _fact_tokens(member.get(field)):
                 member_tokens.add(token)
                 source_fields.setdefault(token, set()).add(field)
+        acronym_tokens.update(_raw_acronym_tokens(member.get("caption_clean")))
         for token in member_tokens:
             document_frequency[token] = document_frequency.get(token, 0) + 1
     return {
@@ -2474,6 +2593,16 @@ def _is_specific_anchor_token(
     if len(token) >= 7 and rare_in_cluster:
         return True
     return False
+
+
+def _raw_named_anchor_tokens(value: Any) -> set[str]:
+    if value is None:
+        return set()
+    raw = str(value)
+    tokens = _raw_acronym_tokens(raw)
+    for phrase in re.findall(r"\b(?:[A-Z][A-Za-z0-9]*(?:\s+|$)){2,}", raw):
+        tokens.update(token for token in _fact_tokens(phrase) if len(token) >= 4)
+    return tokens
 
 
 def _raw_acronym_tokens(value: Any) -> set[str]:
