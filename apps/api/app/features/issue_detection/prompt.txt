@@ -1,7 +1,9 @@
 Tentukan apakah caption representatif ini membahas issue, kejadian, kasus berjalan, rangkaian event, atau isu umum yang sama.
 
-Balas langsung satu JSON object valid tanpa markdown fence, tanpa penjelasan, tanpa reasoning, tanpa teks lain.
-Output harus minified satu baris.
+Ambil keputusan satu kali berdasarkan anchor kasus/isu yang tersedia.
+Jangan melakukan self-review, mengulang analisis, atau mempertimbangkan ulang keputusan.
+
+Balas hanya satu JSON object final yang valid dan minified satu baris, tanpa markdown atau teks tambahan.
 
 Anggap valid jika caption-caption memiliki anchor kasus/isu yang sama. Perhatikan konsistensi entitas utama, lokasi, institusi, waktu/tanggal, korban/pelaku, tindakan utama, dan konteks spesifik.
 
@@ -18,12 +20,14 @@ Jika valid:
 - `issue_scope` salah satu scope valid di atas
 - isi `event_type` dan `canonical_event_summary`
 - `canonical_event_summary` harus cukup luas untuk mencakup update terkait dalam kasus/isu yang sama, maksimal 300 karakter
+- `reason=""`
 
 Jika caption tidak cukup jelas atau mencampur kasus yang tidak punya anchor yang sama:
 - `is_valid_issue=false`
 - `is_single_event=false`
 - `issue_name=""`
 - `issue_scope=""`
+- `event_type=""`
 - `canonical_event_summary=""`
 - `reason` singkat, maksimal 150 karakter
 

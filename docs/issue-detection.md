@@ -623,10 +623,13 @@ Catatan implementasi:
 - issue generation dan merge validator memakai config model khusus `ISSUE_DETECTION_LLM_MODEL`, sehingga tidak otomatis mengikuti `LLM_MODEL` global yang mungkin dipakai feature lain
 - default `ISSUE_DETECTION_LLM_MODEL` saat ini `MiniMax-M2.7-highspeed`; belum ada fallback model untuk flow ini
 - request issue generation memakai `response_format={"type":"json_object"}` agar provider yang mendukung mode JSON diarahkan ke output terstruktur
-- prompt "tanpa reasoning" hanya mengatur visible output; reasoning internal harus dikontrol melalui provider options jika provider/model mendukung
+- prompt issue generation dan merge validator dibuat single-pass: ambil satu keputusan berdasarkan anchor, jangan self-review, jangan mengulang analisis, dan balas hanya JSON final
+- reasoning internal tetap aktif secara default; `ISSUE_DETECTION_REASONING_ENABLED=false` hanya dipakai jika operator sengaja ingin mengirim provider option disable thinking
 - `ISSUE_DETECTION_REASONING_ENABLED=false` dengan `ISSUE_DETECTION_REASONING_DISABLE_MODE=qwen_enable_thinking` akan mengirim `extra_body.enable_thinking=false`
-- jika respons LLM terpotong tetapi masih punya content JSON, retry mengirim ulang prompt dan payload caption asli
-- jika respons LLM `finish_reason=length`, content kosong, dan hanya berisi reasoning, backend mengklasifikasikan sebagai `reasoning_budget_exhausted`, tidak mengulang request identik, dan cluster gagal tanpa pindah model
+- request normal issue generation dan merge validator memakai `ISSUE_DETECTION_LLM_MAX_OUTPUT_TOKENS`
+- jika respons LLM terpotong atau invalid JSON tetapi masih punya content, retry memakai jalur JSON retry normal budget, bukan recovery reasoning
+- jika respons LLM `finish_reason=length`, content kosong, dan hanya berisi reasoning, backend mengklasifikasikan sebagai `reasoning_budget_exhausted`, lalu melakukan satu retry khusus dengan `ISSUE_DETECTION_LLM_RECOVERY_MAX_OUTPUT_TOKENS`
+- jika recovery masih menghasilkan `reasoning_budget_exhausted`, cluster tetap `FAILED` dengan diagnostic `reasoning_budget_exhausted_after_recovery`; kegagalan teknis provider tidak diubah menjadi `REJECTED`
 
 ### Rejection reason dan low-confidence retry
 
@@ -863,9 +866,11 @@ Ringkasan arti threshold utama:
 - `ISSUE_DETECTION_LLM_MODEL`
   - model LLM khusus issue generation dan merge validator; default `MiniMax-M2.7-highspeed`
 - `ISSUE_GENERATION_MAX_TOKENS`
-  - batas output token attempt awal issue generation
+  - legacy config; jalur LLM issue generation sekarang memakai `ISSUE_DETECTION_LLM_MAX_OUTPUT_TOKENS`
 - `ISSUE_DETECTION_LLM_MAX_OUTPUT_TOKENS`
-  - batas output token retry akhir issue generation dan merge validator
+  - batas output token normal untuk issue generation dan merge validator
+- `ISSUE_DETECTION_LLM_RECOVERY_MAX_OUTPUT_TOKENS`
+  - batas output token untuk satu retry khusus saat `reasoning_budget_exhausted`; harus lebih besar dari budget normal
 - `ISSUE_REFINEMENT_SIMILARITY_HIGH`
   - threshold event representation atas; tetap membutuhkan edge anchor yang cukup
 - `ISSUE_REFINEMENT_SIMILARITY_LOW`
@@ -1234,12 +1239,12 @@ ISSUE_DETECTION_DUPLICATE_DOMINANCE_THRESHOLD=0.6
 ISSUE_DETECTION_LLM_MODEL=MiniMax-M2.7-highspeed
 ISSUE_DETECTION_REASONING_ENABLED=true
 ISSUE_DETECTION_REASONING_DISABLE_MODE=none
-ISSUE_GENERATION_MAX_TOKENS=512
 ISSUE_DETECTION_REPRESENTATIVE_MAX=7
 ISSUE_DETECTION_CAPTION_MAX_CHARS=800
 ISSUE_DETECTION_TOTAL_CAPTION_MAX_TOKENS=1200
 ISSUE_DETECTION_CLUSTER_PROFILE_MAX_TOKENS=250
 ISSUE_DETECTION_LLM_MAX_OUTPUT_TOKENS=1000
+ISSUE_DETECTION_LLM_RECOVERY_MAX_OUTPUT_TOKENS=1800
 ISSUE_DETECTION_MAX_EMBEDDINGS_PER_RUN=200
 ISSUE_DETECTION_MAX_ASSIGNMENTS_PER_RUN=500
 ISSUE_DETECTION_MAX_CLUSTER_CONTENTS_PER_TOPIC=500

@@ -4,7 +4,7 @@ from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 from uuid import uuid4
 
-from app.clients.llm import LlmChatResult, LlmClientError
+from app.clients.llm import LlmChatResult, LlmClientError, LlmTimeoutError
 from app.config import Settings
 from app.features.issue_detection.schemas import IssueClusterGenerateRequest, IssueDetectionRunRequest
 from app.features.issue_detection.service import (
@@ -28,6 +28,8 @@ from app.features.issue_detection.service import (
     _group_key,
     _generate_issue_metadata_with_retries,
     _parse_issue_metadata,
+    _validate_ambiguous_merge_with_llm,
+    PROMPT_PATH,
     _refine_cluster_members_by_event_metadata,
     _refinement_shared_anchors,
     _refinement_token_profile,
@@ -56,6 +58,14 @@ from app.repositories.issue_detection_repository import (
     list_cluster_candidates,
 )
 from app.tasks.issue_detection import enqueue_issue_detection
+
+
+VALID_ISSUE_METADATA_JSON = (
+    '{"issue_name":"Gangguan layanan publik","issue_scope":"GENERAL","is_valid_issue":true,'
+    '"is_single_event":true,"event_type":"service disruption","main_entity":"PLN",'
+    '"location":"Jakarta","event_date":"2026-07-23",'
+    '"canonical_event_summary":"Gangguan layanan PLN di Jakarta","reason":""}'
+)
 
 
 class IssueDetectionMathTests(unittest.TestCase):
@@ -96,7 +106,7 @@ class IssueDetectionMathTests(unittest.TestCase):
         )
         client = MagicMock()
         client.chat_completion.return_value = LlmChatResult(
-            content='{"issue_name":"Gangguan layanan publik","issue_scope":"GENERAL","is_valid_issue":true,"is_single_event":true,"event_type":"service disruption","main_entity":"PLN","location":"Jakarta","event_date":"2026-07-23","canonical_event_summary":"Gangguan layanan PLN di Jakarta","reason":""}',
+            content=VALID_ISSUE_METADATA_JSON,
             model="MiniMax-M2.7-highspeed",
             provider="sumopod",
             raw=SimpleNamespace(
@@ -114,6 +124,8 @@ class IssueDetectionMathTests(unittest.TestCase):
             result = _generate_issue_metadata_with_retries(cluster, client=client)
 
         self.assertIsNotNone(result)
+        self.assertEqual(client.chat_completion.call_count, 1)
+        self.assertEqual(client.chat_completion.call_args.kwargs["max_tokens"], 1000)
         self.assertEqual(client.chat_completion.call_args.kwargs["response_format"], {"type": "json_object"})
         self.assertEqual(client.chat_completion.call_args.kwargs["provider_options"], {"extra_body": {"enable_thinking": False}})
 
@@ -1750,7 +1762,7 @@ class IssueDetectionServiceTests(unittest.TestCase):
         self.assertTrue(assign_content.call_args.kwargs["update_centroid"])
 
     @patch("app.features.issue_detection.service.time.sleep")
-    def test_generate_issue_metadata_does_not_retry_reasoning_only_length(self, _sleep) -> None:
+    def test_generate_issue_metadata_recovers_after_reasoning_only_length(self, _sleep) -> None:
         cluster = IssueCluster(
             cluster_id="cluster-1",
             primary_topic="TECHNOLOGY_CYBER",
@@ -1768,22 +1780,47 @@ class IssueDetectionServiceTests(unittest.TestCase):
             "empty",
             finish_reason="length",
             content="\n",
-                content_is_empty=True,
-                reasoning_only=True,
-            )
-        client.chat_completion.side_effect = [exc]
+            content_is_empty=True,
+            reasoning_only=True,
+            token_counts={"input_token_count": 1458, "output_token_count": 1000},
+        )
+        client.chat_completion.side_effect = [
+            exc,
+            LlmChatResult(
+                content=VALID_ISSUE_METADATA_JSON,
+                model="MiniMax-M2.7-highspeed",
+                provider="sumopod",
+                raw=SimpleNamespace(
+                    choices=[SimpleNamespace(finish_reason="stop")],
+                    usage=SimpleNamespace(prompt_tokens=100, completion_tokens=40),
+                ),
+            ),
+        ]
 
-        with patch("app.features.issue_detection.service.add_issue_detection_job_tokens"):
+        with patch("app.features.issue_detection.service.add_issue_detection_job_tokens"), patch(
+            "app.features.issue_detection.service.settings.issue_detection_llm_max_output_tokens",
+            1000,
+        ), patch(
+            "app.features.issue_detection.service.settings.issue_detection_llm_recovery_max_output_tokens",
+            1800,
+        ):
             result = _generate_issue_metadata_with_retries(cluster, client=client)
 
-        self.assertIsNone(result)
+        self.assertIsNotNone(result)
         self.assertEqual(_issue_metadata_error_kind(exc), "reasoning_budget_exhausted")
-        self.assertEqual(client.chat_completion.call_count, 1)
-        self.assertEqual(client.chat_completion.call_args.kwargs["max_tokens"], 512)
-        self.assertEqual(client.chat_completion.call_args.kwargs["response_format"], {"type": "json_object"})
+        self.assertEqual(result["canonical_event_summary"], "Gangguan layanan PLN di Jakarta")
+        self.assertEqual(client.chat_completion.call_count, 2)
+        self.assertEqual(client.chat_completion.call_args_list[0].kwargs["max_tokens"], 1000)
+        self.assertEqual(client.chat_completion.call_args_list[1].kwargs["max_tokens"], 1800)
+        self.assertGreater(
+            client.chat_completion.call_args_list[1].kwargs["max_tokens"],
+            client.chat_completion.call_args_list[0].kwargs["max_tokens"],
+        )
+        self.assertEqual(client.chat_completion.call_args_list[0].kwargs["response_format"], {"type": "json_object"})
+        self.assertEqual(client.chat_completion.call_args_list[1].kwargs["response_format"], {"type": "json_object"})
 
     @patch("app.features.issue_detection.service.time.sleep")
-    def test_generate_issue_metadata_returns_none_after_empty_retry_exhausted(self, _sleep) -> None:
+    def test_generate_issue_metadata_returns_none_after_reasoning_recovery_exhausted(self, _sleep) -> None:
         cluster = IssueCluster(
             cluster_id="cluster-1",
             primary_topic="TECHNOLOGY_CYBER",
@@ -1798,15 +1835,40 @@ class IssueDetectionServiceTests(unittest.TestCase):
         )
         client = MagicMock()
         client.chat_completion.side_effect = [
-            LlmClientError("empty", finish_reason="length", content="\n", content_is_empty=True, reasoning_only=True),
-            LlmClientError("still empty", finish_reason="length", content="\n", content_is_empty=True, reasoning_only=True),
-            LlmClientError("still empty", finish_reason="length", content="\n", content_is_empty=True, reasoning_only=True),
+            LlmClientError(
+                "empty",
+                finish_reason="length",
+                content="\n",
+                content_is_empty=True,
+                reasoning_only=True,
+                token_counts={"input_token_count": 1458, "output_token_count": 1000},
+            ),
+            LlmClientError(
+                "still empty",
+                finish_reason="length",
+                content="\n",
+                content_is_empty=True,
+                reasoning_only=True,
+                token_counts={"input_token_count": 1458, "output_token_count": 1800},
+            ),
         ]
+        failure_reasons: list[str] = []
 
-        result = _generate_issue_metadata_with_retries(cluster, client=client)
+        with patch("app.features.issue_detection.service.settings.issue_detection_llm_max_output_tokens", 1000), patch(
+            "app.features.issue_detection.service.settings.issue_detection_llm_recovery_max_output_tokens",
+            1800,
+        ):
+            result = _generate_issue_metadata_with_retries(
+                cluster,
+                client=client,
+                failure_reasons=failure_reasons,
+            )
 
         self.assertIsNone(result)
-        self.assertEqual(client.chat_completion.call_count, 1)
+        self.assertEqual(client.chat_completion.call_count, 2)
+        self.assertEqual(client.chat_completion.call_args_list[0].kwargs["max_tokens"], 1000)
+        self.assertEqual(client.chat_completion.call_args_list[1].kwargs["max_tokens"], 1800)
+        self.assertEqual(failure_reasons, ["reasoning_budget_exhausted_after_recovery"])
 
     def test_parse_issue_metadata_rejects_truncated_json(self) -> None:
         with self.assertRaises(IssueDetectionError) as context:
@@ -1840,7 +1902,7 @@ class IssueDetectionServiceTests(unittest.TestCase):
                 ),
             ),
             LlmChatResult(
-                content='{"issue_name":"Gangguan layanan publik","issue_scope":"GENERAL","is_valid_issue":true,"is_single_event":true,"event_type":"service disruption","main_entity":"PLN","location":"Jakarta","event_date":"2026-07-23","canonical_event_summary":"Gangguan layanan PLN di Jakarta","reason":""}',
+                content=VALID_ISSUE_METADATA_JSON,
                 model="MiniMax-M2.7-highspeed",
                 provider="sumopod",
                 raw=SimpleNamespace(
@@ -1856,9 +1918,9 @@ class IssueDetectionServiceTests(unittest.TestCase):
         self.assertIsNotNone(result)
         self.assertEqual(result["canonical_event_summary"], "Gangguan layanan PLN di Jakarta")
         self.assertEqual(client.chat_completion.call_count, 2)
-        self.assertEqual(client.chat_completion.call_args_list[0].kwargs["max_tokens"], 512)
+        self.assertEqual(client.chat_completion.call_args_list[0].kwargs["max_tokens"], 1000)
         self.assertEqual(client.chat_completion.call_args_list[0].kwargs["response_format"], {"type": "json_object"})
-        self.assertEqual(client.chat_completion.call_args_list[1].kwargs["max_tokens"], 512)
+        self.assertEqual(client.chat_completion.call_args_list[1].kwargs["max_tokens"], 1000)
 
     @patch("app.features.issue_detection.service.time.sleep")
     def test_generate_issue_metadata_retry_exhausted_has_clear_error_logging_state(self, _sleep) -> None:
@@ -1913,8 +1975,173 @@ class IssueDetectionServiceTests(unittest.TestCase):
 
         self.assertIsNone(result)
         self.assertEqual(client.chat_completion.call_count, 3)
+        self.assertEqual(
+            [call.kwargs["max_tokens"] for call in client.chat_completion.call_args_list],
+            [1000, 1000, 1000],
+        )
         self.assertTrue(any("error_kind=" in str(call) for call in logger.warning.call_args_list))
         self.assertTrue(any("raw=" in str(call) for call in logger.warning.call_args_list))
+
+    @patch("app.features.issue_detection.service.time.sleep")
+    def test_generate_issue_metadata_retries_network_error_with_normal_budget(self, _sleep) -> None:
+        cluster = IssueCluster(
+            cluster_id="cluster-1",
+            primary_topic="TECHNOLOGY_CYBER",
+            subtopic="GENERAL",
+            members=[
+                {"id": 1, "caption_clean": "A", "embedding": [1.0, 0.0], "subtopic": "GENERAL"},
+                {"id": 2, "caption_clean": "B", "embedding": [1.0, 0.0], "subtopic": "GENERAL"},
+                {"id": 3, "caption_clean": "C", "embedding": [1.0, 0.0], "subtopic": "GENERAL"},
+            ],
+            centroid=[1.0, 0.0],
+            cohesion=0.9,
+        )
+        client = MagicMock()
+        client.chat_completion.side_effect = [
+            LlmTimeoutError("LLM provider timed out", timeout_seconds=180),
+            LlmChatResult(
+                content=VALID_ISSUE_METADATA_JSON,
+                model="MiniMax-M2.7-highspeed",
+                provider="sumopod",
+                raw=SimpleNamespace(
+                    choices=[SimpleNamespace(finish_reason="stop")],
+                    usage=SimpleNamespace(prompt_tokens=100, completion_tokens=40),
+                ),
+            ),
+        ]
+
+        with patch("app.features.issue_detection.service.add_issue_detection_job_tokens"):
+            result = _generate_issue_metadata_with_retries(cluster, client=client)
+
+        self.assertIsNotNone(result)
+        self.assertEqual(
+            [call.kwargs["max_tokens"] for call in client.chat_completion.call_args_list],
+            [1000, 1000],
+        )
+        second_system_prompt = client.chat_completion.call_args_list[1].args[0][0].content
+        self.assertNotIn("Balas ulang", second_system_prompt)
+
+    @patch("app.features.issue_detection.service.time.sleep")
+    def test_generate_issue_metadata_invalid_json_uses_json_retry_not_budget_recovery(self, _sleep) -> None:
+        cluster = IssueCluster(
+            cluster_id="cluster-1",
+            primary_topic="TECHNOLOGY_CYBER",
+            subtopic="GENERAL",
+            members=[
+                {"id": 1, "caption_clean": "A", "embedding": [1.0, 0.0], "subtopic": "GENERAL"},
+                {"id": 2, "caption_clean": "B", "embedding": [1.0, 0.0], "subtopic": "GENERAL"},
+                {"id": 3, "caption_clean": "C", "embedding": [1.0, 0.0], "subtopic": "GENERAL"},
+            ],
+            centroid=[1.0, 0.0],
+            cohesion=0.9,
+        )
+        client = MagicMock()
+        client.chat_completion.side_effect = [
+            LlmChatResult(
+                content="bukan json",
+                model="MiniMax-M2.7-highspeed",
+                provider="sumopod",
+                raw=SimpleNamespace(
+                    choices=[SimpleNamespace(finish_reason="stop")],
+                    usage=SimpleNamespace(prompt_tokens=100, completion_tokens=20),
+                ),
+            ),
+            LlmChatResult(
+                content=VALID_ISSUE_METADATA_JSON,
+                model="MiniMax-M2.7-highspeed",
+                provider="sumopod",
+                raw=SimpleNamespace(
+                    choices=[SimpleNamespace(finish_reason="stop")],
+                    usage=SimpleNamespace(prompt_tokens=100, completion_tokens=40),
+                ),
+            ),
+        ]
+
+        with patch("app.features.issue_detection.service.add_issue_detection_job_tokens"):
+            result = _generate_issue_metadata_with_retries(cluster, client=client)
+
+        self.assertIsNotNone(result)
+        self.assertEqual(
+            [call.kwargs["max_tokens"] for call in client.chat_completion.call_args_list],
+            [1000, 1000],
+        )
+        second_system_prompt = client.chat_completion.call_args_list[1].args[0][0].content
+        self.assertIn("Balas ulang", second_system_prompt)
+
+    @patch("app.features.issue_detection.service.time.sleep")
+    def test_merge_validator_uses_budget_recovery_after_reasoning_exhausted(self, _sleep) -> None:
+        client = MagicMock()
+        client.config = SimpleNamespace(provider="sumopod", model="MiniMax-M2.7-highspeed")
+        client.chat_completion.side_effect = [
+            LlmClientError(
+                "empty",
+                finish_reason="length",
+                content="",
+                content_is_empty=True,
+                reasoning_only=True,
+                token_counts={"input_token_count": 800, "output_token_count": 1000},
+            ),
+            LlmChatResult(
+                content='{"decision":"AUTO_MERGE","reason":"same case anchors"}',
+                model="MiniMax-M2.7-highspeed",
+                provider="sumopod",
+                raw=SimpleNamespace(
+                    choices=[SimpleNamespace(finish_reason="stop")],
+                    usage=SimpleNamespace(prompt_tokens=100, completion_tokens=20),
+                ),
+            ),
+        ]
+        left = {
+            "id": 1,
+            "issue_name": "Kasus korupsi A",
+            "primary_topic": "LAW_CRIME",
+            "subtopic": "CORRUPTION",
+            "centroid_embedding": [1.0, 0.0],
+            "canonical_embedding": [1.0, 0.0],
+        }
+        right = {
+            "id": 2,
+            "issue_name": "Update kasus korupsi A",
+            "primary_topic": "LAW_CRIME",
+            "subtopic": "CORRUPTION",
+            "centroid_embedding": [1.0, 0.0],
+            "canonical_embedding": [1.0, 0.0],
+        }
+        decision = {
+            "merge_score": 0.8,
+            "canonical_similarity": 0.8,
+            "centroid_similarity": 0.8,
+            "shared_case_anchors": ["entity"],
+            "conflict_reasons": [],
+        }
+
+        with patch("app.features.issue_detection.service.settings.issue_detection_llm_max_output_tokens", 1000), patch(
+            "app.features.issue_detection.service.settings.issue_detection_llm_recovery_max_output_tokens",
+            1800,
+        ):
+            result = _validate_ambiguous_merge_with_llm(
+                left=left,
+                right=right,
+                decision=decision,
+                llm_client=client,
+            )
+
+        self.assertEqual(result, "AUTO_MERGE")
+        self.assertEqual(
+            [call.kwargs["max_tokens"] for call in client.chat_completion.call_args_list],
+            [1000, 1800],
+        )
+
+    def test_issue_generation_prompt_is_single_pass_without_chain_of_thought(self) -> None:
+        prompt = PROMPT_PATH.read_text(encoding="utf-8")
+
+        self.assertIn("Ambil keputusan satu kali", prompt)
+        self.assertIn("Jangan melakukan self-review", prompt)
+        self.assertIn("mengulang analisis", prompt)
+        self.assertIn("mempertimbangkan ulang keputusan", prompt)
+        self.assertIn("Balas hanya satu JSON object final", prompt)
+        self.assertNotIn("think step by step", prompt.lower())
+        self.assertNotIn("reason step by step", prompt.lower())
 
     @patch("app.features.issue_detection.service.mark_cluster_failed")
     @patch("app.features.issue_detection.service.apply_issue_assignment_results", return_value={"assigned": 3, "low_confidence": 0, "pending": 0})

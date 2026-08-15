@@ -12,7 +12,14 @@ from hashlib import sha1
 from pathlib import Path
 from typing import Any
 
-from app.clients.llm import ChatMessage, LlmClient, LlmClientError, LlmProviderConfig, build_llm_provider_config
+from app.clients.llm import (
+    ChatMessage,
+    LlmClient,
+    LlmClientError,
+    LlmProviderConfig,
+    LlmTimeoutError,
+    build_llm_provider_config,
+)
 from app.config import settings
 from app.features.issue_detection.schemas import (
     IssueClusterGenerateRequest,
@@ -66,6 +73,18 @@ ISSUE_METADATA_RETRY_SAME_REQUEST_PROMPT = (
     "Balas ulang satu JSON object valid, minified, tanpa markdown, tanpa teks lain."
 )
 VALID_ISSUE_SCOPES = {"SPECIFIC_EVENT", "ONGOING_CASE", "EVENT_SERIES", "GENERAL_ISSUE", "GENERAL", "SPECIFIC"}
+_KNOWN_LLM_ATTEMPT_ERROR_KINDS = {
+    "reasoning_budget_exhausted",
+    "reasoning_budget_exhausted_after_recovery",
+    "provider_empty_response",
+    "provider_length_response",
+    "provider_request_failed",
+    "provider_timeout",
+    "provider_transient_error",
+    "truncated_json",
+    "invalid_json",
+    "schema_invalid",
+}
 
 
 def _build_issue_detection_llm_config() -> LlmProviderConfig:
@@ -82,6 +101,16 @@ def _issue_detection_provider_options() -> dict[str, Any] | None:
     if settings.issue_detection_reasoning_disable_mode == "none":
         return None
     return {"extra_body": {"enable_thinking": False}}
+
+
+def _issue_detection_llm_normal_max_tokens() -> int:
+    return max(1, int(settings.issue_detection_llm_max_output_tokens))
+
+
+def _issue_detection_llm_recovery_max_tokens() -> int:
+    normal_max_tokens = _issue_detection_llm_normal_max_tokens()
+    recovery_max_tokens = max(1, int(settings.issue_detection_llm_recovery_max_output_tokens))
+    return max(normal_max_tokens + 1, recovery_max_tokens)
 
 
 class IssueDetectionError(Exception):
@@ -521,13 +550,21 @@ def _generate_issues_from_clusters(
             len(cluster.members),
             round(cluster.cohesion, 4),
         )
-        result = _generate_issue_metadata_with_retries(cluster, client=client, job_id=job_id)
+        failure_reasons: list[str] = []
+        result = _generate_issue_metadata_with_retries(
+            cluster,
+            client=client,
+            job_id=job_id,
+            failure_reasons=failure_reasons,
+        )
         content_ids = [int(item["id"]) for item in cluster.members]
         if result is None:
+            failure_reason = failure_reasons[-1] if failure_reasons else "llm_generation_failed"
             logger.warning(
-                "Issue detection LLM cluster failed after retries: cluster_id=%s members=%s",
+                "Issue detection LLM cluster failed after retries: cluster_id=%s members=%s failure_reason=%s",
                 cluster.cluster_id,
                 len(content_ids),
+                failure_reason,
             )
             mark_cluster_failed(
                 content_ids=content_ids,
@@ -538,6 +575,7 @@ def _generate_issues_from_clusters(
                     cluster_run_id=cluster_run_id,
                     cluster_id=cluster.cluster_id,
                     status="FAILED",
+                    rejection_reason=failure_reason[:500],
                 )
             failed += len(content_ids)
             continue
@@ -1238,7 +1276,9 @@ def _validate_ambiguous_merge_with_llm(
     prompt = {
         "instruction": (
             "Validate whether these two social-media issues describe the same ongoing case or event series. "
-            "Return JSON only with decision AUTO_MERGE or DO_NOT_MERGE and a short reason. "
+            "Take one decision based on the available case anchors. "
+            "Do not self-review, repeat analysis, or reconsider the decision. "
+            "Return only one final JSON object with decision AUTO_MERGE or DO_NOT_MERGE and a short reason. "
             "Do not merge only because cosine similarity is high; require shared case anchors and no explicit conflict."
         ),
         "left_issue": _merge_llm_issue_payload(left),
@@ -1252,38 +1292,137 @@ def _validate_ambiguous_merge_with_llm(
         },
         "allowed_decisions": ["AUTO_MERGE", "DO_NOT_MERGE"],
     }
-    try:
+    attempts = [
+        {"attempt_mode": "normal", "max_tokens": _issue_detection_llm_normal_max_tokens()},
+    ]
+    recovery_used = False
+    normal_retry_used = False
+    attempt_index = 0
+    parsed: dict[str, Any] | None = None
+    while attempt_index < len(attempts):
+        attempt = attempts[attempt_index]
+        attempt_index += 1
         provider_options = _issue_detection_provider_options()
+        response_format = {"type": "json_object"}
         logger.warning(
-            "Issue detection merge LLM request options: left_issue_id=%s right_issue_id=%s provider=%s model=%s max_tokens=%s reasoning_enabled=%s reasoning_disable_mode=%s provider_options=%s response_format=%s",
+            "Issue detection LLM request options: task_type=merge_validation left_issue_id=%s right_issue_id=%s attempt=%s attempt_mode=%s provider=%s model=%s max_tokens=%s reasoning_enabled=%s reasoning_disable_mode=%s provider_options=%s response_format=%s",
             left["id"],
             right["id"],
+            attempt_index,
+            attempt["attempt_mode"],
             getattr(getattr(client, "config", None), "provider", None),
             getattr(getattr(client, "config", None), "model", None),
-            min(400, settings.issue_detection_llm_max_output_tokens),
+            attempt["max_tokens"],
             settings.issue_detection_reasoning_enabled,
             settings.issue_detection_reasoning_disable_mode,
             provider_options,
-            {"type": "json_object"},
+            response_format,
         )
-        result = client.chat_completion(
-            [
-                ChatMessage(role="system", content="You are a careful news issue merge validator."),
-                ChatMessage(role="user", content=json.dumps(prompt, default=str, ensure_ascii=False)),
-            ],
-            max_tokens=min(400, settings.issue_detection_llm_max_output_tokens),
-            temperature=0.0,
-            response_format={"type": "json_object"},
-            provider_options=provider_options,
-        )
-        parsed = json.loads(result.content)
-    except (LlmClientError, json.JSONDecodeError, TypeError) as exc:
-        logger.warning(
-            "Issue detection merge LLM failed: left_issue_id=%s right_issue_id=%s reason=%s",
-            left["id"],
-            right["id"],
-            exc,
-        )
+        try:
+            result = client.chat_completion(
+                [
+                    ChatMessage(role="system", content="You are a concise news issue merge validator."),
+                    ChatMessage(role="user", content=json.dumps(prompt, default=str, ensure_ascii=False)),
+                ],
+                max_tokens=int(attempt["max_tokens"]),
+                temperature=0.0,
+                response_format=response_format,
+                provider_options=provider_options,
+            )
+            token_counts = _extract_token_counts(result.raw)
+            finish_reason = _extract_finish_reason(result.raw)
+            reasoning_tokens = _extract_reasoning_tokens(result.raw)
+            content_is_empty = not bool((result.content or "").strip())
+            logger.warning(
+                "Issue detection LLM response: task_type=merge_validation left_issue_id=%s right_issue_id=%s attempt=%s attempt_mode=%s provider=%s model=%s max_tokens=%s prompt_tokens=%s completion_tokens=%s reasoning_tokens=%s finish_reason=%s content_empty=%s reasoning_only=%s error_kind=%s will_retry=%s next_retry_strategy=%s raw=%r",
+                left["id"],
+                right["id"],
+                attempt_index,
+                attempt["attempt_mode"],
+                getattr(getattr(client, "config", None), "provider", None),
+                getattr(getattr(client, "config", None), "model", None),
+                attempt["max_tokens"],
+                token_counts["input_token_count"],
+                token_counts["output_token_count"],
+                reasoning_tokens,
+                finish_reason,
+                content_is_empty,
+                False,
+                None,
+                False,
+                None,
+                _truncate_raw_content(result.content),
+            )
+            if finish_reason == "length":
+                raise LlmClientError(
+                    "LLM merge validator returned length response.",
+                    finish_reason=finish_reason,
+                    content=result.content,
+                    content_is_empty=content_is_empty,
+                    reasoning_only=False,
+                    token_counts=token_counts,
+                )
+            parsed = json.loads(result.content)
+            break
+        except (LlmClientError, json.JSONDecodeError, TypeError) as exc:
+            error_kind = _merge_llm_error_kind(exc)
+            should_retry = False
+            next_retry_strategy: str | None = None
+            if _should_use_issue_detection_budget_recovery(
+                error_kind,
+                attempt_mode=str(attempt["attempt_mode"]),
+                recovery_used=recovery_used,
+            ):
+                recovery_used = True
+                attempts = attempts[:attempt_index] + [
+                    {
+                        "attempt_mode": "budget_recovery",
+                        "max_tokens": _issue_detection_llm_recovery_max_tokens(),
+                    }
+                ]
+                should_retry = True
+                next_retry_strategy = "larger_output_budget"
+            elif (
+                not normal_retry_used
+                and str(attempt["attempt_mode"]) == "normal"
+                and error_kind in {"provider_timeout", "provider_transient_error"}
+            ):
+                normal_retry_used = True
+                attempts = attempts[:attempt_index] + [
+                    {"attempt_mode": "normal", "max_tokens": _issue_detection_llm_normal_max_tokens()}
+                ]
+                should_retry = True
+                next_retry_strategy = "normal_retry"
+            logged_error_kind = _issue_detection_terminal_error_kind(
+                error_kind,
+                attempt_mode=str(attempt["attempt_mode"]),
+            )
+            token_counts = _llm_error_token_counts(exc)
+            logger.warning(
+                "Issue detection LLM attempt failed: task_type=merge_validation left_issue_id=%s right_issue_id=%s attempt=%s attempt_mode=%s provider=%s model=%s max_tokens=%s prompt_tokens=%s completion_tokens=%s finish_reason=%s content_empty=%s reasoning_only=%s error_kind=%s will_retry=%s next_retry_strategy=%s error=%s raw=%r",
+                left["id"],
+                right["id"],
+                attempt_index,
+                attempt["attempt_mode"],
+                getattr(getattr(client, "config", None), "provider", None),
+                getattr(getattr(client, "config", None), "model", None),
+                attempt["max_tokens"],
+                token_counts["input_token_count"],
+                token_counts["output_token_count"],
+                getattr(exc, "finish_reason", None),
+                bool(getattr(exc, "content_is_empty", False)),
+                bool(getattr(exc, "reasoning_only", False)),
+                logged_error_kind,
+                should_retry,
+                next_retry_strategy,
+                exc,
+                _truncate_raw_content(getattr(exc, "content", None)),
+                exc_info=not should_retry and logged_error_kind not in _KNOWN_LLM_ATTEMPT_ERROR_KINDS,
+            )
+            if not should_retry:
+                return "MERGE_CANDIDATE"
+            time.sleep(0.25 * (2 ** (attempt_index - 1)))
+    if parsed is None:
         return "MERGE_CANDIDATE"
     validated = str(parsed.get("decision") or "").strip().upper()
     if validated not in {"AUTO_MERGE", "DO_NOT_MERGE"}:
@@ -3149,42 +3288,35 @@ def _generate_issue_metadata_with_retries(
     *,
     client: LlmClient,
     job_id: Any | None = None,
+    failure_reasons: list[str] | None = None,
 ) -> dict[str, Any] | None:
-    base_max_tokens = max(128, settings.issue_generation_max_tokens)
-    expanded_max_tokens = max(base_max_tokens, settings.issue_detection_llm_max_output_tokens)
-    attempts = [
-        {"label": "generate-1", "max_tokens": base_max_tokens, "mode": "generate"},
-        {"label": "generate-retry-1", "max_tokens": base_max_tokens, "mode": "generate_retry"},
-        {"label": "generate-retry-2", "max_tokens": expanded_max_tokens, "mode": "generate_retry"},
+    normal_max_tokens = _issue_detection_llm_normal_max_tokens()
+    attempts: list[dict[str, Any]] = [
+        {
+            "request_mode": "generate",
+            "attempt_mode": "normal",
+            "max_tokens": normal_max_tokens,
+            "retry_prompt": None,
+        }
     ]
+    json_retry_count = 0
+    normal_retry_used = False
+    recovery_used = False
     last_raw_content: str | None = None
     last_error_kind: str | None = None
-    for attempt_index, attempt in enumerate(attempts, start=1):
+    attempt_index = 0
+    while attempt_index < len(attempts):
+        attempt = attempts[attempt_index]
+        attempt_index += 1
         try:
-            if attempt["mode"] == "generate":
-                return _generate_issue_metadata(
-                    cluster,
-                    client=client,
-                    job_id=job_id,
-                    attempt=attempt_index,
-                    max_tokens=int(attempt["max_tokens"]),
-                )
-            if attempt["mode"] == "generate_retry":
-                return _generate_issue_metadata(
-                    cluster,
-                    client=client,
-                    job_id=job_id,
-                    attempt=attempt_index,
-                    max_tokens=int(attempt["max_tokens"]),
-                    retry_prompt=ISSUE_METADATA_RETRY_SAME_REQUEST_PROMPT,
-                )
             return _generate_issue_metadata(
                 cluster,
                 client=client,
                 job_id=job_id,
                 attempt=attempt_index,
                 max_tokens=int(attempt["max_tokens"]),
-                retry_prompt=ISSUE_METADATA_RETRY_SAME_REQUEST_PROMPT,
+                attempt_mode=str(attempt["attempt_mode"]),
+                retry_prompt=attempt.get("retry_prompt"),
             )
         except (IssueDetectionError, LlmClientError) as exc:
             finish_reason = getattr(exc, "finish_reason", None)
@@ -3192,37 +3324,90 @@ def _generate_issue_metadata_with_retries(
             reasoning_only = bool(getattr(exc, "reasoning_only", False))
             last_raw_content = getattr(exc, "raw_content", None) or getattr(exc, "content", None) or last_raw_content
             last_error_kind = _issue_metadata_error_kind(exc)
-            should_retry = attempt_index < len(attempts) and _should_retry_issue_metadata_attempt(
-                exc,
-                attempt_mode=str(attempt["mode"]),
+            should_retry = False
+            next_retry_strategy: str | None = None
+            if _should_use_issue_detection_budget_recovery(
+                last_error_kind,
+                attempt_mode=str(attempt["attempt_mode"]),
+                recovery_used=recovery_used,
+            ):
+                recovery_used = True
+                attempts = attempts[:attempt_index] + [
+                    {
+                        "request_mode": "generate",
+                        "attempt_mode": "budget_recovery",
+                        "max_tokens": _issue_detection_llm_recovery_max_tokens(),
+                        "retry_prompt": None,
+                    }
+                ]
+                should_retry = True
+                next_retry_strategy = "larger_output_budget"
+            elif (
+                not normal_retry_used
+                and str(attempt["attempt_mode"]) == "normal"
+                and last_error_kind in {"provider_timeout", "provider_transient_error"}
+            ):
+                normal_retry_used = True
+                attempts = attempts[:attempt_index] + [
+                    {
+                        "request_mode": "generate",
+                        "attempt_mode": "normal",
+                        "max_tokens": normal_max_tokens,
+                        "retry_prompt": None,
+                    }
+                ]
+                should_retry = True
+                next_retry_strategy = "normal_retry"
+            elif (
+                str(attempt["attempt_mode"]) == "normal"
+                and json_retry_count < settings.issue_detection_max_retries
+                and _should_retry_issue_metadata_attempt(exc, attempt_mode=str(attempt["request_mode"]))
+            ):
+                json_retry_count += 1
+                attempts = attempts[:attempt_index] + [
+                    {
+                        "request_mode": "generate_retry",
+                        "attempt_mode": "normal",
+                        "max_tokens": normal_max_tokens,
+                        "retry_prompt": ISSUE_METADATA_RETRY_SAME_REQUEST_PROMPT,
+                    }
+                ]
+                should_retry = True
+                next_retry_strategy = "json_retry"
+            logged_error_kind = _issue_detection_terminal_error_kind(
+                last_error_kind,
+                attempt_mode=str(attempt["attempt_mode"]),
             )
-            known_output_error = last_error_kind in {
-                "reasoning_budget_exhausted",
-                "provider_empty_response",
-                "provider_length_response",
-                "truncated_json",
-                "invalid_json",
-                "schema_invalid",
-            }
+            token_counts = _llm_error_token_counts(exc)
             logger.warning(
-                "Issue detection LLM cluster attempt failed: cluster_id=%s attempt=%s mode=%s error_kind=%s max_attempts=%s max_tokens=%s finish_reason=%s content_empty=%s reasoning_only=%s will_retry=%s error=%s raw=%r",
+                "Issue detection LLM attempt failed: task_type=issue_generation cluster_id=%s attempt=%s attempt_mode=%s request_mode=%s provider=%s model=%s error_kind=%s max_attempts=%s max_tokens=%s prompt_tokens=%s completion_tokens=%s finish_reason=%s content_empty=%s reasoning_only=%s will_retry=%s next_retry_strategy=%s error=%s raw=%r",
                 cluster.cluster_id,
                 attempt_index,
-                attempt["mode"],
-                last_error_kind,
+                attempt["attempt_mode"],
+                attempt["request_mode"],
+                getattr(getattr(client, "config", None), "provider", None),
+                getattr(getattr(client, "config", None), "model", None),
+                logged_error_kind,
                 len(attempts),
                 attempt["max_tokens"],
+                token_counts["input_token_count"],
+                token_counts["output_token_count"],
                 finish_reason,
                 content_is_empty,
                 reasoning_only,
                 should_retry,
+                next_retry_strategy,
                 exc,
                 _truncate_raw_content(last_raw_content),
-                exc_info=not should_retry and not known_output_error,
+                exc_info=not should_retry and logged_error_kind not in _KNOWN_LLM_ATTEMPT_ERROR_KINDS,
             )
             if not should_retry:
+                if failure_reasons is not None:
+                    failure_reasons.append(logged_error_kind)
                 return None
             time.sleep(0.25 * (2 ** (attempt_index - 1)))
+    if failure_reasons is not None and last_error_kind:
+        failure_reasons.append(last_error_kind)
     return None
 
 
@@ -3233,6 +3418,7 @@ def _generate_issue_metadata(
     job_id: Any | None = None,
     attempt: int,
     max_tokens: int,
+    attempt_mode: str,
     retry_prompt: str | None = None,
 ) -> dict[str, Any]:
     representatives = _select_issue_metadata_representatives(cluster)
@@ -3254,6 +3440,7 @@ def _generate_issue_metadata(
         job_id=job_id,
         attempt=attempt,
         max_tokens=max_tokens,
+        attempt_mode=attempt_mode,
         messages=[
             ChatMessage(
                 role="system",
@@ -3275,6 +3462,7 @@ def _repair_issue_metadata(
     job_id: Any | None = None,
     attempt: int,
     max_tokens: int,
+    attempt_mode: str,
     raw_content: str,
     error_kind: str,
 ) -> dict[str, Any]:
@@ -3284,6 +3472,7 @@ def _repair_issue_metadata(
         job_id=job_id,
         attempt=attempt,
         max_tokens=max_tokens,
+        attempt_mode=attempt_mode,
         messages=[
             ChatMessage(role="system", content=ISSUE_METADATA_REPAIR_SYSTEM_PROMPT),
             ChatMessage(
@@ -3309,14 +3498,16 @@ def _request_issue_metadata(
     job_id: Any | None,
     attempt: int,
     max_tokens: int,
+    attempt_mode: str,
     messages: list[ChatMessage],
 ) -> dict[str, Any]:
     provider_options = _issue_detection_provider_options()
     response_format = {"type": "json_object"}
     logger.warning(
-        "Issue detection LLM cluster request options: cluster_id=%s attempt=%s provider=%s model=%s max_tokens=%s reasoning_enabled=%s reasoning_disable_mode=%s provider_options=%s response_format=%s",
+        "Issue detection LLM request options: task_type=issue_generation cluster_id=%s attempt=%s attempt_mode=%s provider=%s model=%s max_tokens=%s reasoning_enabled=%s reasoning_disable_mode=%s provider_options=%s response_format=%s",
         cluster.cluster_id,
         attempt,
+        attempt_mode,
         getattr(getattr(client, "config", None), "provider", None),
         getattr(getattr(client, "config", None), "model", None),
         max_tokens,
@@ -3344,15 +3535,22 @@ def _request_issue_metadata(
         output_token_count=token_counts["output_token_count"],
     )
     logger.warning(
-        "Issue detection LLM cluster response: cluster_id=%s attempt=%s max_tokens=%s finish_reason=%s prompt_tokens=%s completion_tokens=%s reasoning_tokens=%s content_empty=%s raw=%r",
+        "Issue detection LLM response: task_type=issue_generation cluster_id=%s attempt=%s attempt_mode=%s provider=%s model=%s max_tokens=%s prompt_tokens=%s completion_tokens=%s reasoning_tokens=%s finish_reason=%s content_empty=%s reasoning_only=%s error_kind=%s will_retry=%s next_retry_strategy=%s raw=%r",
         cluster.cluster_id,
         attempt,
+        attempt_mode,
+        getattr(getattr(client, "config", None), "provider", None),
+        getattr(getattr(client, "config", None), "model", None),
         max_tokens,
-        finish_reason,
         token_counts["input_token_count"],
         token_counts["output_token_count"],
         reasoning_tokens,
+        finish_reason,
         content_is_empty,
+        False,
+        None,
+        False,
+        None,
         _truncate_raw_content(result.content),
     )
     try:
@@ -3363,6 +3561,7 @@ def _request_issue_metadata(
             setattr(error, "content_is_empty", content_is_empty)
             setattr(error, "reasoning_only", False)
             setattr(error, "raw_content", result.content)
+            setattr(error, "token_counts", token_counts)
             raise error
         return parsed
     except IssueDetectionError as exc:
@@ -3370,6 +3569,7 @@ def _request_issue_metadata(
         setattr(exc, "content_is_empty", content_is_empty)
         setattr(exc, "reasoning_only", False)
         setattr(exc, "raw_content", result.content)
+        setattr(exc, "token_counts", token_counts)
         raise
 
 
@@ -3546,7 +3746,9 @@ def _should_compare_despite_subtopic_mismatch(
 
 def _should_retry_issue_metadata_attempt(exc: Exception, *, attempt_mode: str) -> bool:
     error_kind = _issue_metadata_error_kind(exc)
-    if error_kind in {"non_retryable", "reasoning_budget_exhausted"}:
+    if error_kind in {"non_retryable", "provider_request_failed", "reasoning_budget_exhausted"}:
+        return False
+    if error_kind in {"provider_timeout", "provider_transient_error"}:
         return False
     if attempt_mode == "generate":
         return error_kind in {"provider_empty_response", "truncated_json", "invalid_json", "schema_invalid"}
@@ -3557,17 +3759,39 @@ def _should_retry_issue_metadata_attempt(exc: Exception, *, attempt_mode: str) -
     return False
 
 
+def _should_use_issue_detection_budget_recovery(
+    error_kind: str,
+    *,
+    attempt_mode: str,
+    recovery_used: bool,
+) -> bool:
+    return (
+        error_kind == "reasoning_budget_exhausted"
+        and attempt_mode != "budget_recovery"
+        and not recovery_used
+    )
+
+
+def _issue_detection_terminal_error_kind(error_kind: str, *, attempt_mode: str) -> str:
+    if error_kind == "reasoning_budget_exhausted" and attempt_mode == "budget_recovery":
+        return "reasoning_budget_exhausted_after_recovery"
+    return error_kind
+
+
+def _merge_llm_error_kind(exc: Exception) -> str:
+    client_error_kind = _llm_client_error_kind(exc)
+    if client_error_kind is not None:
+        return client_error_kind
+    if isinstance(exc, (json.JSONDecodeError, TypeError)):
+        return "invalid_json"
+    return "non_retryable"
+
+
 def _issue_metadata_error_kind(exc: Exception) -> str:
     finish_reason = getattr(exc, "finish_reason", None)
-    content_is_empty = bool(getattr(exc, "content_is_empty", False))
-    reasoning_only = bool(getattr(exc, "reasoning_only", False))
-    if isinstance(exc, LlmClientError):
-        if finish_reason == "length" and content_is_empty and reasoning_only:
-            return "reasoning_budget_exhausted"
-        if content_is_empty:
-            return "provider_empty_response"
-        if finish_reason == "length":
-            return "provider_length_response"
+    client_error_kind = _llm_client_error_kind(exc)
+    if client_error_kind is not None:
+        return client_error_kind
     if isinstance(exc, IssueDetectionError):
         message = str(exc)
         if finish_reason == "length" or "terpotong" in message:
@@ -3577,6 +3801,54 @@ def _issue_metadata_error_kind(exc: Exception) -> str:
         if "tidak lengkap" in message:
             return "schema_invalid"
     return "non_retryable"
+
+
+def _llm_client_error_kind(exc: Exception) -> str | None:
+    if not isinstance(exc, LlmClientError):
+        return None
+    finish_reason = getattr(exc, "finish_reason", None)
+    content_is_empty = bool(getattr(exc, "content_is_empty", False))
+    reasoning_only = bool(getattr(exc, "reasoning_only", False))
+    if isinstance(exc, LlmTimeoutError):
+        return "provider_timeout"
+    if finish_reason == "length" and content_is_empty and reasoning_only:
+        return "reasoning_budget_exhausted"
+    if content_is_empty:
+        return "provider_empty_response"
+    if finish_reason == "length":
+        return "provider_length_response"
+    if _is_transient_llm_client_error(exc):
+        return "provider_transient_error"
+    return "provider_request_failed"
+
+
+def _is_transient_llm_client_error(exc: LlmClientError) -> bool:
+    message = str(exc).lower()
+    transient_markers = (
+        "timeout",
+        "timed out",
+        "connection reset",
+        "connection aborted",
+        "temporarily unavailable",
+        "rate limit",
+        "429",
+        "500",
+        "502",
+        "503",
+        "504",
+        "server error",
+    )
+    return any(marker in message for marker in transient_markers)
+
+
+def _llm_error_token_counts(exc: Exception) -> dict[str, int | None]:
+    token_counts = getattr(exc, "token_counts", None)
+    if not isinstance(token_counts, dict):
+        return {"input_token_count": None, "output_token_count": None}
+    return {
+        "input_token_count": token_counts.get("input_token_count"),
+        "output_token_count": token_counts.get("output_token_count"),
+    }
 
 
 def _compact_repair_raw_content(text: str | None, *, limit: int = 240) -> str:
