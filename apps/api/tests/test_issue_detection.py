@@ -4,12 +4,13 @@ from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 from uuid import uuid4
 
-from app.clients.llm import LlmChatResult, LlmClientError
+from app.clients.llm import LlmChatResult, LlmClientError, LlmTimeoutError
 from app.config import Settings
 from app.features.issue_detection.schemas import IssueClusterGenerateRequest, IssueDetectionRunRequest
 from app.features.issue_detection.service import (
     IssueCluster,
     IssueDetectionError,
+    _build_issue_detection_llm_config,
     _build_valid_cluster,
     _build_event_embedding_text,
     _build_cluster_windows,
@@ -27,14 +28,22 @@ from app.features.issue_detection.service import (
     _group_key,
     _generate_issue_metadata_with_retries,
     _parse_issue_metadata,
+    _validate_ambiguous_merge_with_llm,
+    PROMPT_PATH,
     _refine_cluster_members_by_event_metadata,
+    _refinement_shared_anchors,
+    _refinement_token_profile,
     _representative_count,
     _select_issue_metadata_representatives,
     _best_cluster_issue_match,
     _issue_merge_decision,
+    _issue_detection_provider_options,
+    _issue_metadata_error_kind,
+    _refine_candidate_clusters,
     _score_cluster_members_against_issue,
     _split_cluster_with_agglomerative,
     assign_existing_issues,
+    cluster_pending_contents,
     detect_and_merge_existing_issues,
     generate_cluster_preview_issues,
     generate_issues,
@@ -44,13 +53,82 @@ from app.features.issue_detection.service import (
 from app.repositories.issue_detection_repository import (
     PROCESSING_STALE_INTERVAL,
     claim_embedding_candidates,
+    clear_pending_cluster_members,
     delete_social_issue,
     list_cluster_candidates,
 )
 from app.tasks.issue_detection import enqueue_issue_detection
 
 
+VALID_ISSUE_METADATA_JSON = (
+    '{"issue_name":"Gangguan layanan publik","issue_scope":"GENERAL","is_valid_issue":true,'
+    '"is_single_event":true,"event_type":"service disruption","main_entity":"PLN",'
+    '"location":"Jakarta","event_date":"2026-07-23",'
+    '"canonical_event_summary":"Gangguan layanan PLN di Jakarta","reason":""}'
+)
+
+
 class IssueDetectionMathTests(unittest.TestCase):
+    def test_issue_detection_model_uses_task_override(self) -> None:
+        with patch("app.features.issue_detection.service.settings.llm_model", "gpt-4o-mini"), patch(
+            "app.features.issue_detection.service.settings.issue_detection_llm_model", "MiniMax-M2.7-highspeed"
+        ), patch("app.features.issue_detection.service.settings.llm_api_key", "sk-test"), patch(
+            "app.features.issue_detection.service.settings.llm_base_url", "https://ai.sumopod.com/v1"
+        ):
+            config = _build_issue_detection_llm_config()
+
+        self.assertEqual(config.provider, "sumopod")
+        self.assertEqual(config.model, "MiniMax-M2.7-highspeed")
+
+    def test_issue_detection_reasoning_disabled_forwards_provider_options(self) -> None:
+        with patch("app.features.issue_detection.service.settings.issue_detection_reasoning_enabled", False), patch(
+            "app.features.issue_detection.service.settings.issue_detection_reasoning_disable_mode",
+            "qwen_enable_thinking",
+        ):
+            self.assertEqual(_issue_detection_provider_options(), {"extra_body": {"enable_thinking": False}})
+
+    def test_issue_detection_reasoning_enabled_sends_no_provider_options(self) -> None:
+        with patch("app.features.issue_detection.service.settings.issue_detection_reasoning_enabled", True):
+            self.assertIsNone(_issue_detection_provider_options())
+
+    def test_issue_metadata_request_forwards_reasoning_disable_options(self) -> None:
+        cluster = IssueCluster(
+            cluster_id="cluster-1",
+            primary_topic="TECHNOLOGY_CYBER",
+            subtopic="GENERAL",
+            members=[
+                {"id": 1, "caption_clean": "A", "embedding": [1.0, 0.0], "subtopic": "GENERAL"},
+                {"id": 2, "caption_clean": "B", "embedding": [1.0, 0.0], "subtopic": "GENERAL"},
+                {"id": 3, "caption_clean": "C", "embedding": [1.0, 0.0], "subtopic": "GENERAL"},
+            ],
+            centroid=[1.0, 0.0],
+            cohesion=0.9,
+        )
+        client = MagicMock()
+        client.chat_completion.return_value = LlmChatResult(
+            content=VALID_ISSUE_METADATA_JSON,
+            model="MiniMax-M2.7-highspeed",
+            provider="sumopod",
+            raw=SimpleNamespace(
+                choices=[SimpleNamespace(finish_reason="stop")],
+                usage=SimpleNamespace(prompt_tokens=100, completion_tokens=20),
+            ),
+        )
+
+        with patch("app.features.issue_detection.service.add_issue_detection_job_tokens"), patch(
+            "app.features.issue_detection.service.settings.issue_detection_reasoning_enabled", False
+        ), patch(
+            "app.features.issue_detection.service.settings.issue_detection_reasoning_disable_mode",
+            "qwen_enable_thinking",
+        ):
+            result = _generate_issue_metadata_with_retries(cluster, client=client)
+
+        self.assertIsNotNone(result)
+        self.assertEqual(client.chat_completion.call_count, 1)
+        self.assertEqual(client.chat_completion.call_args.kwargs["max_tokens"], 1000)
+        self.assertEqual(client.chat_completion.call_args.kwargs["response_format"], {"type": "json_object"})
+        self.assertEqual(client.chat_completion.call_args.kwargs["provider_options"], {"extra_body": {"enable_thinking": False}})
+
     def test_centroid_is_normalized(self) -> None:
         centroid = _centroid([[1.0, 0.0], [0.0, 1.0]])
 
@@ -699,6 +777,452 @@ class IssueDetectionMathTests(unittest.TestCase):
 
         self.assertEqual(len(selected), 5)
 
+    def test_refine_candidate_clusters_splits_unrelated_legal_cases_to_pending_singletons(self) -> None:
+        cluster = self._refinement_cluster(
+            [
+                self._refinement_member(1, "pembocoran operasi KPK terkait Raja Juli", "KPK", "Jakarta", "2026-08-09"),
+                self._refinement_member(2, "korupsi kuota haji", "Yaqut", "Jakarta", "2026-08-09"),
+                self._refinement_member(3, "korupsi proyek Tanjung Perak", "Pelindo", "Surabaya", "2026-08-09"),
+                self._refinement_member(4, "putusan MK penghinaan presiden", "Mahkamah Konstitusi", "Jakarta", "2026-08-09"),
+            ]
+        )
+
+        with patch("app.features.issue_detection.service.settings.issue_refinement_min_group_size", 3), patch(
+            "app.features.issue_detection.service.settings.issue_refinement_similarity_high", 0.88
+        ), patch("app.features.issue_detection.service.settings.issue_refinement_similarity_low", 0.72), patch(
+            "app.features.issue_detection.service._encode_texts",
+            return_value=[[1.0, 0.0], [0.0, 1.0], [-1.0, 0.0], [0.0, -1.0]],
+        ):
+            refined = _refine_candidate_clusters([cluster])
+
+        self.assertEqual(refined, [])
+
+    def test_refine_candidate_clusters_keeps_same_ongoing_case_with_connectivity(self) -> None:
+        cluster = self._refinement_cluster(
+            [
+                self._refinement_member(1, "challenge Quran berhadiah miras", "The Sounds Project", "Jakarta", "2026-08-09"),
+                self._refinement_member(2, "polisi mencari pelaku challenge Quran", "Polisi", "Jakarta", "2026-08-10"),
+                self._refinement_member(3, "polisi menangkap pelaku challenge Quran", "Polres", "Jakarta", "2026-08-11"),
+                self._refinement_member(4, "perkembangan penyelidikan challenge Quran", "Penyelenggara", "Jakarta", "2026-08-12"),
+            ]
+        )
+
+        with patch("app.features.issue_detection.service.settings.issue_refinement_min_group_size", 3), patch(
+            "app.features.issue_detection.service.settings.issue_refinement_similarity_high", 0.95
+        ), patch("app.features.issue_detection.service.settings.issue_refinement_similarity_low", 0.70), patch(
+            "app.features.issue_detection.service._encode_texts",
+            return_value=[
+                [1.0, 0.0, 0.0],
+                [0.8, 0.6, 0.0],
+                [0.28, 0.96, 0.0],
+                [0.55, 0.835, 0.0],
+            ],
+        ):
+            refined = _refine_candidate_clusters([cluster])
+
+        self.assertEqual(len(refined), 1)
+        self.assertEqual([item["id"] for item in refined[0].members], [1, 2, 3, 4])
+
+    def test_refine_candidate_clusters_removes_false_bridge_by_medoid_purity(self) -> None:
+        cluster = self._refinement_cluster(
+            [
+                self._refinement_member(1, "kasus alpha operasi hukum", "KPK", "Jakarta", "2026-08-09"),
+                self._refinement_member(2, "kasus alpha penyelidikan", "KPK", "Jakarta", "2026-08-10"),
+                self._refinement_member(3, "kasus alpha penindakan", "KPK", "Jakarta", "2026-08-11"),
+                self._refinement_member(4, "agenda konservasi hutan", "Taman Nasional", "Aceh", "2026-08-11"),
+            ]
+        )
+
+        with patch("app.features.issue_detection.service.settings.issue_refinement_min_group_size", 3), patch(
+            "app.features.issue_detection.service.settings.issue_refinement_similarity_high", 0.90
+        ), patch("app.features.issue_detection.service.settings.issue_refinement_similarity_low", 0.70), patch(
+            "app.features.issue_detection.service.settings.issue_refinement_member_min_similarity", 0.70
+        ), patch(
+            "app.features.issue_detection.service._encode_texts",
+            return_value=[
+                [1.0, 0.0],
+                [0.8, 0.6],
+                [0.28, 0.96],
+                [-0.352, 0.936],
+            ],
+        ):
+            refined = _refine_candidate_clusters([cluster])
+
+        self.assertEqual(len(refined), 1)
+        self.assertEqual([item["id"] for item in refined[0].members], [1, 2, 3])
+
+    def test_refine_candidate_clusters_removes_biodiversity_false_bridge_from_karhutla(self) -> None:
+        cluster = self._refinement_cluster(
+            [
+                self._refinement_member(1, "sekolah diliburkan akibat dampak karhutla", "Istana", "Jakarta", "2026-08-09", topic="ENVIRONMENT_DISASTER", subtopic="FIRE_DISASTER"),
+                self._refinement_member(2, "Hari Konservasi Alam Nasional menampilkan satwa liar", "Taman Nasional Gunung Leuser", "Taman Nasional Gunung Leuser", "2026-08-09", topic="ENVIRONMENT_DISASTER", subtopic="CONSERVATION"),
+                self._refinement_member(3, "pemadaman karhutla di berbagai wilayah", "Manggala Agni", "Kalimantan", "2026-08-09", topic="ENVIRONMENT_DISASTER", subtopic="FIRE_DISASTER"),
+                self._refinement_member(4, "relawan kecewa saat kebakaran hutan di TNGGP", "Relawan", "Taman Nasional Gunung Gede Pangrango", "2026-08-09", topic="ENVIRONMENT_DISASTER", subtopic="FIRE_DISASTER"),
+            ],
+            topic="ENVIRONMENT_DISASTER",
+            subtopic="FIRE_DISASTER",
+        )
+
+        with patch("app.features.issue_detection.service.settings.issue_refinement_min_group_size", 3), patch(
+            "app.features.issue_detection.service.settings.issue_refinement_similarity_high", 0.90
+        ), patch("app.features.issue_detection.service.settings.issue_refinement_similarity_low", 0.70), patch(
+            "app.features.issue_detection.service.settings.issue_refinement_member_min_similarity", 0.70
+        ), patch(
+            "app.features.issue_detection.service._encode_texts",
+            return_value=[
+                [1.0, 0.0],
+                [-0.05, 0.9987],
+                [0.8, 0.6],
+                [0.55, 0.835],
+            ],
+        ):
+            refined = _refine_candidate_clusters([cluster])
+
+        self.assertEqual(refined, [])
+
+    def test_refinement_anchor_specificity_keeps_short_acronym_anchor(self) -> None:
+        members = [
+            self._refinement_member(1, "operasi tangkap tangan KPK", "KPK", "Jakarta", "2026-08-09"),
+            self._refinement_member(2, "penyidikan lanjutan KPK", "KPK", "Jakarta", "2026-08-10"),
+        ]
+
+        anchors = _refinement_shared_anchors(
+            members[0],
+            members[1],
+            token_profile=_refinement_token_profile(members),
+        )
+
+        self.assertIn("entity", anchors)
+
+    def test_refinement_anchor_specificity_demotes_cluster_common_event_token(self) -> None:
+        members = [
+            self._refinement_member(1, "kebakaran hutan di lereng gunung", "Pemadam", "Bogor", "2026-08-09"),
+            self._refinement_member(2, "konservasi hutan bersama komunitas", "Komunitas", "Bandung", "2026-08-09"),
+            self._refinement_member(3, "edukasi hutan untuk sekolah", "Sekolah", "Depok", "2026-08-09"),
+        ]
+
+        anchors = _refinement_shared_anchors(
+            members[0],
+            members[1],
+            token_profile=_refinement_token_profile(members),
+        )
+
+        self.assertNotIn("event_context", anchors)
+
+    def test_refine_candidate_clusters_does_not_group_by_topic_only(self) -> None:
+        cluster = self._refinement_cluster(
+            [
+                self._refinement_member(1, "kebakaran gudang", "Pemadam", "Jakarta", "2026-08-09"),
+                self._refinement_member(2, "banjir permukiman", "BPBD", "Bekasi", "2026-08-09"),
+                self._refinement_member(3, "gempa wilayah timur", "BMKG", "Maluku", "2026-08-09"),
+            ],
+            topic="ENVIRONMENT_DISASTER",
+            subtopic="NATURAL_DISASTER",
+        )
+
+        with patch("app.features.issue_detection.service.settings.issue_refinement_min_group_size", 3), patch(
+            "app.features.issue_detection.service.settings.issue_refinement_similarity_high", 0.88
+        ), patch("app.features.issue_detection.service.settings.issue_refinement_similarity_low", 0.72), patch(
+            "app.features.issue_detection.service._encode_texts",
+            return_value=[[1.0, 0.0], [0.0, 1.0], [-1.0, 0.0]],
+        ):
+            refined = _refine_candidate_clusters([cluster])
+
+        self.assertEqual(refined, [])
+
+    def test_refine_candidate_clusters_keeps_same_case_with_different_entity(self) -> None:
+        cluster = self._refinement_cluster(
+            [
+                self._refinement_member(1, "penyelidikan challenge Quran berhadiah miras", "Polisi", "Jakarta", "2026-08-09"),
+                self._refinement_member(2, "penyelidikan challenge Quran berhadiah miras", "Penyelenggara", "Jakarta", "2026-08-09"),
+                self._refinement_member(3, "penyelidikan challenge Quran berhadiah miras", "Pelaku", "Jakarta", "2026-08-09"),
+            ]
+        )
+
+        with patch("app.features.issue_detection.service.settings.issue_refinement_min_group_size", 3), patch(
+            "app.features.issue_detection.service.settings.issue_refinement_similarity_high", 0.88
+        ), patch("app.features.issue_detection.service.settings.issue_refinement_similarity_low", 0.72), patch(
+            "app.features.issue_detection.service._encode_texts",
+            return_value=[[1.0, 0.0], [0.75, 0.6614], [0.76, 0.6499]],
+        ):
+            refined = _refine_candidate_clusters([cluster])
+
+        self.assertEqual(len(refined), 1)
+        self.assertEqual([item["id"] for item in refined[0].members], [1, 2, 3])
+
+    def test_refine_candidate_clusters_splits_imogiri_and_makassar_fire_even_with_high_similarity(self) -> None:
+        cluster = self._refinement_cluster(
+            [
+                self._refinement_member(1, "kebakaran toko di Jalan Imogiri Timur", "Toko Dua Putra", "Jalan Imogiri Timur", "2026-08-13", topic="ENVIRONMENT_DISASTER", subtopic="FIRE_DISASTER"),
+                self._refinement_member(2, "kebakaran di Jalan Imogiri Timur", "", "Jalan Imogiri Timur", "2026-08-13", topic="ENVIRONMENT_DISASTER", subtopic="FIRE_DISASTER"),
+                self._refinement_member(3, "kebakaran di Citra Sudiang", "Kebakaran", "Makassar", "2026-08-13", topic="ENVIRONMENT_DISASTER", subtopic="FIRE_DISASTER"),
+                self._refinement_member(4, "Kebakaran di Citra Sudiang", "", "Makassar", "2026-08-13", topic="ENVIRONMENT_DISASTER", subtopic="FIRE_DISASTER"),
+                self._refinement_member(5, "Kebakaran toko", "Toko Dua Putra", "Jalan Imogiri Timur", "2026-08-13", topic="ENVIRONMENT_DISASTER", subtopic="FIRE_DISASTER"),
+            ],
+            topic="ENVIRONMENT_DISASTER",
+            subtopic="FIRE_DISASTER",
+        )
+
+        with patch("app.features.issue_detection.service.settings.issue_refinement_min_group_size", 3), patch(
+            "app.features.issue_detection.service._encode_texts",
+            return_value=[[1.0, 0.0] for _ in range(5)],
+        ):
+            refined = _refine_candidate_clusters([cluster])
+
+        self.assertEqual(len(refined), 1)
+        self.assertEqual([item["id"] for item in refined[0].members], [1, 2, 5])
+
+    def test_refine_candidate_clusters_rejects_karhutla_biodiversity_small_split(self) -> None:
+        cluster = self._refinement_cluster(
+            [
+                self._refinement_member(1, "pemberian izin meliburkan sekolah akibat karhutla", "Istana Kepresidenan", "", "2026-08-12", topic="ENVIRONMENT_DISASTER", subtopic="FIRE_DISASTER"),
+                self._refinement_member(2, "persiapan Hari Konservasi Alam Nasional", "Taman Nasional Gunung Leuser", "Taman Nasional Gunung Leuser", "2026-08-12", topic="ENVIRONMENT_DISASTER", subtopic="BIODIVERSITY"),
+                self._refinement_member(3, "pemadaman karhutla di Kalimantan", "Manggala Agni", "Kalimantan", "2026-08-12", topic="ENVIRONMENT_DISASTER", subtopic="FIRE_DISASTER"),
+            ],
+            topic="ENVIRONMENT_DISASTER",
+            subtopic="FIRE_DISASTER",
+        )
+
+        with patch("app.features.issue_detection.service.settings.issue_refinement_min_group_size", 3), patch(
+            "app.features.issue_detection.service._encode_texts",
+            return_value=[[1.0, 0.0] for _ in range(3)],
+        ):
+            refined = _refine_candidate_clusters([cluster])
+
+        self.assertEqual(refined, [])
+
+    def test_refine_candidate_clusters_removes_etf_emas_from_msci_review(self) -> None:
+        cluster = self._refinement_cluster(
+            [
+                self._refinement_member(1, "review indeks Agustus 2026", "MSCI", "Indonesia", "2026-08-12", caption_clean="MSCI August 2026 Index Review dan rebalancing MSCI untuk bursa Indonesia.", topic="BUSINESS_ECONOMY", subtopic="CAPITAL_MARKET"),
+                self._refinement_member(2, "Penegasan status Emerging Markets Indonesia", "MSCI", "", "2026-08-13", caption_clean="MSCI memastikan Indonesia tetap dalam kelompok Emerging Markets pada Annual Country Review 2026.", topic="BUSINESS_ECONOMY", subtopic="CAPITAL_MARKET"),
+                self._refinement_member(3, "Perubahan konstituen indeks saham", "MSCI", "", "2026-08-13", caption_clean="MSCI Global Standard Indexes mengubah konstituen CPIN dan GOTO pada August Review.", topic="BUSINESS_ECONOMY", subtopic="CAPITAL_MARKET"),
+                self._refinement_member(4, "Penggantian konstituen indeks", "MSCI", "", "2026-08-12", caption_clean="MSCI mengeluarkan GOTO dan CPIN dari MSCI Global Standard Index hasil August Review.", topic="BUSINESS_ECONOMY", subtopic="CAPITAL_MARKET"),
+                self._refinement_member(5, "penguatan IHSG setelah MSCI pertahankan klasifikasi Emerging Markets", "IHSG", "", "2026-08-13", caption_clean="IHSG menguat setelah MSCI pertahankan pasar modal Indonesia sebagai Emerging Markets.", topic="BUSINESS_ECONOMY", subtopic="CAPITAL_MARKET"),
+                self._refinement_member(6, "peluncuran di Bursa Efek Indonesia", "ETF Emas", "Indonesia", "2026-08-10", caption_clean="ETF Emas resmi diluncurkan di Bursa Efek Indonesia bersama Pegadaian dan EGR.", topic="BUSINESS_ECONOMY", subtopic="INVESTMENT"),
+            ],
+            topic="BUSINESS_ECONOMY",
+            subtopic="CAPITAL_MARKET",
+        )
+
+        with patch("app.features.issue_detection.service.settings.issue_refinement_min_group_size", 3), patch(
+            "app.features.issue_detection.service._encode_texts",
+            return_value=[[1.0, 0.0] for _ in range(6)],
+        ):
+            refined = _refine_candidate_clusters([cluster])
+
+        self.assertEqual(len(refined), 1)
+        self.assertEqual([item["id"] for item in refined[0].members], [1, 2, 3, 4, 5])
+
+    def test_refine_candidate_clusters_rejects_unrelated_finance_policy_items(self) -> None:
+        cluster = self._refinement_cluster(
+            [
+                self._refinement_member(1, "klarifikasi pajak kontrakan", "Purbaya Yudhi Sadewa", "Indonesia", "2026-08-12", caption_clean="Purbaya Yudhi Sadewa memastikan tidak ada kebijakan khusus mengejar pajak kontrakan.", topic="BUSINESS_ECONOMY", subtopic="TAXATION"),
+                self._refinement_member(2, "pembagian dividen Danantara", "Purbaya Yudhi Sadewa", "Indonesia", "2026-08-12", caption_clean="Purbaya bicara dividen Danantara sebagian masuk APBN untuk mengurangi utang pemerintah.", topic="BUSINESS_ECONOMY", subtopic="FINTECH_PAYMENT"),
+                self._refinement_member(3, "minat menjadi pemegang saham BEI", "Danantara Indonesia", "Jakarta", "2026-08-12", caption_clean="Danantara melalui DIM berminat menjadi pemegang saham Bursa Efek Indonesia.", topic="BUSINESS_ECONOMY", subtopic="CAPITAL_MARKET"),
+            ],
+            topic="BUSINESS_ECONOMY",
+            subtopic="CAPITAL_MARKET",
+        )
+
+        with patch("app.features.issue_detection.service.settings.issue_refinement_min_group_size", 3), patch(
+            "app.features.issue_detection.service._encode_texts",
+            return_value=[[1.0, 0.0] for _ in range(3)],
+        ):
+            refined = _refine_candidate_clusters([cluster])
+
+        self.assertEqual(refined, [])
+
+    def test_refine_candidate_clusters_keeps_lrt_and_removes_transport_laut(self) -> None:
+        cluster = self._refinement_cluster(
+            [
+                self._refinement_member(1, "rencana perluasan LRT Jakarta", "Pramono Anung", "Jakarta", "2026-08-13", caption_clean="Rute LRT Jakarta Velodrome-Manggarai dan Manggarai-Dukuh Atas akan diperluas.", topic="PUBLIC_SERVICE", subtopic="INFRASTRUCTURE_PROJECT"),
+                self._refinement_member(2, "pembangunan LRT Kelapa Gading-Manggarai", "Pramono Anung", "Jakarta", "2026-08-13", caption_clean="Pembangunan LRT Jakarta rute Kelapa Gading-Manggarai mencapai 97,99 persen.", topic="PUBLIC_SERVICE", subtopic="INFRASTRUCTURE_PROJECT"),
+                self._refinement_member(3, "preview stasiun sebelum diresmikan", "Stasiun LRT Manggarai", "Manggarai, Jakarta", "2026-08-13", caption_clean="Stasiun LRT Manggarai segera diresmikan dan terkait perluasan rute LRT Jakarta.", topic="PUBLIC_SERVICE", subtopic="PUBLIC_TRANSPORT"),
+                self._refinement_member(4, "pengalihan transportasi laut ke TransJakarta", "Gubernur Pramono Anung", "Kepulauan Seribu, Jakarta", "2026-08-13", caption_clean="Transportasi laut Kepulauan Seribu dialihkan kepada PT Transportasi Jakarta mulai 2027.", topic="PUBLIC_SERVICE", subtopic="PUBLIC_TRANSPORT"),
+            ],
+            topic="PUBLIC_SERVICE",
+            subtopic="PUBLIC_TRANSPORT",
+        )
+
+        with patch("app.features.issue_detection.service.settings.issue_refinement_min_group_size", 3), patch(
+            "app.features.issue_detection.service._encode_texts",
+            return_value=[[1.0, 0.0] for _ in range(4)],
+        ):
+            refined = _refine_candidate_clusters([cluster])
+
+        self.assertEqual(len(refined), 1)
+        self.assertEqual([item["id"] for item in refined[0].members], [1, 2, 3])
+
+    def test_refine_candidate_clusters_rejects_mixed_transport_incidents(self) -> None:
+        cluster = self._refinement_cluster(
+            [
+                self._refinement_member(1, "tabrakan moge dan fazzio", "", "Ring road selatan, Singosaren", "2026-08-12", caption_clean="Kecelakaan moge dan fazzio di Jalan ring road selatan Singosaren.", topic="PUBLIC_SERVICE", subtopic="TRAFFIC"),
+                self._refinement_member(2, "anak SD tidur berdiri di KRL", "", "KRL Tanah Abang-Rangkasbitung", "2026-08-12", caption_clean="Anak SD tidur sambil berdiri di KRL Tanah Abang Rangkasbitung.", topic="PUBLIC_SERVICE", subtopic="PUBLIC_TRANSPORT"),
+                self._refinement_member(3, "penumpang Transjakarta berjalan kaki akibat bus mogok", "", "Koridor 13 Jakarta", "2026-08-12", caption_clean="Penumpang Transjakarta berjalan kaki karena bus mogok di koridor 13.", topic="PUBLIC_SERVICE", subtopic="PUBLIC_TRANSPORT"),
+                self._refinement_member(4, "fenomena phantom traffic", "", "", "2026-08-12", caption_clean="Fenomena phantom traffic membuat kemacetan tanpa penyebab jelas.", topic="PUBLIC_SERVICE", subtopic="TRAFFIC"),
+                self._refinement_member(5, "Kecelakaan Toyota Innova dan mobil bak", "", "Jalan Solo, Yogyakarta", "2026-08-13", caption_clean="Kecelakaan melibatkan Toyota Innova dan mobil bak pickup di Jalan Solo.", topic="PUBLIC_SERVICE", subtopic="TRAFFIC"),
+                self._refinement_member(6, "Kecelakaan adu banteng truk dan minibus", "", "Jalan Bogem", "2026-08-13", caption_clean="Kecelakaan adu banteng truk dan minibus di Jalan Bogem.", topic="PUBLIC_SERVICE", subtopic="TRAFFIC"),
+                self._refinement_member(7, "insiden tabrakan pickup dan Innova", "", "", "2026-08-13", caption_clean="Insiden mobil pick up dan inova dengan sepeda motor.", topic="PUBLIC_SERVICE", subtopic="TRAFFIC"),
+                self._refinement_member(8, "kecelakaan lalu lintas", "", "Pasar Ngijon, Moyudan, Sleman", "2026-08-13", caption_clean="Kecelakaan sepeda motor di timur Pasar Ngijon Moyudan Sleman.", topic="PUBLIC_SERVICE", subtopic="TRAFFIC"),
+            ],
+            topic="PUBLIC_SERVICE",
+            subtopic="TRAFFIC",
+        )
+
+        with patch("app.features.issue_detection.service.settings.issue_refinement_min_group_size", 3), patch(
+            "app.features.issue_detection.service._encode_texts",
+            return_value=[[1.0, 0.0] for _ in range(8)],
+        ):
+            refined = _refine_candidate_clusters([cluster])
+
+        self.assertEqual(refined, [])
+
+    def test_refine_candidate_clusters_removes_yaqut_from_raja_juli_case(self) -> None:
+        cluster = self._refinement_cluster(
+            [
+                self._refinement_member(1, "pembocoran informasi pemantauan KPK", "Kepolisian", "", "2026-08-12", caption_clean="Polisi diduga membocorkan pemantauan KPK terhadap amplop Bupati Kuantan Singingi kepada Raja Juli Antoni.", topic="LAW_CRIME", subtopic="CORRUPTION"),
+                self._refinement_member(2, "bantahan terima uang dalam kasus korupsi kuota haji", "Yaqut Cholil Qoumas", "", "2026-08-12", caption_clean="Yaqut membantah menerima uang dalam dugaan korupsi pengelolaan kuota haji.", topic="LAW_CRIME", subtopic="CORRUPTION"),
+                self._refinement_member(3, "penelusuran uang SGD dalam amplop", "KPK", "Kuansing", "2026-08-13", caption_clean="KPK menelusuri uang SGD dalam amplop Bupati Kuansing terkait Menteri Kehutanan Raja Juli Antoni.", topic="LAW_CRIME", subtopic="CORRUPTION"),
+                self._refinement_member(4, "dugaan suap pelepasan hutan", "Raja Juli Antoni", "Kuantan Singingi", "2026-08-13", caption_clean="Motif pemberian amplop untuk Raja Juli Antoni diduga terkait pelepasan kawasan hutan dan penyelidikan KPK.", topic="LAW_CRIME", subtopic="CORRUPTION"),
+                self._refinement_member(5, "dugaan amplop berwarna", "Raja Juli Antoni", "Jakarta", "2026-08-13", caption_clean="Misteri amplop untuk Raja Juli Antoni dari Bupati Kuantan Singingi menjadi materi penyelidikan KPK.", topic="LAW_CRIME", subtopic="CORRUPTION"),
+            ],
+            topic="LAW_CRIME",
+            subtopic="CORRUPTION",
+        )
+
+        with patch("app.features.issue_detection.service.settings.issue_refinement_min_group_size", 3), patch(
+            "app.features.issue_detection.service._encode_texts",
+            return_value=[[1.0, 0.0] for _ in range(5)],
+        ):
+            refined = _refine_candidate_clusters([cluster])
+
+        self.assertEqual(len(refined), 1)
+        self.assertEqual([item["id"] for item in refined[0].members], [1, 3, 4, 5])
+
+    def test_refine_candidate_clusters_keeps_bnn_bos_gendut_case(self) -> None:
+        cluster = self._refinement_cluster(
+            [
+                self._refinement_member(1, "penangkapan buronan narkoba", "BNN", "Kampung Bahari", "2026-08-13", caption_clean="BNN menangkap MR alias Bos Gendut buronan narkoba di Kampung Bahari.", topic="LAW_CRIME", subtopic="DRUG_CRIME"),
+                self._refinement_member(2, "penggerebekan Bos Gendut", "BNN", "Kampung Bahari, Jakarta Utara", "2026-08-13", caption_clean="BNN menggerebek gembong narkoba MR alias Bos Gendut di Kampung Bahari.", topic="LAW_CRIME", subtopic="DRUG_CRIME"),
+                self._refinement_member(3, "penangkapan Bos Gendut", "BNN", "Mangga Besar, Jakarta Barat", "2026-08-12", caption_clean="BNN menangkap MR gembong narkoba Bos Gendut dan melakukan pengembangan Kampung Bahari.", topic="LAW_CRIME", subtopic="DRUG_CRIME"),
+            ],
+            topic="LAW_CRIME",
+            subtopic="DRUG_CRIME",
+        )
+
+        with patch("app.features.issue_detection.service.settings.issue_refinement_min_group_size", 3), patch(
+            "app.features.issue_detection.service._encode_texts",
+            return_value=[[1.0, 0.0] for _ in range(3)],
+        ):
+            refined = _refine_candidate_clusters([cluster])
+
+        self.assertEqual(len(refined), 1)
+        self.assertEqual([item["id"] for item in refined[0].members], [1, 2, 3])
+
+    def test_refine_candidate_clusters_rejects_sutrimo_and_tio_small_split(self) -> None:
+        cluster = self._refinement_cluster(
+            [
+                self._refinement_member(1, "ekshumasi jenazah forensik", "Sutrimo", "Desa Wlahar, Kecamatan Wangon, Kabupaten Banyumas", "2026-08-12", caption_clean="Ekshumasi makam jenazah Sutrimo untuk pembuktian medis dugaan pembunuhan berencana.", topic="LAW_CRIME", subtopic="VIOLENT_CRIME"),
+                self._refinement_member(2, "kematian orang terkait perkara hukum", "Febrie Adriansson, Sutrimo", "", "2026-08-12", caption_clean="Keluarga Febrie menyampaikan duka atas meninggalnya Sutrimo dan berharap ekshumasi mengungkap penyebab kematian.", topic="LAW_CRIME", subtopic="LEGAL_REGULATION"),
+                self._refinement_member(3, "kasus dugaan permintaan aborsi", "Tio Ferdian Rahmana", "Wonogiri", "2026-08-13", caption_clean="Tio Ferdian Rahmana menyebut kasus dugaan permintaan aborsi berakhir damai.", topic="LAW_CRIME", subtopic="GENERAL"),
+            ],
+            topic="LAW_CRIME",
+            subtopic="LEGAL_REGULATION",
+        )
+
+        with patch("app.features.issue_detection.service.settings.issue_refinement_min_group_size", 3), patch(
+            "app.features.issue_detection.service._encode_texts",
+            return_value=[[1.0, 0.0] for _ in range(3)],
+        ):
+            refined = _refine_candidate_clusters([cluster])
+
+        self.assertEqual(refined, [])
+
+    def test_refine_candidate_clusters_rejects_hut_ri_sidang_mpr_mix_below_min_size(self) -> None:
+        cluster = self._refinement_cluster(
+            [
+                self._refinement_member(1, "tidak hadir upacara HUT RI", "SBY", "Jakarta", "2026-08-17", caption_clean="SBY tidak menghadiri upacara HUT RI di Istana karena pemeriksaan kesehatan.", topic="POLITICS_GOVERNMENT", subtopic="POLITICAL_FIGURE"),
+                self._refinement_member(2, "penyesuaian pemutaran lagu Sidang Tahunan MPR 2026", "Sekretariat Jenderal MPR-DPR-DPD RI", "Kompleks Parlemen Senayan, Jakarta", "2026-08-12", caption_clean="Sekretariat Jenderal MPR-DPR-DPD menyesuaikan pemutaran lagu Sidang Tahunan MPR 2026.", topic="POLITICS_GOVERNMENT", subtopic="GOVERNMENT_ADMINISTRATION"),
+                self._refinement_member(3, "penambahan kapasitas undangan upacara HUT ke-81 RI", "Istana Kepresidenan", "Jakarta", "2026-08-17", caption_clean="Istana menambah kapasitas undangan upacara HUT ke-81 RI pada 17 Agustus 2026.", topic="POLITICS_GOVERNMENT", subtopic="GOVERNMENT_ADMINISTRATION"),
+            ],
+            topic="POLITICS_GOVERNMENT",
+            subtopic="GOVERNMENT_ADMINISTRATION",
+        )
+
+        with patch("app.features.issue_detection.service.settings.issue_refinement_min_group_size", 3), patch(
+            "app.features.issue_detection.service._encode_texts",
+            return_value=[[1.0, 0.0] for _ in range(3)],
+        ):
+            refined = _refine_candidate_clusters([cluster])
+
+        self.assertEqual(refined, [])
+
+    def test_refine_candidate_clusters_rejects_mixed_prabowo_public_service_items(self) -> None:
+        cluster = self._refinement_cluster(
+            [
+                self._refinement_member(1, "analisis pidato presiden", "", "", "2026-08-12", caption_clean="Pidato seorang presiden mencerminkan sikap resmi pemerintah.", topic="PUBLIC_SERVICE", subtopic="POLITICAL_FIGURE"),
+                self._refinement_member(2, "peresmian jembatan dan sumber air bersih TNI-Polri", "Prabowo Subianto", "Jakarta", "2026-08-13", caption_clean="Prabowo meresmikan jembatan dan sumber air bersih yang dibangun TNI dan Polri.", topic="PUBLIC_SERVICE", subtopic="PUBLIC_SERVICE"),
+                self._refinement_member(3, "peresmian jembatan dan sumber air bersih TNI-Polri", "Prabowo Subianto", "Lebak, Banten", "2026-08-13", caption_clean="Presiden Prabowo meresmikan jembatan TNI Polri dan sumber air bersih di Lebak.", topic="PUBLIC_SERVICE", subtopic="PUBLIC_SERVICE"),
+                self._refinement_member(4, "insentif konversi kendaraan listrik", "BPI Danantara", "Bekasi, Jawa Barat", "2026-08-13", caption_clean="Prabowo melalui BPI Danantara menyiapkan insentif konversi kendaraan bermotor bensin ke listrik.", topic="PUBLIC_SERVICE", subtopic="PUBLIC_POLICY"),
+                self._refinement_member(5, "rencana Perpres ekosistem transportasi digital", "Kementerian UMKM", "", "2026-08-13", caption_clean="Kementerian UMKM membahas Perpres ekosistem transportasi digital dan status ojol.", topic="PUBLIC_SERVICE", subtopic="REGULATION"),
+                self._refinement_member(6, "penerapan skema insentif motor listrik", "Presiden Prabowo Subianto", "Cikarang, Bekasi", "2026-08-13", caption_clean="Presiden Prabowo menyiapkan skema insentif motor listrik dan tukar tambah motor bensin.", topic="PUBLIC_SERVICE", subtopic="PUBLIC_POLICY"),
+            ],
+            topic="PUBLIC_SERVICE",
+            subtopic="PUBLIC_SERVICE",
+        )
+
+        with patch("app.features.issue_detection.service.settings.issue_refinement_min_group_size", 3), patch(
+            "app.features.issue_detection.service._encode_texts",
+            return_value=[[1.0, 0.0] for _ in range(6)],
+        ):
+            refined = _refine_candidate_clusters([cluster])
+
+        self.assertEqual(refined, [])
+
+    def _refinement_member(
+        self,
+        content_id: int,
+        main_event: str,
+        main_entity: str,
+        location: str,
+        event_date: str,
+        *,
+        topic: str = "LAW_CRIME",
+        subtopic: str = "CORRUPTION",
+        caption_clean: str | None = None,
+    ) -> dict[str, object]:
+        return {
+            "id": content_id,
+            "caption_clean": caption_clean or main_event,
+            "embedding": [1.0, 0.0],
+            "primary_topic": topic,
+            "subtopic": subtopic,
+            "main_event": main_event,
+            "main_entity": main_entity,
+            "location": location,
+            "event_date": event_date,
+        }
+
+    def _refinement_cluster(
+        self,
+        members: list[dict[str, object]],
+        *,
+        topic: str = "LAW_CRIME",
+        subtopic: str = "CORRUPTION",
+    ) -> IssueCluster:
+        dt = __import__("datetime")
+        return IssueCluster(
+            cluster_id=f"coarse-{topic}",
+            primary_topic=topic,
+            subtopic=subtopic,
+            members=members,
+            centroid=[1.0, 0.0],
+            cohesion=0.9,
+            window_start=dt.datetime(2026, 8, 9, tzinfo=dt.UTC),
+            window_end=dt.datetime(2026, 8, 16, tzinfo=dt.UTC),
+        )
+
 
 class IssueDetectionRepositoryTests(unittest.TestCase):
     @patch("app.repositories.issue_detection_repository.db_connection")
@@ -725,6 +1249,7 @@ class IssueDetectionRepositoryTests(unittest.TestCase):
         self.assertIn("e.enrichment_status = 'done'", normalized)
         self.assertIn("e.should_enrich = true", normalized)
         self.assertIn("ass.issue_id is null", normalized)
+        self.assertIn("order by coalesce(c.published_at, c.created_at) desc, c.id desc", normalized)
         self.assertIn("for update of c skip locked", normalized)
         self.assertEqual(params[0], "intfloat/multilingual-e5-small")
         self.assertEqual(params[1], "issue-embedding-v1")
@@ -769,6 +1294,63 @@ class IssueDetectionRepositoryTests(unittest.TestCase):
         self.assertEqual(candidates[0]["assignment_status"], "LOW_CONFIDENCE")
         self.assertEqual(candidates[0]["cluster_retry_count"], 2)
         ensure_pending.assert_called_once()
+
+    @patch("app.repositories.issue_detection_repository.db_connection")
+    def test_clear_pending_cluster_members_resets_only_unassigned_retryable_clusters(self, db_connection) -> None:
+        connection = MagicMock()
+        cursor = MagicMock()
+        cursor.rowcount = 4
+        db_connection.return_value.__enter__.return_value = connection
+        connection.cursor.return_value.__enter__.return_value = cursor
+
+        cleared = clear_pending_cluster_members(
+            platform="instagram",
+            embedding_model="intfloat/multilingual-e5-small",
+            embedding_version="issue-embedding-v1",
+            assignment_version="issue-assignment-v1",
+            content_ids=[101, 102],
+        )
+
+        query, params = cursor.execute.call_args.args
+        normalized = " ".join(query.lower().split())
+        self.assertIn("set cluster_id = null", normalized)
+        self.assertIn("cluster_probability = null", normalized)
+        self.assertIn("cluster_outlier_score = null", normalized)
+        self.assertIn("ass.issue_id is null", normalized)
+        self.assertIn("ass.cluster_id is not null", normalized)
+        self.assertIn("ass.assignment_status = 'pending'", normalized)
+        self.assertIn("ass.assignment_status = 'low_confidence'", normalized)
+        self.assertIn("ass.social_content_id = any(%s)", normalized)
+        self.assertEqual(params[0], "instagram")
+        self.assertEqual(params[1], "intfloat/multilingual-e5-small")
+        self.assertEqual(params[2], "issue-embedding-v1")
+        self.assertEqual(params[3], "issue-assignment-v1")
+        self.assertEqual(params[5], [101, 102])
+        self.assertEqual(cleared, 4)
+        connection.commit.assert_called_once()
+
+    @patch("app.repositories.issue_detection_repository.db_connection")
+    def test_clear_pending_cluster_members_can_scope_reset_by_window(self, db_connection) -> None:
+        connection = MagicMock()
+        cursor = MagicMock()
+        cursor.rowcount = 2
+        db_connection.return_value.__enter__.return_value = connection
+        connection.cursor.return_value.__enter__.return_value = cursor
+
+        cleared = clear_pending_cluster_members(
+            platform="instagram",
+            embedding_model="intfloat/multilingual-e5-small",
+            embedding_version="issue-embedding-v1",
+            assignment_version="issue-assignment-v1",
+            backfill_days=7,
+        )
+
+        query, params = cursor.execute.call_args.args
+        normalized = " ".join(query.lower().split())
+        self.assertIn("coalesce(c.published_at, c.created_at) >= now() - %s::interval", normalized)
+        self.assertEqual(params[5], "7 days")
+        self.assertEqual(cleared, 2)
+        connection.commit.assert_called_once()
 
     @patch("app.repositories.issue_detection_repository.db_connection")
     def test_delete_social_issue_soft_deletes_issue_and_releases_assignments(self, db_connection) -> None:
@@ -1030,6 +1612,127 @@ class IssueDetectionServiceTests(unittest.TestCase):
         reusable.assert_called_once()
         create.assert_not_called()
 
+    def test_run_cluster_preview_pipeline_persists_refined_cluster_members(self) -> None:
+        cluster_run_id = uuid4()
+        refined_cluster = IssueCluster(
+            cluster_id="refined-imogiri",
+            primary_topic="ENVIRONMENT_DISASTER",
+            subtopic="FIRE_DISASTER",
+            members=[
+                {"id": 1, "embedding": [1.0, 0.0]},
+                {"id": 2, "embedding": [1.0, 0.0]},
+                {"id": 3, "embedding": [1.0, 0.0]},
+            ],
+            centroid=[1.0, 0.0],
+            cohesion=1.0,
+        )
+        payload = IssueDetectionRunRequest(batch_size=10, force_reprocess=True)
+
+        with patch(
+            "app.features.issue_detection.service.generate_pending_embeddings",
+            return_value=SimpleNamespace(processed=0, failed=0),
+        ), patch(
+            "app.features.issue_detection.service._cluster_pending",
+            return_value=[refined_cluster],
+        ), patch(
+            "app.features.issue_detection.service.create_cluster_preview_run",
+            return_value=cluster_run_id,
+        ) as create:
+            result = run_cluster_preview_pipeline(payload)
+
+        self.assertEqual(result.clusters, 1)
+        persisted_clusters = create.call_args.kwargs["clusters"]
+        self.assertEqual(len(persisted_clusters), 1)
+        self.assertEqual(
+            [member["id"] for member in persisted_clusters[0]["members"]],
+            [1, 2, 3],
+        )
+
+    def test_cluster_pending_contents_replaces_stale_cluster_members_before_marking(self) -> None:
+        cluster = IssueCluster(
+            cluster_id="refined-cluster-1",
+            primary_topic="ENVIRONMENT_DISASTER",
+            subtopic="FIRE_DISASTER",
+            members=[
+                {"id": 1, "embedding": [1.0, 0.0]},
+                {"id": 2, "embedding": [1.0, 0.0]},
+                {"id": 3, "embedding": [1.0, 0.0]},
+            ],
+            centroid=[1.0, 0.0],
+            cohesion=1.0,
+        )
+
+        with patch(
+            "app.features.issue_detection.service._cluster_pending",
+            return_value=[cluster],
+        ), patch(
+            "app.features.issue_detection.service.clear_pending_cluster_members"
+        ) as clear, patch(
+            "app.features.issue_detection.service.mark_cluster_members"
+        ) as mark:
+            result = cluster_pending_contents(IssueDetectionRunRequest(batch_size=10))
+
+        self.assertEqual(result.clusters, 1)
+        clear.assert_called_once_with(
+            platform="instagram",
+            embedding_model="intfloat/multilingual-e5-small",
+            embedding_version="issue-embedding-v1",
+            assignment_version="issue-assignment-v1",
+            backfill_days=7,
+            content_ids=None,
+        )
+        mark.assert_called_once_with(
+            cluster_id="refined-cluster-1",
+            members=cluster.members,
+            assignment_version="issue-assignment-v1",
+        )
+
+    def test_generate_issues_refines_stored_pending_clusters_before_llm(self) -> None:
+        stored = {
+            "cluster_id": "coarse-cluster",
+            "primary_topic": "ENVIRONMENT_DISASTER",
+            "subtopic": "FIRE_DISASTER",
+            "members": [
+                {"id": 1, "caption_clean": "Imogiri 1", "embedding": [1.0, 0.0], "subtopic": "FIRE_DISASTER"},
+                {"id": 2, "caption_clean": "Imogiri 2", "embedding": [1.0, 0.0], "subtopic": "FIRE_DISASTER"},
+                {"id": 3, "caption_clean": "Imogiri 3", "embedding": [1.0, 0.0], "subtopic": "FIRE_DISASTER"},
+                {"id": 4, "caption_clean": "Makassar 1", "embedding": [0.0, 1.0], "subtopic": "FIRE_DISASTER"},
+                {"id": 5, "caption_clean": "Makassar 2", "embedding": [0.0, 1.0], "subtopic": "FIRE_DISASTER"},
+            ],
+        }
+        refined = IssueCluster(
+            cluster_id="refined-imogiri",
+            primary_topic="ENVIRONMENT_DISASTER",
+            subtopic="FIRE_DISASTER",
+            members=stored["members"][:3],
+            centroid=[1.0, 0.0],
+            cohesion=1.0,
+        )
+
+        with patch(
+            "app.features.issue_detection.service.list_pending_clusters",
+            return_value=[stored],
+        ), patch(
+            "app.features.issue_detection.service._refine_candidate_clusters",
+            return_value=[refined],
+        ) as refine, patch(
+            "app.features.issue_detection.service._replace_pending_cluster_members"
+        ) as replace, patch(
+            "app.features.issue_detection.service._generate_issues_from_clusters",
+            return_value=SimpleNamespace(step="generate_issues", clusters=1),
+        ) as generate:
+            result = generate_issues(IssueDetectionRunRequest(batch_size=10), llm_client=MagicMock())
+
+        self.assertEqual(result.clusters, 1)
+        refine.assert_called_once()
+        replace.assert_called_once_with(
+            IssueDetectionRunRequest(batch_size=10),
+            [refined],
+            content_ids=[1, 2, 3, 4, 5],
+        )
+        generate.assert_called_once()
+        self.assertEqual(generate.call_args.kwargs["clusters"], [refined])
+
     @patch("app.features.issue_detection.service.assign_content_to_issue")
     @patch(
         "app.features.issue_detection.service.list_active_issues",
@@ -1059,7 +1762,7 @@ class IssueDetectionServiceTests(unittest.TestCase):
         self.assertTrue(assign_content.call_args.kwargs["update_centroid"])
 
     @patch("app.features.issue_detection.service.time.sleep")
-    def test_generate_issue_metadata_retries_on_length_with_reasoning_only(self, _sleep) -> None:
+    def test_generate_issue_metadata_recovers_after_reasoning_only_length(self, _sleep) -> None:
         cluster = IssueCluster(
             cluster_id="cluster-1",
             primary_topic="TECHNOLOGY_CYBER",
@@ -1079,30 +1782,45 @@ class IssueDetectionServiceTests(unittest.TestCase):
             content="\n",
             content_is_empty=True,
             reasoning_only=True,
+            token_counts={"input_token_count": 1458, "output_token_count": 1000},
         )
         client.chat_completion.side_effect = [
             exc,
             LlmChatResult(
-                content='{"issue_name":"Gangguan layanan publik","issue_scope":"GENERAL","is_valid_issue":true,"is_single_event":true,"event_type":"service disruption","main_entity":"PLN","location":"Jakarta","event_date":"2026-07-23","canonical_event_summary":"Gangguan layanan PLN di Jakarta","reason":""}',
+                content=VALID_ISSUE_METADATA_JSON,
                 model="MiniMax-M2.7-highspeed",
                 provider="sumopod",
                 raw=SimpleNamespace(
                     choices=[SimpleNamespace(finish_reason="stop")],
-                    usage=SimpleNamespace(prompt_tokens=100, completion_tokens=20),
+                    usage=SimpleNamespace(prompt_tokens=100, completion_tokens=40),
                 ),
             ),
         ]
 
-        with patch("app.features.issue_detection.service.add_issue_detection_job_tokens"):
+        with patch("app.features.issue_detection.service.add_issue_detection_job_tokens"), patch(
+            "app.features.issue_detection.service.settings.issue_detection_llm_max_output_tokens",
+            1000,
+        ), patch(
+            "app.features.issue_detection.service.settings.issue_detection_llm_recovery_max_output_tokens",
+            1800,
+        ):
             result = _generate_issue_metadata_with_retries(cluster, client=client)
 
         self.assertIsNotNone(result)
-        self.assertEqual(result["issue_scope"], "GENERAL_ISSUE")
+        self.assertEqual(_issue_metadata_error_kind(exc), "reasoning_budget_exhausted")
+        self.assertEqual(result["canonical_event_summary"], "Gangguan layanan PLN di Jakarta")
+        self.assertEqual(client.chat_completion.call_count, 2)
         self.assertEqual(client.chat_completion.call_args_list[0].kwargs["max_tokens"], 1000)
-        self.assertEqual(client.chat_completion.call_args_list[1].kwargs["max_tokens"], 1000)
+        self.assertEqual(client.chat_completion.call_args_list[1].kwargs["max_tokens"], 1800)
+        self.assertGreater(
+            client.chat_completion.call_args_list[1].kwargs["max_tokens"],
+            client.chat_completion.call_args_list[0].kwargs["max_tokens"],
+        )
+        self.assertEqual(client.chat_completion.call_args_list[0].kwargs["response_format"], {"type": "json_object"})
+        self.assertEqual(client.chat_completion.call_args_list[1].kwargs["response_format"], {"type": "json_object"})
 
     @patch("app.features.issue_detection.service.time.sleep")
-    def test_generate_issue_metadata_returns_none_after_empty_retry_exhausted(self, _sleep) -> None:
+    def test_generate_issue_metadata_returns_none_after_reasoning_recovery_exhausted(self, _sleep) -> None:
         cluster = IssueCluster(
             cluster_id="cluster-1",
             primary_topic="TECHNOLOGY_CYBER",
@@ -1117,15 +1835,40 @@ class IssueDetectionServiceTests(unittest.TestCase):
         )
         client = MagicMock()
         client.chat_completion.side_effect = [
-            LlmClientError("empty", finish_reason="length", content="\n", content_is_empty=True, reasoning_only=True),
-            LlmClientError("still empty", finish_reason="length", content="\n", content_is_empty=True, reasoning_only=True),
-            LlmClientError("still empty", finish_reason="length", content="\n", content_is_empty=True, reasoning_only=True),
+            LlmClientError(
+                "empty",
+                finish_reason="length",
+                content="\n",
+                content_is_empty=True,
+                reasoning_only=True,
+                token_counts={"input_token_count": 1458, "output_token_count": 1000},
+            ),
+            LlmClientError(
+                "still empty",
+                finish_reason="length",
+                content="\n",
+                content_is_empty=True,
+                reasoning_only=True,
+                token_counts={"input_token_count": 1458, "output_token_count": 1800},
+            ),
         ]
+        failure_reasons: list[str] = []
 
-        result = _generate_issue_metadata_with_retries(cluster, client=client)
+        with patch("app.features.issue_detection.service.settings.issue_detection_llm_max_output_tokens", 1000), patch(
+            "app.features.issue_detection.service.settings.issue_detection_llm_recovery_max_output_tokens",
+            1800,
+        ):
+            result = _generate_issue_metadata_with_retries(
+                cluster,
+                client=client,
+                failure_reasons=failure_reasons,
+            )
 
         self.assertIsNone(result)
-        self.assertEqual(client.chat_completion.call_count, 3)
+        self.assertEqual(client.chat_completion.call_count, 2)
+        self.assertEqual(client.chat_completion.call_args_list[0].kwargs["max_tokens"], 1000)
+        self.assertEqual(client.chat_completion.call_args_list[1].kwargs["max_tokens"], 1800)
+        self.assertEqual(failure_reasons, ["reasoning_budget_exhausted_after_recovery"])
 
     def test_parse_issue_metadata_rejects_truncated_json(self) -> None:
         with self.assertRaises(IssueDetectionError) as context:
@@ -1159,7 +1902,7 @@ class IssueDetectionServiceTests(unittest.TestCase):
                 ),
             ),
             LlmChatResult(
-                content='{"issue_name":"Gangguan layanan publik","issue_scope":"GENERAL","is_valid_issue":true,"is_single_event":true,"event_type":"service disruption","main_entity":"PLN","location":"Jakarta","event_date":"2026-07-23","canonical_event_summary":"Gangguan layanan PLN di Jakarta","reason":""}',
+                content=VALID_ISSUE_METADATA_JSON,
                 model="MiniMax-M2.7-highspeed",
                 provider="sumopod",
                 raw=SimpleNamespace(
@@ -1175,6 +1918,8 @@ class IssueDetectionServiceTests(unittest.TestCase):
         self.assertIsNotNone(result)
         self.assertEqual(result["canonical_event_summary"], "Gangguan layanan PLN di Jakarta")
         self.assertEqual(client.chat_completion.call_count, 2)
+        self.assertEqual(client.chat_completion.call_args_list[0].kwargs["max_tokens"], 1000)
+        self.assertEqual(client.chat_completion.call_args_list[0].kwargs["response_format"], {"type": "json_object"})
         self.assertEqual(client.chat_completion.call_args_list[1].kwargs["max_tokens"], 1000)
 
     @patch("app.features.issue_detection.service.time.sleep")
@@ -1230,14 +1975,182 @@ class IssueDetectionServiceTests(unittest.TestCase):
 
         self.assertIsNone(result)
         self.assertEqual(client.chat_completion.call_count, 3)
+        self.assertEqual(
+            [call.kwargs["max_tokens"] for call in client.chat_completion.call_args_list],
+            [1000, 1000, 1000],
+        )
         self.assertTrue(any("error_kind=" in str(call) for call in logger.warning.call_args_list))
         self.assertTrue(any("raw=" in str(call) for call in logger.warning.call_args_list))
 
+    @patch("app.features.issue_detection.service.time.sleep")
+    def test_generate_issue_metadata_retries_network_error_with_normal_budget(self, _sleep) -> None:
+        cluster = IssueCluster(
+            cluster_id="cluster-1",
+            primary_topic="TECHNOLOGY_CYBER",
+            subtopic="GENERAL",
+            members=[
+                {"id": 1, "caption_clean": "A", "embedding": [1.0, 0.0], "subtopic": "GENERAL"},
+                {"id": 2, "caption_clean": "B", "embedding": [1.0, 0.0], "subtopic": "GENERAL"},
+                {"id": 3, "caption_clean": "C", "embedding": [1.0, 0.0], "subtopic": "GENERAL"},
+            ],
+            centroid=[1.0, 0.0],
+            cohesion=0.9,
+        )
+        client = MagicMock()
+        client.chat_completion.side_effect = [
+            LlmTimeoutError("LLM provider timed out", timeout_seconds=180),
+            LlmChatResult(
+                content=VALID_ISSUE_METADATA_JSON,
+                model="MiniMax-M2.7-highspeed",
+                provider="sumopod",
+                raw=SimpleNamespace(
+                    choices=[SimpleNamespace(finish_reason="stop")],
+                    usage=SimpleNamespace(prompt_tokens=100, completion_tokens=40),
+                ),
+            ),
+        ]
+
+        with patch("app.features.issue_detection.service.add_issue_detection_job_tokens"):
+            result = _generate_issue_metadata_with_retries(cluster, client=client)
+
+        self.assertIsNotNone(result)
+        self.assertEqual(
+            [call.kwargs["max_tokens"] for call in client.chat_completion.call_args_list],
+            [1000, 1000],
+        )
+        second_system_prompt = client.chat_completion.call_args_list[1].args[0][0].content
+        self.assertNotIn("Balas ulang", second_system_prompt)
+
+    @patch("app.features.issue_detection.service.time.sleep")
+    def test_generate_issue_metadata_invalid_json_uses_json_retry_not_budget_recovery(self, _sleep) -> None:
+        cluster = IssueCluster(
+            cluster_id="cluster-1",
+            primary_topic="TECHNOLOGY_CYBER",
+            subtopic="GENERAL",
+            members=[
+                {"id": 1, "caption_clean": "A", "embedding": [1.0, 0.0], "subtopic": "GENERAL"},
+                {"id": 2, "caption_clean": "B", "embedding": [1.0, 0.0], "subtopic": "GENERAL"},
+                {"id": 3, "caption_clean": "C", "embedding": [1.0, 0.0], "subtopic": "GENERAL"},
+            ],
+            centroid=[1.0, 0.0],
+            cohesion=0.9,
+        )
+        client = MagicMock()
+        client.chat_completion.side_effect = [
+            LlmChatResult(
+                content="bukan json",
+                model="MiniMax-M2.7-highspeed",
+                provider="sumopod",
+                raw=SimpleNamespace(
+                    choices=[SimpleNamespace(finish_reason="stop")],
+                    usage=SimpleNamespace(prompt_tokens=100, completion_tokens=20),
+                ),
+            ),
+            LlmChatResult(
+                content=VALID_ISSUE_METADATA_JSON,
+                model="MiniMax-M2.7-highspeed",
+                provider="sumopod",
+                raw=SimpleNamespace(
+                    choices=[SimpleNamespace(finish_reason="stop")],
+                    usage=SimpleNamespace(prompt_tokens=100, completion_tokens=40),
+                ),
+            ),
+        ]
+
+        with patch("app.features.issue_detection.service.add_issue_detection_job_tokens"):
+            result = _generate_issue_metadata_with_retries(cluster, client=client)
+
+        self.assertIsNotNone(result)
+        self.assertEqual(
+            [call.kwargs["max_tokens"] for call in client.chat_completion.call_args_list],
+            [1000, 1000],
+        )
+        second_system_prompt = client.chat_completion.call_args_list[1].args[0][0].content
+        self.assertIn("Balas ulang", second_system_prompt)
+
+    @patch("app.features.issue_detection.service.time.sleep")
+    def test_merge_validator_uses_budget_recovery_after_reasoning_exhausted(self, _sleep) -> None:
+        client = MagicMock()
+        client.config = SimpleNamespace(provider="sumopod", model="MiniMax-M2.7-highspeed")
+        client.chat_completion.side_effect = [
+            LlmClientError(
+                "empty",
+                finish_reason="length",
+                content="",
+                content_is_empty=True,
+                reasoning_only=True,
+                token_counts={"input_token_count": 800, "output_token_count": 1000},
+            ),
+            LlmChatResult(
+                content='{"decision":"AUTO_MERGE","reason":"same case anchors"}',
+                model="MiniMax-M2.7-highspeed",
+                provider="sumopod",
+                raw=SimpleNamespace(
+                    choices=[SimpleNamespace(finish_reason="stop")],
+                    usage=SimpleNamespace(prompt_tokens=100, completion_tokens=20),
+                ),
+            ),
+        ]
+        left = {
+            "id": 1,
+            "issue_name": "Kasus korupsi A",
+            "primary_topic": "LAW_CRIME",
+            "subtopic": "CORRUPTION",
+            "centroid_embedding": [1.0, 0.0],
+            "canonical_embedding": [1.0, 0.0],
+        }
+        right = {
+            "id": 2,
+            "issue_name": "Update kasus korupsi A",
+            "primary_topic": "LAW_CRIME",
+            "subtopic": "CORRUPTION",
+            "centroid_embedding": [1.0, 0.0],
+            "canonical_embedding": [1.0, 0.0],
+        }
+        decision = {
+            "merge_score": 0.8,
+            "canonical_similarity": 0.8,
+            "centroid_similarity": 0.8,
+            "shared_case_anchors": ["entity"],
+            "conflict_reasons": [],
+        }
+
+        with patch("app.features.issue_detection.service.settings.issue_detection_llm_max_output_tokens", 1000), patch(
+            "app.features.issue_detection.service.settings.issue_detection_llm_recovery_max_output_tokens",
+            1800,
+        ):
+            result = _validate_ambiguous_merge_with_llm(
+                left=left,
+                right=right,
+                decision=decision,
+                llm_client=client,
+            )
+
+        self.assertEqual(result, "AUTO_MERGE")
+        self.assertEqual(
+            [call.kwargs["max_tokens"] for call in client.chat_completion.call_args_list],
+            [1000, 1800],
+        )
+
+    def test_issue_generation_prompt_is_single_pass_without_chain_of_thought(self) -> None:
+        prompt = PROMPT_PATH.read_text(encoding="utf-8")
+
+        self.assertIn("Ambil keputusan satu kali", prompt)
+        self.assertIn("Jangan melakukan self-review", prompt)
+        self.assertIn("mengulang analisis", prompt)
+        self.assertIn("mempertimbangkan ulang keputusan", prompt)
+        self.assertIn("Balas hanya satu JSON object final", prompt)
+        self.assertNotIn("think step by step", prompt.lower())
+        self.assertNotIn("reason step by step", prompt.lower())
+
     @patch("app.features.issue_detection.service.mark_cluster_failed")
     @patch("app.features.issue_detection.service.apply_issue_assignment_results", return_value={"assigned": 3, "low_confidence": 0, "pending": 0})
+    @patch("app.features.issue_detection.service.refresh_issue_metadata")
     @patch("app.features.issue_detection.service.create_issue", side_effect=[77])
+    @patch("app.features.issue_detection.service.list_active_issues", return_value=[])
     @patch("app.features.issue_detection.service._encode_texts", return_value=[[1.0, 0.0]])
     @patch("app.features.issue_detection.service._generate_issue_metadata_with_retries")
+    @patch("app.features.issue_detection.service._refine_candidate_clusters", side_effect=lambda clusters: clusters)
     @patch(
         "app.features.issue_detection.service.list_pending_clusters",
         return_value=[
@@ -1263,16 +2176,19 @@ class IssueDetectionServiceTests(unittest.TestCase):
             },
         ],
     )
-    @patch("app.features.issue_detection.service.build_llm_provider_config")
+    @patch("app.features.issue_detection.service._build_issue_detection_llm_config")
     @patch("app.features.issue_detection.service.LlmClient")
     def test_cluster_failure_does_not_stop_next_cluster(
         self,
         _llm_client,
         _config,
         _pending_clusters,
+        _refine_clusters,
         generate_metadata,
         _encode,
+        _active_issues,
         _create_issue,
+        _refresh_issue_metadata,
         _apply_results,
         mark_cluster_failed,
     ) -> None:

@@ -959,7 +959,7 @@ class ContentEnrichmentRepositoryTests(unittest.TestCase):
         self.assertEqual(count, 47)
 
     @patch("app.repositories.content_enrichment_repository.db_connection")
-    def test_claim_candidates_uses_fifo_skip_locked_and_marks_processing(self, db_connection) -> None:
+    def test_claim_candidates_prioritizes_recent_content_and_marks_processing(self, db_connection) -> None:
         connection = MagicMock()
         cursor = MagicMock()
         db_connection.return_value.__enter__.return_value = connection
@@ -977,7 +977,7 @@ class ContentEnrichmentRepositoryTests(unittest.TestCase):
 
         query, params = cursor.execute.call_args_list[1].args
         normalized = query.lower()
-        self.assertIn("order by c.id asc", normalized)
+        self.assertIn("order by coalesce(c.published_at, c.created_at) desc, c.id desc", normalized)
         self.assertIn("for update of c skip locked", normalized)
         self.assertIn("not (c.id = any", normalized)
         self.assertIn("insert into social_content_enrichments", normalized)

@@ -67,6 +67,9 @@ class Settings(BaseSettings):
     content_enrichment_log_llm_payloads: bool = False
     content_enrichment_reasoning_enabled: bool = True
     content_enrichment_reasoning_disable_mode: Literal["none", "qwen_enable_thinking"] = "none"
+    issue_detection_llm_model: str = "MiniMax-M2.7-highspeed"
+    issue_detection_reasoning_enabled: bool = True
+    issue_detection_reasoning_disable_mode: Literal["none", "qwen_enable_thinking"] = "none"
     issue_detection_embedding_model: str = "intfloat/multilingual-e5-small"
     issue_detection_embedding_version: str = "issue-embedding-v1"
     issue_detection_embedding_batch_size: int = 8
@@ -92,6 +95,10 @@ class Settings(BaseSettings):
     issue_detection_low_confidence_cluster_retry_limit: int = 3
     issue_detection_subcluster_distance_threshold: float = 0.16
     issue_detection_subcluster_min_contents: int = 2
+    issue_refinement_similarity_high: float = 0.88
+    issue_refinement_similarity_low: float = 0.72
+    issue_refinement_member_min_similarity: float = 0.70
+    issue_refinement_min_group_size: int = 3
     issue_detection_duplicate_similarity_threshold: float = 0.96
     issue_detection_duplicate_dominance_threshold: float = 0.6
     issue_detection_llm_max_text_tokens_per_caption: int = 220
@@ -101,6 +108,7 @@ class Settings(BaseSettings):
     issue_detection_total_caption_max_tokens: int = 1200
     issue_detection_cluster_profile_max_tokens: int = 250
     issue_detection_llm_max_output_tokens: int = 1000
+    issue_detection_llm_recovery_max_output_tokens: int = 1800
     issue_detection_max_embeddings_per_run: int = 200
     issue_detection_max_assignments_per_run: int = 500
     issue_detection_max_cluster_contents_per_topic: int = 500
@@ -267,6 +275,16 @@ class Settings(BaseSettings):
             raise ValueError("ISSUE_DETECTION_SUBCLUSTER_DISTANCE_THRESHOLD harus berada di rentang 0 sampai 2.")
         if self.issue_detection_subcluster_min_contents < 2:
             raise ValueError("ISSUE_DETECTION_SUBCLUSTER_MIN_CONTENTS minimal 2.")
+        if not 0 <= self.issue_refinement_similarity_low <= 1:
+            raise ValueError("ISSUE_REFINEMENT_SIMILARITY_LOW harus berada di rentang 0 sampai 1.")
+        if not 0 <= self.issue_refinement_similarity_high <= 1:
+            raise ValueError("ISSUE_REFINEMENT_SIMILARITY_HIGH harus berada di rentang 0 sampai 1.")
+        if self.issue_refinement_similarity_low > self.issue_refinement_similarity_high:
+            raise ValueError("ISSUE_REFINEMENT_SIMILARITY_LOW harus <= ISSUE_REFINEMENT_SIMILARITY_HIGH.")
+        if not 0 <= self.issue_refinement_member_min_similarity <= 1:
+            raise ValueError("ISSUE_REFINEMENT_MEMBER_MIN_SIMILARITY harus berada di rentang 0 sampai 1.")
+        if self.issue_refinement_min_group_size < 2:
+            raise ValueError("ISSUE_REFINEMENT_MIN_GROUP_SIZE minimal 2.")
         if not 0 <= self.issue_detection_duplicate_similarity_threshold <= 1:
             raise ValueError("ISSUE_DETECTION_DUPLICATE_SIMILARITY_THRESHOLD harus berada di rentang 0 sampai 1.")
         if not 0 <= self.issue_detection_duplicate_dominance_threshold <= 1:
@@ -285,6 +303,11 @@ class Settings(BaseSettings):
             raise ValueError("ISSUE_DETECTION_CLUSTER_PROFILE_MAX_TOKENS minimal 1.")
         if self.issue_detection_llm_max_output_tokens < 1:
             raise ValueError("ISSUE_DETECTION_LLM_MAX_OUTPUT_TOKENS minimal 1.")
+        if self.issue_detection_llm_recovery_max_output_tokens <= self.issue_detection_llm_max_output_tokens:
+            raise ValueError(
+                "ISSUE_DETECTION_LLM_RECOVERY_MAX_OUTPUT_TOKENS harus lebih besar dari "
+                "ISSUE_DETECTION_LLM_MAX_OUTPUT_TOKENS."
+            )
         if self.issue_detection_max_embeddings_per_run < 1:
             raise ValueError("ISSUE_DETECTION_MAX_EMBEDDINGS_PER_RUN minimal 1.")
         if self.issue_detection_max_assignments_per_run < 1:

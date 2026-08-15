@@ -12,7 +12,14 @@ from hashlib import sha1
 from pathlib import Path
 from typing import Any
 
-from app.clients.llm import ChatMessage, LlmClient, LlmClientError, build_llm_provider_config
+from app.clients.llm import (
+    ChatMessage,
+    LlmClient,
+    LlmClientError,
+    LlmProviderConfig,
+    LlmTimeoutError,
+    build_llm_provider_config,
+)
 from app.config import settings
 from app.features.issue_detection.schemas import (
     IssueClusterGenerateRequest,
@@ -39,6 +46,7 @@ from app.repositories.issue_detection_repository import (
     list_merge_candidate_issues,
     list_pending_clusters,
     merge_issues,
+    clear_pending_cluster_members,
     mark_cluster_low_confidence,
     mark_cluster_failed,
     mark_cluster_members,
@@ -65,6 +73,44 @@ ISSUE_METADATA_RETRY_SAME_REQUEST_PROMPT = (
     "Balas ulang satu JSON object valid, minified, tanpa markdown, tanpa teks lain."
 )
 VALID_ISSUE_SCOPES = {"SPECIFIC_EVENT", "ONGOING_CASE", "EVENT_SERIES", "GENERAL_ISSUE", "GENERAL", "SPECIFIC"}
+_KNOWN_LLM_ATTEMPT_ERROR_KINDS = {
+    "reasoning_budget_exhausted",
+    "reasoning_budget_exhausted_after_recovery",
+    "provider_empty_response",
+    "provider_length_response",
+    "provider_request_failed",
+    "provider_timeout",
+    "provider_transient_error",
+    "truncated_json",
+    "invalid_json",
+    "schema_invalid",
+}
+
+
+def _build_issue_detection_llm_config() -> LlmProviderConfig:
+    config = build_llm_provider_config(settings)
+    issue_model = settings.issue_detection_llm_model.strip()
+    if not issue_model:
+        return config
+    return replace(config, model=issue_model)
+
+
+def _issue_detection_provider_options() -> dict[str, Any] | None:
+    if settings.issue_detection_reasoning_enabled:
+        return None
+    if settings.issue_detection_reasoning_disable_mode == "none":
+        return None
+    return {"extra_body": {"enable_thinking": False}}
+
+
+def _issue_detection_llm_normal_max_tokens() -> int:
+    return max(1, int(settings.issue_detection_llm_max_output_tokens))
+
+
+def _issue_detection_llm_recovery_max_tokens() -> int:
+    normal_max_tokens = _issue_detection_llm_normal_max_tokens()
+    recovery_max_tokens = max(1, int(settings.issue_detection_llm_recovery_max_output_tokens))
+    return max(normal_max_tokens + 1, recovery_max_tokens)
 
 
 class IssueDetectionError(Exception):
@@ -287,12 +333,7 @@ def cluster_pending_contents(payload: IssueDetectionRunRequest) -> IssueDetectio
         settings.issue_detection_cluster_cohesion_threshold,
     )
     clusters = _cluster_pending(payload)
-    for cluster in clusters:
-        mark_cluster_members(
-            cluster_id=cluster.cluster_id,
-            members=cluster.members,
-            assignment_version=settings.issue_detection_assignment_version,
-        )
+    _replace_pending_cluster_members(payload, clusters)
     logger.warning(
         "Issue detection clustering finished: platform=%s clusters=%s clustered_contents=%s",
         payload.platform,
@@ -325,19 +366,33 @@ def generate_issues(
         assignment_version=settings.issue_detection_assignment_version,
         limit=settings.issue_detection_max_clusters_per_run,
     )
-    clusters = [
+    stored_cluster_candidates = [
         _cluster_from_stored(item)
         for item in stored_clusters
         if len(item["members"]) >= settings.issue_detection_cluster_min_contents
     ]
+    clusters = _refine_candidate_clusters(stored_cluster_candidates)
+    if _cluster_member_id_groups(clusters) != _cluster_member_id_groups(stored_cluster_candidates):
+        logger.warning(
+            "Issue detection stored pending clusters refined before generation: platform=%s stored_clusters=%s stored_members=%s refined_clusters=%s refined_members=%s",
+            payload.platform,
+            len(stored_cluster_candidates),
+            sum(len(cluster.members) for cluster in stored_cluster_candidates),
+            len(clusters),
+            sum(len(cluster.members) for cluster in clusters),
+        )
+        _replace_pending_cluster_members(
+            payload,
+            clusters,
+            content_ids=[
+                int(member["id"])
+                for cluster in stored_cluster_candidates
+                for member in cluster.members
+            ],
+        )
     if not clusters:
         clusters = _cluster_pending(payload)
-        for cluster in clusters:
-            mark_cluster_members(
-                cluster_id=cluster.cluster_id,
-                members=cluster.members,
-                assignment_version=settings.issue_detection_assignment_version,
-            )
+        _replace_pending_cluster_members(payload, clusters)
 
     if not clusters:
         logger.warning("Issue detection issue generation no clusters: platform=%s", payload.platform)
@@ -349,6 +404,35 @@ def generate_issues(
         response_step="generate_issues",
         llm_client=llm_client,
         job_id=job_id,
+    )
+
+
+def _replace_pending_cluster_members(
+    payload: IssueDetectionRunRequest,
+    clusters: list[IssueCluster],
+    *,
+    content_ids: list[int] | None = None,
+) -> None:
+    clear_pending_cluster_members(
+        platform=payload.platform,
+        embedding_model=settings.issue_detection_embedding_model,
+        embedding_version=settings.issue_detection_embedding_version,
+        assignment_version=settings.issue_detection_assignment_version,
+        backfill_days=settings.issue_detection_backfill_days if payload.backfill_mode else _cluster_window_days(payload),
+        content_ids=content_ids,
+    )
+    for cluster in clusters:
+        mark_cluster_members(
+            cluster_id=cluster.cluster_id,
+            members=cluster.members,
+            assignment_version=settings.issue_detection_assignment_version,
+        )
+
+
+def _cluster_member_id_groups(clusters: list[IssueCluster]) -> list[tuple[int, ...]]:
+    return sorted(
+        tuple(sorted(int(member["id"]) for member in cluster.members))
+        for cluster in clusters
     )
 
 
@@ -446,8 +530,9 @@ def _generate_issues_from_clusters(
     job_id: Any | None,
     cluster_run_id: Any | None = None,
 ) -> IssueDetectionRunResponse:
-    config = build_llm_provider_config(settings)
-    client = llm_client or LlmClient(config)
+    client = llm_client
+    if client is None:
+        client = LlmClient(_build_issue_detection_llm_config())
     created = 0
     assigned = 0
     low_confidence = 0
@@ -465,13 +550,21 @@ def _generate_issues_from_clusters(
             len(cluster.members),
             round(cluster.cohesion, 4),
         )
-        result = _generate_issue_metadata_with_retries(cluster, client=client, job_id=job_id)
+        failure_reasons: list[str] = []
+        result = _generate_issue_metadata_with_retries(
+            cluster,
+            client=client,
+            job_id=job_id,
+            failure_reasons=failure_reasons,
+        )
         content_ids = [int(item["id"]) for item in cluster.members]
         if result is None:
+            failure_reason = failure_reasons[-1] if failure_reasons else "llm_generation_failed"
             logger.warning(
-                "Issue detection LLM cluster failed after retries: cluster_id=%s members=%s",
+                "Issue detection LLM cluster failed after retries: cluster_id=%s members=%s failure_reason=%s",
                 cluster.cluster_id,
                 len(content_ids),
+                failure_reason,
             )
             mark_cluster_failed(
                 content_ids=content_ids,
@@ -482,6 +575,7 @@ def _generate_issues_from_clusters(
                     cluster_run_id=cluster_run_id,
                     cluster_id=cluster.cluster_id,
                     status="FAILED",
+                    rejection_reason=failure_reason[:500],
                 )
             failed += len(content_ids)
             continue
@@ -1167,7 +1261,9 @@ def _validate_ambiguous_merge_with_llm(
     llm_client: LlmClient | None,
 ) -> str:
     try:
-        client = llm_client or LlmClient(build_llm_provider_config(settings))
+        client = llm_client
+        if client is None:
+            client = LlmClient(_build_issue_detection_llm_config())
     except LlmClientError as exc:
         logger.warning(
             "Issue detection merge LLM skipped: left_issue_id=%s right_issue_id=%s reason=%s",
@@ -1180,7 +1276,9 @@ def _validate_ambiguous_merge_with_llm(
     prompt = {
         "instruction": (
             "Validate whether these two social-media issues describe the same ongoing case or event series. "
-            "Return JSON only with decision AUTO_MERGE or DO_NOT_MERGE and a short reason. "
+            "Take one decision based on the available case anchors. "
+            "Do not self-review, repeat analysis, or reconsider the decision. "
+            "Return only one final JSON object with decision AUTO_MERGE or DO_NOT_MERGE and a short reason. "
             "Do not merge only because cosine similarity is high; require shared case anchors and no explicit conflict."
         ),
         "left_issue": _merge_llm_issue_payload(left),
@@ -1194,24 +1292,137 @@ def _validate_ambiguous_merge_with_llm(
         },
         "allowed_decisions": ["AUTO_MERGE", "DO_NOT_MERGE"],
     }
-    try:
-        result = client.chat_completion(
-            [
-                ChatMessage(role="system", content="You are a careful news issue merge validator."),
-                ChatMessage(role="user", content=json.dumps(prompt, default=str, ensure_ascii=False)),
-            ],
-            max_tokens=min(400, settings.issue_detection_llm_max_output_tokens),
-            temperature=0.0,
-            response_format={"type": "json_object"},
-        )
-        parsed = json.loads(result.content)
-    except (LlmClientError, json.JSONDecodeError, TypeError) as exc:
+    attempts = [
+        {"attempt_mode": "normal", "max_tokens": _issue_detection_llm_normal_max_tokens()},
+    ]
+    recovery_used = False
+    normal_retry_used = False
+    attempt_index = 0
+    parsed: dict[str, Any] | None = None
+    while attempt_index < len(attempts):
+        attempt = attempts[attempt_index]
+        attempt_index += 1
+        provider_options = _issue_detection_provider_options()
+        response_format = {"type": "json_object"}
         logger.warning(
-            "Issue detection merge LLM failed: left_issue_id=%s right_issue_id=%s reason=%s",
+            "Issue detection LLM request options: task_type=merge_validation left_issue_id=%s right_issue_id=%s attempt=%s attempt_mode=%s provider=%s model=%s max_tokens=%s reasoning_enabled=%s reasoning_disable_mode=%s provider_options=%s response_format=%s",
             left["id"],
             right["id"],
-            exc,
+            attempt_index,
+            attempt["attempt_mode"],
+            getattr(getattr(client, "config", None), "provider", None),
+            getattr(getattr(client, "config", None), "model", None),
+            attempt["max_tokens"],
+            settings.issue_detection_reasoning_enabled,
+            settings.issue_detection_reasoning_disable_mode,
+            provider_options,
+            response_format,
         )
+        try:
+            result = client.chat_completion(
+                [
+                    ChatMessage(role="system", content="You are a concise news issue merge validator."),
+                    ChatMessage(role="user", content=json.dumps(prompt, default=str, ensure_ascii=False)),
+                ],
+                max_tokens=int(attempt["max_tokens"]),
+                temperature=0.0,
+                response_format=response_format,
+                provider_options=provider_options,
+            )
+            token_counts = _extract_token_counts(result.raw)
+            finish_reason = _extract_finish_reason(result.raw)
+            reasoning_tokens = _extract_reasoning_tokens(result.raw)
+            content_is_empty = not bool((result.content or "").strip())
+            logger.warning(
+                "Issue detection LLM response: task_type=merge_validation left_issue_id=%s right_issue_id=%s attempt=%s attempt_mode=%s provider=%s model=%s max_tokens=%s prompt_tokens=%s completion_tokens=%s reasoning_tokens=%s finish_reason=%s content_empty=%s reasoning_only=%s error_kind=%s will_retry=%s next_retry_strategy=%s raw=%r",
+                left["id"],
+                right["id"],
+                attempt_index,
+                attempt["attempt_mode"],
+                getattr(getattr(client, "config", None), "provider", None),
+                getattr(getattr(client, "config", None), "model", None),
+                attempt["max_tokens"],
+                token_counts["input_token_count"],
+                token_counts["output_token_count"],
+                reasoning_tokens,
+                finish_reason,
+                content_is_empty,
+                False,
+                None,
+                False,
+                None,
+                _truncate_raw_content(result.content),
+            )
+            if finish_reason == "length":
+                raise LlmClientError(
+                    "LLM merge validator returned length response.",
+                    finish_reason=finish_reason,
+                    content=result.content,
+                    content_is_empty=content_is_empty,
+                    reasoning_only=False,
+                    token_counts=token_counts,
+                )
+            parsed = json.loads(result.content)
+            break
+        except (LlmClientError, json.JSONDecodeError, TypeError) as exc:
+            error_kind = _merge_llm_error_kind(exc)
+            should_retry = False
+            next_retry_strategy: str | None = None
+            if _should_use_issue_detection_budget_recovery(
+                error_kind,
+                attempt_mode=str(attempt["attempt_mode"]),
+                recovery_used=recovery_used,
+            ):
+                recovery_used = True
+                attempts = attempts[:attempt_index] + [
+                    {
+                        "attempt_mode": "budget_recovery",
+                        "max_tokens": _issue_detection_llm_recovery_max_tokens(),
+                    }
+                ]
+                should_retry = True
+                next_retry_strategy = "larger_output_budget"
+            elif (
+                not normal_retry_used
+                and str(attempt["attempt_mode"]) == "normal"
+                and error_kind in {"provider_timeout", "provider_transient_error"}
+            ):
+                normal_retry_used = True
+                attempts = attempts[:attempt_index] + [
+                    {"attempt_mode": "normal", "max_tokens": _issue_detection_llm_normal_max_tokens()}
+                ]
+                should_retry = True
+                next_retry_strategy = "normal_retry"
+            logged_error_kind = _issue_detection_terminal_error_kind(
+                error_kind,
+                attempt_mode=str(attempt["attempt_mode"]),
+            )
+            token_counts = _llm_error_token_counts(exc)
+            logger.warning(
+                "Issue detection LLM attempt failed: task_type=merge_validation left_issue_id=%s right_issue_id=%s attempt=%s attempt_mode=%s provider=%s model=%s max_tokens=%s prompt_tokens=%s completion_tokens=%s finish_reason=%s content_empty=%s reasoning_only=%s error_kind=%s will_retry=%s next_retry_strategy=%s error=%s raw=%r",
+                left["id"],
+                right["id"],
+                attempt_index,
+                attempt["attempt_mode"],
+                getattr(getattr(client, "config", None), "provider", None),
+                getattr(getattr(client, "config", None), "model", None),
+                attempt["max_tokens"],
+                token_counts["input_token_count"],
+                token_counts["output_token_count"],
+                getattr(exc, "finish_reason", None),
+                bool(getattr(exc, "content_is_empty", False)),
+                bool(getattr(exc, "reasoning_only", False)),
+                logged_error_kind,
+                should_retry,
+                next_retry_strategy,
+                exc,
+                _truncate_raw_content(getattr(exc, "content", None)),
+                exc_info=not should_retry and logged_error_kind not in _KNOWN_LLM_ATTEMPT_ERROR_KINDS,
+            )
+            if not should_retry:
+                return "MERGE_CANDIDATE"
+            time.sleep(0.25 * (2 ** (attempt_index - 1)))
+    if parsed is None:
         return "MERGE_CANDIDATE"
     validated = str(parsed.get("decision") or "").strip().upper()
     if validated not in {"AUTO_MERGE", "DO_NOT_MERGE"}:
@@ -1820,10 +2031,15 @@ def _cluster_pending(payload: IssueDetectionRunRequest) -> list[IssueCluster]:
                     window_end=window_end,
                 )
                 if cluster is not None:
-                    clusters.append(cluster)
-                    clustered_content_ids.update(int(item["id"]) for item in cluster.members)
+                    refined_clusters = _refine_candidate_clusters([cluster])
+                    clusters.extend(refined_clusters)
+                    clustered_content_ids.update(
+                        int(item["id"])
+                        for refined_cluster in refined_clusters
+                        for item in refined_cluster.members
+                    )
                     if len(clusters) >= settings.issue_detection_max_clusters_per_run:
-                        return clusters
+                        return clusters[: settings.issue_detection_max_clusters_per_run]
     return clusters
 
 
@@ -2043,6 +2259,568 @@ def _cluster_from_stored(item: dict[str, Any]) -> IssueCluster:
         cluster_diameter=metrics["cluster_diameter"],
         detected_subcluster_count=int(item.get("detected_subcluster_count") or 1),
         representative_content_ids=[int(member["id"]) for member in representatives],
+        subtopic_distribution=_subtopic_distribution(members),
+        subtopic_consistency_ratio=_subtopic_consistency_ratio(members),
+    )
+
+
+def _refine_candidate_clusters(clusters: list[IssueCluster]) -> list[IssueCluster]:
+    if not clusters:
+        return []
+    refined: list[IssueCluster] = []
+    unchanged = 0
+    split = 0
+    singleton_pending = 0
+    groups_below_min_size = 0
+    for cluster in clusters:
+        groups = _refined_member_groups(cluster.members)
+        eligible_groups = [
+            group
+            for group in groups
+            if len(group) >= settings.issue_refinement_min_group_size
+        ]
+        singleton_pending += sum(1 for group in groups if len(group) == 1)
+        groups_below_min_size += sum(1 for group in groups if 1 < len(group) < settings.issue_refinement_min_group_size)
+        if len(eligible_groups) == 1 and len(eligible_groups[0]) == len(cluster.members):
+            unchanged += 1
+            refined.append(cluster)
+            continue
+        split += 1
+        logger.warning(
+            "Issue detection cluster refinement split: coarse_cluster_id=%s original_member_ids=%s refined_groups=%s min_group_size=%s",
+            cluster.cluster_id,
+            [int(item["id"]) for item in cluster.members],
+            [[int(item["id"]) for item in group] for group in groups],
+            settings.issue_refinement_min_group_size,
+        )
+        for index, group in enumerate(eligible_groups, start=1):
+            refined.append(_refined_cluster_from_members(cluster, group, index=index, group_count=len(groups)))
+    logger.warning(
+        "Issue detection cluster refinement finished: coarse_clusters=%s coarse_members=%s clusters_unchanged=%s clusters_split=%s refined_clusters=%s refined_members=%s singleton_pending=%s groups_below_min_size=%s",
+        len(clusters),
+        sum(len(cluster.members) for cluster in clusters),
+        unchanged,
+        split,
+        len(refined),
+        sum(len(cluster.members) for cluster in refined),
+        singleton_pending,
+        groups_below_min_size,
+    )
+    return refined
+
+
+def _refined_member_groups(members: list[dict[str, Any]]) -> list[list[dict[str, Any]]]:
+    if len(members) < settings.issue_refinement_min_group_size:
+        return [members]
+    try:
+        vectors = _encode_texts(
+            [_build_embedding_input(_refinement_event_representation(member)) for member in members]
+        )
+    except Exception:
+        logger.exception(
+            "Issue detection cluster refinement skipped: reason=event_representation_embedding_failed member_ids=%s",
+            [int(item["id"]) for item in members],
+        )
+        return [members]
+    token_profile = _refinement_token_profile(members)
+    adjacency: dict[int, set[int]] = {index: set() for index in range(len(members))}
+    pair_details: dict[tuple[int, int], dict[str, Any]] = {}
+    for left_index, left in enumerate(members):
+        for right_index in range(left_index + 1, len(members)):
+            right = members[right_index]
+            similarity = _cosine(vectors[left_index], vectors[right_index])
+            anchors = _refinement_shared_anchors(left, right, token_profile=token_profile)
+            supporting = _refinement_supporting_evidence(left, right)
+            connected_reason = _refinement_connected_reason(similarity=similarity, anchors=anchors)
+            pair_details[(left_index, right_index)] = {
+                "member_a": int(left["id"]),
+                "member_b": int(right["id"]),
+                "similarity": round(similarity, 4),
+                "shared_anchor": anchors,
+                "supporting_evidence": supporting,
+                "connected_reason": connected_reason,
+            }
+            if connected_reason is not None:
+                adjacency[left_index].add(right_index)
+                adjacency[right_index].add(left_index)
+    groups: list[list[dict[str, Any]]] = []
+    visited: set[int] = set()
+    for index in range(len(members)):
+        if index in visited:
+            continue
+        stack = [index]
+        component: list[int] = []
+        visited.add(index)
+        while stack:
+            current = stack.pop()
+            component.append(current)
+            for neighbor in sorted(adjacency[current]):
+                if neighbor in visited:
+                    continue
+                visited.add(neighbor)
+                stack.append(neighbor)
+        groups.extend(
+            [members[item_index] for item_index in group]
+            for group in _purify_refinement_component(sorted(component), pair_details=pair_details, members=members)
+        )
+    logger.debug(
+        "Issue detection cluster refinement graph: member_ids=%s pairwise_edges=%s initial_components=%s final_groups=%s",
+        [int(item["id"]) for item in members],
+        [detail for detail in pair_details.values() if detail["connected_reason"] is not None],
+        _refinement_components_from_adjacency(adjacency),
+        [[int(item["id"]) for item in group] for group in groups],
+    )
+    return groups
+
+
+def _refinement_connected_reason(*, similarity: float, anchors: list[str]) -> str | None:
+    if not _refinement_anchors_support_edge(anchors):
+        return None
+    if similarity >= settings.issue_refinement_similarity_high:
+        return "high_similarity_with_strong_anchor"
+    if similarity >= settings.issue_refinement_similarity_low:
+        return "low_similarity_with_strong_anchor"
+    return None
+
+
+def _refinement_anchors_support_edge(anchors: list[str]) -> bool:
+    anchor_set = set(anchors)
+    return "event_context" in anchor_set or "location" in anchor_set
+
+
+def _refinement_pair_detail(
+    pair_details: dict[tuple[int, int], dict[str, Any]],
+    left_index: int,
+    right_index: int,
+) -> dict[str, Any]:
+    key = (left_index, right_index) if left_index < right_index else (right_index, left_index)
+    return pair_details.get(key, {"similarity": 1.0, "shared_anchor": []})
+
+
+def _purify_refinement_component(
+    component: list[int],
+    *,
+    pair_details: dict[tuple[int, int], dict[str, Any]],
+    members: list[dict[str, Any]],
+) -> list[list[int]]:
+    if len(component) <= 1:
+        return [component]
+    averages: dict[int, float] = {}
+    for index in component:
+        similarities = [
+            float(_refinement_pair_detail(pair_details, index, other)["similarity"])
+            for other in component
+            if other != index
+        ]
+        averages[index] = sum(similarities) / len(similarities) if similarities else 1.0
+    medoid = max(component, key=lambda index: (averages[index], -index))
+    kept: list[int] = []
+    removed: list[int] = []
+    member_purity: list[dict[str, Any]] = []
+    for index in component:
+        if index == medoid:
+            kept.append(index)
+            member_purity.append(
+                {
+                    "content_id": int(members[index]["id"]),
+                    "similarity_to_medoid": 1.0,
+                    "strong_anchor": [],
+                    "decision": "KEEP_MEDOID",
+                }
+            )
+            continue
+        detail = _refinement_pair_detail(pair_details, index, medoid)
+        similarity = float(detail["similarity"])
+        anchors = list(detail.get("shared_anchor") or [])
+        keep = _refinement_anchors_support_edge(anchors) and (
+            similarity >= settings.issue_refinement_similarity_high
+            or similarity >= settings.issue_refinement_member_min_similarity
+        )
+        if keep:
+            kept.append(index)
+        else:
+            removed.append(index)
+        member_purity.append(
+            {
+                "content_id": int(members[index]["id"]),
+                "similarity_to_medoid": round(similarity, 4),
+                "strong_anchor": anchors,
+                "decision": "KEEP" if keep else "REMOVE",
+            }
+        )
+    logger.debug(
+        "Issue detection cluster refinement purity: component=%s component_medoid=%s medoid_average_similarity=%.4f member_purity=%s",
+        [int(members[index]["id"]) for index in component],
+        int(members[medoid]["id"]),
+        averages[medoid],
+        member_purity,
+    )
+    if not removed:
+        return [component]
+    purified_groups = [sorted(kept)] if kept else []
+    if len(removed) == len(component):
+        return [[index] for index in sorted(removed)]
+    for group in _refinement_components_from_indices(removed, pair_details=pair_details):
+        purified_groups.extend(_purify_refinement_component(group, pair_details=pair_details, members=members))
+    return purified_groups
+
+
+def _refinement_components_from_indices(
+    indices: list[int],
+    *,
+    pair_details: dict[tuple[int, int], dict[str, Any]],
+) -> list[list[int]]:
+    index_set = set(indices)
+    adjacency = {index: set() for index in indices}
+    for (left, right), detail in pair_details.items():
+        if left not in index_set or right not in index_set:
+            continue
+        if detail.get("connected_reason") is None:
+            continue
+        adjacency[left].add(right)
+        adjacency[right].add(left)
+    return _refinement_components_from_adjacency(adjacency)
+
+
+def _refinement_components_from_adjacency(adjacency: dict[int, set[int]]) -> list[list[int]]:
+    groups: list[list[int]] = []
+    visited: set[int] = set()
+    for index in sorted(adjacency):
+        if index in visited:
+            continue
+        stack = [index]
+        group: list[int] = []
+        visited.add(index)
+        while stack:
+            current = stack.pop()
+            group.append(current)
+            for neighbor in sorted(adjacency[current]):
+                if neighbor in visited:
+                    continue
+                visited.add(neighbor)
+                stack.append(neighbor)
+        groups.append(sorted(group))
+    return groups
+
+
+def _refinement_event_representation(member: dict[str, Any]) -> str:
+    parts = [
+        f"event: {str(member.get('main_event') or '').strip()}",
+        f"entity: {str(member.get('main_entity') or '').strip()}",
+        f"location: {str(member.get('location') or '').strip()}",
+        f"date: {_normalize_event_date(member.get('event_date')) or ''}",
+    ]
+    if not str(member.get("main_event") or "").strip():
+        parts.append(f"text: {_limit_text_tokens(str(member.get('caption_clean') or ''), 80)}")
+    return "\n".join(parts)
+
+
+def _refinement_shared_anchors(
+    left: dict[str, Any],
+    right: dict[str, Any],
+    *,
+    token_profile: dict[str, Any] | None = None,
+) -> list[str]:
+    anchors: list[str] = []
+    if _event_context_similar(
+        left.get("main_event"),
+        right.get("main_event"),
+        token_profile=token_profile,
+    ) or _member_context_similar(left, right, token_profile=token_profile):
+        anchors.append("event_context")
+    left_location = _normalize_fact_text(left.get("location"))
+    right_location = _normalize_fact_text(right.get("location"))
+    if left_location and right_location and _specific_locations_similar(
+        left_location,
+        right_location,
+        token_profile=token_profile,
+    ):
+        anchors.append("location")
+    left_entity = _normalize_fact_text(left.get("main_entity"))
+    right_entity = _normalize_fact_text(right.get("main_entity"))
+    if left_entity and right_entity and _specific_facts_similar(
+        left_entity,
+        right_entity,
+        token_profile=token_profile,
+    ):
+        anchors.append("entity")
+    return anchors
+
+
+def _member_context_similar(
+    left: dict[str, Any],
+    right: dict[str, Any],
+    *,
+    token_profile: dict[str, Any] | None = None,
+) -> bool:
+    left_tokens = _member_context_anchor_tokens(left, token_profile=token_profile)
+    right_tokens = _member_context_anchor_tokens(right, token_profile=token_profile)
+    shared_tokens = left_tokens & right_tokens
+    if len(shared_tokens) >= 2:
+        return True
+    return bool(shared_tokens) and any(
+        _is_identifier_context_token(token, token_profile=token_profile)
+        for token in shared_tokens
+    )
+
+
+def _member_context_anchor_tokens(
+    member: dict[str, Any],
+    *,
+    token_profile: dict[str, Any] | None = None,
+) -> set[str]:
+    context_tokens = set(_specific_anchor_tokens(member.get("main_event"), token_profile=token_profile))
+    context_tokens.update(_raw_named_anchor_tokens(member.get("main_event")))
+    context_tokens.update(_raw_named_anchor_tokens(member.get("caption_clean")))
+    excluded_tokens = set(_fact_tokens(member.get("main_entity"))) | set(_fact_tokens(member.get("location")))
+    acronym_tokens = set((token_profile or {}).get("acronym_tokens") or set())
+    return {
+        token
+        for token in context_tokens
+        if token in acronym_tokens or token not in excluded_tokens
+    }
+
+
+def _event_context_similar(
+    left: Any,
+    right: Any,
+    *,
+    token_profile: dict[str, Any] | None = None,
+) -> bool:
+    left_text = _normalize_fact_text(left)
+    right_text = _normalize_fact_text(right)
+    if not left_text or not right_text:
+        return False
+    left_tokens = set(_specific_anchor_tokens(left, token_profile=token_profile))
+    right_tokens = set(_specific_anchor_tokens(right, token_profile=token_profile))
+    if left_tokens and right_tokens:
+        shared_tokens = left_tokens & right_tokens
+        overlap = len(shared_tokens) / max(1, min(len(left_tokens), len(right_tokens)))
+        if overlap >= 0.25 and _shared_context_tokens_sufficient(shared_tokens, token_profile=token_profile):
+            return True
+    shared_tokens = {
+        token
+        for token in set(_fact_tokens(left_text)) & set(_fact_tokens(right_text))
+        if len(token) >= 4
+    }
+    return len(shared_tokens) >= 2 and any(
+        _is_distinctive_event_token(token, token_profile=token_profile)
+        for token in shared_tokens
+    )
+
+
+def _shared_context_tokens_sufficient(
+    tokens: set[str],
+    *,
+    token_profile: dict[str, Any] | None = None,
+) -> bool:
+    if len(tokens) >= 2:
+        return True
+    return bool(tokens) and any(
+        _is_identifier_context_token(token, token_profile=token_profile)
+        for token in tokens
+    )
+
+
+def _is_distinctive_event_token(token: str, *, token_profile: dict[str, Any] | None = None) -> bool:
+    acronym_tokens = set((token_profile or {}).get("acronym_tokens") or set())
+    if token in acronym_tokens:
+        return True
+    if any(char.isdigit() for char in token) and not _is_plain_year_token(token):
+        return True
+    return len(token) >= 5
+
+
+def _is_identifier_context_token(
+    token: str,
+    *,
+    token_profile: dict[str, Any] | None = None,
+) -> bool:
+    acronym_tokens = set((token_profile or {}).get("acronym_tokens") or set())
+    if token in acronym_tokens:
+        return True
+    return any(char.isdigit() for char in token) and not _is_plain_year_token(token)
+
+
+def _is_plain_year_token(token: str) -> bool:
+    return bool(re.fullmatch(r"(?:19|20)\d{2}", token))
+
+
+def _refinement_supporting_evidence(left: dict[str, Any], right: dict[str, Any]) -> list[str]:
+    evidence: list[str] = []
+    if _event_date_relation(left.get("event_date"), right.get("event_date")) == "CONSISTENT":
+        evidence.append("event_date")
+    if _subtopic_compatible(left.get("subtopic"), right.get("subtopic")):
+        evidence.append("subtopic")
+    return evidence
+
+
+def _specific_facts_similar(
+    left: str,
+    right: str,
+    *,
+    token_profile: dict[str, Any] | None = None,
+) -> bool:
+    left_tokens = set(_specific_anchor_tokens(left, token_profile=token_profile))
+    right_tokens = set(_specific_anchor_tokens(right, token_profile=token_profile))
+    if not left_tokens or not right_tokens:
+        return False
+    if left_tokens & right_tokens:
+        return True
+    left_compact = "".join(left_tokens)
+    right_compact = "".join(right_tokens)
+    return len(left_compact) >= 5 and len(right_compact) >= 5 and (
+        left_compact in right_compact or right_compact in left_compact
+    )
+
+
+def _specific_locations_similar(
+    left: str,
+    right: str,
+    *,
+    token_profile: dict[str, Any] | None = None,
+) -> bool:
+    left_tokens = set(_specific_anchor_tokens(left, token_profile=token_profile))
+    right_tokens = set(_specific_anchor_tokens(right, token_profile=token_profile))
+    if not left_tokens or not right_tokens:
+        return False
+    shared_tokens = left_tokens & right_tokens
+    if not shared_tokens:
+        left_compact = "".join(left_tokens)
+        right_compact = "".join(right_tokens)
+        return len(left_compact) >= 5 and len(right_compact) >= 5 and (
+            left_compact in right_compact or right_compact in left_compact
+        )
+    left_all_tokens = set(_fact_tokens(left))
+    right_all_tokens = set(_fact_tokens(right))
+    overlap = len(shared_tokens) / max(1, min(len(left_all_tokens), len(right_all_tokens)))
+    if overlap < 0.8:
+        return False
+    if len(shared_tokens) >= 2:
+        return True
+    token = next(iter(shared_tokens))
+    cluster_size = int((token_profile or {}).get("cluster_size") or 0)
+    document_frequency = dict((token_profile or {}).get("document_frequency") or {})
+    df = int(document_frequency.get(token) or 0)
+    frequency_ratio = (df / cluster_size) if cluster_size > 0 else 0.0
+    return cluster_size == 0 or frequency_ratio < 0.5
+
+
+def _refinement_token_profile(members: list[dict[str, Any]]) -> dict[str, Any]:
+    document_frequency: dict[str, int] = {}
+    source_fields: dict[str, set[str]] = {}
+    acronym_tokens: set[str] = set()
+    for member in members:
+        member_tokens: set[str] = set()
+        for field in ("main_event", "main_entity", "location"):
+            acronym_tokens.update(_raw_acronym_tokens(member.get(field)))
+            for token in _fact_tokens(member.get(field)):
+                member_tokens.add(token)
+                source_fields.setdefault(token, set()).add(field)
+        acronym_tokens.update(_raw_acronym_tokens(member.get("caption_clean")))
+        for token in member_tokens:
+            document_frequency[token] = document_frequency.get(token, 0) + 1
+    return {
+        "cluster_size": len(members),
+        "document_frequency": document_frequency,
+        "source_fields": source_fields,
+        "acronym_tokens": acronym_tokens,
+    }
+
+
+def _specific_anchor_tokens(value: Any, *, token_profile: dict[str, Any] | None = None) -> list[str]:
+    acronym_tokens = set((token_profile or {}).get("acronym_tokens") or _raw_acronym_tokens(value))
+    return [
+        token
+        for token in _fact_tokens(value)
+        if _is_specific_anchor_token(token, token_profile=token_profile, acronym_tokens=acronym_tokens)
+    ]
+
+
+def _is_specific_anchor_token(
+    token: str,
+    *,
+    token_profile: dict[str, Any] | None = None,
+    acronym_tokens: set[str] | None = None,
+) -> bool:
+    if token in (acronym_tokens or set()):
+        return True
+    if len(token) < 4:
+        return False
+    cluster_size = int((token_profile or {}).get("cluster_size") or 0)
+    document_frequency = dict((token_profile or {}).get("document_frequency") or {})
+    source_fields = dict((token_profile or {}).get("source_fields") or {})
+    df = int(document_frequency.get(token) or 0)
+    frequency_ratio = (df / cluster_size) if cluster_size > 0 else 0.0
+    fields = set(source_fields.get(token) or [])
+    appears_in_structured_field = bool(fields & {"main_entity", "location"})
+    rare_in_cluster = cluster_size == 0 or df <= max(1, math.ceil(cluster_size * 0.5))
+    very_common_in_cluster = cluster_size > 0 and frequency_ratio >= 0.75
+    if very_common_in_cluster and not appears_in_structured_field:
+        return False
+    if any(char.isdigit() for char in token):
+        return True
+    if appears_in_structured_field and rare_in_cluster:
+        return True
+    if len(token) >= 7 and rare_in_cluster:
+        return True
+    return False
+
+
+def _raw_named_anchor_tokens(value: Any) -> set[str]:
+    if value is None:
+        return set()
+    raw = str(value)
+    tokens = _raw_acronym_tokens(raw)
+    for phrase in re.findall(r"\b(?:[A-Z][A-Za-z0-9]*(?:\s+|$)){2,}", raw):
+        tokens.update(token for token in _fact_tokens(phrase) if len(token) >= 4)
+    return tokens
+
+
+def _raw_acronym_tokens(value: Any) -> set[str]:
+    if value is None:
+        return set()
+    return {
+        token.lower()
+        for token in re.findall(r"\b[A-Z0-9]{2,}\b", str(value))
+        if any(char.isalpha() for char in token)
+    }
+
+
+def _refined_cluster_from_members(
+    cluster: IssueCluster,
+    members: list[dict[str, Any]],
+    *,
+    index: int,
+    group_count: int,
+) -> IssueCluster:
+    vectors = [member["embedding"] for member in members]
+    metrics = _cluster_quality_metrics(vectors)
+    centroid = _centroid(vectors)
+    representatives = _representative_members(members, centroid)
+    window_start = cluster.window_start or datetime.now(UTC)
+    window_end = cluster.window_end or window_start
+    label = int(sha1(f"{cluster.cluster_id}:{index}".encode("utf-8")).hexdigest()[:6], 16)
+    return replace(
+        cluster,
+        cluster_id=_build_cluster_id(
+            topic=cluster.primary_topic,
+            subtopic=_dominant_subtopic(members),
+            window_start=window_start,
+            window_end=window_end,
+            label=label,
+            members=members,
+        ),
+        subtopic=_dominant_subtopic(members),
+        members=members,
+        centroid=centroid,
+        cohesion=metrics["mean_pairwise_similarity"],
+        mean_pairwise_similarity=metrics["mean_pairwise_similarity"],
+        min_pairwise_similarity=metrics["min_pairwise_similarity"],
+        p10_pairwise_similarity=metrics["p10_pairwise_similarity"],
+        cluster_diameter=metrics["cluster_diameter"],
+        detected_subcluster_count=max(cluster.detected_subcluster_count, group_count),
+        representative_content_ids=[int(item["id"]) for item in representatives],
         subtopic_distribution=_subtopic_distribution(members),
         subtopic_consistency_ratio=_subtopic_consistency_ratio(members),
     )
@@ -2510,41 +3288,35 @@ def _generate_issue_metadata_with_retries(
     *,
     client: LlmClient,
     job_id: Any | None = None,
+    failure_reasons: list[str] | None = None,
 ) -> dict[str, Any] | None:
-    base_max_tokens = max(500, settings.issue_detection_llm_max_output_tokens)
-    attempts = [
-        {"label": "generate-1", "max_tokens": base_max_tokens, "mode": "generate"},
-        {"label": "generate-retry-1", "max_tokens": base_max_tokens, "mode": "generate_retry"},
-        {"label": "generate-retry-2", "max_tokens": max(1200, base_max_tokens), "mode": "generate_retry"},
+    normal_max_tokens = _issue_detection_llm_normal_max_tokens()
+    attempts: list[dict[str, Any]] = [
+        {
+            "request_mode": "generate",
+            "attempt_mode": "normal",
+            "max_tokens": normal_max_tokens,
+            "retry_prompt": None,
+        }
     ]
+    json_retry_count = 0
+    normal_retry_used = False
+    recovery_used = False
     last_raw_content: str | None = None
     last_error_kind: str | None = None
-    for attempt_index, attempt in enumerate(attempts, start=1):
+    attempt_index = 0
+    while attempt_index < len(attempts):
+        attempt = attempts[attempt_index]
+        attempt_index += 1
         try:
-            if attempt["mode"] == "generate":
-                return _generate_issue_metadata(
-                    cluster,
-                    client=client,
-                    job_id=job_id,
-                    attempt=attempt_index,
-                    max_tokens=int(attempt["max_tokens"]),
-                )
-            if attempt["mode"] == "generate_retry":
-                return _generate_issue_metadata(
-                    cluster,
-                    client=client,
-                    job_id=job_id,
-                    attempt=attempt_index,
-                    max_tokens=int(attempt["max_tokens"]),
-                    retry_prompt=ISSUE_METADATA_RETRY_SAME_REQUEST_PROMPT,
-                )
             return _generate_issue_metadata(
                 cluster,
                 client=client,
                 job_id=job_id,
                 attempt=attempt_index,
                 max_tokens=int(attempt["max_tokens"]),
-                retry_prompt=ISSUE_METADATA_RETRY_SAME_REQUEST_PROMPT,
+                attempt_mode=str(attempt["attempt_mode"]),
+                retry_prompt=attempt.get("retry_prompt"),
             )
         except (IssueDetectionError, LlmClientError) as exc:
             finish_reason = getattr(exc, "finish_reason", None)
@@ -2552,29 +3324,90 @@ def _generate_issue_metadata_with_retries(
             reasoning_only = bool(getattr(exc, "reasoning_only", False))
             last_raw_content = getattr(exc, "raw_content", None) or getattr(exc, "content", None) or last_raw_content
             last_error_kind = _issue_metadata_error_kind(exc)
-            should_retry = attempt_index < len(attempts) and _should_retry_issue_metadata_attempt(
-                exc,
-                attempt_mode=str(attempt["mode"]),
+            should_retry = False
+            next_retry_strategy: str | None = None
+            if _should_use_issue_detection_budget_recovery(
+                last_error_kind,
+                attempt_mode=str(attempt["attempt_mode"]),
+                recovery_used=recovery_used,
+            ):
+                recovery_used = True
+                attempts = attempts[:attempt_index] + [
+                    {
+                        "request_mode": "generate",
+                        "attempt_mode": "budget_recovery",
+                        "max_tokens": _issue_detection_llm_recovery_max_tokens(),
+                        "retry_prompt": None,
+                    }
+                ]
+                should_retry = True
+                next_retry_strategy = "larger_output_budget"
+            elif (
+                not normal_retry_used
+                and str(attempt["attempt_mode"]) == "normal"
+                and last_error_kind in {"provider_timeout", "provider_transient_error"}
+            ):
+                normal_retry_used = True
+                attempts = attempts[:attempt_index] + [
+                    {
+                        "request_mode": "generate",
+                        "attempt_mode": "normal",
+                        "max_tokens": normal_max_tokens,
+                        "retry_prompt": None,
+                    }
+                ]
+                should_retry = True
+                next_retry_strategy = "normal_retry"
+            elif (
+                str(attempt["attempt_mode"]) == "normal"
+                and json_retry_count < settings.issue_detection_max_retries
+                and _should_retry_issue_metadata_attempt(exc, attempt_mode=str(attempt["request_mode"]))
+            ):
+                json_retry_count += 1
+                attempts = attempts[:attempt_index] + [
+                    {
+                        "request_mode": "generate_retry",
+                        "attempt_mode": "normal",
+                        "max_tokens": normal_max_tokens,
+                        "retry_prompt": ISSUE_METADATA_RETRY_SAME_REQUEST_PROMPT,
+                    }
+                ]
+                should_retry = True
+                next_retry_strategy = "json_retry"
+            logged_error_kind = _issue_detection_terminal_error_kind(
+                last_error_kind,
+                attempt_mode=str(attempt["attempt_mode"]),
             )
+            token_counts = _llm_error_token_counts(exc)
             logger.warning(
-                "Issue detection LLM cluster attempt failed: cluster_id=%s attempt=%s mode=%s error_kind=%s max_attempts=%s max_tokens=%s finish_reason=%s content_empty=%s reasoning_only=%s will_retry=%s error=%s raw=%r",
+                "Issue detection LLM attempt failed: task_type=issue_generation cluster_id=%s attempt=%s attempt_mode=%s request_mode=%s provider=%s model=%s error_kind=%s max_attempts=%s max_tokens=%s prompt_tokens=%s completion_tokens=%s finish_reason=%s content_empty=%s reasoning_only=%s will_retry=%s next_retry_strategy=%s error=%s raw=%r",
                 cluster.cluster_id,
                 attempt_index,
-                attempt["mode"],
-                last_error_kind,
+                attempt["attempt_mode"],
+                attempt["request_mode"],
+                getattr(getattr(client, "config", None), "provider", None),
+                getattr(getattr(client, "config", None), "model", None),
+                logged_error_kind,
                 len(attempts),
                 attempt["max_tokens"],
+                token_counts["input_token_count"],
+                token_counts["output_token_count"],
                 finish_reason,
                 content_is_empty,
                 reasoning_only,
                 should_retry,
+                next_retry_strategy,
                 exc,
                 _truncate_raw_content(last_raw_content),
-                exc_info=not should_retry,
+                exc_info=not should_retry and logged_error_kind not in _KNOWN_LLM_ATTEMPT_ERROR_KINDS,
             )
             if not should_retry:
+                if failure_reasons is not None:
+                    failure_reasons.append(logged_error_kind)
                 return None
             time.sleep(0.25 * (2 ** (attempt_index - 1)))
+    if failure_reasons is not None and last_error_kind:
+        failure_reasons.append(last_error_kind)
     return None
 
 
@@ -2585,6 +3418,7 @@ def _generate_issue_metadata(
     job_id: Any | None = None,
     attempt: int,
     max_tokens: int,
+    attempt_mode: str,
     retry_prompt: str | None = None,
 ) -> dict[str, Any]:
     representatives = _select_issue_metadata_representatives(cluster)
@@ -2606,6 +3440,7 @@ def _generate_issue_metadata(
         job_id=job_id,
         attempt=attempt,
         max_tokens=max_tokens,
+        attempt_mode=attempt_mode,
         messages=[
             ChatMessage(
                 role="system",
@@ -2627,6 +3462,7 @@ def _repair_issue_metadata(
     job_id: Any | None = None,
     attempt: int,
     max_tokens: int,
+    attempt_mode: str,
     raw_content: str,
     error_kind: str,
 ) -> dict[str, Any]:
@@ -2636,6 +3472,7 @@ def _repair_issue_metadata(
         job_id=job_id,
         attempt=attempt,
         max_tokens=max_tokens,
+        attempt_mode=attempt_mode,
         messages=[
             ChatMessage(role="system", content=ISSUE_METADATA_REPAIR_SYSTEM_PROMPT),
             ChatMessage(
@@ -2661,14 +3498,32 @@ def _request_issue_metadata(
     job_id: Any | None,
     attempt: int,
     max_tokens: int,
+    attempt_mode: str,
     messages: list[ChatMessage],
 ) -> dict[str, Any]:
+    provider_options = _issue_detection_provider_options()
+    response_format = {"type": "json_object"}
+    logger.warning(
+        "Issue detection LLM request options: task_type=issue_generation cluster_id=%s attempt=%s attempt_mode=%s provider=%s model=%s max_tokens=%s reasoning_enabled=%s reasoning_disable_mode=%s provider_options=%s response_format=%s",
+        cluster.cluster_id,
+        attempt,
+        attempt_mode,
+        getattr(getattr(client, "config", None), "provider", None),
+        getattr(getattr(client, "config", None), "model", None),
+        max_tokens,
+        settings.issue_detection_reasoning_enabled,
+        settings.issue_detection_reasoning_disable_mode,
+        provider_options,
+        response_format,
+    )
     result = client.chat_completion(
         [
             *messages,
         ],
         max_tokens=max_tokens,
         temperature=0,
+        response_format=response_format,
+        provider_options=provider_options,
     )
     token_counts = _extract_token_counts(result.raw)
     finish_reason = _extract_finish_reason(result.raw)
@@ -2680,15 +3535,22 @@ def _request_issue_metadata(
         output_token_count=token_counts["output_token_count"],
     )
     logger.warning(
-        "Issue detection LLM cluster response: cluster_id=%s attempt=%s max_tokens=%s finish_reason=%s prompt_tokens=%s completion_tokens=%s reasoning_tokens=%s content_empty=%s raw=%r",
+        "Issue detection LLM response: task_type=issue_generation cluster_id=%s attempt=%s attempt_mode=%s provider=%s model=%s max_tokens=%s prompt_tokens=%s completion_tokens=%s reasoning_tokens=%s finish_reason=%s content_empty=%s reasoning_only=%s error_kind=%s will_retry=%s next_retry_strategy=%s raw=%r",
         cluster.cluster_id,
         attempt,
+        attempt_mode,
+        getattr(getattr(client, "config", None), "provider", None),
+        getattr(getattr(client, "config", None), "model", None),
         max_tokens,
-        finish_reason,
         token_counts["input_token_count"],
         token_counts["output_token_count"],
         reasoning_tokens,
+        finish_reason,
         content_is_empty,
+        False,
+        None,
+        False,
+        None,
         _truncate_raw_content(result.content),
     )
     try:
@@ -2699,6 +3561,7 @@ def _request_issue_metadata(
             setattr(error, "content_is_empty", content_is_empty)
             setattr(error, "reasoning_only", False)
             setattr(error, "raw_content", result.content)
+            setattr(error, "token_counts", token_counts)
             raise error
         return parsed
     except IssueDetectionError as exc:
@@ -2706,6 +3569,7 @@ def _request_issue_metadata(
         setattr(exc, "content_is_empty", content_is_empty)
         setattr(exc, "reasoning_only", False)
         setattr(exc, "raw_content", result.content)
+        setattr(exc, "token_counts", token_counts)
         raise
 
 
@@ -2882,7 +3746,9 @@ def _should_compare_despite_subtopic_mismatch(
 
 def _should_retry_issue_metadata_attempt(exc: Exception, *, attempt_mode: str) -> bool:
     error_kind = _issue_metadata_error_kind(exc)
-    if error_kind == "non_retryable":
+    if error_kind in {"non_retryable", "provider_request_failed", "reasoning_budget_exhausted"}:
+        return False
+    if error_kind in {"provider_timeout", "provider_transient_error"}:
         return False
     if attempt_mode == "generate":
         return error_kind in {"provider_empty_response", "truncated_json", "invalid_json", "schema_invalid"}
@@ -2893,14 +3759,39 @@ def _should_retry_issue_metadata_attempt(exc: Exception, *, attempt_mode: str) -
     return False
 
 
+def _should_use_issue_detection_budget_recovery(
+    error_kind: str,
+    *,
+    attempt_mode: str,
+    recovery_used: bool,
+) -> bool:
+    return (
+        error_kind == "reasoning_budget_exhausted"
+        and attempt_mode != "budget_recovery"
+        and not recovery_used
+    )
+
+
+def _issue_detection_terminal_error_kind(error_kind: str, *, attempt_mode: str) -> str:
+    if error_kind == "reasoning_budget_exhausted" and attempt_mode == "budget_recovery":
+        return "reasoning_budget_exhausted_after_recovery"
+    return error_kind
+
+
+def _merge_llm_error_kind(exc: Exception) -> str:
+    client_error_kind = _llm_client_error_kind(exc)
+    if client_error_kind is not None:
+        return client_error_kind
+    if isinstance(exc, (json.JSONDecodeError, TypeError)):
+        return "invalid_json"
+    return "non_retryable"
+
+
 def _issue_metadata_error_kind(exc: Exception) -> str:
     finish_reason = getattr(exc, "finish_reason", None)
-    content_is_empty = bool(getattr(exc, "content_is_empty", False))
-    if isinstance(exc, LlmClientError):
-        if content_is_empty:
-            return "provider_empty_response"
-        if finish_reason == "length":
-            return "provider_length_response"
+    client_error_kind = _llm_client_error_kind(exc)
+    if client_error_kind is not None:
+        return client_error_kind
     if isinstance(exc, IssueDetectionError):
         message = str(exc)
         if finish_reason == "length" or "terpotong" in message:
@@ -2910,6 +3801,54 @@ def _issue_metadata_error_kind(exc: Exception) -> str:
         if "tidak lengkap" in message:
             return "schema_invalid"
     return "non_retryable"
+
+
+def _llm_client_error_kind(exc: Exception) -> str | None:
+    if not isinstance(exc, LlmClientError):
+        return None
+    finish_reason = getattr(exc, "finish_reason", None)
+    content_is_empty = bool(getattr(exc, "content_is_empty", False))
+    reasoning_only = bool(getattr(exc, "reasoning_only", False))
+    if isinstance(exc, LlmTimeoutError):
+        return "provider_timeout"
+    if finish_reason == "length" and content_is_empty and reasoning_only:
+        return "reasoning_budget_exhausted"
+    if content_is_empty:
+        return "provider_empty_response"
+    if finish_reason == "length":
+        return "provider_length_response"
+    if _is_transient_llm_client_error(exc):
+        return "provider_transient_error"
+    return "provider_request_failed"
+
+
+def _is_transient_llm_client_error(exc: LlmClientError) -> bool:
+    message = str(exc).lower()
+    transient_markers = (
+        "timeout",
+        "timed out",
+        "connection reset",
+        "connection aborted",
+        "temporarily unavailable",
+        "rate limit",
+        "429",
+        "500",
+        "502",
+        "503",
+        "504",
+        "server error",
+    )
+    return any(marker in message for marker in transient_markers)
+
+
+def _llm_error_token_counts(exc: Exception) -> dict[str, int | None]:
+    token_counts = getattr(exc, "token_counts", None)
+    if not isinstance(token_counts, dict):
+        return {"input_token_count": None, "output_token_count": None}
+    return {
+        "input_token_count": token_counts.get("input_token_count"),
+        "output_token_count": token_counts.get("output_token_count"),
+    }
 
 
 def _compact_repair_raw_content(text: str | None, *, limit: int = 240) -> str:

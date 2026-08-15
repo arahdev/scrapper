@@ -64,7 +64,7 @@ def claim_content_enrichment_candidates(
             cursor.execute(
                 """
                 with candidates as (
-                    select c.id, c.caption_clean, c.published_at
+                    select c.id, c.caption_clean, c.published_at, c.created_at
                     from social_contents c
                     left join social_content_enrichments e
                       on e.social_content_id = c.id
@@ -80,7 +80,7 @@ def claim_content_enrichment_candidates(
                           and e.updated_at < now() - %s::interval
                         )
                       )
-                    order by c.id asc
+                    order by coalesce(c.published_at, c.created_at) desc, c.id desc
                     limit %s
                     for update of c skip locked
                 ),
@@ -106,7 +106,7 @@ def claim_content_enrichment_candidates(
                 select c.id, c.caption_clean, c.published_at
                 from candidates c
                 join claimed on claimed.social_content_id = c.id
-                order by c.id asc
+                order by coalesce(c.published_at, c.created_at) desc, c.id desc
                 """,
                 (
                     platform,
@@ -158,7 +158,7 @@ def list_content_enrichment_candidates(
                       and e.updated_at < now() - %s::interval
                     )
                   )
-                order by c.id asc
+                order by coalesce(c.published_at, c.created_at) desc, c.id desc
                 limit %s
                 """,
                 (platform, PROCESSING_STALE_INTERVAL, limit),
