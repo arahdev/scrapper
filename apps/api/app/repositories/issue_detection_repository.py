@@ -1243,6 +1243,25 @@ def record_issue_merge_decision(
         connection.commit()
 
 
+def has_do_not_merge_history(*, left_issue_id: int, right_issue_id: int) -> bool:
+    with db_connection() as connection:
+        with connection.cursor() as cursor:
+            cursor.execute(
+                """
+                select exists (
+                    select 1
+                    from social_issue_merge_history
+                    where decision = 'DO_NOT_MERGE'
+                      and least(survivor_issue_id, source_issue_id) = least(%s, %s)
+                      and greatest(survivor_issue_id, source_issue_id) = greatest(%s, %s)
+                )
+                """,
+                (left_issue_id, right_issue_id, left_issue_id, right_issue_id),
+            )
+            row = cursor.fetchone()
+    return bool(row[0]) if row is not None else False
+
+
 def _ensure_pending_assignments_for_completed_embeddings(
     *,
     platform: str,
@@ -1427,10 +1446,9 @@ def _refresh_issue_metadata_in_cursor(
     if centroid_embedding is not None:
         update_parts.append("centroid_embedding = %s")
         params.append(centroid_embedding)
-    refreshed_canonical_embedding = canonical_embedding or centroid_embedding
-    if refreshed_canonical_embedding is not None:
+    if canonical_embedding is not None:
         update_parts.append("canonical_embedding = %s")
-        params.append(refreshed_canonical_embedding)
+        params.append(canonical_embedding)
     params.append(issue_id)
     cursor.execute(
         f"""

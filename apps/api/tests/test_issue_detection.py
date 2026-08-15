@@ -5,7 +5,7 @@ from unittest.mock import MagicMock, patch
 from uuid import uuid4
 
 from app.clients.llm import LlmChatResult, LlmClientError, LlmTimeoutError
-from app.config import Settings
+from app.config import Settings, settings
 from app.features.issue_detection.schemas import IssueClusterGenerateRequest, IssueDetectionRunRequest, IssueDetectionRunResponse
 from app.features.issue_detection.service import (
     IssueCluster,
@@ -39,8 +39,10 @@ from app.features.issue_detection.service import (
     _issue_merge_decision,
     _issue_detection_provider_options,
     _issue_metadata_error_kind,
+    _is_existing_issue_match_assignable,
     _refine_candidate_clusters,
     _score_cluster_members_against_issue,
+    _score_issue_candidate,
     _split_cluster_with_agglomerative,
     assign_existing_issues,
     cluster_pending_contents,
@@ -56,6 +58,7 @@ from app.repositories.issue_detection_repository import (
     claim_embedding_candidates,
     clear_pending_cluster_members,
     delete_social_issue,
+    has_do_not_merge_history,
     list_cluster_candidates,
 )
 from app.tasks.issue_detection import enqueue_issue_detection, enqueue_pipeline_issue_detection
@@ -67,6 +70,50 @@ VALID_ISSUE_METADATA_JSON = (
     '"location":"Jakarta","event_date":"2026-07-23",'
     '"canonical_event_summary":"Gangguan layanan PLN di Jakarta","reason":""}'
 )
+
+
+def _raja_juli_issue(issue_id: int = 100, *, centroid_embedding: list[float] | None = None) -> dict:
+    return {
+        "id": issue_id,
+        "issue_name": "Dugaan suap pelepasan HPT dan amplop kepada Raja Juli Antoni",
+        "issue_scope": "ONGOING_CASE",
+        "primary_topic": "LAW_CRIME",
+        "subtopic": "CORRUPTION",
+        "event_type": "dugaan suap pelepasan kawasan hutan HPT",
+        "main_entity": "Raja Juli Antoni",
+        "related_entities": ["KPK", "Bupati Kuantan Singingi"],
+        "location": "Kuantan Singingi",
+        "primary_location": "Kuantan Singingi",
+        "locations": ["Kuantan Singingi"],
+        "event_date": "2026-08-13",
+        "event_start_date": "2026-08-12",
+        "event_end_date": "2026-08-14",
+        "canonical_event_summary": (
+            "Dugaan suap pelepasan kawasan hutan HPT dan amplop kepada Raja Juli Antoni "
+            "di Kuantan Singingi."
+        ),
+        "content_count": 4,
+        "member_count": 4,
+        "canonical_embedding": [1.0, 0.0],
+        "centroid_embedding": centroid_embedding or [1.0, 0.0],
+    }
+
+
+def _candidate_facts(
+    *,
+    caption: str,
+    main_event: str,
+    main_entity: str,
+    location: str,
+    event_date: str = "2026-08-13",
+) -> dict:
+    return _extract_event_facts(
+        caption=caption,
+        main_event=main_event,
+        main_entity=main_entity,
+        location=location,
+        event_date=event_date,
+    )
 
 
 class IssueDetectionMathTests(unittest.TestCase):
@@ -557,6 +604,155 @@ class IssueDetectionMathTests(unittest.TestCase):
         self.assertEqual(decision["decision"], "AUTO_MERGE")
         self.assertIn("entity", decision["shared_case_anchors"])
         self.assertIn("subtopic_mismatch_penalty", decision["conflict_reasons"])
+
+    def test_existing_assignment_rejects_unrelated_cases_despite_high_similarity(self) -> None:
+        cases = [
+            (
+                "Yaqut",
+                _candidate_facts(
+                    caption="Sidang dakwaan korupsi kuota haji di Kementerian Agama.",
+                    main_event="sidang dakwaan korupsi kuota haji",
+                    main_entity="Yaqut Cholil Qoumas",
+                    location="Jakarta",
+                ),
+            ),
+            (
+                "Bank BJB",
+                _candidate_facts(
+                    caption="Bank BJB korupsi pengadaan iklan dan penahanan tersangka.",
+                    main_event="korupsi pengadaan iklan Bank BJB",
+                    main_entity="Bank BJB",
+                    location="Bandung",
+                ),
+            ),
+            (
+                "Satpol PP Aceh",
+                _candidate_facts(
+                    caption="Petugas Satpol PP Aceh Utara diduga mengambil rokok pedagang saat razia.",
+                    main_event="dugaan pengambilan rokok pedagang saat razia",
+                    main_entity="Satpol PP Aceh Utara",
+                    location="Aceh Utara",
+                ),
+            ),
+        ]
+
+        for label, facts in cases:
+            with self.subTest(label=label):
+                match = _score_issue_candidate(
+                    query_embedding=[1.0, 0.0],
+                    query_facts=facts,
+                    issue=_raja_juli_issue(),
+                )
+
+                self.assertEqual(match["relation_type"], "LOW_CONFIDENCE")
+                self.assertFalse(match["case_anchor_compatible"])
+                self.assertFalse(_is_existing_issue_match_assignable(match))
+                self.assertIn("event_tokens_mismatch", match["event_consistency_reasons"])
+
+    def test_existing_assignment_allows_different_actor_with_same_case_anchor(self) -> None:
+        match = _score_issue_candidate(
+            query_embedding=[1.0, 0.0],
+            query_facts=_candidate_facts(
+                caption="KPK menelusuri amplop HPT dan kebocoran pemantauan di Kuantan Singingi.",
+                main_event="kebocoran pemantauan KPK terkait amplop HPT Kuantan Singingi",
+                main_entity="KPK",
+                location="Kuantan Singingi",
+            ),
+            issue=_raja_juli_issue(),
+        )
+
+        self.assertEqual(match["relation_type"], "RELATED_UPDATE")
+        self.assertTrue(match["case_anchor_compatible"])
+        self.assertTrue(_is_existing_issue_match_assignable(match))
+        self.assertIn("main_entity_mismatch", match["event_consistency_reasons"])
+        self.assertNotIn("event_tokens_mismatch", match["event_consistency_reasons"])
+
+    def test_issue_merge_rejects_unrelated_cases_despite_high_similarity(self) -> None:
+        cases = [
+            {
+                "id": 201,
+                "issue_name": "Sidang korupsi kuota haji Yaqut Cholil Qoumas",
+                "canonical_event_summary": "Sidang dakwaan korupsi kuota haji di Kementerian Agama.",
+                "event_type": "sidang dakwaan korupsi kuota haji",
+                "main_entity": "Yaqut Cholil Qoumas",
+                "location": "Jakarta",
+            },
+            {
+                "id": 202,
+                "issue_name": "Korupsi pengadaan iklan Bank BJB",
+                "canonical_event_summary": "Korupsi pengadaan iklan Bank BJB dan penahanan tersangka di Bandung.",
+                "event_type": "korupsi pengadaan iklan",
+                "main_entity": "Bank BJB",
+                "location": "Bandung",
+            },
+            {
+                "id": 203,
+                "issue_name": "Dugaan Satpol PP Aceh Utara mengambil rokok pedagang",
+                "canonical_event_summary": "Dugaan petugas Satpol PP Aceh Utara mengambil rokok pedagang saat razia.",
+                "event_type": "dugaan pengambilan rokok pedagang",
+                "main_entity": "Satpol PP Aceh Utara",
+                "location": "Aceh Utara",
+            },
+        ]
+
+        for case in cases:
+            with self.subTest(issue_name=case["issue_name"]):
+                right = {
+                    **case,
+                    "issue_scope": "ONGOING_CASE",
+                    "primary_topic": "LAW_CRIME",
+                    "subtopic": "CORRUPTION",
+                    "canonical_embedding": [1.0, 0.0],
+                    "centroid_embedding": [1.0, 0.0],
+                    "event_date": "2026-08-13",
+                    "event_start_date": "2026-08-13",
+                    "event_end_date": "2026-08-13",
+                    "related_entities": [],
+                    "locations": [case["location"]],
+                    "content_count": 3,
+                    "member_count": 3,
+                }
+
+                decision = _issue_merge_decision(_raja_juli_issue(), right)
+
+                self.assertEqual(decision["decision"], "DO_NOT_MERGE")
+                self.assertFalse(decision["case_anchor_compatible"])
+                self.assertIn("event_tokens_mismatch", decision["conflict_reasons"])
+
+    def test_issue_merge_does_not_auto_merge_from_centroid_only(self) -> None:
+        left = _raja_juli_issue(issue_id=1, centroid_embedding=[1.0, 0.0])
+        right = {
+            **_raja_juli_issue(issue_id=2, centroid_embedding=[1.0, 0.0]),
+            "issue_name": "Dugaan suap HPT Kuantan Singingi lanjutan",
+            "canonical_event_summary": "Update dugaan suap HPT Kuantan Singingi yang masih ditelusuri.",
+            "canonical_embedding": [0.0, 1.0],
+        }
+
+        decision = _issue_merge_decision(left, right)
+
+        self.assertNotEqual(decision["decision"], "AUTO_MERGE")
+        self.assertEqual(decision["centroid_similarity"], 1.0)
+        self.assertLess(decision["canonical_similarity"], settings.issue_detection_member_borderline_threshold)
+
+    @patch("app.features.issue_detection.service.merge_issues")
+    @patch("app.features.issue_detection.service._issue_merge_decision")
+    @patch("app.features.issue_detection.service.has_do_not_merge_history", return_value=True)
+    @patch("app.features.issue_detection.service.list_merge_candidate_issues")
+    def test_detect_and_merge_existing_issues_skips_do_not_merge_history(
+        self,
+        list_candidates,
+        history,
+        merge_decision,
+        merge_issues_mock,
+    ) -> None:
+        list_candidates.return_value = [_raja_juli_issue(issue_id=1), _raja_juli_issue(issue_id=2)]
+
+        merged = detect_and_merge_existing_issues()
+
+        self.assertEqual(merged, 0)
+        history.assert_called_once_with(left_issue_id=1, right_issue_id=2)
+        merge_decision.assert_not_called()
+        merge_issues_mock.assert_not_called()
 
     def test_detect_and_merge_existing_issues_uses_merge_window(self) -> None:
         with patch(
@@ -1227,6 +1423,24 @@ class IssueDetectionMathTests(unittest.TestCase):
 
 class IssueDetectionRepositoryTests(unittest.TestCase):
     @patch("app.repositories.issue_detection_repository.db_connection")
+    def test_has_do_not_merge_history_uses_unordered_issue_pair(self, db_connection) -> None:
+        connection = MagicMock()
+        cursor = MagicMock()
+        db_connection.return_value.__enter__.return_value = connection
+        connection.cursor.return_value.__enter__.return_value = cursor
+        cursor.fetchone.return_value = (True,)
+
+        result = has_do_not_merge_history(left_issue_id=10, right_issue_id=20)
+
+        query, params = cursor.execute.call_args.args
+        normalized = " ".join(query.lower().split())
+        self.assertTrue(result)
+        self.assertIn("decision = 'do_not_merge'", normalized)
+        self.assertIn("least(survivor_issue_id, source_issue_id) = least(%s, %s)", normalized)
+        self.assertIn("greatest(survivor_issue_id, source_issue_id) = greatest(%s, %s)", normalized)
+        self.assertEqual(params, (10, 20, 10, 20))
+
+    @patch("app.repositories.issue_detection_repository.db_connection")
     def test_claim_embedding_candidates_only_uses_enriched_unassigned_content(self, db_connection) -> None:
         connection = MagicMock()
         cursor = MagicMock()
@@ -1790,7 +2004,17 @@ class IssueDetectionServiceTests(unittest.TestCase):
             }
         ],
     )
-    @patch("app.features.issue_detection.service._best_issue_match", return_value={"issue_id": 55, "similarity": 1.0})
+    @patch(
+        "app.features.issue_detection.service._best_issue_match",
+        return_value={
+            "issue_id": 55,
+            "similarity": 1.0,
+            "relation_type": "CORE_EVENT",
+            "case_anchor_compatible": True,
+            "shared_case_anchors": ["entity", "event_context"],
+            "event_consistency_reasons": [],
+        },
+    )
     def test_assign_existing_issues_assigns_above_threshold(self, _match, _candidates, _issues, assign_content) -> None:
         with patch("app.features.issue_detection.service.settings.issue_detection_existing_issue_threshold", 0.8), patch(
             "app.features.issue_detection.service.settings.issue_detection_centroid_update_threshold", 0.9
@@ -2123,7 +2347,7 @@ class IssueDetectionServiceTests(unittest.TestCase):
                 token_counts={"input_token_count": 800, "output_token_count": 1000},
             ),
             LlmChatResult(
-                content='{"decision":"AUTO_MERGE","reason":"same case anchors"}',
+                content='{"decision":"MERGE","confidence":0.97}',
                 model="MiniMax-M2.7-highspeed",
                 provider="sumopod",
                 raw=SimpleNamespace(
