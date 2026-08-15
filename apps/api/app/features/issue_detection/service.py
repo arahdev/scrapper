@@ -93,11 +93,26 @@ _AUTO_ACTION_CONFLICTS = {
     "event_date_far",
 }
 _HARD_CASE_CONFLICT_COMBINATIONS = (
+    {"main_entity_mismatch", "location_mismatch"},
     {"main_entity_mismatch", "event_tokens_mismatch"},
     {"location_mismatch", "event_tokens_mismatch", "event_date_far"},
 )
 _STRUCTURED_CASE_ANCHORS = {"entity", "location", "event_date"}
 _CONTEXT_CASE_ANCHORS = {"event_context", "event_type"}
+_CASE_ANCHOR_CONFLICTS = {
+    "entity": {"main_entity_mismatch"},
+    "location": {"location_mismatch"},
+    "event_date": {"event_date_far"},
+    "event_context": {"event_tokens_mismatch"},
+    "event_type": {"event_tokens_mismatch"},
+}
+_MERGE_CONFLICT_PENALTIES = {
+    "main_entity_mismatch": 0.20,
+    "location_mismatch": 0.20,
+    "event_tokens_mismatch": 0.22,
+    "event_date_far": 0.18,
+    "subtopic_mismatch_penalty": 0.02,
+}
 
 
 def _build_issue_detection_llm_config() -> LlmProviderConfig:
@@ -1221,12 +1236,13 @@ def detect_and_merge_existing_issues(*, llm_client: LlmClient | None = None) -> 
                 continue
             decision = _issue_merge_decision(left, right)
             logger.warning(
-                "Issue detection merge candidate scored: left_issue_id=%s right_issue_id=%s merge_score=%.4f canonical_similarity=%.4f centroid_similarity=%.4f shared_case_anchors=%s conflict_reasons=%s decision=%s",
+                "Issue detection merge candidate scored: left_issue_id=%s right_issue_id=%s merge_score=%.4f canonical_similarity=%.4f centroid_similarity=%.4f score_components=%s shared_case_anchors=%s conflict_reasons=%s decision=%s",
                 left["id"],
                 right["id"],
                 decision["merge_score"],
                 decision["canonical_similarity"],
                 decision["centroid_similarity"],
+                decision.get("score_components") or {},
                 decision["shared_case_anchors"],
                 decision["conflict_reasons"],
                 decision["decision"],
@@ -1316,6 +1332,7 @@ def _validate_ambiguous_merge_with_llm(
             "merge_score": decision["merge_score"],
             "canonical_similarity": decision["canonical_similarity"],
             "centroid_similarity": decision["centroid_similarity"],
+            "score_components": decision.get("score_components") or {},
             "shared_case_anchors": decision["shared_case_anchors"],
             "conflict_reasons": decision["conflict_reasons"],
         },
@@ -1506,17 +1523,26 @@ def _issue_merge_decision(left: dict[str, Any], right: dict[str, Any]) -> dict[s
     ):
         return _merge_decision_payload(left, right, decision="DO_NOT_MERGE", reason="subtopic_mismatch_without_case_anchor")
     consistency = _check_event_consistency(left_facts, right_facts)
-    shared_case_anchors = _shared_case_anchors(left_facts, right_facts)
+    conflict_reasons = list(consistency["reasons"])
+    raw_shared_case_anchors = _shared_case_anchors(left_facts, right_facts)
     canonical_similarity = _cosine(
         list(left.get("canonical_embedding") or left["centroid_embedding"]),
         list(right.get("canonical_embedding") or right["centroid_embedding"]),
     )
     centroid_similarity = _cosine(list(left["centroid_embedding"]), list(right["centroid_embedding"]))
-    merge_score = (canonical_similarity * 0.6) + (centroid_similarity * 0.4)
-    conflict_reasons = list(consistency["reasons"])
     if not _subtopic_compatible(left.get("subtopic"), right.get("subtopic")):
         conflict_reasons.append("subtopic_mismatch_penalty")
-        merge_score = max(0.0, merge_score - 0.01)
+    shared_case_anchors = _sanitize_shared_case_anchors(raw_shared_case_anchors, conflict_reasons)
+    merge_score, score_components = _merge_score_components(
+        left=left,
+        right=right,
+        left_facts=left_facts,
+        right_facts=right_facts,
+        canonical_similarity=canonical_similarity,
+        centroid_similarity=centroid_similarity,
+        shared_case_anchors=shared_case_anchors,
+        conflict_reasons=conflict_reasons,
+    )
     case_anchor_compatible = _case_anchor_compatible(
         shared_case_anchors,
         conflict_reasons,
@@ -1534,6 +1560,7 @@ def _issue_merge_decision(left: dict[str, Any], right: dict[str, Any]) -> dict[s
     elif (
         merge_score >= settings.issue_detection_member_borderline_threshold
         and shared_case_anchors
+        and case_anchor_compatible
         and not _has_hard_case_conflict(conflict_reasons)
     ):
         decision = "MERGE_CANDIDATE"
@@ -1547,6 +1574,7 @@ def _issue_merge_decision(left: dict[str, Any], right: dict[str, Any]) -> dict[s
         "shared_case_anchors": shared_case_anchors,
         "conflict_reasons": conflict_reasons,
         "case_anchor_compatible": case_anchor_compatible,
+        "score_components": score_components,
     }
 
 
@@ -1559,6 +1587,7 @@ def _merge_decision_payload(left: dict[str, Any], right: dict[str, Any], *, deci
         "shared_case_anchors": [],
         "conflict_reasons": [reason],
         "case_anchor_compatible": False,
+        "score_components": {},
     }
 
 
@@ -1840,8 +1869,11 @@ def _score_issue_candidate(
     centroid_similarity = _cosine(query_embedding, list(issue["centroid_embedding"]))
     issue_facts = _issue_facts(issue)
     consistency = _check_event_consistency(query_facts, issue_facts)
-    shared_case_anchors = _shared_case_anchors(query_facts, issue_facts)
     conflict_reasons = list(consistency["reasons"])
+    shared_case_anchors = _sanitize_shared_case_anchors(
+        _shared_case_anchors(query_facts, issue_facts),
+        conflict_reasons,
+    )
     case_anchor_compatible = _case_anchor_compatible(
         shared_case_anchors,
         conflict_reasons,
@@ -3136,7 +3168,10 @@ def _score_cluster_members_against_issue(
             content_facts,
             issue_facts,
         )
-        shared_case_anchors = _shared_case_anchors(content_facts, issue_facts)
+        shared_case_anchors = _sanitize_shared_case_anchors(
+            _shared_case_anchors(content_facts, issue_facts),
+            consistency["reasons"],
+        )
         assignment_reason = "below_threshold"
         if (
             semantic_similarity >= settings.issue_detection_assignment_threshold
@@ -3775,21 +3810,55 @@ def _top_member_facts(members: list[dict[str, Any]], field: str, *, limit: int) 
     return [str(item["label"])[:180] for item in ordered[:limit]]
 
 
+def _fact_values(facts: dict[str, Any], primary_key: str, collection_key: str) -> list[str]:
+    values: list[str] = []
+    primary_value = _normalize_fact_text(facts.get(primary_key))
+    if primary_value:
+        values.append(primary_value)
+    for item in facts.get(collection_key) or []:
+        normalized = _normalize_fact_text(item)
+        if normalized:
+            values.append(normalized)
+    return list(dict.fromkeys(values))
+
+
+def _facts_overlap(left_values: list[str], right_values: list[str]) -> bool:
+    return any(_facts_similar(left, right) for left in left_values for right in right_values)
+
+
+def _related_entities_overlap(left_facts: dict[str, Any], right_facts: dict[str, Any]) -> bool:
+    left_entities = _fact_values(left_facts, "main_entity", "related_entities")
+    right_entities = _fact_values(right_facts, "main_entity", "related_entities")
+    left_related = _fact_values(
+        {"related_entities": left_facts.get("related_entities") or []},
+        "missing",
+        "related_entities",
+    )
+    right_related = _fact_values(
+        {"related_entities": right_facts.get("related_entities") or []},
+        "missing",
+        "related_entities",
+    )
+    return _facts_overlap(left_related, right_entities) or _facts_overlap(left_entities, right_related)
+
+
+def _event_token_overlap(left_tokens: set[str], right_tokens: set[str]) -> tuple[int, float]:
+    if not left_tokens or not right_tokens:
+        return 0, 0.0
+    overlap_count = len(left_tokens & right_tokens)
+    overlap_ratio = overlap_count / max(1, min(len(left_tokens), len(right_tokens)))
+    return overlap_count, overlap_ratio
+
+
 def _shared_case_anchors(content_facts: dict[str, Any], issue_facts: dict[str, Any]) -> list[str]:
     anchors: list[str] = []
-    content_entity = str(content_facts.get("main_entity") or "")
-    issue_entities = [
-        str(issue_facts.get("main_entity") or ""),
-        *[str(item) for item in (issue_facts.get("related_entities") or [])],
-    ]
-    if content_entity and any(_facts_similar(content_entity, entity) for entity in issue_entities if entity):
+    content_entities = _fact_values(content_facts, "main_entity", "related_entities")
+    issue_entities = _fact_values(issue_facts, "main_entity", "related_entities")
+    if content_entities and issue_entities and _facts_overlap(content_entities, issue_entities):
         anchors.append("entity")
-    content_location = str(content_facts.get("location") or "")
-    issue_locations = [
-        str(issue_facts.get("location") or ""),
-        *[str(item) for item in (issue_facts.get("locations") or [])],
-    ]
-    if content_location and any(_facts_similar(content_location, location) for location in issue_locations if location):
+    content_locations = _fact_values(content_facts, "location", "locations")
+    issue_locations = _fact_values(issue_facts, "location", "locations")
+    if content_locations and issue_locations and _facts_overlap(content_locations, issue_locations):
         anchors.append("location")
     date_relation = _event_date_relation(content_facts.get("event_date"), issue_facts.get("event_date"))
     if date_relation == "UNKNOWN":
@@ -3803,11 +3872,62 @@ def _shared_case_anchors(content_facts: dict[str, Any], issue_facts: dict[str, A
     left_tokens = set(content_facts.get("event_tokens") or [])
     right_tokens = set(issue_facts.get("event_tokens") or [])
     event_type_tokens = set(_fact_tokens(issue_facts.get("event_type")))
-    if left_tokens and right_tokens and len(left_tokens & right_tokens) >= 1:
+    overlap_count, overlap_ratio = _event_token_overlap(left_tokens, right_tokens)
+    if overlap_count >= 2 or overlap_ratio >= 0.5:
         anchors.append("event_context")
     if left_tokens and event_type_tokens and left_tokens & event_type_tokens:
         anchors.append("event_type")
     return anchors
+
+
+def _sanitize_shared_case_anchors(
+    shared_case_anchors: list[str] | set[str],
+    conflict_reasons: list[str] | set[str],
+) -> list[str]:
+    conflicts = set(conflict_reasons)
+    sanitized: list[str] = []
+    for anchor in shared_case_anchors:
+        if conflicts & _CASE_ANCHOR_CONFLICTS.get(str(anchor), set()):
+            continue
+        if anchor not in sanitized:
+            sanitized.append(str(anchor))
+    return sanitized
+
+
+def _merge_score_components(
+    *,
+    left: dict[str, Any],
+    right: dict[str, Any],
+    left_facts: dict[str, Any],
+    right_facts: dict[str, Any],
+    canonical_similarity: float,
+    centroid_similarity: float,
+    shared_case_anchors: list[str],
+    conflict_reasons: list[str],
+) -> tuple[float, dict[str, float]]:
+    anchors = set(shared_case_anchors)
+    conflicts = set(conflict_reasons)
+    components = {
+        "semantic_similarity": (canonical_similarity * 0.40) + (centroid_similarity * 0.20),
+        "canonical_similarity": canonical_similarity * 0.40,
+        "centroid_similarity": centroid_similarity * 0.20,
+        "entity": 0.24 if "entity" in anchors else 0.0,
+        "related_entities": 0.04 if "entity" in anchors and _related_entities_overlap(left_facts, right_facts) else 0.0,
+        "event_tokens": 0.12 if "event_context" in anchors else 0.0,
+        "location": 0.10 if "location" in anchors else 0.0,
+        "event_date": 0.06 if "event_date" in anchors else 0.0,
+        "event_type": 0.04 if "event_type" in anchors else 0.0,
+        "topic": 0.03 if left.get("primary_topic") == right.get("primary_topic") else 0.0,
+        "subtopic": 0.03 if left.get("subtopic") and left.get("subtopic") == right.get("subtopic") else 0.0,
+        "conflict_penalties": -sum(_MERGE_CONFLICT_PENALTIES.get(reason, 0.0) for reason in conflicts),
+    }
+    merge_score = sum(
+        value
+        for key, value in components.items()
+        if key not in {"semantic_similarity", "canonical_similarity", "centroid_similarity"}
+    )
+    merge_score += components["semantic_similarity"]
+    return max(0.0, min(1.0, merge_score)), components
 
 
 def _has_auto_action_conflict(conflict_reasons: list[str] | set[str]) -> bool:
@@ -3828,7 +3948,7 @@ def _case_anchor_compatible(
     conflicts = set(conflict_reasons)
     if _has_hard_case_conflict(conflicts):
         return False
-    anchors = set(shared_case_anchors)
+    anchors = set(_sanitize_shared_case_anchors(shared_case_anchors, conflicts))
     structured_anchors = anchors & _STRUCTURED_CASE_ANCHORS
     context_anchors = anchors & _CONTEXT_CASE_ANCHORS
     if len(structured_anchors) >= 2:
@@ -3863,8 +3983,13 @@ def _should_compare_despite_subtopic_mismatch(
 ) -> bool:
     if _subtopic_compatible(left_subtopic, right_subtopic):
         return True
-    anchors = set(_shared_case_anchors(left_facts, right_facts))
     consistency = _check_event_consistency(left_facts, right_facts)
+    anchors = set(
+        _sanitize_shared_case_anchors(
+            _shared_case_anchors(left_facts, right_facts),
+            consistency["reasons"],
+        )
+    )
     has_case_anchor = _case_anchor_compatible(
         anchors,
         list(consistency["reasons"]),
@@ -4256,17 +4381,21 @@ def _check_event_consistency(content_facts: dict[str, Any], issue_facts: dict[st
     context_conflict = False
     matched = 0
     compared = 0
-    for field in ("location", "main_entity"):
-        left = str(content_facts.get(field) or "").strip()
-        right = str(issue_facts.get(field) or "").strip()
-        if not left or not right:
+    structured_fields = (
+        ("location", "locations", "location_mismatch"),
+        ("main_entity", "related_entities", "main_entity_mismatch"),
+    )
+    for primary_key, collection_key, mismatch_reason in structured_fields:
+        left_values = _fact_values(content_facts, primary_key, collection_key)
+        right_values = _fact_values(issue_facts, primary_key, collection_key)
+        if not left_values or not right_values:
             continue
         compared += 1
-        if _facts_similar(left, right):
+        if _facts_overlap(left_values, right_values):
             matched += 1
         else:
             structured_conflicts += 1
-            reasons.append(f"{field}_mismatch")
+            reasons.append(mismatch_reason)
     date_relation = _event_date_relation(content_facts.get("event_date"), issue_facts.get("event_date"))
     if date_relation != "UNKNOWN":
         compared += 1
@@ -4277,11 +4406,11 @@ def _check_event_consistency(content_facts: dict[str, Any], issue_facts: dict[st
     left_tokens = set(content_facts.get("event_tokens") or [])
     right_tokens = set(issue_facts.get("event_tokens") or [])
     if left_tokens and right_tokens:
-        overlap = len(left_tokens & right_tokens) / max(1, min(len(left_tokens), len(right_tokens)))
+        overlap_count, overlap = _event_token_overlap(left_tokens, right_tokens)
         compared += 1
         if overlap >= 0.5:
             matched += 1
-        elif overlap < 0.2:
+        elif overlap < 0.2 and overlap_count < 2:
             context_conflict = True
             reasons.append("event_tokens_mismatch")
     event_type_tokens = set(_fact_tokens(issue_facts.get("event_type")))

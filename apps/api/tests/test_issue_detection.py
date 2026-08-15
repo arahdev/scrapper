@@ -664,8 +664,114 @@ class IssueDetectionMathTests(unittest.TestCase):
         self.assertEqual(match["relation_type"], "RELATED_UPDATE")
         self.assertTrue(match["case_anchor_compatible"])
         self.assertTrue(_is_existing_issue_match_assignable(match))
-        self.assertIn("main_entity_mismatch", match["event_consistency_reasons"])
+        self.assertNotIn("main_entity_mismatch", match["event_consistency_reasons"])
         self.assertNotIn("event_tokens_mismatch", match["event_consistency_reasons"])
+
+    def test_issue_merge_rejects_rancabungur_and_diskominfo_kukar_case(self) -> None:
+        left = {
+            "id": 40,
+            "issue_name": "Tolak pasang bendera Merah Putih oleh tukang cukur Rancabungur",
+            "canonical_event_summary": "Tukang cukur di Rancabungur menolak pemasangan bendera Merah Putih.",
+            "issue_scope": "SPECIFIC_EVENT",
+            "primary_topic": "LAW_CRIME",
+            "subtopic": "PUBLIC_ORDER",
+            "event_type": "penolakan pemasangan bendera",
+            "main_entity": "tukang cukur Rancabungur",
+            "related_entities": [],
+            "location": "Rancabungur",
+            "primary_location": "Rancabungur",
+            "locations": ["Rancabungur"],
+            "event_date": None,
+            "event_start_date": None,
+            "event_end_date": None,
+            "canonical_embedding": [1.0, 0.0],
+            "centroid_embedding": [1.0, 0.0],
+            "content_count": 3,
+            "member_count": 3,
+        }
+        right = {
+            "id": 56,
+            "issue_name": "Pegawai Diskominfo Kukar bakar ruang rapat karena perundungan",
+            "canonical_event_summary": "Pegawai Diskominfo Kukar membakar ruang rapat karena perundungan.",
+            "issue_scope": "SPECIFIC_EVENT",
+            "primary_topic": "LAW_CRIME",
+            "subtopic": "PUBLIC_ORDER",
+            "event_type": "pembakaran ruang rapat",
+            "main_entity": "pegawai Diskominfo Kukar",
+            "related_entities": [],
+            "location": "Kutai Kartanegara",
+            "primary_location": "Kutai Kartanegara",
+            "locations": ["Kutai Kartanegara", "Kukar"],
+            "event_date": None,
+            "event_start_date": None,
+            "event_end_date": None,
+            "canonical_embedding": [1.0, 0.0],
+            "centroid_embedding": [1.0, 0.0],
+            "content_count": 3,
+            "member_count": 3,
+        }
+
+        decision = _issue_merge_decision(left, right)
+
+        self.assertEqual(decision["decision"], "DO_NOT_MERGE")
+        self.assertLess(decision["merge_score"], settings.issue_detection_member_borderline_threshold)
+        self.assertNotIn("entity", decision["shared_case_anchors"])
+        self.assertNotIn("location", decision["shared_case_anchors"])
+        self.assertNotIn("event_context", decision["shared_case_anchors"])
+        self.assertIn("main_entity_mismatch", decision["conflict_reasons"])
+        self.assertIn("location_mismatch", decision["conflict_reasons"])
+        self.assertIn("event_tokens_mismatch", decision["conflict_reasons"])
+
+    def test_issue_merge_rejects_raja_juli_and_yaqut_despite_high_similarity(self) -> None:
+        right = {
+            "id": 202,
+            "issue_name": "Dugaan korupsi kuota haji Yaqut Cholil Qoumas",
+            "canonical_event_summary": "Dugaan korupsi kuota haji yang melibatkan Yaqut Cholil Qoumas.",
+            "issue_scope": "ONGOING_CASE",
+            "primary_topic": "LAW_CRIME",
+            "subtopic": "CORRUPTION",
+            "event_type": "dugaan korupsi kuota haji",
+            "main_entity": "Yaqut Cholil Qoumas",
+            "related_entities": ["Kementerian Agama"],
+            "location": "Jakarta",
+            "primary_location": "Jakarta",
+            "locations": ["Jakarta"],
+            "event_date": "2026-08-13",
+            "event_start_date": "2026-08-13",
+            "event_end_date": "2026-08-13",
+            "canonical_embedding": [1.0, 0.0],
+            "centroid_embedding": [1.0, 0.0],
+            "content_count": 3,
+            "member_count": 3,
+        }
+
+        decision = _issue_merge_decision(_raja_juli_issue(), right)
+
+        self.assertEqual(decision["decision"], "DO_NOT_MERGE")
+        self.assertNotIn("entity", decision["shared_case_anchors"])
+        self.assertNotIn("location", decision["shared_case_anchors"])
+        self.assertIn("main_entity_mismatch", decision["conflict_reasons"])
+        self.assertIn("location_mismatch", decision["conflict_reasons"])
+
+    def test_issue_merge_allows_different_main_actor_with_same_case_anchors(self) -> None:
+        right = {
+            **_raja_juli_issue(issue_id=2),
+            "issue_name": "Suhardiman Amby diperiksa terkait amplop pelepasan HPT",
+            "canonical_event_summary": (
+                "Suhardiman Amby dimintai keterangan terkait amplop untuk pelepasan HPT "
+                "di Kuantan Singingi."
+            ),
+            "main_entity": "Suhardiman Amby",
+            "related_entities": ["Raja Juli Antoni", "KPK", "HPT", "Kuantan Singingi"],
+        }
+
+        decision = _issue_merge_decision(_raja_juli_issue(issue_id=1), right)
+
+        self.assertNotEqual(decision["decision"], "DO_NOT_MERGE")
+        self.assertTrue(decision["case_anchor_compatible"])
+        self.assertIn("entity", decision["shared_case_anchors"])
+        self.assertIn("location", decision["shared_case_anchors"])
+        self.assertNotIn("main_entity_mismatch", decision["conflict_reasons"])
 
     def test_issue_merge_rejects_unrelated_cases_despite_high_similarity(self) -> None:
         cases = [
@@ -717,7 +823,14 @@ class IssueDetectionMathTests(unittest.TestCase):
 
                 self.assertEqual(decision["decision"], "DO_NOT_MERGE")
                 self.assertFalse(decision["case_anchor_compatible"])
-                self.assertIn("event_tokens_mismatch", decision["conflict_reasons"])
+                self.assertTrue(
+                    {"main_entity_mismatch", "location_mismatch", "event_tokens_mismatch"}
+                    & set(decision["conflict_reasons"])
+                )
+                if "main_entity_mismatch" in decision["conflict_reasons"]:
+                    self.assertNotIn("entity", decision["shared_case_anchors"])
+                if "location_mismatch" in decision["conflict_reasons"]:
+                    self.assertNotIn("location", decision["shared_case_anchors"])
 
     def test_issue_merge_does_not_auto_merge_from_centroid_only(self) -> None:
         left = _raja_juli_issue(issue_id=1, centroid_embedding=[1.0, 0.0])
@@ -753,6 +866,42 @@ class IssueDetectionMathTests(unittest.TestCase):
         history.assert_called_once_with(left_issue_id=1, right_issue_id=2)
         merge_decision.assert_not_called()
         merge_issues_mock.assert_not_called()
+
+    @patch("app.features.issue_detection.service.record_issue_merge_decision")
+    @patch("app.features.issue_detection.service.merge_issues")
+    @patch("app.features.issue_detection.service._validate_ambiguous_merge_with_llm", return_value="MERGE_CANDIDATE")
+    @patch(
+        "app.features.issue_detection.service._issue_merge_decision",
+        return_value={
+            "decision": "MERGE_CANDIDATE",
+            "merge_score": 0.8,
+            "canonical_similarity": 0.9,
+            "centroid_similarity": 0.9,
+            "shared_case_anchors": ["entity", "event_context"],
+            "conflict_reasons": [],
+            "case_anchor_compatible": True,
+            "score_components": {},
+        },
+    )
+    @patch("app.features.issue_detection.service.has_do_not_merge_history", return_value=False)
+    @patch("app.features.issue_detection.service.list_merge_candidate_issues")
+    def test_detect_and_merge_existing_issues_does_not_execute_unvalidated_candidate(
+        self,
+        list_candidates,
+        _history,
+        _merge_decision,
+        _validator,
+        merge_issues_mock,
+        record_decision,
+    ) -> None:
+        list_candidates.return_value = [_raja_juli_issue(issue_id=1), _raja_juli_issue(issue_id=2)]
+
+        merged = detect_and_merge_existing_issues()
+
+        self.assertEqual(merged, 0)
+        merge_issues_mock.assert_not_called()
+        record_decision.assert_called_once()
+        self.assertEqual(record_decision.call_args.kwargs["decision"], "MERGE_CANDIDATE")
 
     def test_detect_and_merge_existing_issues_uses_merge_window(self) -> None:
         with patch(
