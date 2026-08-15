@@ -817,6 +817,7 @@ def run_issue_detection_pipeline(
         clusters=generated.clusters,
         issues_created=generated.issues_created,
         issues_updated=lifecycle.issues_updated + merged,
+        rejected_clusters=generated.rejected_clusters,
     )
 
 

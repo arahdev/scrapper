@@ -6,7 +6,7 @@ from uuid import uuid4
 
 from app.clients.llm import LlmChatResult, LlmClientError, LlmTimeoutError
 from app.config import Settings
-from app.features.issue_detection.schemas import IssueClusterGenerateRequest, IssueDetectionRunRequest
+from app.features.issue_detection.schemas import IssueClusterGenerateRequest, IssueDetectionRunRequest, IssueDetectionRunResponse
 from app.features.issue_detection.service import (
     IssueCluster,
     IssueDetectionError,
@@ -49,6 +49,7 @@ from app.features.issue_detection.service import (
     generate_issues,
     get_pending_cluster_preview,
     run_cluster_preview_pipeline,
+    run_issue_detection_pipeline,
 )
 from app.repositories.issue_detection_repository import (
     PROCESSING_STALE_INTERVAL,
@@ -1553,6 +1554,46 @@ class IssueDetectionServiceTests(unittest.TestCase):
         generate.assert_not_called()
         merge.assert_not_called()
         update_status.assert_called_once_with(cluster_run_id=cluster_run_id, status="COMMITTED")
+
+    def test_run_issue_detection_pipeline_preserves_rejected_cluster_reasons(self) -> None:
+        rejected_clusters = [
+            {
+                "cluster_id": "LAW_CRIME-GENERAL-abc123",
+                "members": 3,
+                "reason": "Cluster berisi beberapa kejadian yang tidak konsisten.",
+            }
+        ]
+
+        with patch(
+            "app.features.issue_detection.service.generate_pending_embeddings",
+            return_value=IssueDetectionRunResponse(step="generate_pending_embeddings", processed=2),
+        ), patch(
+            "app.features.issue_detection.service.assign_existing_issues",
+            return_value=IssueDetectionRunResponse(step="assign_existing_issues", processed=1, assigned=1),
+        ), patch(
+            "app.features.issue_detection.service.cluster_pending_contents",
+            return_value=IssueDetectionRunResponse(step="cluster_pending_contents", processed=3, clusters=1),
+        ), patch(
+            "app.features.issue_detection.service.generate_issues",
+            return_value=IssueDetectionRunResponse(
+                step="generate_issues",
+                processed=3,
+                clusters=1,
+                low_confidence=3,
+                rejected_clusters=rejected_clusters,
+            ),
+        ), patch(
+            "app.features.issue_detection.service.detect_and_merge_existing_issues",
+            return_value=0,
+        ), patch(
+            "app.features.issue_detection.service.update_issue_lifecycle",
+            return_value=IssueDetectionRunResponse(step="update_issue_lifecycle"),
+        ):
+            result = run_issue_detection_pipeline(IssueDetectionRunRequest(batch_size=10))
+
+        self.assertEqual(result.step, "run_issue_detection_pipeline")
+        self.assertEqual(result.rejected_clusters[0].cluster_id, "LAW_CRIME-GENERAL-abc123")
+        self.assertEqual(result.rejected_clusters[0].reason, "Cluster berisi beberapa kejadian yang tidak konsisten.")
 
     def test_pending_cluster_preview_includes_duplicate_diagnostic_statuses(self) -> None:
         cluster_run_id = uuid4()
