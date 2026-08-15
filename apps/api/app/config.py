@@ -44,6 +44,10 @@ class Settings(BaseSettings):
     media_image_quality: int = 85
     pipeline_auto_interval_hours: int = 6
     pipeline_scheduler_poll_seconds: int = 60
+    pipeline_issue_detection_enabled: bool = True
+    pipeline_issue_detection_batch_size: int = 100
+    pipeline_issue_detection_force_reprocess: bool = False
+    pipeline_issue_detection_backfill_mode: bool = False
     llm_provider: str = "sumopod"
     llm_api_key: str = ""
     llm_base_url: str = ""
@@ -191,6 +195,8 @@ class Settings(BaseSettings):
             raise ValueError("PIPELINE_AUTO_INTERVAL_HOURS minimal 1.")
         if self.pipeline_scheduler_poll_seconds < 1:
             raise ValueError("PIPELINE_SCHEDULER_POLL_SECONDS minimal 1.")
+        if self.pipeline_issue_detection_batch_size < 1:
+            raise ValueError("PIPELINE_ISSUE_DETECTION_BATCH_SIZE minimal 1.")
         if self.content_crawl_job_stale_after_hours < 1:
             raise ValueError("CONTENT_CRAWL_JOB_STALE_AFTER_HOURS minimal 1.")
         if not self.redis_key_prefix.strip():

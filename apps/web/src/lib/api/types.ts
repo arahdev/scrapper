@@ -237,6 +237,18 @@ export type PipelineStageProgress = {
     skipped?: number | null;
     failed?: number | null;
   } | null;
+  job_5?: {
+    batch_size?: number | null;
+    processed?: number | null;
+    assigned?: number | null;
+    pending?: number | null;
+    low_confidence?: number | null;
+    clusters?: number | null;
+    issues_created?: number | null;
+    issues_updated?: number | null;
+    rejected_clusters?: number | null;
+    failed?: number | null;
+  } | null;
 };
 
 export type PipelineExecutionSummary = {

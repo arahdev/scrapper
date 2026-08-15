@@ -109,11 +109,25 @@ class PipelineStage4Progress(BaseModel):
     failed: int | None = None
 
 
+class PipelineStage5Progress(BaseModel):
+    batch_size: int | None = None
+    processed: int | None = None
+    assigned: int | None = None
+    pending: int | None = None
+    low_confidence: int | None = None
+    clusters: int | None = None
+    issues_created: int | None = None
+    issues_updated: int | None = None
+    rejected_clusters: int | None = None
+    failed: int | None = None
+
+
 class PipelineStageProgress(BaseModel):
     job_1: PipelineStage1Progress | None = None
     job_2: PipelineStage2Progress | None = None
     job_3: PipelineStage3Progress | None = None
     job_4: PipelineStage4Progress | None = None
+    job_5: PipelineStage5Progress | None = None
 
 
 class PipelineExecutionSummary(BaseModel):

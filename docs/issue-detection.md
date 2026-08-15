@@ -6,6 +6,11 @@ Dokumen ini menjelaskan feature `issue_detection` yang berjalan di `apps/api` da
 
 Feature ini mengelompokkan `social_contents` yang sudah lolos `content_enrichment` menjadi issue operasional yang bisa dipantau, tanpa membuat microservice baru.
 
+Issue detection punya dua mode operasional:
+
+- mode manual dari halaman `Issue Detection`, yang bisa berhenti di Cluster Preview untuk review operator
+- mode otomatis sebagai `Job 5` pipeline, yang menjalankan `run_issue_detection_pipeline` end to end setelah `Job 4` content enrichment sukses
+
 Tujuan utamanya:
 
 - mencoba memasukkan content baru ke issue existing lebih dulu
@@ -198,6 +203,43 @@ Untuk job yang sukses, `result_json` berisi ringkasan step. Jika cluster ditolak
 ```
 
 `error_message` hanya terisi jika job gagal exception. Penolakan cluster oleh LLM bukan job error, jadi ditampilkan sebagai rejected cluster, bukan error.
+
+### `pipeline_runs` untuk Job 5
+
+Saat berjalan otomatis dari pipeline, backend juga membuat satu row global:
+
+```text
+job_type = issue_detection
+target_account_id = null
+target_account = Global Issue Detection
+cycle_id = cycle yang sama dengan Job 4
+status = queued/running/succeeded/failed
+```
+
+Row ini hanya wrapper operational agar tampil di `Running Jobs`. Audit detail tetap disimpan di `issue_detection_jobs`.
+
+### Parameter otomatis Job 5
+
+Job 5 memakai `IssueDetectionRunRequest` yang sama dengan tombol manual, tetapi nilainya diambil dari environment pipeline:
+
+```env
+PIPELINE_ISSUE_DETECTION_ENABLED=true
+PIPELINE_ISSUE_DETECTION_BATCH_SIZE=100
+PIPELINE_ISSUE_DETECTION_FORCE_REPROCESS=false
+PIPELINE_ISSUE_DETECTION_BACKFILL_MODE=false
+```
+
+Default produksi yang disarankan adalah:
+
+- `PIPELINE_ISSUE_DETECTION_ENABLED=true`
+- `PIPELINE_ISSUE_DETECTION_FORCE_REPROCESS=false`
+- `PIPELINE_ISSUE_DETECTION_BACKFILL_MODE=false`
+
+Dengan default itu, Job 5 berjalan rutin setelah Job 4 sukses dan hanya memproses kandidat pending/stale yang normal. Mode ini memakai window clustering rutin dari `ISSUE_DETECTION_CLUSTER_WINDOW_DAYS` dan `ISSUE_DETECTION_CLUSTER_STEP_DAYS`.
+
+Jika `PIPELINE_ISSUE_DETECTION_BACKFILL_MODE=true`, Job 5 memakai cakupan histori dari `ISSUE_DETECTION_BACKFILL_DAYS`. Mode ini cocok untuk bootstrap data lama atau reprocessing historis terkontrol, bukan untuk run harian.
+
+Jika `PIPELINE_ISSUE_DETECTION_FORCE_REPROCESS=true`, issue detection boleh mengambil ulang kandidat yang sudah punya state sebelumnya sesuai logic service issue detection. Gunakan ini hanya untuk maintenance atau setelah perubahan besar pada versi embedding/assignment/prompt, karena bisa membuat run lebih berat dan mengubah assignment yang sebelumnya sudah diproses.
 
 ## Embedding
 

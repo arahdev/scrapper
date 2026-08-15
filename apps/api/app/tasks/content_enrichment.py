@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import logging
 from datetime import UTC, datetime
 from uuid import UUID
 
@@ -9,6 +10,8 @@ from app.features.content_enrichment.service import GLOBAL_JOB_BATCH_SIZE, run_c
 from app.features.pipeline.schemas import PipelineStageProgress
 from app.repositories.pipeline_repository import pipeline_store
 from app.services.pipeline.helpers import format_duration, stage4_progress
+
+logger = logging.getLogger(__name__)
 
 
 def enqueue_content_enrichment(payload: ContentEnrichmentRunRequest) -> str:
@@ -105,6 +108,17 @@ def run_pipeline_content_enrichment_task(
         finished_at=finished_at,
         duration=format_duration(started_at, finished_at),
     )
+    try:
+        from app.services.pipeline.execution import try_finalize_issue_detection_cycle
+
+        try_finalize_issue_detection_cycle(UUID(cycle_id), platform)
+    except Exception:
+        logger.exception(
+            "Pipeline issue detection dispatch failed after content enrichment success: cycle_id=%s job_id=%s platform=%s",
+            cycle_id,
+            job_id,
+            platform,
+        )
     return {
         "cycle_id": cycle_id,
         "job_id": job_id,

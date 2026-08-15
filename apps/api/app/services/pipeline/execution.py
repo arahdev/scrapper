@@ -4,6 +4,7 @@ from datetime import UTC, datetime
 from uuid import UUID, uuid4
 
 from app.clients.worker_client import WorkerClientError
+from app.config import settings
 from app.repositories.content_repository import (
     finalize_comment_crawl,
     list_content_urls,
@@ -31,6 +32,7 @@ from app.services.pipeline.helpers import (
     stage1_progress,
     stage2_progress,
     stage3_progress,
+    stage5_progress,
 )
 
 MAX_COMMENT_CRAWL_TARGET = 1000
@@ -810,3 +812,43 @@ def continue_full_pipeline_once(
         )
     finally:
         try_finalize_pipeline_cycle(cycle_id, payload.platform)
+
+
+def try_finalize_issue_detection_cycle(cycle_id: UUID | None, platform: str) -> PipelineExecutionSummary | None:
+    if cycle_id is None or not settings.pipeline_issue_detection_enabled:
+        return None
+    summary = pipeline_store.create_cycle_issue_detection_execution(
+        cycle_id=cycle_id,
+        platform=platform,
+    )
+    if summary is None:
+        return None
+    from app.tasks.issue_detection import enqueue_pipeline_issue_detection
+
+    try:
+        enqueue_pipeline_issue_detection(
+            platform=platform,
+            cycle_id=str(cycle_id),
+            job_id=str(summary.job_id),
+        )
+    except Exception as exc:
+        finished_at = datetime.now(UTC)
+        started_at = summary.started_at or finished_at
+        pipeline_store.update_issue_detection_execution(
+            job_id=summary.job_id,
+            status="failed",
+            stage_progress=PipelineStageProgress(
+                job_5=stage5_progress(
+                    batch_size=settings.pipeline_issue_detection_batch_size,
+                    processed=0,
+                    failed=1,
+                )
+            ),
+            processed=0,
+            failed=1,
+            error_message=str(exc),
+            finished_at=finished_at,
+            duration=format_duration(started_at, finished_at),
+        )
+        raise
+    return summary

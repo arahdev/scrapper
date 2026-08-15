@@ -57,7 +57,7 @@ from app.repositories.issue_detection_repository import (
     delete_social_issue,
     list_cluster_candidates,
 )
-from app.tasks.issue_detection import enqueue_issue_detection
+from app.tasks.issue_detection import enqueue_issue_detection, enqueue_pipeline_issue_detection
 
 
 VALID_ISSUE_METADATA_JSON = (
@@ -2234,6 +2234,19 @@ class IssueDetectionTaskTests(unittest.TestCase):
                 "backfill_mode": False,
             },
         )
+
+    @patch("app.tasks.issue_detection.run_pipeline_issue_detection_task.delay")
+    def test_enqueue_pipeline_issue_detection_returns_task_id(self, delay) -> None:
+        delay.return_value = SimpleNamespace(id="task-pipeline-issue")
+
+        task_id = enqueue_pipeline_issue_detection(
+            platform="instagram",
+            cycle_id="cycle-123",
+            job_id="job-123",
+        )
+
+        self.assertEqual(task_id, "task-pipeline-issue")
+        delay.assert_called_once_with("instagram", "cycle-123", "job-123")
 
 
 if __name__ == "__main__":
