@@ -1,6 +1,6 @@
 import { FormEvent, useEffect, useState } from "react";
 import { DeleteOutlined, EditOutlined, InfoCircleOutlined, ReloadOutlined } from "@ant-design/icons";
-import { Alert, Avatar, Button, Card, Col, Form, Input, Modal, Row, Select, Space, Switch, Table, Tag, Tooltip, Typography } from "antd";
+import { Alert, Avatar, Button, Card, Col, Form, Input, InputNumber, Modal, Row, Select, Space, Switch, Table, Tag, Tooltip, Typography } from "antd";
 import type { ColumnsType } from "antd/es/table";
 import {
   createPlatformTargetAccount,
@@ -11,6 +11,7 @@ import {
   type PlatformName,
   type SocialAccount,
   type SocialTargetAccount,
+  type SocialTargetCommentsCrawlMode,
   type SocialTargetAccountProfileSyncResponse,
   type SocialTargetAccountType,
 } from "../../../lib/api";
@@ -35,6 +36,14 @@ const ACCOUNT_TYPE_OPTIONS: Array<{
   { label: "INFLUENCER", value: "INFLUENCER" },
   { label: "NGO", value: "NGO" },
 ];
+const COMMENT_CRAWL_MODE_OPTIONS: Array<{
+  label: string;
+  value: SocialTargetCommentsCrawlMode;
+}> = [
+  { label: "All posts", value: "ALL" },
+  { label: "Only posts with minimum comments", value: "MIN_COMMENT_COUNT" },
+];
+const DEFAULT_COMMENTS_MIN_COUNT = 500;
 
 function TargetProfileAvatar({ target }: { target: SocialTargetAccount }) {
   const [imageIndex, setImageIndex] = useState(0);
@@ -97,6 +106,9 @@ export default function PlatformTargetAccountsPage({
   const [label, setLabel] = useState("");
   const [username, setUsername] = useState("");
   const [accountType, setAccountType] = useState<SocialTargetAccountType | undefined>();
+  const [commentsEnabled, setCommentsEnabled] = useState(true);
+  const [commentsCrawlMode, setCommentsCrawlMode] = useState<SocialTargetCommentsCrawlMode>("MIN_COMMENT_COUNT");
+  const [commentsMinCount, setCommentsMinCount] = useState(DEFAULT_COMMENTS_MIN_COUNT);
   const [status, setStatus] = useState("Daftarkan target account untuk platform aktif.");
   const [busy, setBusy] = useState(false);
   const [editingTarget, setEditingTarget] = useState<SocialTargetAccount | null>(null);
@@ -109,7 +121,11 @@ export default function PlatformTargetAccountsPage({
     account_type: SocialTargetAccountType;
     is_active: boolean;
     comments_enabled: boolean;
+    comments_crawl_mode: SocialTargetCommentsCrawlMode;
+    comments_min_count: number | null;
   }>();
+  const editCommentsEnabled = Form.useWatch("comments_enabled", editForm);
+  const editCommentsCrawlMode = Form.useWatch("comments_crawl_mode", editForm);
   const profileConfigs = extractionConfigs.filter((config) => config.extraction_mode === "profile");
   const selectableTargets = targets.filter((target) => target.is_active !== false);
 
@@ -126,11 +142,22 @@ export default function PlatformTargetAccountsPage({
     setBusy(true);
     setStatus("Menyimpan target account...");
     try {
-      await createPlatformTargetAccount(platform, label, username, accountType);
+      await createPlatformTargetAccount(
+        platform,
+        label,
+        username,
+        accountType,
+        commentsEnabled,
+        commentsCrawlMode,
+        commentsCrawlMode === "MIN_COMMENT_COUNT" ? commentsMinCount : null,
+      );
       await onRefreshTargets();
       setLabel("");
       setUsername("");
       setAccountType(undefined);
+      setCommentsEnabled(true);
+      setCommentsCrawlMode("MIN_COMMENT_COUNT");
+      setCommentsMinCount(DEFAULT_COMMENTS_MIN_COUNT);
       setStatus("Target account berhasil ditambahkan.");
     } catch (error) {
       setStatus(error instanceof Error ? error.message : String(error));
@@ -197,6 +224,8 @@ export default function PlatformTargetAccountsPage({
       account_type: target.account_type || "PUBLIC_FIGURE",
       is_active: target.is_active !== false,
       comments_enabled: target.comments_enabled !== false,
+      comments_crawl_mode: target.comments_crawl_mode || "ALL",
+      comments_min_count: target.comments_min_count ?? DEFAULT_COMMENTS_MIN_COUNT,
     });
   }
 
@@ -205,10 +234,17 @@ export default function PlatformTargetAccountsPage({
       return;
     }
     const values = await editForm.validateFields();
+    const payload = {
+      ...values,
+      comments_min_count:
+        values.comments_crawl_mode === "MIN_COMMENT_COUNT"
+          ? values.comments_min_count ?? DEFAULT_COMMENTS_MIN_COUNT
+          : null,
+    };
     setBusy(true);
     setStatus(`Memperbarui target account @${editingTarget.username}...`);
     try {
-      await updatePlatformTargetAccount(platform, editingTarget.id, values);
+      await updatePlatformTargetAccount(platform, editingTarget.id, payload);
       await onRefreshTargets();
       setEditingTarget(null);
       setStatus(
@@ -320,7 +356,7 @@ export default function PlatformTargetAccountsPage({
                     <Title level={4} className="panel-card-heading" style={{ marginBottom: 0 }}>
                       Tambah target account
                     </Title>
-                    <Tooltip title="Pengaturan detail target seperti status aktif dan comments stage dikelola lewat menu edit.">
+                    <Tooltip title="Status aktif target dikelola lewat menu edit.">
                       <InfoCircleOutlined style={{ color: "rgba(20, 32, 74, 0.45)" }} />
                     </Tooltip>
                   </Space>
@@ -342,6 +378,36 @@ export default function PlatformTargetAccountsPage({
                     onChange={(value) => setAccountType(value)}
                   />
                 </Form.Item>
+                <Form.Item label="Comments Stage">
+                  <Switch
+                    checked={commentsEnabled}
+                    checkedChildren="On"
+                    unCheckedChildren="Off"
+                    onChange={setCommentsEnabled}
+                  />
+                </Form.Item>
+                {commentsEnabled ? (
+                  <Form.Item label="Crawl Comments">
+                    <Select
+                      value={commentsCrawlMode}
+                      options={COMMENT_CRAWL_MODE_OPTIONS}
+                      onChange={(value) => setCommentsCrawlMode(value)}
+                    />
+                  </Form.Item>
+                ) : null}
+                {commentsEnabled && commentsCrawlMode === "MIN_COMMENT_COUNT" ? (
+                  <Form.Item label="Minimum Comments">
+                    <InputNumber
+                      min={0}
+                      precision={0}
+                      value={commentsMinCount}
+                      style={{ width: "100%" }}
+                      onChange={(value) =>
+                        setCommentsMinCount(typeof value === "number" ? value : DEFAULT_COMMENTS_MIN_COUNT)
+                      }
+                    />
+                  </Form.Item>
+                ) : null}
                 <Space wrap>
                   <Button type="primary" htmlType="submit" loading={busy}>
                     Tambah Target
@@ -493,6 +559,20 @@ export default function PlatformTargetAccountsPage({
           <Form.Item label="Comments Stage" name="comments_enabled" valuePropName="checked">
             <Switch checkedChildren="On" unCheckedChildren="Off" />
           </Form.Item>
+          {editCommentsEnabled !== false ? (
+            <Form.Item label="Crawl Comments" name="comments_crawl_mode">
+              <Select options={COMMENT_CRAWL_MODE_OPTIONS} />
+            </Form.Item>
+          ) : null}
+          {editCommentsEnabled !== false && editCommentsCrawlMode === "MIN_COMMENT_COUNT" ? (
+            <Form.Item
+              label="Minimum Comments"
+              name="comments_min_count"
+              rules={[{ required: true, message: "Minimum comments wajib diisi." }]}
+            >
+              <InputNumber min={0} precision={0} style={{ width: "100%" }} />
+            </Form.Item>
+          ) : null}
         </Form>
       </Modal>
     </section>

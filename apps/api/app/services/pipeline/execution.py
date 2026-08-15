@@ -301,6 +301,8 @@ def _run_stage3_comments(
     *,
     pipeline_job_id=None,
     target_account_id: int | None,
+    comments_crawl_mode: str | None,
+    comments_min_count: int | None,
     followup_limit: int,
 ) -> tuple[int, int, int, list[str], datetime, datetime, dict[str, int | str | None]]:
     comment_config = get_extraction_config(
@@ -321,6 +323,8 @@ def _run_stage3_comments(
             payload.platform,
             limit=followup_limit,
             target_account_id=target_account_id,
+            comments_crawl_mode=comments_crawl_mode,
+            comments_min_count=comments_min_count,
         )
         if target_account_id is not None and followup_limit > 0
         else []
@@ -663,6 +667,8 @@ def _run_full_pipeline_once(
                 payload,
                 pipeline_job_id=execution_id,
                 target_account_id=target_account_id,
+                comments_crawl_mode=target.comments_crawl_mode,
+                comments_min_count=target.comments_min_count,
                 followup_limit=followup_limit,
             )
             errors.extend(stage3_errors)

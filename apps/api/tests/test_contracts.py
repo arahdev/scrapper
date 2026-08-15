@@ -45,12 +45,13 @@ from app.services.content.schedule import (
     maturity_deadline,
     schedule_next_detail_crawl,
 )
-from app.repositories.content_repository import finalize_comment_crawl, upsert_comments, upsert_post_details
+from app.repositories.content_repository import finalize_comment_crawl, list_due_comment_contents, upsert_comments, upsert_post_details
 from app.repositories.job_repository import DatabaseJobStore
 from app.repositories.pipeline_repository import DatabasePipelineStore
 from app.services.pipeline.validation import validate_pipeline_payload
 from app.services.pipeline.execution import (
     discover_execution_options as _discover_execution_options,
+    execute_full_pipeline_once,
     followup_content_limit as _followup_content_limit,
     try_finalize_issue_detection_cycle,
     try_finalize_pipeline_cycle,
@@ -615,6 +616,53 @@ class PipelineOrchestratorOptionTests(unittest.TestCase):
         self.assertEqual(_followup_content_limit(12), 12)
         self.assertEqual(_followup_content_limit(0), 0)
 
+    @patch("app.services.pipeline.execution.pipeline_store.mark_manual_activity")
+    @patch("app.services.pipeline.execution.update_target_account_last_crawled_at")
+    @patch("app.services.pipeline.execution.persist_execution")
+    @patch("app.services.pipeline.execution._run_stage3_comments")
+    @patch("app.services.pipeline.execution._run_stage2_details")
+    @patch("app.services.pipeline.execution._run_stage1_discover")
+    @patch("app.services.pipeline.execution.resolve_targets")
+    def test_comments_stage_off_does_not_enter_job3(
+        self,
+        resolve_targets,
+        _run_stage1_discover,
+        _run_stage2_details,
+        _run_stage3_comments,
+        persist_execution,
+        _update_target_account_last_crawled_at,
+        _mark_manual_activity,
+    ) -> None:
+        payload = self._payload()
+        now = datetime.now(UTC)
+        target = SocialTargetAccountResponse(
+            id=101,
+            platform="instagram",
+            label="Target",
+            username="target",
+            target_url="https://instagram.com/target",
+            is_active=True,
+            comments_enabled=False,
+            last_crawled_at=None,
+            created_at=now,
+            updated_at=now,
+        )
+        resolve_targets.return_value = [target]
+        persist_execution.side_effect = lambda **kwargs: kwargs["summary"]
+        _run_stage1_discover.return_value = (
+            Mock(error=None, status="succeeded"),
+            {"new": 1, "existing": 0, "processed": 1},
+            1,
+            now,
+            now,
+        )
+        _run_stage2_details.return_value = (0, 0, 0, [], now, now)
+
+        summary = execute_full_pipeline_once(payload)
+
+        _run_stage3_comments.assert_not_called()
+        self.assertIsNone(summary.stage_progress.job_3)
+
 class AutoPipelineSchedulerTests(unittest.TestCase):
     def _payload(self) -> PipelineActionRequest:
         return PipelineActionRequest(
@@ -737,6 +785,66 @@ class AutoPipelineSchedulerTests(unittest.TestCase):
         self.assertTrue(handled)
         self.assertEqual(execute_scheduled_full_pipeline.call_count, 1)
         finish_auto_run.assert_called_once()
+
+
+class CommentCrawlCandidateSelectionTests(unittest.TestCase):
+    def _mock_cursor(self, db_connection):
+        connection = MagicMock()
+        cursor = MagicMock()
+        cursor.fetchall.return_value = []
+        db_connection.return_value.__enter__.return_value = connection
+        connection.cursor.return_value.__enter__.return_value = cursor
+        return cursor
+
+    @patch("app.repositories.content_repository.db_connection")
+    def test_all_mode_keeps_threshold_filter_disabled(self, db_connection) -> None:
+        cursor = self._mock_cursor(db_connection)
+
+        list_due_comment_contents(
+            "instagram",
+            limit=10,
+            target_account_id=101,
+            comments_crawl_mode="ALL",
+            comments_min_count=500,
+        )
+
+        sql, params = cursor.execute.call_args[0]
+        self.assertIn("%s::text <> 'MIN_COMMENT_COUNT'", sql)
+        self.assertIn("comment_count >= %s::integer", sql)
+        self.assertEqual(params[4], "ALL")
+        self.assertEqual(params[5], 500)
+
+    @patch("app.repositories.content_repository.db_connection")
+    def test_minimum_mode_uses_inclusive_comment_count_threshold(self, db_connection) -> None:
+        cursor = self._mock_cursor(db_connection)
+
+        list_due_comment_contents(
+            "instagram",
+            limit=10,
+            target_account_id=101,
+            comments_crawl_mode="MIN_COMMENT_COUNT",
+            comments_min_count=500,
+        )
+
+        sql, params = cursor.execute.call_args[0]
+        self.assertIn("or comment_count >= %s::integer", sql)
+        self.assertEqual(params[4], "MIN_COMMENT_COUNT")
+        self.assertEqual(params[5], 500)
+
+    @patch("app.repositories.content_repository.db_connection")
+    def test_minimum_mode_does_not_mark_below_threshold_posts_processed(self, db_connection) -> None:
+        cursor = self._mock_cursor(db_connection)
+
+        list_due_comment_contents(
+            "instagram",
+            limit=10,
+            target_account_id=101,
+            comments_crawl_mode="MIN_COMMENT_COUNT",
+            comments_min_count=500,
+        )
+
+        self.assertEqual(cursor.execute.call_count, 1)
+        self.assertIn("select id, target_account_id, content_url", cursor.execute.call_args[0][0])
 
 
 class CommentCrawlFinalizationTests(unittest.TestCase):

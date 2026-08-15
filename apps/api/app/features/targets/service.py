@@ -36,6 +36,9 @@ def create_target_account(payload):
         payload.username,
         payload.account_type,
         payload.platform,
+        comments_enabled=payload.comments_enabled,
+        comments_crawl_mode=payload.comments_crawl_mode,
+        comments_min_count=payload.comments_min_count,
     )
 
 
@@ -54,6 +57,8 @@ def update_target_account(
         username=payload.username,
         is_active=payload.is_active,
         comments_enabled=payload.comments_enabled,
+        comments_crawl_mode=payload.comments_crawl_mode,
+        comments_min_count=payload.comments_min_count,
         account_type=payload.account_type,
         platform=platform,
     )

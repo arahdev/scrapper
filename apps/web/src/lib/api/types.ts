@@ -17,6 +17,7 @@ export type SocialTargetAccountType =
   | "ACADEMIC"
   | "INFLUENCER"
   | "NGO";
+export type SocialTargetCommentsCrawlMode = "ALL" | "MIN_COMMENT_COUNT";
 export type SocialContentMaturityStatus = "UNKNOWN" | "IMMATURE" | "MATURE";
 
 export type AuthUser = {
@@ -95,6 +96,8 @@ export type SocialTargetAccount = {
   target_url: string;
   is_active?: boolean;
   comments_enabled?: boolean;
+  comments_crawl_mode?: SocialTargetCommentsCrawlMode;
+  comments_min_count?: number | null;
   last_crawled_at?: string | null;
   profile_picture_url?: string | null;
   post_count?: number | null;

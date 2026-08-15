@@ -2,6 +2,7 @@ import { request, withPlatform } from "./client";
 import type {
   ExtractionConfig,
   SocialAccount,
+  SocialTargetCommentsCrawlMode,
   PlatformName,
   SocialTargetAccount,
   SocialTargetAccountProfileSyncResponse,
@@ -23,11 +24,22 @@ export function createPlatformTargetAccount(
   label: string,
   username: string,
   accountType: SocialTargetAccountType,
+  commentsEnabled = true,
+  commentsCrawlMode: SocialTargetCommentsCrawlMode = "MIN_COMMENT_COUNT",
+  commentsMinCount: number | null = 500,
 ) {
   return request<SocialTargetAccount>("/social-target-accounts", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ platform, label, username, account_type: accountType }),
+    body: JSON.stringify({
+      platform,
+      label,
+      username,
+      account_type: accountType,
+      comments_enabled: commentsEnabled,
+      comments_crawl_mode: commentsCrawlMode,
+      comments_min_count: commentsCrawlMode === "MIN_COMMENT_COUNT" ? commentsMinCount : null,
+    }),
   });
 }
 
@@ -51,6 +63,8 @@ export function updatePlatformTargetAccount(
     username?: string;
     is_active?: boolean;
     comments_enabled?: boolean;
+    comments_crawl_mode?: SocialTargetCommentsCrawlMode;
+    comments_min_count?: number | null;
     account_type?: SocialTargetAccountType;
   },
 ) {
