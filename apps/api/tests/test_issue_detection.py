@@ -99,6 +99,38 @@ def _raja_juli_issue(issue_id: int = 100, *, centroid_embedding: list[float] | N
     }
 
 
+def _earthquake_issue(
+    issue_id: int,
+    *,
+    issue_name: str,
+    canonical_event_summary: str,
+    main_entity: str = "BMKG",
+    location: str = "NTT",
+    event_date: str = "2026-08-15",
+) -> dict:
+    return {
+        "id": issue_id,
+        "issue_name": issue_name,
+        "canonical_event_summary": canonical_event_summary,
+        "issue_scope": "ONGOING_CASE",
+        "primary_topic": "DISASTER",
+        "subtopic": "EARTHQUAKE",
+        "event_type": "gempa bumi",
+        "main_entity": main_entity,
+        "related_entities": [],
+        "location": location,
+        "primary_location": location,
+        "locations": [location],
+        "event_date": event_date,
+        "event_start_date": event_date,
+        "event_end_date": event_date,
+        "canonical_embedding": [1.0, 0.0],
+        "centroid_embedding": [1.0, 0.0],
+        "content_count": 3,
+        "member_count": 3,
+    }
+
+
 def _candidate_facts(
     *,
     caption: str,
@@ -667,6 +699,31 @@ class IssueDetectionMathTests(unittest.TestCase):
         self.assertNotIn("main_entity_mismatch", match["event_consistency_reasons"])
         self.assertNotIn("event_tokens_mismatch", match["event_consistency_reasons"])
 
+    def test_existing_assignment_assigns_same_parent_earthquake_update(self) -> None:
+        issue = _earthquake_issue(
+            301,
+            issue_name="Gempa M7,7 guncang NTT dengan peringatan tsunami",
+            canonical_event_summary="Peringatan tsunami dan arahan menjauhi pantai diumumkan.",
+            main_entity="BMKG",
+        )
+        match = _score_issue_candidate(
+            query_embedding=[1.0, 0.0],
+            query_facts=_candidate_facts(
+                caption="Gempa M 7,7 di NTT menyebabkan kerusakan dan evakuasi",
+                main_event="kerusakan rumah evakuasi warga bantuan logistik darurat",
+                main_entity="BNPB",
+                location="NTT",
+                event_date="2026-08-15",
+            ),
+            issue=issue,
+        )
+
+        self.assertTrue(match["same_parent_event"])
+        self.assertTrue(match["case_anchor_compatible"])
+        self.assertEqual(match["relation_type"], "RELATED_UPDATE")
+        self.assertTrue(_is_existing_issue_match_assignable(match))
+        self.assertIn("event_tokens_mismatch", match["event_consistency_reasons"])
+
     def test_issue_merge_rejects_rancabungur_and_diskominfo_kukar_case(self) -> None:
         left = {
             "id": 40,
@@ -721,6 +778,54 @@ class IssueDetectionMathTests(unittest.TestCase):
         self.assertIn("main_entity_mismatch", decision["conflict_reasons"])
         self.assertIn("location_mismatch", decision["conflict_reasons"])
         self.assertIn("event_tokens_mismatch", decision["conflict_reasons"])
+
+    def test_issue_merge_merges_same_parent_earthquake_updates(self) -> None:
+        left = _earthquake_issue(
+            301,
+            issue_name="Gempa M7,7 guncang NTT dengan peringatan tsunami",
+            canonical_event_summary="Peringatan tsunami dan arahan menjauhi pantai diumumkan.",
+            main_entity="BMKG",
+        )
+        right = _earthquake_issue(
+            302,
+            issue_name="Gempa M 7,7 di NTT menyebabkan kerusakan dan evakuasi",
+            canonical_event_summary="Kerusakan rumah, evakuasi warga, bantuan logistik darurat berlangsung.",
+            main_entity="BNPB",
+        )
+
+        decision = _issue_merge_decision(left, right)
+
+        self.assertTrue(decision["same_parent_event"])
+        self.assertTrue(decision["case_anchor_compatible"])
+        self.assertEqual(decision["decision"], "AUTO_MERGE")
+        self.assertIn("identifying_detail", decision["shared_case_anchors"])
+        self.assertIn("event_tokens_mismatch", decision["conflict_reasons"])
+
+    def test_issue_merge_rejects_different_earthquake_parent_event(self) -> None:
+        left = _earthquake_issue(
+            301,
+            issue_name="Gempa M7,7 NTT",
+            canonical_event_summary="Gempa M7,7 mengguncang NTT.",
+            main_entity="BMKG",
+            location="NTT",
+            event_date="2026-08-15",
+        )
+        right = _earthquake_issue(
+            302,
+            issue_name="Gempa M5,2 Sulawesi pada kejadian berbeda",
+            canonical_event_summary="Gempa M5,2 terjadi di Sulawesi pada kejadian berbeda.",
+            main_entity="BMKG",
+            location="Sulawesi",
+            event_date="2026-08-15",
+        )
+
+        decision = _issue_merge_decision(left, right)
+
+        self.assertFalse(decision["same_parent_event"])
+        self.assertFalse(decision["case_anchor_compatible"])
+        self.assertEqual(decision["decision"], "DO_NOT_MERGE")
+        self.assertIn("location_mismatch", decision["conflict_reasons"])
+        self.assertIn("identifying_detail_mismatch", decision["conflict_reasons"])
 
     def test_issue_merge_rejects_raja_juli_and_yaqut_despite_high_similarity(self) -> None:
         right = {
