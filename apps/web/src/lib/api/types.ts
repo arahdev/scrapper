@@ -273,6 +273,22 @@ export type PipelineExecutionSummary = {
   failed?: number | null;
 };
 
+export type PipelineCycleSummary = {
+  cycle_id: string;
+  execution_type: "manual_once" | "scheduled";
+  status: string;
+  started_at: string | null;
+  finished_at: string | null;
+  duration: string | null;
+  target_runs: number;
+  global_jobs: number;
+  total_executions: number;
+  found: number;
+  new: number;
+  processed: number;
+  failed: number;
+};
+
 export type ContentEnrichmentSummary = {
   eligible_content_count: number;
   pending_count: number;

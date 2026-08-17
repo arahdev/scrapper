@@ -4,8 +4,25 @@ from uuid import UUID, uuid4
 
 from app.db import db_connection
 from app.config import settings
-from app.features.pipeline.schemas import PipelineActionRequest, PipelineExecutionSummary, PipelineStageProgress, PipelineStatusResponse
+from app.features.pipeline.schemas import (
+    PipelineActionRequest,
+    PipelineCycleSummary,
+    PipelineExecutionSummary,
+    PipelineStageProgress,
+    PipelineStatusResponse,
+)
 from app.features.shared.platforms import PlatformName
+
+
+def _format_duration(started_at: datetime, finished_at: datetime) -> str:
+    total_seconds = max(0, int((finished_at - started_at).total_seconds()))
+    minutes, seconds = divmod(total_seconds, 60)
+    hours, minutes = divmod(minutes, 60)
+    if hours > 0:
+        return f"{hours}j {minutes}m"
+    if minutes > 0:
+        return f"{minutes}m {seconds}d"
+    return f"{seconds}d"
 
 
 def _default_status() -> PipelineStatusResponse:
@@ -410,6 +427,76 @@ class DatabasePipelineStore:
     def latest_execution(self, platform: PlatformName) -> PipelineExecutionSummary | None:
         items = self.list_executions(platform)
         return items[0] if items else None
+
+    def list_cycle_summaries(self, platform: PlatformName) -> list[PipelineCycleSummary]:
+        with db_connection() as connection:
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    """
+                    select cycle_id,
+                           min(execution_type) as execution_type,
+                           min(started_at) as started_at,
+                           max(finished_at) as finished_at,
+                           count(*)::integer as total_executions,
+                           count(*) filter (where target_account_id is not null)::integer as target_runs,
+                           count(*) filter (where target_account_id is null)::integer as global_jobs,
+                           coalesce(sum(found), 0)::integer as found,
+                           coalesce(sum(new_count), 0)::integer as new_count,
+                           coalesce(sum(processed), 0)::integer as processed,
+                           coalesce(sum(failed), 0)::integer as failed,
+                           bool_or(status in ('queued', 'pending', 'running')) as has_active,
+                           bool_or(status = 'failed') as has_failed,
+                           bool_and(status = 'succeeded') as all_succeeded,
+                           max(coalesce(started_at, created_at)) as sort_at
+                    from pipeline_runs
+                    where platform = %s
+                      and cycle_id is not null
+                    group by cycle_id
+                    order by sort_at desc
+                    limit 20
+                    """,
+                    (platform,),
+                )
+                rows = cursor.fetchall()
+
+        now = datetime.now(UTC)
+        summaries: list[PipelineCycleSummary] = []
+        for row in rows:
+            has_active = bool(row[11])
+            has_failed = bool(row[12])
+            all_succeeded = bool(row[13])
+            status = (
+                "running"
+                if has_active
+                else "failed"
+                if has_failed
+                else "succeeded"
+                if all_succeeded
+                else "mixed"
+            )
+            started_at = row[2]
+            finished_at = None if has_active else row[3]
+            duration = None
+            if started_at is not None:
+                duration = _format_duration(started_at, now if has_active else finished_at or now)
+            summaries.append(
+                PipelineCycleSummary(
+                    cycle_id=row[0],
+                    execution_type=str(row[1]),
+                    status=status,
+                    started_at=started_at,
+                    finished_at=finished_at,
+                    duration=duration,
+                    total_executions=int(row[4] or 0),
+                    target_runs=int(row[5] or 0),
+                    global_jobs=int(row[6] or 0),
+                    found=int(row[7] or 0),
+                    new=int(row[8] or 0),
+                    processed=int(row[9] or 0),
+                    failed=int(row[10] or 0),
+                )
+            )
+        return summaries
 
     def has_running_execution(self, platform: PlatformName, *, job_type: str | None = None) -> bool:
         self.mark_stale_active_executions_failed(platform, job_type=job_type)

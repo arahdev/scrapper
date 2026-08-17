@@ -2,6 +2,7 @@ import { request, withPlatform } from "./client";
 import type {
   ExtractionJobDetailList,
   PipelineActionPayload,
+  PipelineCycleSummary,
   PipelineDispatchResponse,
   PipelineExecutionSummary,
   PipelineStatus,
@@ -28,6 +29,12 @@ export function getLatestExecution(platform: PlatformName) {
 export function getRecentJobs(platform: PlatformName) {
   return request<{ items: PipelineExecutionSummary[] }>(
     withPlatform("/pipelines/instagram/executions", platform),
+  );
+}
+
+export function getRecentCycleSummaries(platform: PlatformName) {
+  return request<{ items: PipelineCycleSummary[] }>(
+    withPlatform("/pipelines/instagram/executions/cycles", platform),
   );
 }
 

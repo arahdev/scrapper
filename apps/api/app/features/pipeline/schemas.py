@@ -154,6 +154,26 @@ class PipelineExecutionListResponse(BaseModel):
     items: list[PipelineExecutionSummary]
 
 
+class PipelineCycleSummary(BaseModel):
+    cycle_id: UUID
+    execution_type: PipelineExecutionType
+    status: str
+    started_at: datetime | None = None
+    finished_at: datetime | None = None
+    duration: str | None = None
+    target_runs: int = 0
+    global_jobs: int = 0
+    total_executions: int = 0
+    found: int = 0
+    new: int = 0
+    processed: int = 0
+    failed: int = 0
+
+
+class PipelineCycleSummaryListResponse(BaseModel):
+    items: list[PipelineCycleSummary]
+
+
 class PipelineDispatchResponse(BaseModel):
     items: list[PipelineExecutionSummary]
     total_targets: int

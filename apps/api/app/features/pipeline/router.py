@@ -6,6 +6,7 @@ from app.clients.worker_client import WorkerClientError
 from app.features.jobs.schemas import ExtractionJobDetailListResponse
 from app.features.pipeline.schemas import (
     PipelineActionRequest,
+    PipelineCycleSummaryListResponse,
     PipelineDispatchResponse,
     PipelineExecutionListResponse,
     PipelineExecutionSummary,
@@ -19,6 +20,7 @@ from app.features.pipeline.service import (
     PipelineConflictError,
     PipelineNotFoundError,
     get_latest_execution as get_latest_execution_service,
+    get_recent_cycle_summaries as get_recent_cycle_summaries_service,
     get_pipeline_status as get_pipeline_status_service,
     get_recent_executions as get_recent_executions_service,
     get_worker_pool_sessions as get_worker_pool_sessions_service,
@@ -73,6 +75,14 @@ def get_recent_executions(platform: PlatformName = "instagram"):
     return success_response(
         get_recent_executions_service(platform),
         message="Riwayat eksekusi pipeline berhasil diambil.",
+    )
+
+
+@router.get("/executions/cycles", response_model=ApiSuccessResponse[PipelineCycleSummaryListResponse])
+def get_recent_cycle_summaries(platform: PlatformName = "instagram"):
+    return success_response(
+        get_recent_cycle_summaries_service(platform),
+        message="Ringkasan siklus pipeline berhasil diambil.",
     )
 
 

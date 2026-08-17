@@ -16,6 +16,7 @@ import type {
   ExtractionJobDetail,
   ExtractionJobDetailList,
   ExtractionConfig,
+  PipelineCycleSummary,
   PipelineStatus,
   PipelineStatusMode,
   PlatformName,
@@ -99,6 +100,7 @@ export type RunningJobsPageProps = {
   pipelineApiUnavailable: boolean;
   selectedExecution: RecentJobRow | null;
   selectedExecutionJobs: ExtractionJobDetailList | null;
+  recentCycleSummaries: PipelineCycleSummary[];
   recentJobRows: RecentJobRow[];
   isExecutionHistoryAutoRefreshing: boolean;
   onSelectExecutionJob: (jobId: string) => void;
@@ -227,6 +229,68 @@ function buildJobColumns(
   ];
 }
 
+function buildCycleColumns(): ColumnsType<PipelineCycleSummary> {
+  return [
+    {
+      title: "Started",
+      dataIndex: "started_at",
+      key: "started_at",
+      render: (value: string | null) => formatDate(value),
+    },
+    {
+      title: "Execution Type",
+      dataIndex: "execution_type",
+      key: "execution_type",
+    },
+    {
+      title: "Status",
+      dataIndex: "status",
+      key: "status",
+      render: (value: string) => renderStatusTag(value),
+    },
+    {
+      title: "Target Runs",
+      dataIndex: "target_runs",
+      key: "target_runs",
+    },
+    {
+      title: "Global Jobs",
+      dataIndex: "global_jobs",
+      key: "global_jobs",
+    },
+    {
+      title: "Executions",
+      dataIndex: "total_executions",
+      key: "total_executions",
+    },
+    {
+      title: "Found",
+      dataIndex: "found",
+      key: "found",
+    },
+    {
+      title: "New",
+      dataIndex: "new",
+      key: "new",
+    },
+    {
+      title: "Processed",
+      dataIndex: "processed",
+      key: "processed",
+    },
+    {
+      title: "Failed",
+      dataIndex: "failed",
+      key: "failed",
+    },
+    {
+      title: "Duration",
+      key: "duration",
+      render: (_, cycle) => cycle.duration || formatDurationFromDates(cycle.started_at, cycle.finished_at),
+    },
+  ];
+}
+
 function buildExtractionJobColumns(): ColumnsType<ExtractionJobDetail> {
   return [
     {
@@ -321,6 +385,7 @@ export default function RunningJobsPage({
   pipelineApiUnavailable,
   selectedExecution,
   selectedExecutionJobs,
+  recentCycleSummaries,
   recentJobRows,
   isExecutionHistoryAutoRefreshing,
   onSelectExecutionJob,
@@ -348,6 +413,7 @@ export default function RunningJobsPage({
     [selectedJobId, onRetryJob, onCopyError],
   );
 
+  const cycleColumns = useMemo(() => buildCycleColumns(), []);
   const extractionJobColumns = useMemo(() => buildExtractionJobColumns(), []);
   const effectiveWorkerTabKey = useMemo(() => {
     if (selectedWorkerTab && workerPoolSessions.some((item) => item.worker_url === selectedWorkerTab)) {
@@ -904,25 +970,41 @@ export default function RunningJobsPage({
             </Title>
           </div>
           <Paragraph className="section-copy">
-            Tabel ini menampilkan riwayat eksekusi dari <span className="inline-code">social_pipeline_executions</span>.
+            Ringkasan siklus menggabungkan semua target dan global jobs, sedangkan history tetap menampilkan row per execution.
           </Paragraph>
         </Flex>
 
-        <Card
-          className="panel-card"
-          extra={isExecutionHistoryAutoRefreshing ? <Tag color="success">Auto refresh active</Tag> : null}
-          title="Execution history"
-        >
-          <Table<RecentJobRow>
-            rowKey="job_id"
-            columns={jobColumns}
-            dataSource={recentJobRows}
-            locale={{ emptyText: "No jobs yet." }}
-            pagination={{ pageSize: 10, showSizeChanger: false }}
-            scroll={{ x: 1200 }}
-            rowClassName={(job) => (job.job_id === selectedJobId ? "ant-table-row-selected" : "")}
-          />
-        </Card>
+        <Flex vertical gap={18}>
+          <Card
+            className="panel-card"
+            extra={isExecutionHistoryAutoRefreshing ? <Tag color="success">Auto refresh active</Tag> : null}
+            title="Cycle summary"
+          >
+            <Table<PipelineCycleSummary>
+              rowKey="cycle_id"
+              columns={cycleColumns}
+              dataSource={recentCycleSummaries}
+              locale={{ emptyText: "Belum ada cycle yang tercatat." }}
+              pagination={{ pageSize: 5, showSizeChanger: false }}
+              scroll={{ x: 1100 }}
+            />
+          </Card>
+
+          <Card
+            className="panel-card"
+            title="Execution history"
+          >
+            <Table<RecentJobRow>
+              rowKey="job_id"
+              columns={jobColumns}
+              dataSource={recentJobRows}
+              locale={{ emptyText: "No jobs yet." }}
+              pagination={{ pageSize: 10, showSizeChanger: false }}
+              scroll={{ x: 1200 }}
+              rowClassName={(job) => (job.job_id === selectedJobId ? "ant-table-row-selected" : "")}
+            />
+          </Card>
+        </Flex>
       </section>
 
       <Modal

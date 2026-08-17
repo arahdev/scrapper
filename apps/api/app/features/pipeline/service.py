@@ -9,6 +9,7 @@ from app.features.jobs.schemas import ExtractionJobDetailListResponse
 from app.features.pipeline.repository import pipeline_store
 from app.features.pipeline.schemas import (
     PipelineActionRequest,
+    PipelineCycleSummaryListResponse,
     PipelineDispatchResponse,
     PipelineExecutionListResponse,
     PipelineExecutionSummary,
@@ -129,6 +130,10 @@ def get_latest_execution(platform) -> PipelineExecutionSummary | None:
 
 def get_recent_executions(platform) -> PipelineExecutionListResponse:
     return PipelineExecutionListResponse(items=pipeline_store.list_executions(platform))
+
+
+def get_recent_cycle_summaries(platform) -> PipelineCycleSummaryListResponse:
+    return PipelineCycleSummaryListResponse(items=pipeline_store.list_cycle_summaries(platform))
 
 
 def get_execution_detail(job_id: UUID, platform) -> PipelineExecutionSummary | None:
