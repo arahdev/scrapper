@@ -496,13 +496,14 @@ def continue_discover_once(
     *,
     assigned_worker: str | None = None,
 ) -> PipelineExecutionSummary:
+    execution_started_at = datetime.now(UTC)
     target = resolve_targets(payload)[0]
     target_account_id = target_account_id_for_persistence(target)
     summary = build_running_execution_summary(
         job_id=execution_id,
         target=target,
         job_type="post",
-        started_at=started_at,
+        started_at=execution_started_at,
         target_account_id=target_account_id,
         assigned_worker=assigned_worker,
         execution_type="manual_once",
@@ -526,7 +527,7 @@ def continue_discover_once(
         _record_failed_execution(
             payload=payload,
             summary=summary.model_copy(update={"failed": 1}),
-            started_at=started_at,
+            started_at=execution_started_at,
             retry_kind="discover-once",
             error=exc,
         )
@@ -538,7 +539,7 @@ def continue_discover_once(
         update={
             "status": job.status,
             "finished_at": finished_at,
-            "duration": format_duration(started_at, finished_at),
+            "duration": format_duration(execution_started_at, finished_at),
             "error_message": job.error,
             "found": found,
             "new": persist_metrics["new"],
@@ -806,11 +807,12 @@ def continue_full_pipeline_once(
     execution_type: str = "manual_once",
     mark_manual_activity: bool = True,
 ) -> None:
+    execution_started_at = datetime.now(UTC)
     try:
         _run_full_pipeline_once(
             payload,
             execution_id=execution_id,
-            started_at=started_at,
+            started_at=execution_started_at,
             assigned_worker=assigned_worker,
             cycle_id=cycle_id,
             execution_type=execution_type,

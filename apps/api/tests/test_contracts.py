@@ -699,17 +699,18 @@ class PipelineOrchestratorOptionTests(unittest.TestCase):
         payload = self._payload()
         cycle_id = uuid4()
         execution_id = uuid4()
-        started_at = datetime.now(UTC)
+        queued_at = datetime.now(UTC) - timedelta(minutes=41)
 
         continue_full_pipeline_once(
             payload,
             execution_id,
-            started_at,
+            queued_at,
             cycle_id=cycle_id,
             execution_type="scheduled",
             mark_manual_activity=False,
         )
 
+        self.assertGreater(_run_full_pipeline_once.call_args.kwargs["started_at"], queued_at)
         self.assertFalse(_run_full_pipeline_once.call_args.kwargs["mark_platform_error"])
         try_finalize_pipeline_cycle.assert_called_once_with(cycle_id, "instagram")
 
