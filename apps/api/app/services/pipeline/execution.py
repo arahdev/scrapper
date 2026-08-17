@@ -815,6 +815,7 @@ def continue_full_pipeline_once(
             cycle_id=cycle_id,
             execution_type=execution_type,
             mark_manual_activity=mark_manual_activity,
+            mark_platform_error=execution_type != "scheduled",
         )
     finally:
         try_finalize_pipeline_cycle(cycle_id, payload.platform)

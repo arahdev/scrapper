@@ -27,6 +27,8 @@ def _row_to_status(row: tuple[object, ...] | None) -> PipelineStatusResponse:
         interval_label=row[4],
         message=row[5],
     )
+
+
 class DatabasePipelineStore:
     @property
     def _auto_interval(self) -> timedelta:
@@ -139,7 +141,14 @@ class DatabasePipelineStore:
 
     def mark_error(self, platform: PlatformName, message: str) -> PipelineStatusResponse:
         current = self.get_status(platform)
-        status = current.model_copy(update={"mode": "error", "message": message})
+        keep_auto_running = current.next_scheduled_run_at is not None
+        status = current.model_copy(
+            update={
+                "mode": "auto_running" if keep_auto_running else "error",
+                "interval_label": self._auto_interval_label if keep_auto_running else current.interval_label,
+                "message": message,
+            }
+        )
         return self._upsert_status(platform, status)
 
     def claim_due_auto_run(
@@ -153,13 +162,14 @@ class DatabasePipelineStore:
                 cursor.execute(
                     """
                     update pipeline_statuses
-                    set last_scheduled_run_at = %s,
+                    set mode = 'auto_running',
+                        last_scheduled_run_at = %s,
                         next_scheduled_run_at = %s,
                         interval_label = %s,
                         message = %s,
                         updated_at = %s
                     where platform = %s
-                      and mode = 'auto_running'
+                      and mode in ('auto_running', 'error')
                       and next_scheduled_run_at is not null
                       and next_scheduled_run_at <= %s
                       and auto_payload_json is not null
@@ -200,6 +210,49 @@ class DatabasePipelineStore:
             }
         )
         return self._upsert_status(platform, status)
+
+    def mark_stale_active_executions_failed(
+        self,
+        platform: PlatformName | None = None,
+        *,
+        job_type: str | None = None,
+        target_account_ids: list[int] | None = None,
+    ) -> int:
+        stale_after_hours = settings.content_crawl_job_stale_after_hours
+        error_message = (
+            "Marked failed automatically: stale queued/pending/running pipeline run exceeded "
+            f"{stale_after_hours} hours"
+        )
+        with db_connection() as connection:
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    """
+                    update pipeline_runs
+                    set status = 'failed',
+                        finished_at = now(),
+                        updated_at = now(),
+                        error_message = coalesce(error_message, %s),
+                        failed = greatest(coalesce(failed, 0), 1)
+                    where status in ('queued', 'pending', 'running')
+                      and coalesce(started_at, created_at) < now() - (%s * interval '1 hour')
+                      and (%s::text is null or platform = %s)
+                      and (%s::text is null or job_type = %s)
+                      and (%s::bigint[] is null or target_account_id = any(%s::bigint[]))
+                    """,
+                    (
+                        error_message,
+                        stale_after_hours,
+                        platform,
+                        platform,
+                        job_type,
+                        job_type,
+                        target_account_ids,
+                        target_account_ids,
+                    ),
+                )
+                updated_count = cursor.rowcount
+            connection.commit()
+        return updated_count
 
     def record_execution(
         self,
@@ -359,6 +412,7 @@ class DatabasePipelineStore:
         return items[0] if items else None
 
     def has_running_execution(self, platform: PlatformName, *, job_type: str | None = None) -> bool:
+        self.mark_stale_active_executions_failed(platform, job_type=job_type)
         with db_connection() as connection:
             with connection.cursor() as cursor:
                 cursor.execute(
@@ -384,6 +438,11 @@ class DatabasePipelineStore:
     ) -> list[int]:
         if not target_account_ids:
             return []
+        self.mark_stale_active_executions_failed(
+            platform,
+            job_type=job_type,
+            target_account_ids=target_account_ids,
+        )
         with db_connection() as connection:
             with connection.cursor() as cursor:
                 cursor.execute(
@@ -423,6 +482,7 @@ class DatabasePipelineStore:
         cycle_id: UUID,
         platform: PlatformName,
     ) -> PipelineExecutionSummary | None:
+        self.mark_stale_active_executions_failed(platform, job_type="full_pipeline")
         timestamp = datetime.now(UTC)
         job_id = uuid4()
         with db_connection() as connection:
@@ -550,6 +610,8 @@ class DatabasePipelineStore:
         cycle_id: UUID,
         platform: PlatformName,
     ) -> PipelineExecutionSummary | None:
+        self.mark_stale_active_executions_failed(platform, job_type="full_pipeline")
+        self.mark_stale_active_executions_failed(platform, job_type="content_enrichment")
         timestamp = datetime.now(UTC)
         job_id = uuid4()
         with db_connection() as connection:

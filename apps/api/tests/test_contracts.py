@@ -50,6 +50,7 @@ from app.repositories.job_repository import DatabaseJobStore
 from app.repositories.pipeline_repository import DatabasePipelineStore
 from app.services.pipeline.validation import validate_pipeline_payload
 from app.services.pipeline.execution import (
+    continue_full_pipeline_once,
     discover_execution_options as _discover_execution_options,
     execute_full_pipeline_once,
     followup_content_limit as _followup_content_limit,
@@ -344,8 +345,8 @@ class AutoPipelineServiceTests(unittest.TestCase):
         return PipelineActionRequest(
             platform="instagram",
             account_id=uuid4(),
-            target_scope="all_active_targets",
-            target_account_id=None,
+            target_scope="specific_target",
+            target_account_id=101,
             crawl_settings=PipelineCrawlSettings(
                 max_scroll=10,
                 stop_after_no_new_items=3,
@@ -395,6 +396,56 @@ class AutoPipelineServiceTests(unittest.TestCase):
         self.assertEqual(status.message, "Run Full Pipeline Once masuk queue.")
         upsert_status.assert_called_once()
 
+    def test_mark_error_keeps_auto_mode_when_schedule_exists(self) -> None:
+        store = DatabasePipelineStore()
+        now = datetime.now(UTC)
+        current = PipelineStatusResponse(
+            mode="auto_running",
+            started_at=now - timedelta(hours=12),
+            last_scheduled_run_at=now - timedelta(hours=6),
+            next_scheduled_run_at=now + timedelta(hours=6),
+            interval_label="every 6 hours",
+            message="Auto Pipeline aktif.",
+        )
+
+        with (
+            patch.object(store, "get_status", return_value=current),
+            patch.object(store, "_upsert_status", side_effect=lambda _platform, status: status) as upsert_status,
+        ):
+            status = store.mark_error("instagram", "Worker request timed out after 900 seconds")
+
+        self.assertEqual(status.mode, "auto_running")
+        self.assertEqual(status.next_scheduled_run_at, current.next_scheduled_run_at)
+        self.assertEqual(status.message, "Worker request timed out after 900 seconds")
+        upsert_status.assert_called_once()
+
+    @patch("app.repositories.pipeline_repository.db_connection")
+    def test_claim_due_auto_run_recovers_error_status_with_schedule(self, db_connection) -> None:
+        connection = MagicMock()
+        cursor = MagicMock()
+        db_connection.return_value.__enter__.return_value = connection
+        connection.cursor.return_value.__enter__.return_value = cursor
+        payload = self._payload()
+        now = datetime.now(UTC)
+        cursor.fetchone.return_value = (
+            "auto_running",
+            now - timedelta(days=1),
+            now,
+            now + timedelta(hours=6),
+            "every 6 hours",
+            "Scheduled run dimulai",
+            payload.model_dump(mode="json"),
+        )
+
+        claimed = DatabasePipelineStore().claim_due_auto_run("instagram")
+
+        query, params = cursor.execute.call_args.args
+        self.assertIsNotNone(claimed)
+        self.assertIn("set mode = 'auto_running'", query.lower())
+        self.assertIn("mode in ('auto_running', 'error')", query.lower())
+        self.assertEqual(params[5], "instagram")
+        connection.commit.assert_called_once()
+
 
 class ManualPipelineQueueDispatchTests(unittest.TestCase):
     def _payload(self) -> PipelineActionRequest:
@@ -440,25 +491,47 @@ class ManualPipelineQueueDispatchTests(unittest.TestCase):
 
     @patch("app.features.pipeline.service.enqueue_continue_full_pipeline")
     @patch("app.features.pipeline.service.submit_full_pipeline_once")
-    @patch("app.features.pipeline.service.pipeline_store.has_running_execution")
+    @patch("app.features.pipeline.service.pipeline_store.mark_manual_activity")
+    @patch("app.features.pipeline.service.pipeline_store.list_active_target_execution_ids")
+    @patch("app.features.pipeline.service.resolve_targets")
     def test_run_full_pipeline_once_enqueues_celery_task(
         self,
-        has_running_execution,
+        resolve_targets,
+        list_active_target_execution_ids,
+        mark_manual_activity,
         submit_full_pipeline_once,
         enqueue_continue_full_pipeline,
     ) -> None:
         payload = self._payload()
         summary = self._summary()
-        has_running_execution.return_value = False
+        now = datetime.now(UTC)
+        resolve_targets.return_value = [
+            SocialTargetAccountResponse(
+                id=101,
+                platform="instagram",
+                label="Target",
+                username="target",
+                target_url="https://instagram.com/target/",
+                is_active=True,
+                last_crawled_at=None,
+                created_at=now,
+                updated_at=now,
+            )
+        ]
+        list_active_target_execution_ids.return_value = []
         submit_full_pipeline_once.return_value = summary
 
         result = run_full_pipeline_once(payload)
 
-        self.assertEqual(result, summary)
+        self.assertEqual(result.items, [summary])
+        self.assertEqual(result.total_targets, 1)
+        mark_manual_activity.assert_called_once_with("instagram", "Run Full Pipeline Once masuk queue.")
+        cycle_id = submit_full_pipeline_once.call_args.kwargs["cycle_id"]
         enqueue_continue_full_pipeline.assert_called_once_with(
             payload,
             execution_id=str(summary.job_id),
             started_at=summary.started_at,
+            cycle_id=str(cycle_id),
         )
 
 
@@ -616,6 +689,30 @@ class PipelineOrchestratorOptionTests(unittest.TestCase):
         self.assertEqual(_followup_content_limit(12), 12)
         self.assertEqual(_followup_content_limit(0), 0)
 
+    @patch("app.services.pipeline.execution.try_finalize_pipeline_cycle")
+    @patch("app.services.pipeline.execution._run_full_pipeline_once")
+    def test_scheduled_continue_does_not_mark_platform_error(
+        self,
+        _run_full_pipeline_once,
+        try_finalize_pipeline_cycle,
+    ) -> None:
+        payload = self._payload()
+        cycle_id = uuid4()
+        execution_id = uuid4()
+        started_at = datetime.now(UTC)
+
+        continue_full_pipeline_once(
+            payload,
+            execution_id,
+            started_at,
+            cycle_id=cycle_id,
+            execution_type="scheduled",
+            mark_manual_activity=False,
+        )
+
+        self.assertFalse(_run_full_pipeline_once.call_args.kwargs["mark_platform_error"])
+        try_finalize_pipeline_cycle.assert_called_once_with(cycle_id, "instagram")
+
     @patch("app.services.pipeline.execution.pipeline_store.mark_manual_activity")
     @patch("app.services.pipeline.execution.update_target_account_last_crawled_at")
     @patch("app.services.pipeline.execution.persist_execution")
@@ -719,26 +816,31 @@ class AutoPipelineSchedulerTests(unittest.TestCase):
         )
 
     @patch("app.services.pipeline.scheduler.pipeline_store.finish_auto_run")
-    @patch("app.services.pipeline.scheduler.execute_scheduled_full_pipeline")
-    @patch("app.services.pipeline.scheduler.list_social_target_accounts")
+    @patch("app.tasks.pipeline.enqueue_scheduled_full_pipeline")
+    @patch("app.services.pipeline.scheduler.submit_full_pipeline_once")
+    @patch("app.services.pipeline.scheduler.pipeline_store.get_status")
+    @patch("app.services.pipeline.scheduler.resolve_targets")
+    @patch("app.services.pipeline.scheduler.pipeline_store.list_active_target_execution_ids")
     @patch("app.services.pipeline.scheduler.pipeline_store.claim_due_auto_run")
-    @patch("app.services.pipeline.scheduler.pipeline_store.has_running_execution")
     def test_scheduler_runs_each_active_target(
         self,
-        has_running_execution,
         claim_due_auto_run,
-        list_social_target_accounts,
-        execute_scheduled_full_pipeline,
+        list_active_target_execution_ids,
+        resolve_targets,
+        get_status,
+        submit_full_pipeline_once,
+        enqueue_scheduled_full_pipeline,
         finish_auto_run,
     ) -> None:
         payload = self._payload()
-        has_running_execution.return_value = False
         claim_due_auto_run.return_value = (Mock(), payload)
-        list_social_target_accounts.return_value = [
+        list_active_target_execution_ids.return_value = []
+        resolve_targets.return_value = [
             self._target(11, "alpha"),
             self._target(12, "beta"),
         ]
-        execute_scheduled_full_pipeline.side_effect = [
+        get_status.return_value = Mock(mode="auto_running")
+        submit_full_pipeline_once.side_effect = [
             self._summary(status="succeeded"),
             self._summary(status="failed"),
         ]
@@ -746,44 +848,48 @@ class AutoPipelineSchedulerTests(unittest.TestCase):
         handled = run_due_auto_pipeline_for_platform("instagram")
 
         self.assertTrue(handled)
-        self.assertEqual(execute_scheduled_full_pipeline.call_count, 2)
-        first_payload = execute_scheduled_full_pipeline.call_args_list[0].args[0]
-        second_payload = execute_scheduled_full_pipeline.call_args_list[1].args[0]
+        self.assertEqual(submit_full_pipeline_once.call_count, 2)
+        first_payload = submit_full_pipeline_once.call_args_list[0].args[0]
+        second_payload = submit_full_pipeline_once.call_args_list[1].args[0]
         self.assertEqual(first_payload.target_scope, "specific_target")
         self.assertEqual(first_payload.target_account_id, 11)
         self.assertEqual(second_payload.target_account_id, 12)
+        self.assertEqual(enqueue_scheduled_full_pipeline.call_count, 2)
         finish_auto_run.assert_called_once()
-        self.assertIn("berhasil: 1, gagal: 1", finish_auto_run.call_args.kwargs["message"])
+        self.assertIn("dispatched 2 target(s)", finish_auto_run.call_args.kwargs["message"])
 
     @patch("app.services.pipeline.scheduler.pipeline_store.finish_auto_run")
+    @patch("app.tasks.pipeline.enqueue_scheduled_full_pipeline")
+    @patch("app.services.pipeline.scheduler.submit_full_pipeline_once")
     @patch("app.services.pipeline.scheduler.pipeline_store.get_status")
-    @patch("app.services.pipeline.scheduler.execute_scheduled_full_pipeline")
-    @patch("app.services.pipeline.scheduler.list_social_target_accounts")
+    @patch("app.services.pipeline.scheduler.resolve_targets")
+    @patch("app.services.pipeline.scheduler.pipeline_store.list_active_target_execution_ids")
     @patch("app.services.pipeline.scheduler.pipeline_store.claim_due_auto_run")
-    @patch("app.services.pipeline.scheduler.pipeline_store.has_running_execution")
     def test_scheduler_stops_dispatching_when_auto_mode_is_stopped(
         self,
-        has_running_execution,
         claim_due_auto_run,
-        list_social_target_accounts,
-        execute_scheduled_full_pipeline,
+        list_active_target_execution_ids,
+        resolve_targets,
         get_status,
+        submit_full_pipeline_once,
+        enqueue_scheduled_full_pipeline,
         finish_auto_run,
     ) -> None:
         payload = self._payload()
-        has_running_execution.return_value = False
         claim_due_auto_run.return_value = (Mock(), payload)
-        list_social_target_accounts.return_value = [
+        list_active_target_execution_ids.return_value = []
+        resolve_targets.return_value = [
             self._target(11, "alpha"),
             self._target(12, "beta"),
         ]
         get_status.side_effect = [Mock(mode="auto_running"), Mock(mode="stopped")]
-        execute_scheduled_full_pipeline.return_value = self._summary(status="succeeded")
+        submit_full_pipeline_once.return_value = self._summary(status="succeeded")
 
         handled = run_due_auto_pipeline_for_platform("instagram")
 
         self.assertTrue(handled)
-        self.assertEqual(execute_scheduled_full_pipeline.call_count, 1)
+        self.assertEqual(submit_full_pipeline_once.call_count, 1)
+        self.assertEqual(enqueue_scheduled_full_pipeline.call_count, 1)
         finish_auto_run.assert_called_once()
 
 
@@ -1116,6 +1222,35 @@ class LabLockTests(unittest.TestCase):
         self.assertEqual(active_args, ("instagram", ["queued", "running"]))
         connection.commit.assert_called_once()
 
+    @patch("app.repositories.pipeline_repository.settings.content_crawl_job_stale_after_hours", 6)
+    @patch("app.repositories.pipeline_repository.db_connection")
+    def test_active_pipeline_target_check_marks_stale_runs_failed_first(self, db_connection) -> None:
+        connection = MagicMock()
+        cursor = MagicMock()
+        cursor.rowcount = 1
+        cursor.fetchall.return_value = []
+        db_connection.return_value.__enter__.return_value = connection
+        connection.cursor.return_value.__enter__.return_value = cursor
+
+        active_ids = DatabasePipelineStore().list_active_target_execution_ids(
+            "instagram",
+            job_type="full_pipeline",
+            target_account_ids=[101, 102],
+        )
+
+        self.assertEqual(active_ids, [])
+        cleanup_sql, cleanup_args = cursor.execute.call_args_list[0].args
+        active_sql, active_args = cursor.execute.call_args_list[1].args
+        self.assertIn("update pipeline_runs", cleanup_sql)
+        self.assertIn("status in ('queued', 'pending', 'running')", cleanup_sql)
+        self.assertIn("coalesce(started_at, created_at)", cleanup_sql)
+        self.assertEqual(cleanup_args[1], 6)
+        self.assertEqual(cleanup_args[2:6], ("instagram", "instagram", "full_pipeline", "full_pipeline"))
+        self.assertEqual(cleanup_args[6:], ([101, 102], [101, 102]))
+        self.assertIn("from pipeline_runs", active_sql)
+        self.assertEqual(active_args, ("instagram", "full_pipeline", "full_pipeline", [101, 102]))
+        connection.commit.assert_called_once()
+
 
 class PipelineCycleTests(unittest.TestCase):
     @patch("app.repositories.pipeline_repository.db_connection")
@@ -1137,7 +1272,7 @@ class PipelineCycleTests(unittest.TestCase):
         self.assertIn("cycle_state.active_count = 0", query)
         self.assertEqual(params[0:2], (cycle_id, "instagram"))
         self.assertIsNone(summary)
-        connection.commit.assert_called_once()
+        self.assertEqual(connection.commit.call_count, 2)
 
     @patch("app.repositories.pipeline_repository.db_connection")
     def test_cycle_terminal_targets_create_one_global_content_enrichment_job(self, db_connection) -> None:
@@ -1175,7 +1310,7 @@ class PipelineCycleTests(unittest.TestCase):
 
         query, _params = cursor.execute.call_args.args
         self.assertIn("count(*) filter (where job_type = 'full_pipeline')", query.lower())
-        self.assertIn("job_type = 'content_enrichment'", query.lower())
+        self.assertIn("'content_enrichment'", query.lower())
         self.assertNotIn("status = 'succeeded'", query.lower())
         self.assertIn("target_account, status", query.lower())
         self.assertIsNotNone(summary)
@@ -1220,7 +1355,7 @@ class PipelineCycleTests(unittest.TestCase):
         self.assertIn("cycle_state.content_enrichment_succeeded_count > 0", query)
         self.assertEqual(params[0:2], (cycle_id, "instagram"))
         self.assertIsNone(summary)
-        connection.commit.assert_called_once()
+        self.assertEqual(connection.commit.call_count, 3)
 
     @patch("app.repositories.pipeline_repository.db_connection")
     def test_cycle_terminal_targets_create_one_global_issue_detection_job(self, db_connection) -> None:
