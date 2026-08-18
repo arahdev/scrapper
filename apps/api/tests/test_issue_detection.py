@@ -137,6 +137,34 @@ def _earthquake_issue(
     }
 
 
+def _paskibraka_issue(issue_id: int, *, embedding: list[float] | None = None) -> dict:
+    vector = embedding or [1.0, 0.0]
+    return {
+        "id": issue_id,
+        "issue_name": "Pengukuhan Paskibraka 2026 oleh Wapres Gibran",
+        "canonical_event_summary": (
+            "Wakil Presiden Gibran Rakabuming Raka mengukuhkan 76 anggota Paskibraka "
+            "Tingkat Pusat 2026 di Istana Negara, Jakarta."
+        ),
+        "issue_scope": "SPECIFIC_EVENT",
+        "primary_topic": "POLITICS_GOVERNMENT",
+        "subtopic": "GOVERNMENT_ADMINISTRATION",
+        "event_type": "pengukuhan Paskibraka",
+        "main_entity": "Gibran Rakabuming Raka",
+        "related_entities": ["Paskibraka"],
+        "location": "Jakarta",
+        "primary_location": "Jakarta",
+        "locations": ["Jakarta", "Istana Negara"],
+        "event_date": "2026-08-15",
+        "event_start_date": "2026-08-15",
+        "event_end_date": "2026-08-15",
+        "canonical_embedding": vector,
+        "centroid_embedding": vector,
+        "content_count": 4,
+        "member_count": 4,
+    }
+
+
 def _candidate_facts(
     *,
     caption: str,
@@ -652,6 +680,140 @@ class IssueDetectionMathTests(unittest.TestCase):
         assert match is not None
         self.assertEqual(match["issue_id"], 88)
         self.assertFalse(match.get("reopen_candidate", False))
+        list_recent_closed.assert_not_called()
+
+    @patch("app.features.issue_detection.service.list_recent_closed_issues", return_value=[])
+    @patch("app.features.issue_detection.service.list_active_issues")
+    def test_cluster_match_rejects_related_hut_ri_context_for_existing_paskibraka(
+        self,
+        list_active_issues,
+        _list_recent_closed,
+    ) -> None:
+        cluster = IssueCluster(
+            cluster_id="cluster-hut-ri",
+            primary_topic="POLITICS_GOVERNMENT",
+            subtopic="GOVERNMENT_ADMINISTRATION",
+            members=[
+                {
+                    "id": 1,
+                    "embedding": [1.0, 0.0],
+                    "caption_clean": "Agenda pejabat di Jakarta untuk Upacara HUT RI ke-81.",
+                    "main_entity": "Gibran Rakabuming Raka",
+                    "location": "Jakarta",
+                    "event_date": "2026-08-17",
+                },
+                {
+                    "id": 2,
+                    "embedding": [1.0, 0.0],
+                    "caption_clean": "Rangkaian kegiatan pejabat dalam peringatan HUT RI ke-81.",
+                    "main_entity": "Gibran Rakabuming Raka",
+                    "location": "Jakarta",
+                    "event_date": "2026-08-17",
+                },
+                {
+                    "id": 3,
+                    "embedding": [1.0, 0.0],
+                    "caption_clean": "Upacara kemerdekaan RI di Istana pada 17 Agustus 2026.",
+                    "main_entity": "Gibran Rakabuming Raka",
+                    "location": "Jakarta",
+                    "event_date": "2026-08-17",
+                },
+            ],
+            centroid=[1.0, 0.0],
+            cohesion=1.0,
+        )
+        list_active_issues.return_value = [_paskibraka_issue(issue_id=501)]
+
+        match = _best_cluster_issue_match(
+            cluster=cluster,
+            issue_metadata={
+                "issue_name": "Upacara HUT RI ke-81 dan kegiatan pejabat",
+                "issue_scope": "EVENT_SERIES",
+                "event_type": "upacara HUT RI",
+                "main_entity": "Gibran Rakabuming Raka",
+                "location": "Jakarta",
+                "event_date": "2026-08-17",
+                "canonical_event_summary": (
+                    "Rangkaian kegiatan pejabat negara dalam peringatan dan upacara HUT RI ke-81 "
+                    "di Jakarta."
+                ),
+            },
+            representation_embedding=[1.0, 0.0],
+        )
+
+        self.assertIsNotNone(match)
+        assert match is not None
+        self.assertEqual(match["issue_id"], 501)
+        self.assertEqual(match["issue_level_decision"], "RELATED_CONTEXT")
+        self.assertFalse(_is_existing_issue_match_assignable(match))
+
+    @patch("app.features.issue_detection.service.list_recent_closed_issues", return_value=[])
+    @patch("app.features.issue_detection.service.list_active_issues")
+    def test_cluster_match_reuses_same_parent_earthquake_update(
+        self,
+        list_active_issues,
+        list_recent_closed,
+    ) -> None:
+        cluster = IssueCluster(
+            cluster_id="cluster-gempa-ntt",
+            primary_topic="DISASTER",
+            subtopic="EARTHQUAKE",
+            members=[
+                {
+                    "id": 1,
+                    "embedding": [1.0, 0.0],
+                    "caption_clean": "Kerusakan rumah warga akibat gempa M 7,7 di NTT.",
+                    "main_entity": "BNPB",
+                    "location": "NTT",
+                    "event_date": "2026-08-15",
+                },
+                {
+                    "id": 2,
+                    "embedding": [1.0, 0.0],
+                    "caption_clean": "Evakuasi warga setelah gempa magnitudo 7,7 mengguncang NTT.",
+                    "main_entity": "BNPB",
+                    "location": "NTT",
+                    "event_date": "2026-08-15",
+                },
+                {
+                    "id": 3,
+                    "embedding": [1.0, 0.0],
+                    "caption_clean": "Update dampak gempa M7,7 NTT.",
+                    "main_entity": "BMKG",
+                    "location": "NTT",
+                    "event_date": "2026-08-15",
+                },
+            ],
+            centroid=[1.0, 0.0],
+            cohesion=1.0,
+        )
+        list_active_issues.return_value = [
+            _earthquake_issue(
+                issue_id=601,
+                issue_name="Gempa M 7,7 NTT dan peringatan tsunami BMKG",
+                canonical_event_summary="BMKG menerbitkan peringatan tsunami setelah gempa M 7,7 di NTT.",
+            )
+        ]
+
+        match = _best_cluster_issue_match(
+            cluster=cluster,
+            issue_metadata={
+                "issue_name": "Dampak gempa M 7,7 NTT",
+                "issue_scope": "ONGOING_CASE",
+                "event_type": "gempa bumi",
+                "main_entity": "BNPB",
+                "location": "NTT",
+                "event_date": "2026-08-15",
+                "canonical_event_summary": "Kerusakan dan evakuasi warga setelah gempa M 7,7 di NTT.",
+            },
+            representation_embedding=[1.0, 0.0],
+        )
+
+        self.assertIsNotNone(match)
+        assert match is not None
+        self.assertEqual(match["issue_id"], 601)
+        self.assertIn(match["issue_level_decision"], {"SAME_ISSUE", "SAME_CASE_UPDATE"})
+        self.assertTrue(_is_existing_issue_match_assignable(match))
         list_recent_closed.assert_not_called()
 
     @patch("app.features.issue_detection.service.list_recent_closed_issues")
@@ -2134,6 +2296,194 @@ class IssueDetectionServiceTests(unittest.TestCase):
         )
         refresh_metadata.assert_called_once_with(
             issue_id=99,
+            assignment_version=settings.issue_detection_assignment_version,
+        )
+
+    @patch("app.features.issue_detection.service.create_issue", return_value=123)
+    @patch("app.features.issue_detection.service.refresh_issue_metadata")
+    @patch(
+        "app.features.issue_detection.service.apply_issue_assignment_results",
+        return_value={"assigned": 3, "low_confidence": 0, "pending": 0},
+    )
+    @patch("app.features.issue_detection.service.list_recent_closed_issues", return_value=[])
+    @patch("app.features.issue_detection.service.list_active_issues")
+    @patch("app.features.issue_detection.service._encode_texts", return_value=[[1.0, 0.0]])
+    @patch("app.features.issue_detection.service._generate_issue_metadata_with_retries")
+    def test_generate_cluster_creates_new_issue_when_existing_match_is_only_related_context(
+        self,
+        generate_metadata,
+        _encode,
+        list_active_issues,
+        _recent_closed_issues,
+        apply_results,
+        refresh_metadata,
+        create_issue_mock,
+    ) -> None:
+        cluster = IssueCluster(
+            cluster_id="cluster-hut-ri",
+            primary_topic="POLITICS_GOVERNMENT",
+            subtopic="GOVERNMENT_ADMINISTRATION",
+            members=[
+                {
+                    "id": 1,
+                    "caption_clean": "Gibran menghadiri rangkaian Upacara HUT RI ke-81 di Jakarta.",
+                    "embedding": [1.0, 0.0],
+                    "main_entity": "Gibran Rakabuming Raka",
+                    "location": "Jakarta",
+                    "event_date": "2026-08-17",
+                },
+                {
+                    "id": 2,
+                    "caption_clean": "Kegiatan pejabat negara dalam peringatan HUT RI ke-81 di Istana.",
+                    "embedding": [1.0, 0.0],
+                    "main_entity": "Gibran Rakabuming Raka",
+                    "location": "Jakarta",
+                    "event_date": "2026-08-17",
+                },
+                {
+                    "id": 3,
+                    "caption_clean": "Agenda upacara kemerdekaan RI berlangsung di Jakarta.",
+                    "embedding": [1.0, 0.0],
+                    "main_entity": "Gibran Rakabuming Raka",
+                    "location": "Jakarta",
+                    "event_date": "2026-08-17",
+                },
+            ],
+            centroid=[1.0, 0.0],
+            cohesion=1.0,
+        )
+        generate_metadata.return_value = {
+            "issue_name": "Upacara HUT RI ke-81 dan kegiatan pejabat",
+            "issue_scope": "EVENT_SERIES",
+            "is_valid_issue": True,
+            "is_single_event": False,
+            "event_type": "upacara HUT RI",
+            "main_entity": "Gibran Rakabuming Raka",
+            "location": "Jakarta",
+            "event_date": "2026-08-17",
+            "canonical_event_summary": "Rangkaian kegiatan pejabat dalam peringatan HUT RI ke-81 di Jakarta.",
+        }
+        list_active_issues.return_value = [_paskibraka_issue(issue_id=501)]
+
+        result = _generate_issues_from_clusters(
+            payload=IssueDetectionRunRequest(batch_size=10),
+            clusters=[cluster],
+            response_step="generate_issues",
+            llm_client=MagicMock(),
+            job_id=None,
+        )
+
+        self.assertEqual(result.issues_created, 1)
+        create_issue_mock.assert_called_once()
+        self.assertEqual(apply_results.call_args.kwargs["issue_id"], 123)
+        refresh_metadata.assert_called_once_with(
+            issue_id=123,
+            assignment_version=settings.issue_detection_assignment_version,
+            canonical_embedding=[1.0, 0.0],
+        )
+
+    @patch("app.features.issue_detection.service.create_issue")
+    @patch("app.features.issue_detection.service.reopen_closed_issue")
+    @patch("app.features.issue_detection.service.refresh_issue_metadata")
+    @patch("app.features.issue_detection.service.apply_issue_assignment_results")
+    @patch("app.features.issue_detection.service.list_recent_closed_issues", return_value=[])
+    @patch("app.features.issue_detection.service.list_active_issues")
+    @patch("app.features.issue_detection.service._encode_texts", return_value=[[1.0, 0.0]])
+    @patch("app.features.issue_detection.service._generate_issue_metadata_with_retries")
+    def test_generate_cluster_reuses_existing_issue_but_rescores_members_against_target_issue(
+        self,
+        generate_metadata,
+        _encode,
+        list_active_issues,
+        list_recent_closed,
+        apply_results,
+        refresh_metadata,
+        reopen_issue,
+        create_issue_mock,
+    ) -> None:
+        def persist_results(**kwargs):
+            results = kwargs["results"]
+            return {
+                "assigned": sum(1 for item in results if item["assignment_status"] == "ASSIGNED"),
+                "low_confidence": sum(1 for item in results if item["assignment_status"] == "LOW_CONFIDENCE"),
+                "pending": sum(1 for item in results if item["assignment_status"] == "PENDING"),
+            }
+
+        apply_results.side_effect = persist_results
+        cluster = IssueCluster(
+            cluster_id="cluster-gempa-ntt",
+            primary_topic="DISASTER",
+            subtopic="EARTHQUAKE",
+            members=[
+                {
+                    "id": 1,
+                    "caption_clean": "BMKG memperbarui informasi gempa M 7,7 di NTT.",
+                    "embedding": [1.0, 0.0],
+                    "main_entity": "BMKG",
+                    "location": "NTT",
+                    "event_date": "2026-08-15",
+                },
+                {
+                    "id": 2,
+                    "caption_clean": "BNPB mengevakuasi warga setelah gempa magnitudo 7,7 di NTT.",
+                    "embedding": [1.0, 0.0],
+                    "main_entity": "BNPB",
+                    "location": "NTT",
+                    "event_date": "2026-08-15",
+                },
+                {
+                    "id": 3,
+                    "caption_clean": "Pejabat menghadiri upacara HUT RI ke-81 di Jakarta.",
+                    "embedding": [1.0, 0.0],
+                    "main_entity": "Gibran Rakabuming Raka",
+                    "location": "Jakarta",
+                    "event_date": "2026-08-17",
+                },
+            ],
+            centroid=[1.0, 0.0],
+            cohesion=1.0,
+        )
+        generate_metadata.return_value = {
+            "issue_name": "Dampak gempa M 7,7 NTT",
+            "issue_scope": "ONGOING_CASE",
+            "is_valid_issue": True,
+            "is_single_event": False,
+            "event_type": "gempa bumi",
+            "main_entity": "BNPB",
+            "location": "NTT",
+            "event_date": "2026-08-15",
+            "canonical_event_summary": "Kerusakan dan evakuasi warga setelah gempa M 7,7 di NTT.",
+        }
+        list_active_issues.return_value = [
+            _earthquake_issue(
+                issue_id=601,
+                issue_name="Gempa M 7,7 NTT dan peringatan tsunami BMKG",
+                canonical_event_summary="BMKG menerbitkan peringatan tsunami setelah gempa M 7,7 di NTT.",
+            )
+        ]
+
+        result = _generate_issues_from_clusters(
+            payload=IssueDetectionRunRequest(batch_size=10),
+            clusters=[cluster],
+            response_step="generate_issues",
+            llm_client=MagicMock(),
+            job_id=None,
+        )
+
+        self.assertEqual(result.issues_created, 0)
+        self.assertEqual(result.assigned, 2)
+        create_issue_mock.assert_not_called()
+        reopen_issue.assert_not_called()
+        list_recent_closed.assert_not_called()
+        self.assertEqual(apply_results.call_args.kwargs["issue_id"], 601)
+        persisted_results = apply_results.call_args.kwargs["results"]
+        self.assertEqual([item["assignment_status"] for item in persisted_results], ["ASSIGNED", "ASSIGNED", "LOW_CONFIDENCE"])
+        self.assertTrue(all(item["similarity_source"] == "EXISTING_ISSUE_CENTROID" for item in persisted_results))
+        self.assertTrue(
+            all(item["assignment_reason"].startswith("cluster_reused_existing_issue:") for item in persisted_results)
+        )
+        refresh_metadata.assert_called_once_with(
+            issue_id=601,
             assignment_version=settings.issue_detection_assignment_version,
         )
 
