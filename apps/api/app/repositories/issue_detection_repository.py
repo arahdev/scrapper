@@ -160,6 +160,64 @@ def list_issue_detection_jobs(*, platform: str, limit: int = 20) -> list[dict[st
     ]
 
 
+def list_issue_merge_history(*, platform: str, assignment_version: str, limit: int = 50) -> list[dict[str, Any]]:
+    safe_limit = max(1, min(limit, 200))
+    with db_connection() as connection:
+        with connection.cursor() as cursor:
+            cursor.execute(
+                """
+                select
+                    h.id,
+                    h.survivor_issue_id,
+                    survivor.name as survivor_issue_name,
+                    survivor.status as survivor_issue_status,
+                    h.source_issue_id,
+                    source.name as source_issue_name,
+                    source.status as source_issue_status,
+                    h.decision,
+                    h.merge_score,
+                    h.shared_case_anchors,
+                    h.conflict_reasons,
+                    h.reason,
+                    h.created_at
+                from social_issue_merge_history h
+                join social_issues survivor on survivor.id = h.survivor_issue_id
+                join social_issues source on source.id = h.source_issue_id
+                where exists (
+                    select 1
+                    from social_content_issue_assignments ass
+                    join social_contents c on c.id = ass.social_content_id
+                    where ass.issue_id = h.survivor_issue_id
+                      and ass.assignment_version = %s
+                      and ass.assignment_status = 'ASSIGNED'
+                      and c.platform = %s
+                )
+                order by h.created_at desc, h.id desc
+                limit %s
+                """,
+                (assignment_version, platform, safe_limit),
+            )
+            rows = cursor.fetchall()
+    return [
+        {
+            "id": int(row[0]),
+            "survivor_issue_id": int(row[1]),
+            "survivor_issue_name": row[2],
+            "survivor_issue_status": row[3],
+            "source_issue_id": int(row[4]),
+            "source_issue_name": row[5],
+            "source_issue_status": row[6],
+            "decision": row[7],
+            "merge_score": float(row[8]) if row[8] is not None else None,
+            "shared_case_anchors": row[9] or [],
+            "conflict_reasons": row[10] or [],
+            "reason": row[11],
+            "created_at": row[12],
+        }
+        for row in rows
+    ]
+
+
 def get_issue_detection_candidate_diagnostics(
     *,
     platform: str,
@@ -1199,6 +1257,107 @@ def list_merge_candidate_issues(*, window_days: int, limit: int = 200) -> list[d
             "canonical_event_summary": row[17],
             "first_seen_at": row[18],
             "last_seen_at": row[19],
+        }
+        for row in rows
+    ]
+
+
+def list_issue_merge_backfill_candidates(
+    *,
+    platform: str,
+    assignment_version: str,
+    lookback_days: int,
+    include_recent_closed: bool,
+    limit: int = 1000,
+) -> list[dict[str, Any]]:
+    safe_limit = max(2, min(limit, 5000))
+    with db_connection() as connection:
+        with connection.cursor() as cursor:
+            cursor.execute(
+                """
+                select
+                    si.id,
+                    si.centroid_embedding,
+                    si.canonical_embedding,
+                    si.content_count,
+                    si.member_count,
+                    si.name,
+                    si.issue_scope,
+                    si.primary_topic,
+                    si.subtopic,
+                    si.event_type,
+                    si.main_entity,
+                    si.related_entities,
+                    si.location,
+                    si.primary_location,
+                    si.locations,
+                    si.event_date,
+                    si.event_start_date,
+                    si.event_end_date,
+                    si.canonical_event_summary,
+                    si.first_seen_at,
+                    si.last_seen_at,
+                    si.status
+                from social_issues si
+                where si.centroid_embedding is not null
+                  and (
+                    (
+                      si.status in ('ACTIVE', 'COOLING_DOWN')
+                      and si.last_seen_at >= now() - %s::interval
+                    )
+                    or (
+                      %s
+                      and si.status = 'CLOSED'
+                      and si.last_seen_at >= now() - %s::interval
+                    )
+                  )
+                  and exists (
+                    select 1
+                    from social_content_issue_assignments ass
+                    join social_contents c
+                      on c.id = ass.social_content_id
+                     and c.platform = %s
+                    where ass.issue_id = si.id
+                      and ass.assignment_version = %s
+                      and ass.assignment_status = 'ASSIGNED'
+                  )
+                order by si.primary_topic asc, si.subtopic asc nulls last, si.last_seen_at desc, si.id desc
+                limit %s
+                """,
+                (
+                    f"{lookback_days} days",
+                    include_recent_closed,
+                    f"{lookback_days} days",
+                    platform,
+                    assignment_version,
+                    safe_limit,
+                ),
+            )
+            rows = cursor.fetchall()
+    return [
+        {
+            "id": int(row[0]),
+            "centroid_embedding": list(row[1]),
+            "canonical_embedding": list(row[2]) if row[2] is not None else list(row[1]),
+            "content_count": int(row[3] or 0),
+            "member_count": int(row[4] or row[3] or 0),
+            "issue_name": row[5],
+            "issue_scope": row[6],
+            "primary_topic": row[7],
+            "subtopic": row[8],
+            "event_type": row[9],
+            "main_entity": row[10],
+            "related_entities": row[11] or [],
+            "location": row[12],
+            "primary_location": row[13],
+            "locations": row[14] or [],
+            "event_date": row[15],
+            "event_start_date": row[16],
+            "event_end_date": row[17],
+            "canonical_event_summary": row[18],
+            "first_seen_at": row[19],
+            "last_seen_at": row[20],
+            "status": row[21],
         }
         for row in rows
     ]

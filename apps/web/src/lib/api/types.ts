@@ -342,6 +342,7 @@ export type IssueDetectionStep =
   | "cluster_pending_contents"
   | "generate_issues"
   | "generate_cluster_preview_issues"
+  | "merge_issue_backfill"
   | "run_cluster_preview_pipeline"
   | "run_issue_detection_pipeline"
   | "update_issue_lifecycle";
@@ -365,6 +366,14 @@ export type IssueDetectionRunResponse = {
   requested_batch_size: number;
   force_reprocess: boolean;
   backfill_mode: boolean;
+};
+
+export type IssueMergeBackfillResult = {
+  processed_issues: number;
+  candidate_pairs: number;
+  auto_merged: number;
+  do_not_merge: number;
+  failed: number;
 };
 
 export type RejectedClusterSummary = {
@@ -392,6 +401,26 @@ export type IssueDetectionJob = {
 
 export type IssueDetectionJobsResponse = {
   items: IssueDetectionJob[];
+};
+
+export type IssueMergeHistoryItem = {
+  id: number;
+  survivor_issue_id: number;
+  survivor_issue_name: string;
+  survivor_issue_status: string;
+  source_issue_id: number;
+  source_issue_name: string;
+  source_issue_status: string;
+  decision: "AUTO_MERGE" | "MERGE_CANDIDATE" | "DO_NOT_MERGE" | string;
+  merge_score: number | null;
+  shared_case_anchors: string[];
+  conflict_reasons: string[];
+  reason: string | null;
+  created_at: string;
+};
+
+export type IssueMergeHistoryResponse = {
+  items: IssueMergeHistoryItem[];
 };
 
 export type IssueDetectionSummary = {

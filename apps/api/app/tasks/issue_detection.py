@@ -16,6 +16,7 @@ from app.features.issue_detection.service import (
     generate_issues,
     generate_cluster_preview_issues,
     generate_pending_embeddings,
+    merge_issue_backfill,
     run_cluster_preview_pipeline,
     run_issue_detection_pipeline,
     update_issue_lifecycle,
@@ -115,6 +116,8 @@ def _run_tracked_step(task: Any, step: IssuePipelineStep, payload: dict[str, obj
             result = generate_issues(request, job_id=job_id)
         elif step == "generate_cluster_preview_issues":
             result = generate_cluster_preview_issues(request, job_id=job_id)
+        elif step == "merge_issue_backfill":
+            result = merge_issue_backfill(request)
         elif step == "run_issue_detection_pipeline":
             result = run_issue_detection_pipeline(request, job_id=job_id)
         elif step == "run_cluster_preview_pipeline":
@@ -170,6 +173,11 @@ def generate_issues_task(self, payload: dict[str, object]) -> dict[str, object]:
 @celery_app.task(bind=True, name="app.tasks.issue_detection.run_issue_detection_pipeline", **ISSUE_TASK_RETRY_OPTIONS)
 def run_issue_detection_pipeline_task(self, payload: dict[str, object]) -> dict[str, object]:
     return _run_tracked_step(self, "run_issue_detection_pipeline", payload)
+
+
+@celery_app.task(bind=True, name="app.tasks.issue_detection.merge_issue_backfill", **ISSUE_TASK_RETRY_OPTIONS)
+def merge_issue_backfill_task(self, payload: dict[str, object]) -> dict[str, object]:
+    return _run_tracked_step(self, "merge_issue_backfill", payload)
 
 
 @celery_app.task(bind=True, name="app.tasks.issue_detection.run_pipeline_issue_detection", **ISSUE_TASK_RETRY_OPTIONS)

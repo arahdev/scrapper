@@ -1,5 +1,7 @@
 import os
+import json
 import unittest
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 from uuid import uuid4
@@ -52,9 +54,11 @@ from app.features.issue_detection.service import (
     generate_cluster_preview_issues,
     generate_issues,
     get_pending_cluster_preview,
+    merge_issue_backfill,
     run_cluster_preview_pipeline,
     run_issue_detection_pipeline,
 )
+from app.features.issue_detection.router import get_issue_detection_merge_history, run_issue_merge_backfill
 from app.repositories.issue_detection_repository import (
     PROCESSING_STALE_INTERVAL,
     claim_embedding_candidates,
@@ -63,8 +67,11 @@ from app.repositories.issue_detection_repository import (
     has_do_not_merge_history,
     list_active_issues,
     list_cluster_candidates,
+    list_issue_merge_history,
+    list_issue_merge_backfill_candidates,
     list_merge_candidate_issues,
     list_recent_closed_issues,
+    merge_issues,
     reopen_closed_issue,
 )
 from app.tasks.issue_detection import enqueue_issue_detection, enqueue_pipeline_issue_detection
@@ -162,6 +169,20 @@ def _paskibraka_issue(issue_id: int, *, embedding: list[float] | None = None) ->
         "centroid_embedding": vector,
         "content_count": 4,
         "member_count": 4,
+    }
+
+
+def _merge_decision_payload(decision: str = "AUTO_MERGE") -> dict:
+    return {
+        "decision": decision,
+        "merge_score": 0.92,
+        "canonical_similarity": 0.94,
+        "centroid_similarity": 0.93,
+        "shared_case_anchors": ["entity", "location", "event_context"],
+        "conflict_reasons": [],
+        "case_anchor_compatible": True,
+        "same_parent_event": False,
+        "score_components": {},
     }
 
 
@@ -1311,6 +1332,162 @@ class IssueDetectionMathTests(unittest.TestCase):
         self.assertEqual(merged, 0)
         self.assertEqual(candidates.call_args.kwargs["window_days"], 90)
 
+    @patch("app.features.issue_detection.service.merge_issues")
+    @patch("app.features.issue_detection.service.record_issue_merge_decision")
+    @patch("app.features.issue_detection.service._issue_merge_decision", return_value=_merge_decision_payload("AUTO_MERGE"))
+    @patch("app.features.issue_detection.service.has_do_not_merge_history", return_value=False)
+    @patch("app.features.issue_detection.service._issue_merge_backfill_candidate_pairs")
+    @patch("app.features.issue_detection.service.list_issue_merge_backfill_candidates")
+    def test_merge_issue_backfill_auto_merges_active_duplicates(
+        self,
+        list_candidates,
+        pair_candidates,
+        _history,
+        _merge_decision,
+        record_decision,
+        merge_issues_mock,
+    ) -> None:
+        left = {**_raja_juli_issue(issue_id=1), "status": "ACTIVE"}
+        right = {**_raja_juli_issue(issue_id=2), "status": "ACTIVE"}
+        list_candidates.return_value = [left, right]
+        pair_candidates.return_value = [(left, right)]
+
+        result = merge_issue_backfill(IssueDetectionRunRequest(platform="instagram"))
+
+        self.assertEqual(result.processed_issues, 2)
+        self.assertEqual(result.candidate_pairs, 1)
+        self.assertEqual(result.auto_merged, 1)
+        self.assertEqual(result.do_not_merge, 0)
+        merge_issues_mock.assert_called_once()
+        record_decision.assert_not_called()
+
+    @patch("app.features.issue_detection.service.merge_issues")
+    @patch("app.features.issue_detection.service.record_issue_merge_decision")
+    @patch("app.features.issue_detection.service._issue_merge_decision", return_value=_merge_decision_payload("DO_NOT_MERGE"))
+    @patch("app.features.issue_detection.service.has_do_not_merge_history", return_value=False)
+    @patch("app.features.issue_detection.service._issue_merge_backfill_candidate_pairs")
+    @patch("app.features.issue_detection.service.list_issue_merge_backfill_candidates")
+    def test_merge_issue_backfill_records_do_not_merge_for_similar_different_issues(
+        self,
+        list_candidates,
+        pair_candidates,
+        _history,
+        _merge_decision,
+        record_decision,
+        merge_issues_mock,
+    ) -> None:
+        left = {**_raja_juli_issue(issue_id=1), "status": "ACTIVE"}
+        right = {
+            **_raja_juli_issue(issue_id=2),
+            "status": "ACTIVE",
+            "issue_name": "Dugaan korupsi kuota haji",
+            "main_entity": "Yaqut Cholil Qoumas",
+            "location": "Jakarta",
+        }
+        list_candidates.return_value = [left, right]
+        pair_candidates.return_value = [(left, right)]
+
+        result = merge_issue_backfill(IssueDetectionRunRequest(platform="instagram"))
+
+        self.assertEqual(result.auto_merged, 0)
+        self.assertEqual(result.do_not_merge, 1)
+        merge_issues_mock.assert_not_called()
+        record_decision.assert_called_once()
+        self.assertEqual(record_decision.call_args.kwargs["decision"], "DO_NOT_MERGE")
+        self.assertEqual(record_decision.call_args.kwargs["reason"], "merge_backfill_do_not_merge")
+
+    @patch("app.features.issue_detection.service.merge_issues")
+    @patch("app.features.issue_detection.service._issue_merge_decision", return_value=_merge_decision_payload("AUTO_MERGE"))
+    @patch("app.features.issue_detection.service.has_do_not_merge_history", return_value=False)
+    @patch("app.features.issue_detection.service._issue_merge_backfill_candidate_pairs")
+    @patch("app.features.issue_detection.service.list_issue_merge_backfill_candidates")
+    def test_merge_issue_backfill_processes_active_and_cooling_down_duplicates(
+        self,
+        list_candidates,
+        pair_candidates,
+        _history,
+        _merge_decision,
+        merge_issues_mock,
+    ) -> None:
+        left = {**_raja_juli_issue(issue_id=1), "status": "ACTIVE"}
+        right = {**_raja_juli_issue(issue_id=2), "status": "COOLING_DOWN"}
+        list_candidates.return_value = [left, right]
+        pair_candidates.return_value = [(left, right)]
+
+        result = merge_issue_backfill(IssueDetectionRunRequest(platform="instagram"))
+
+        self.assertEqual(result.auto_merged, 1)
+        merge_issues_mock.assert_called_once()
+
+    @patch("app.features.issue_detection.service._issue_merge_backfill_candidate_pairs", return_value=[])
+    @patch("app.features.issue_detection.service.list_issue_merge_backfill_candidates")
+    def test_merge_issue_backfill_excludes_deleted_and_merged_candidates(
+        self,
+        list_candidates,
+        pair_candidates,
+    ) -> None:
+        active = {**_raja_juli_issue(issue_id=1), "status": "ACTIVE"}
+        deleted = {**_raja_juli_issue(issue_id=2), "status": "DELETED"}
+        merged = {**_raja_juli_issue(issue_id=3), "status": "MERGED"}
+        list_candidates.return_value = [active, deleted, merged]
+
+        result = merge_issue_backfill(IssueDetectionRunRequest(platform="instagram"))
+
+        self.assertEqual(result.processed_issues, 1)
+        pair_candidates.assert_called_once()
+        self.assertEqual([issue["id"] for issue in pair_candidates.call_args.args[0]], [1])
+
+    @patch("app.features.issue_detection.service.merge_issues")
+    @patch("app.features.issue_detection.service._issue_merge_decision", return_value=_merge_decision_payload("AUTO_MERGE"))
+    @patch("app.features.issue_detection.service.has_do_not_merge_history", return_value=False)
+    @patch("app.features.issue_detection.service._issue_merge_backfill_candidate_pairs")
+    @patch("app.features.issue_detection.service.list_issue_merge_backfill_candidates")
+    def test_merge_issue_backfill_deduplicates_reverse_pairs_in_same_run(
+        self,
+        list_candidates,
+        pair_candidates,
+        _history,
+        merge_decision,
+        merge_issues_mock,
+    ) -> None:
+        left = {**_raja_juli_issue(issue_id=1), "status": "ACTIVE"}
+        right = {**_raja_juli_issue(issue_id=2), "status": "ACTIVE"}
+        list_candidates.return_value = [left, right]
+        pair_candidates.return_value = [(left, right), (right, left)]
+
+        result = merge_issue_backfill(IssueDetectionRunRequest(platform="instagram"))
+
+        self.assertEqual(result.candidate_pairs, 1)
+        self.assertEqual(result.auto_merged, 1)
+        merge_decision.assert_called_once()
+        merge_issues_mock.assert_called_once()
+
+    @patch("app.features.issue_detection.service.merge_issues")
+    @patch("app.features.issue_detection.service._issue_merge_decision", return_value=_merge_decision_payload("AUTO_MERGE"))
+    @patch("app.features.issue_detection.service.has_do_not_merge_history", return_value=False)
+    @patch("app.features.issue_detection.service._issue_merge_backfill_candidate_pairs")
+    @patch("app.features.issue_detection.service.list_issue_merge_backfill_candidates")
+    def test_merge_issue_backfill_does_not_make_survivor_source_in_same_run(
+        self,
+        list_candidates,
+        pair_candidates,
+        _history,
+        _merge_decision,
+        merge_issues_mock,
+    ) -> None:
+        issue_a = {**_raja_juli_issue(issue_id=1), "status": "ACTIVE", "member_count": 4}
+        issue_b = {**_raja_juli_issue(issue_id=2), "status": "ACTIVE", "member_count": 1}
+        issue_c = {**_raja_juli_issue(issue_id=3), "status": "ACTIVE", "member_count": 8}
+        list_candidates.return_value = [issue_a, issue_b, issue_c]
+        pair_candidates.return_value = [(issue_a, issue_b), (issue_c, issue_a)]
+
+        result = merge_issue_backfill(IssueDetectionRunRequest(platform="instagram"))
+
+        self.assertEqual(result.auto_merged, 1)
+        merge_issues_mock.assert_called_once()
+        self.assertEqual(merge_issues_mock.call_args.kwargs["survivor_issue_id"], 1)
+        self.assertEqual(merge_issues_mock.call_args.kwargs["source_issue_id"], 2)
+
     def test_coerce_datetime_utc_accepts_naive_and_aware(self) -> None:
         dt_module = __import__("datetime")
         naive = dt_module.datetime(2026, 7, 23, 10, 0, 0)
@@ -2020,6 +2197,97 @@ class IssueDetectionRepositoryTests(unittest.TestCase):
         self.assertIn("status in ('active', 'cooling_down')", normalized)
         self.assertNotIn("'closed'", normalized)
         self.assertEqual(params, ("90 days", 20))
+
+    @patch("app.repositories.issue_detection_repository.db_connection")
+    def test_list_issue_merge_backfill_candidates_filters_status_platform_and_closed_window(self, db_connection) -> None:
+        connection = MagicMock()
+        cursor = MagicMock()
+        db_connection.return_value.__enter__.return_value = connection
+        connection.cursor.return_value.__enter__.return_value = cursor
+        cursor.fetchall.return_value = []
+
+        issues = list_issue_merge_backfill_candidates(
+            platform="instagram",
+            assignment_version="issue-assignment-v1",
+            lookback_days=14,
+            include_recent_closed=True,
+            limit=10,
+        )
+
+        query, params = cursor.execute.call_args.args
+        normalized = " ".join(query.lower().split())
+        self.assertEqual(issues, [])
+        self.assertIn("si.status in ('active', 'cooling_down')", normalized)
+        self.assertIn("si.status = 'closed'", normalized)
+        self.assertIn("c.platform = %s", normalized)
+        self.assertIn("ass.assignment_version = %s", normalized)
+        self.assertNotIn("'merged'", normalized)
+        self.assertNotIn("'deleted'", normalized)
+        self.assertEqual(params, ("14 days", True, "14 days", "instagram", "issue-assignment-v1", 10))
+
+    @patch("app.repositories.issue_detection_repository.db_connection")
+    def test_list_issue_merge_history_filters_platform_and_maps_rows(self, db_connection) -> None:
+        connection = MagicMock()
+        cursor = MagicMock()
+        db_connection.return_value.__enter__.return_value = connection
+        connection.cursor.return_value.__enter__.return_value = cursor
+        cursor.fetchall.return_value = [
+            (
+                99,
+                1,
+                "Pengukuhan Paskibraka 2026 oleh Wapres Gibran",
+                "ACTIVE",
+                2,
+                "Paskibraka dikukuhkan Gibran",
+                "MERGED",
+                "AUTO_MERGE",
+                0.91,
+                ["entity", "event_context"],
+                [],
+                "merge_backfill_auto_merge",
+                "2026-08-18T10:00:00+07:00",
+            )
+        ]
+
+        rows = list_issue_merge_history(
+            platform="instagram",
+            assignment_version="issue-assignment-v1",
+            limit=20,
+        )
+
+        query, params = cursor.execute.call_args.args
+        normalized = " ".join(query.lower().split())
+        self.assertIn("from social_issue_merge_history h", normalized)
+        self.assertIn("ass.issue_id = h.survivor_issue_id", normalized)
+        self.assertIn("c.platform = %s", normalized)
+        self.assertEqual(params, ("issue-assignment-v1", "instagram", 20))
+        self.assertEqual(rows[0]["id"], 99)
+        self.assertEqual(rows[0]["decision"], "AUTO_MERGE")
+        self.assertEqual(rows[0]["source_issue_status"], "MERGED")
+        self.assertEqual(rows[0]["shared_case_anchors"], ["entity", "event_context"])
+
+    @patch("app.repositories.issue_detection_repository.db_connection")
+    def test_merge_issues_records_social_issue_merge_history(self, db_connection) -> None:
+        connection = MagicMock()
+        cursor = MagicMock()
+        db_connection.return_value.__enter__.return_value = connection
+        connection.cursor.return_value.__enter__.return_value = cursor
+        cursor.fetchall.return_value = []
+
+        merge_issues(
+            survivor_issue_id=1,
+            source_issue_id=2,
+            assignment_version="issue-assignment-v1",
+            merge_score=0.91,
+            shared_case_anchors=["entity"],
+            conflict_reasons=[],
+            reason="merge_backfill_auto_merge",
+        )
+
+        executed_queries = [" ".join(call.args[0].lower().split()) for call in cursor.execute.call_args_list]
+        self.assertTrue(any("insert into social_issue_merge_history" in query for query in executed_queries))
+        self.assertTrue(any("decision, merge_score" in query for query in executed_queries))
+        connection.commit.assert_called_once()
 
     @patch("app.repositories.issue_detection_repository.db_connection")
     def test_list_recent_closed_issues_uses_reopen_window(self, db_connection) -> None:
@@ -3375,7 +3643,86 @@ class IssueDetectionServiceTests(unittest.TestCase):
         mark_cluster_failed.assert_called_once()
 
 
+class IssueDetectionFrontendStaticTests(unittest.TestCase):
+    def test_issue_detection_page_has_merge_backfill_button_trigger_and_summary(self) -> None:
+        repo_root = Path(__file__).resolve().parents[3]
+        page = (
+            repo_root
+            / "apps"
+            / "web"
+            / "src"
+            / "features"
+            / "issue-detection"
+            / "pages"
+            / "IssueDetectionPage.tsx"
+        ).read_text(encoding="utf-8")
+        api = (
+            repo_root
+            / "apps"
+            / "web"
+            / "src"
+            / "lib"
+            / "api"
+            / "issue-detection.ts"
+        ).read_text(encoding="utf-8")
+
+        self.assertIn("Run Merge Issue Backfill?", page)
+        self.assertIn("Run Backfill", page)
+        self.assertIn("Merge Issue Backfill", page)
+        self.assertIn("runIssueMergeBackfill", page)
+        self.assertIn("getIssueMergeHistory", page)
+        self.assertIn("merge-history", page)
+        self.assertIn("Refresh History", page)
+        self.assertIn("processed_issues", page)
+        self.assertIn("candidate_pairs", page)
+        self.assertIn("auto_merged", page)
+        self.assertIn("do_not_merge", page)
+        self.assertIn("/issue-detection/merge-backfill", api)
+        self.assertIn("/issue-detection/merge-history", api)
+
+
 class IssueDetectionTaskTests(unittest.TestCase):
+    @patch(
+        "app.features.issue_detection.router.list_issue_merge_history",
+        return_value=[
+            {
+                "id": 1,
+                "survivor_issue_id": 10,
+                "survivor_issue_name": "Issue survivor",
+                "survivor_issue_status": "ACTIVE",
+                "source_issue_id": 11,
+                "source_issue_name": "Issue source",
+                "source_issue_status": "MERGED",
+                "decision": "AUTO_MERGE",
+                "merge_score": 0.92,
+                "shared_case_anchors": ["entity"],
+                "conflict_reasons": [],
+                "reason": "merge_backfill_auto_merge",
+                "created_at": "2026-08-18T10:00:00+07:00",
+            }
+        ],
+    )
+    def test_get_issue_detection_merge_history_endpoint_returns_audit_rows(self, list_history) -> None:
+        response = get_issue_detection_merge_history(platform="instagram", limit=25)
+        body = json.loads(response.body)
+
+        list_history.assert_called_once()
+        self.assertEqual(list_history.call_args.kwargs["platform"], "instagram")
+        self.assertEqual(list_history.call_args.kwargs["limit"], 25)
+        self.assertEqual(body["data"]["items"][0]["decision"], "AUTO_MERGE")
+        self.assertEqual(body["data"]["items"][0]["source_issue_id"], 11)
+
+    @patch("app.features.issue_detection.router.enqueue_issue_detection", return_value="task-backfill")
+    def test_run_issue_merge_backfill_endpoint_dispatches_tracked_job(self, enqueue) -> None:
+        response = run_issue_merge_backfill(IssueDetectionRunRequest(platform="instagram", batch_size=25))
+        body = json.loads(response.body)
+
+        enqueue.assert_called_once()
+        self.assertEqual(enqueue.call_args.args[0], "merge_issue_backfill")
+        self.assertEqual(body["data"]["task_id"], "task-backfill")
+        self.assertEqual(body["data"]["step"], "merge_issue_backfill")
+        self.assertEqual(body["data"]["requested_batch_size"], 25)
+
     @patch("app.tasks.issue_detection.run_issue_detection_step_task.delay")
     def test_enqueue_issue_detection_returns_task_id(self, delay) -> None:
         delay.return_value = SimpleNamespace(id="task-issue")

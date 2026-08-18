@@ -6,6 +6,8 @@ from app.features.issue_detection.schemas import (
     IssueDetectionDispatchResponse,
     IssueDetectionJob,
     IssueDetectionJobsResponse,
+    IssueMergeHistoryItem,
+    IssueMergeHistoryResponse,
     PendingClusterPreviewDetailResponse,
     PendingClusterPreviewResponse,
     IssueDetectionRunRequest,
@@ -28,6 +30,7 @@ from app.repositories.issue_detection_repository import (
     delete_social_issue,
     get_issue_detection_status_summary,
     list_issue_detection_jobs,
+    list_issue_merge_history,
     list_social_issues,
     SocialIssueNotFoundError,
 )
@@ -56,6 +59,22 @@ def run_issue_detection_step(step: IssuePipelineStep, payload: IssueDetectionRun
     )
 
 
+@router.post("/merge-backfill", response_model=ApiSuccessResponse[IssueDetectionDispatchResponse])
+def run_issue_merge_backfill(payload: IssueDetectionRunRequest):
+    step: IssuePipelineStep = "merge_issue_backfill"
+    task_id = enqueue_issue_detection(step, payload)
+    return success_response(
+        IssueDetectionDispatchResponse(
+            task_id=task_id,
+            step=step,
+            requested_batch_size=payload.batch_size,
+            force_reprocess=payload.force_reprocess,
+            backfill_mode=payload.backfill_mode,
+        ),
+        message="Merge issue backfill berhasil masuk queue.",
+    )
+
+
 @router.get("/jobs", response_model=ApiSuccessResponse[IssueDetectionJobsResponse])
 def get_issue_detection_jobs(platform: PlatformName = "instagram", limit: int = 20):
     safe_limit = max(1, min(limit, 100))
@@ -64,6 +83,23 @@ def get_issue_detection_jobs(platform: PlatformName = "instagram", limit: int = 
             items=[
                 IssueDetectionJob(**item)
                 for item in list_issue_detection_jobs(platform=platform, limit=safe_limit)
+            ]
+        )
+    )
+
+
+@router.get("/merge-history", response_model=ApiSuccessResponse[IssueMergeHistoryResponse])
+def get_issue_detection_merge_history(platform: PlatformName = "instagram", limit: int = 50):
+    safe_limit = max(1, min(limit, 200))
+    return success_response(
+        IssueMergeHistoryResponse(
+            items=[
+                IssueMergeHistoryItem(**item)
+                for item in list_issue_merge_history(
+                    platform=platform,
+                    assignment_version=settings.issue_detection_assignment_version,
+                    limit=safe_limit,
+                )
             ]
         )
     )

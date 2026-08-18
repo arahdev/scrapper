@@ -10,7 +10,7 @@ import {
   PlayCircleOutlined,
   ReloadOutlined,
 } from "@ant-design/icons";
-import { Alert, Button, Card, Checkbox, Col, Collapse, Descriptions, Drawer, Flex, Form, InputNumber, Row, Space, Table, Tabs, Tag, Typography } from "antd";
+import { Alert, Button, Card, Checkbox, Col, Collapse, Descriptions, Drawer, Flex, Form, InputNumber, Modal, Row, Space, Table, Tabs, Tag, Typography } from "antd";
 import type { ColumnsType } from "antd/es/table";
 import ReactECharts from "echarts-for-react";
 
@@ -22,8 +22,12 @@ import {
   getSocialIssueDetail,
   getIssueDetectionJobs,
   getIssueDetectionStatus,
+  getIssueMergeHistory,
   listSocialIssues,
+  runIssueMergeBackfill,
   runIssueDetectionStep,
+  type IssueMergeHistoryItem,
+  type IssueMergeBackfillResult,
   type PendingClusterPreviewDetail,
   type PendingClusterPreview,
   type PendingClusterPreviewItem,
@@ -85,6 +89,9 @@ function stepLabel(step: IssueDetectionStep) {
   if (step === "run_issue_detection_pipeline") {
     return "Run Full Issue Detection";
   }
+  if (step === "merge_issue_backfill") {
+    return "Merge Issue Backfill";
+  }
   if (step === "generate_cluster_preview_issues") {
     return "Generate Preview Cluster Issues";
   }
@@ -130,6 +137,19 @@ function clusterStatusColor(status: string) {
   return "default";
 }
 
+function mergeDecisionColor(decision: string) {
+  if (decision === "AUTO_MERGE") {
+    return "success";
+  }
+  if (decision === "DO_NOT_MERGE") {
+    return "warning";
+  }
+  if (decision === "MERGE_CANDIDATE") {
+    return "processing";
+  }
+  return "default";
+}
+
 function formatMetric(value: number | null | undefined, digits = 4) {
   return value == null ? "-" : value.toFixed(digits);
 }
@@ -161,6 +181,20 @@ function rejectedClustersFromJob(job: IssueDetectionJob): RejectedClusterSummary
     .filter((item) => item.cluster_id);
 }
 
+function mergeBackfillResultFromJob(job: IssueDetectionJob | null | undefined): IssueMergeBackfillResult | null {
+  const result = job?.result;
+  if (!result) {
+    return null;
+  }
+  return {
+    processed_issues: Number(result.processed_issues || 0),
+    candidate_pairs: Number(result.candidate_pairs || 0),
+    auto_merged: Number(result.auto_merged || 0),
+    do_not_merge: Number(result.do_not_merge || 0),
+    failed: Number(result.failed || 0),
+  };
+}
+
 function formatClusterBadge(index: number) {
   return `Cluster ${String(index + 1).padStart(2, "0")}`;
 }
@@ -179,8 +213,10 @@ export default function IssueDetectionPage({
   const [trackedTaskId, setTrackedTaskId] = useState<string | null>(null);
   const [status, setStatus] = useState<IssueDetectionStatus | null>(null);
   const [jobs, setJobs] = useState<IssueDetectionJob[]>([]);
+  const [mergeHistory, setMergeHistory] = useState<IssueMergeHistoryItem[]>([]);
   const [issues, setIssues] = useState<SocialIssueListItem[]>([]);
   const [issuesLoading, setIssuesLoading] = useState(false);
+  const [mergeHistoryLoading, setMergeHistoryLoading] = useState(false);
   const [clusterPreview, setClusterPreview] = useState<PendingClusterPreview | null>(null);
   const [clusterPreviewLoading, setClusterPreviewLoading] = useState(false);
   const [selectedPreviewClusterIds, setSelectedPreviewClusterIds] = useState<string[]>([]);
@@ -223,6 +259,19 @@ export default function IssueDetectionPage({
   const selectedPlatformLabel = useMemo(
     () => platformLabel(activePlatform, platforms),
     [activePlatform, platforms],
+  );
+  const latestMergeBackfillJob = useMemo(
+    () => jobs.find((job) => job.step === "merge_issue_backfill" && job.status === "SUCCEEDED" && job.result) ?? null,
+    [jobs],
+  );
+  const latestMergeBackfillResult = useMemo(
+    () => mergeBackfillResultFromJob(latestMergeBackfillJob),
+    [latestMergeBackfillJob],
+  );
+  const mergeBackfillRunning = Boolean(
+    runningStep === "merge_issue_backfill" ||
+      (trackedTaskId && lastResponse?.step === "merge_issue_backfill") ||
+      jobs.some((job) => job.step === "merge_issue_backfill" && (job.status === "RUNNING" || job.status === "RETRYING")),
   );
 
   const jobColumns = useMemo<ColumnsType<IssueDetectionJob>>(
@@ -278,6 +327,78 @@ export default function IssueDetectionPage({
       {
         title: "Started",
         dataIndex: "started_at",
+        render: (value: string) => new Date(value).toLocaleString(),
+      },
+    ],
+    [],
+  );
+
+  const mergeHistoryColumns = useMemo<ColumnsType<IssueMergeHistoryItem>>(
+    () => [
+      {
+        title: "Decision",
+        dataIndex: "decision",
+        width: 150,
+        render: (value: string) => <Tag color={mergeDecisionColor(value)}>{value}</Tag>,
+      },
+      {
+        title: "Survivor",
+        key: "survivor",
+        render: (_value, item) => (
+          <Flex vertical gap={2}>
+            <Text strong>#{item.survivor_issue_id}</Text>
+            <Text style={{ maxWidth: 320 }} ellipsis>
+              {item.survivor_issue_name}
+            </Text>
+            <Tag>{item.survivor_issue_status}</Tag>
+          </Flex>
+        ),
+      },
+      {
+        title: "Source",
+        key: "source",
+        render: (_value, item) => (
+          <Flex vertical gap={2}>
+            <Text strong>#{item.source_issue_id}</Text>
+            <Text style={{ maxWidth: 320 }} ellipsis>
+              {item.source_issue_name}
+            </Text>
+            <Tag>{item.source_issue_status}</Tag>
+          </Flex>
+        ),
+      },
+      {
+        title: "Score",
+        dataIndex: "merge_score",
+        width: 100,
+        render: (value: number | null) => formatMetric(value, 4),
+      },
+      {
+        title: "Anchors",
+        dataIndex: "shared_case_anchors",
+        width: 220,
+        render: (value: string[]) =>
+          value.length ? (
+            <Space size={[4, 4]} wrap>
+              {value.slice(0, 4).map((item) => (
+                <Tag key={item}>{item}</Tag>
+              ))}
+              {value.length > 4 ? <Tag>+{value.length - 4}</Tag> : null}
+            </Space>
+          ) : (
+            "-"
+          ),
+      },
+      {
+        title: "Reason",
+        dataIndex: "reason",
+        ellipsis: true,
+        render: (value: string | null) => value || "-",
+      },
+      {
+        title: "Created",
+        dataIndex: "created_at",
+        width: 180,
         render: (value: string) => new Date(value).toLocaleString(),
       },
     ],
@@ -821,6 +942,7 @@ export default function IssueDetectionPage({
       setTrackedTaskId(response.task_id);
       void refreshStatus();
       void refreshJobs();
+      void refreshMergeHistory();
       void refreshIssues();
       void refreshClusterPreview();
     } catch (exc) {
@@ -828,6 +950,40 @@ export default function IssueDetectionPage({
     } finally {
       setRunningStep(null);
     }
+  }
+
+  function handleRunMergeBackfill() {
+    Modal.confirm({
+      title: "Run Merge Issue Backfill?",
+      content:
+        "Sistem akan mengecek ulang issue existing untuk mencari duplicate yang mungkin terlewat pada incremental merge.",
+      okText: "Run Backfill",
+      cancelText: "Cancel",
+      onOk: async () => {
+        const step: IssueDetectionStep = "merge_issue_backfill";
+        setRunningStep(step);
+        setError(null);
+        setLastResponse(null);
+        try {
+          const response = await runIssueMergeBackfill({
+            platform: activePlatform,
+            batch_size: batchSize,
+            force_reprocess: forceReprocess,
+            backfill_mode: backfillMode,
+          });
+          setLastResponse(response);
+          setTrackedTaskId(response.task_id);
+          void refreshJobs();
+          void refreshMergeHistory();
+          void refreshIssues();
+          void refreshStatus();
+        } catch (exc) {
+          setError(exc instanceof Error ? exc.message : "Merge issue backfill gagal dijalankan.");
+        } finally {
+          setRunningStep(null);
+        }
+      },
+    });
   }
 
   async function refreshJobs() {
@@ -839,6 +995,18 @@ export default function IssueDetectionPage({
       // Keep the run controls usable even if job history is temporarily unavailable.
     } finally {
       setJobsLoading(false);
+    }
+  }
+
+  async function refreshMergeHistory() {
+    setMergeHistoryLoading(true);
+    try {
+      const response = await getIssueMergeHistory(activePlatform, 50);
+      setMergeHistory(response.items);
+    } catch {
+      // Keep issue operations usable if merge history is temporarily unavailable.
+    } finally {
+      setMergeHistoryLoading(false);
     }
   }
 
@@ -950,6 +1118,7 @@ export default function IssueDetectionPage({
       }
       void refreshStatus();
       void refreshClusterPreview();
+      void refreshMergeHistory();
     } catch (exc) {
       setError(exc instanceof Error ? exc.message : "Gagal menghapus issue.");
     } finally {
@@ -960,6 +1129,7 @@ export default function IssueDetectionPage({
   useEffect(() => {
     void refreshStatus();
     void refreshJobs();
+    void refreshMergeHistory();
     void refreshIssues();
     void refreshClusterPreview();
     setSelectedIssue(null);
@@ -988,11 +1158,14 @@ export default function IssueDetectionPage({
         window.clearInterval(interval);
         setTrackedTaskId(null);
         void refreshStatus();
+        void refreshMergeHistory();
         void refreshIssues();
         void refreshClusterPreview();
         if (trackedJob.step === "run_cluster_preview_pipeline") {
           setActiveTab("cluster-preview");
         } else if (trackedJob.step === "run_issue_detection_pipeline") {
+          setActiveTab("issues");
+        } else if (trackedJob.step === "merge_issue_backfill") {
           setActiveTab("issues");
         }
       } catch {
@@ -1114,6 +1287,16 @@ export default function IssueDetectionPage({
                       </Form.Item>
                       <Form.Item>
                         <Button
+                          icon={<NodeIndexOutlined />}
+                          loading={mergeBackfillRunning}
+                          disabled={mergeBackfillRunning || (runningStep !== null && runningStep !== "merge_issue_backfill")}
+                          onClick={handleRunMergeBackfill}
+                        >
+                          Merge Issue Backfill
+                        </Button>
+                      </Form.Item>
+                      <Form.Item>
+                        <Button
                           icon={<BranchesOutlined />}
                           loading={runningStep === "run_cluster_preview_pipeline"}
                           disabled={runningStep !== null && runningStep !== "run_cluster_preview_pipeline"}
@@ -1135,6 +1318,22 @@ export default function IssueDetectionPage({
                     ) : null}
                     {error ? (
                       <Alert type="error" showIcon icon={<CloseCircleOutlined />} message={error} />
+                    ) : null}
+                    {latestMergeBackfillResult ? (
+                      <Alert
+                        type={latestMergeBackfillResult.failed > 0 ? "warning" : "success"}
+                        showIcon
+                        message="Merge Issue Backfill result"
+                        description={
+                          <Space size={[8, 8]} wrap>
+                            <Tag>Processed issues: {latestMergeBackfillResult.processed_issues}</Tag>
+                            <Tag>Candidate pairs: {latestMergeBackfillResult.candidate_pairs}</Tag>
+                            <Tag color="success">Auto merged: {latestMergeBackfillResult.auto_merged}</Tag>
+                            <Tag color="warning">Do not merge: {latestMergeBackfillResult.do_not_merge}</Tag>
+                            <Tag color={latestMergeBackfillResult.failed > 0 ? "error" : "default"}>Failed: {latestMergeBackfillResult.failed}</Tag>
+                          </Space>
+                        }
+                      />
                     ) : null}
                   </Flex>
                 </Card>
@@ -1344,6 +1543,31 @@ export default function IssueDetectionPage({
                   columns={issueColumns}
                   pagination={{ pageSize: 10 }}
                   scroll={{ x: 980 }}
+                />
+              </Card>
+            ),
+          },
+          {
+            key: "merge-history",
+            label: "Merge History",
+            children: (
+              <Card
+                className="panel-card"
+                title="Merge History"
+                extra={
+                  <Button icon={<ReloadOutlined />} loading={mergeHistoryLoading} onClick={() => void refreshMergeHistory()}>
+                    Refresh History
+                  </Button>
+                }
+              >
+                <Table
+                  rowKey="id"
+                  size="small"
+                  loading={mergeHistoryLoading}
+                  dataSource={mergeHistory}
+                  columns={mergeHistoryColumns}
+                  pagination={{ pageSize: 10 }}
+                  scroll={{ x: 1120 }}
                 />
               </Card>
             ),

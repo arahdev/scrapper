@@ -122,6 +122,9 @@ class Settings(BaseSettings):
     issue_detection_max_retries: int = 2
     issue_detection_cooling_down_after_hours: int = 24
     issue_detection_close_after_hours: int = 72
+    issue_merge_backfill_lookback_days: int = 14
+    issue_merge_backfill_include_recent_closed: bool = False
+    issue_merge_backfill_top_k: int = 10
 
     model_config = SettingsConfigDict(
         env_file=".env",
@@ -334,6 +337,10 @@ class Settings(BaseSettings):
             raise ValueError("ISSUE_DETECTION_COOLING_DOWN_AFTER_HOURS minimal 1.")
         if self.issue_detection_close_after_hours <= self.issue_detection_cooling_down_after_hours:
             raise ValueError("ISSUE_DETECTION_CLOSE_AFTER_HOURS harus lebih besar dari ISSUE_DETECTION_COOLING_DOWN_AFTER_HOURS.")
+        if self.issue_merge_backfill_lookback_days < 1:
+            raise ValueError("ISSUE_MERGE_BACKFILL_LOOKBACK_DAYS minimal 1.")
+        if self.issue_merge_backfill_top_k < 1:
+            raise ValueError("ISSUE_MERGE_BACKFILL_TOP_K minimal 1.")
         if self.media_use_minio:
             if not self.minio_endpoint.strip():
                 raise ValueError("MINIO_ENDPOINT wajib diisi saat MEDIA_USE_MINIO=true.")

@@ -15,6 +15,7 @@ IssuePipelineStep = Literal[
     "cluster_pending_contents",
     "generate_issues",
     "generate_cluster_preview_issues",
+    "merge_issue_backfill",
     "run_cluster_preview_pipeline",
     "run_issue_detection_pipeline",
     "update_issue_lifecycle",
@@ -49,6 +50,10 @@ class IssueDetectionRunResponse(BaseModel):
     clusters: int = 0
     issues_created: int = 0
     issues_updated: int = 0
+    processed_issues: int = 0
+    candidate_pairs: int = 0
+    auto_merged: int = 0
+    do_not_merge: int = 0
     rejected_clusters: list[RejectedClusterSummary] = Field(default_factory=list)
 
 
@@ -80,6 +85,26 @@ class IssueDetectionJob(BaseModel):
 
 class IssueDetectionJobsResponse(BaseModel):
     items: list[IssueDetectionJob]
+
+
+class IssueMergeHistoryItem(BaseModel):
+    id: int
+    survivor_issue_id: int
+    survivor_issue_name: str
+    survivor_issue_status: str
+    source_issue_id: int
+    source_issue_name: str
+    source_issue_status: str
+    decision: str
+    merge_score: float | None = None
+    shared_case_anchors: list[str] = Field(default_factory=list)
+    conflict_reasons: list[str] = Field(default_factory=list)
+    reason: str | None = None
+    created_at: datetime
+
+
+class IssueMergeHistoryResponse(BaseModel):
+    items: list[IssueMergeHistoryItem]
 
 
 class IssueDetectionSummary(BaseModel):

@@ -44,6 +44,7 @@ from app.repositories.issue_detection_repository import (
     list_cluster_candidates,
     list_cluster_member_fingerprint_statuses,
     list_cluster_preview_snapshots,
+    list_issue_merge_backfill_candidates,
     list_merge_candidate_issues,
     list_pending_clusters,
     list_recent_closed_issues,
@@ -1279,73 +1280,331 @@ def detect_and_merge_existing_issues(*, llm_client: LlmClient | None = None) -> 
         for right in issues[left_index + 1 :]:
             if int(right["id"]) in consumed:
                 continue
-            if has_do_not_merge_history(left_issue_id=int(left["id"]), right_issue_id=int(right["id"])):
-                logger.warning(
-                    "Issue detection merge skipped by do-not-merge history: left_issue_id=%s right_issue_id=%s",
-                    left["id"],
-                    right["id"],
-                )
-                continue
-            decision = _issue_merge_decision(left, right)
-            logger.warning(
-                "Issue detection merge candidate scored: left_issue_id=%s right_issue_id=%s merge_score=%.4f canonical_similarity=%.4f centroid_similarity=%.4f score_components=%s shared_case_anchors=%s conflict_reasons=%s decision=%s",
-                left["id"],
-                right["id"],
-                decision["merge_score"],
-                decision["canonical_similarity"],
-                decision["centroid_similarity"],
-                decision.get("score_components") or {},
-                decision["shared_case_anchors"],
-                decision["conflict_reasons"],
-                decision["decision"],
+            outcome = _evaluate_issue_merge_pair(
+                left,
+                right,
+                llm_client=llm_client,
+                auto_merge_reason="auto_merge_by_embedding_and_metadata",
+                llm_auto_merge_reason="llm_validated_ambiguous_merge",
+                record_final_do_not_merge=False,
+                do_not_merge_reason="incremental_merge_do_not_merge",
             )
-            if decision["decision"] == "AUTO_MERGE":
-                survivor, source = _choose_merge_survivor(left, right)
-                merge_issues(
-                    survivor_issue_id=int(survivor["id"]),
-                    source_issue_id=int(source["id"]),
-                    assignment_version=settings.issue_detection_assignment_version,
-                    merge_score=float(decision["merge_score"]),
-                    shared_case_anchors=list(decision["shared_case_anchors"]),
-                    conflict_reasons=list(decision["conflict_reasons"]),
-                    reason="auto_merge_by_embedding_and_metadata",
-                )
-                consumed.add(int(source["id"]))
+            if outcome["action"] == "AUTO_MERGE":
+                consumed.add(int(outcome["source_issue_id"]))
                 merged_count += 1
                 break
-            if decision["decision"] == "MERGE_CANDIDATE":
-                validated_decision = _validate_ambiguous_merge_with_llm(
-                    left=left,
-                    right=right,
-                    decision=decision,
-                    llm_client=llm_client,
-                )
-                if validated_decision == "AUTO_MERGE":
-                    survivor, source = _choose_merge_survivor(left, right)
-                    merge_issues(
-                        survivor_issue_id=int(survivor["id"]),
-                        source_issue_id=int(source["id"]),
-                        assignment_version=settings.issue_detection_assignment_version,
-                        merge_score=float(decision["merge_score"]),
-                        shared_case_anchors=list(decision["shared_case_anchors"]),
-                        conflict_reasons=list(decision["conflict_reasons"]),
-                        reason="llm_validated_ambiguous_merge",
-                    )
-                    consumed.add(int(source["id"]))
-                    merged_count += 1
-                    break
-                record_issue_merge_decision(
-                    left_issue_id=int(left["id"]),
-                    right_issue_id=int(right["id"]),
-                    decision=validated_decision,
-                    merge_score=float(decision["merge_score"]),
-                    shared_case_anchors=list(decision["shared_case_anchors"]),
-                    conflict_reasons=list(decision["conflict_reasons"]),
-                    reason="llm_validated_do_not_merge"
-                    if validated_decision == "DO_NOT_MERGE"
-                    else "ambiguous_merge_requires_validation",
-                )
     return merged_count
+
+
+def merge_issue_backfill(
+    payload: IssueDetectionRunRequest | None = None,
+    *,
+    llm_client: LlmClient | None = None,
+) -> IssueDetectionRunResponse:
+    request = payload or IssueDetectionRunRequest()
+    logger.warning(
+        "Issue merge backfill started: platform=%s lookback_days=%s include_recent_closed=%s top_k=%s",
+        request.platform,
+        settings.issue_merge_backfill_lookback_days,
+        settings.issue_merge_backfill_include_recent_closed,
+        settings.issue_merge_backfill_top_k,
+    )
+    eligible_issues = list_issue_merge_backfill_candidates(
+        platform=request.platform,
+        assignment_version=settings.issue_detection_assignment_version,
+        lookback_days=settings.issue_merge_backfill_lookback_days,
+        include_recent_closed=settings.issue_merge_backfill_include_recent_closed,
+        limit=max(100, settings.issue_detection_max_clusters_per_run * settings.issue_merge_backfill_top_k * 2),
+    )
+    eligible_issues = [
+        issue
+        for issue in eligible_issues
+        if str(issue.get("status") or "") not in {"MERGED", "DELETED"}
+    ]
+    candidate_pairs = _issue_merge_backfill_candidate_pairs(
+        eligible_issues,
+        top_k=settings.issue_merge_backfill_top_k,
+    )
+    seen_pairs: set[tuple[int, int]] = set()
+    consumed_sources: set[int] = set()
+    protected_survivors: set[int] = set()
+    evaluated_pairs = 0
+    auto_merged = 0
+    do_not_merge = 0
+    failed = 0
+    for left, right in candidate_pairs:
+        left_id = int(left["id"])
+        right_id = int(right["id"])
+        pair_key = tuple(sorted((left_id, right_id)))
+        if left_id == right_id or pair_key in seen_pairs:
+            continue
+        seen_pairs.add(pair_key)
+        if left_id in consumed_sources or right_id in consumed_sources:
+            continue
+        if str(left.get("status") or "") in {"MERGED", "DELETED"}:
+            continue
+        if str(right.get("status") or "") in {"MERGED", "DELETED"}:
+            continue
+        try:
+            outcome = _evaluate_issue_merge_pair(
+                left,
+                right,
+                llm_client=llm_client,
+                auto_merge_reason="merge_backfill_auto_merge",
+                llm_auto_merge_reason="merge_backfill_llm_validated_merge",
+                record_final_do_not_merge=True,
+                do_not_merge_reason="merge_backfill_do_not_merge",
+                blocked_source_issue_ids=protected_survivors,
+            )
+        except Exception:
+            failed += 1
+            logger.exception(
+                "Issue merge backfill pair failed: left_issue_id=%s right_issue_id=%s",
+                left_id,
+                right_id,
+            )
+            continue
+        if outcome["action"] in {"SKIPPED_HISTORY", "SKIPPED_CHAIN"}:
+            continue
+        evaluated_pairs += 1
+        if outcome["action"] == "AUTO_MERGE":
+            consumed_sources.add(int(outcome["source_issue_id"]))
+            protected_survivors.add(int(outcome["survivor_issue_id"]))
+            auto_merged += 1
+        elif outcome["action"] == "DO_NOT_MERGE":
+            do_not_merge += 1
+        elif outcome["action"] == "MERGE_CANDIDATE":
+            failed += 1
+    logger.warning(
+        "Issue merge backfill finished: platform=%s processed_issues=%s candidate_pairs=%s auto_merged=%s do_not_merge=%s failed=%s",
+        request.platform,
+        len(eligible_issues),
+        evaluated_pairs,
+        auto_merged,
+        do_not_merge,
+        failed,
+    )
+    return IssueDetectionRunResponse(
+        step="merge_issue_backfill",
+        processed_issues=len(eligible_issues),
+        candidate_pairs=evaluated_pairs,
+        auto_merged=auto_merged,
+        do_not_merge=do_not_merge,
+        failed=failed,
+        issues_updated=auto_merged,
+    )
+
+
+def _evaluate_issue_merge_pair(
+    left: dict[str, Any],
+    right: dict[str, Any],
+    *,
+    llm_client: LlmClient | None,
+    auto_merge_reason: str,
+    llm_auto_merge_reason: str,
+    record_final_do_not_merge: bool,
+    do_not_merge_reason: str,
+    blocked_source_issue_ids: set[int] | None = None,
+) -> dict[str, Any]:
+    left_id = int(left["id"])
+    right_id = int(right["id"])
+    if has_do_not_merge_history(left_issue_id=left_id, right_issue_id=right_id):
+        logger.warning(
+            "Issue detection merge skipped by do-not-merge history: left_issue_id=%s right_issue_id=%s",
+            left_id,
+            right_id,
+        )
+        return {"action": "SKIPPED_HISTORY", "left_issue_id": left_id, "right_issue_id": right_id}
+    decision = _issue_merge_decision(left, right)
+    logger.warning(
+        "Issue detection merge candidate scored: left_issue_id=%s right_issue_id=%s merge_score=%.4f canonical_similarity=%.4f centroid_similarity=%.4f score_components=%s shared_case_anchors=%s conflict_reasons=%s decision=%s",
+        left_id,
+        right_id,
+        decision["merge_score"],
+        decision["canonical_similarity"],
+        decision["centroid_similarity"],
+        decision.get("score_components") or {},
+        decision["shared_case_anchors"],
+        decision["conflict_reasons"],
+        decision["decision"],
+    )
+    if decision["decision"] == "AUTO_MERGE":
+        survivor, source = _choose_merge_survivor(left, right)
+        if blocked_source_issue_ids and int(source["id"]) in blocked_source_issue_ids:
+            logger.warning(
+                "Issue detection merge skipped to avoid inconsistent chain: survivor_issue_id=%s source_issue_id=%s",
+                survivor["id"],
+                source["id"],
+            )
+            return {
+                "action": "SKIPPED_CHAIN",
+                "survivor_issue_id": int(survivor["id"]),
+                "source_issue_id": int(source["id"]),
+            }
+        merge_issues(
+            survivor_issue_id=int(survivor["id"]),
+            source_issue_id=int(source["id"]),
+            assignment_version=settings.issue_detection_assignment_version,
+            merge_score=float(decision["merge_score"]),
+            shared_case_anchors=list(decision["shared_case_anchors"]),
+            conflict_reasons=list(decision["conflict_reasons"]),
+            reason=auto_merge_reason,
+        )
+        return {
+            "action": "AUTO_MERGE",
+            "survivor_issue_id": int(survivor["id"]),
+            "source_issue_id": int(source["id"]),
+        }
+    if decision["decision"] == "MERGE_CANDIDATE":
+        validated_decision = _validate_ambiguous_merge_with_llm(
+            left=left,
+            right=right,
+            decision=decision,
+            llm_client=llm_client,
+        )
+        if validated_decision == "AUTO_MERGE":
+            survivor, source = _choose_merge_survivor(left, right)
+            if blocked_source_issue_ids and int(source["id"]) in blocked_source_issue_ids:
+                logger.warning(
+                    "Issue detection merge skipped to avoid inconsistent chain: survivor_issue_id=%s source_issue_id=%s",
+                    survivor["id"],
+                    source["id"],
+                )
+                return {
+                    "action": "SKIPPED_CHAIN",
+                    "survivor_issue_id": int(survivor["id"]),
+                    "source_issue_id": int(source["id"]),
+                }
+            merge_issues(
+                survivor_issue_id=int(survivor["id"]),
+                source_issue_id=int(source["id"]),
+                assignment_version=settings.issue_detection_assignment_version,
+                merge_score=float(decision["merge_score"]),
+                shared_case_anchors=list(decision["shared_case_anchors"]),
+                conflict_reasons=list(decision["conflict_reasons"]),
+                reason=llm_auto_merge_reason,
+            )
+            return {
+                "action": "AUTO_MERGE",
+                "survivor_issue_id": int(survivor["id"]),
+                "source_issue_id": int(source["id"]),
+            }
+        record_issue_merge_decision(
+            left_issue_id=left_id,
+            right_issue_id=right_id,
+            decision=validated_decision,
+            merge_score=float(decision["merge_score"]),
+            shared_case_anchors=list(decision["shared_case_anchors"]),
+            conflict_reasons=list(decision["conflict_reasons"]),
+            reason="llm_validated_do_not_merge"
+            if validated_decision == "DO_NOT_MERGE"
+            else "ambiguous_merge_requires_validation",
+        )
+        return {
+            "action": "DO_NOT_MERGE" if validated_decision == "DO_NOT_MERGE" else "MERGE_CANDIDATE",
+            "left_issue_id": left_id,
+            "right_issue_id": right_id,
+        }
+    if record_final_do_not_merge:
+        record_issue_merge_decision(
+            left_issue_id=left_id,
+            right_issue_id=right_id,
+            decision="DO_NOT_MERGE",
+            merge_score=float(decision["merge_score"]),
+            shared_case_anchors=list(decision["shared_case_anchors"]),
+            conflict_reasons=list(decision["conflict_reasons"]),
+            reason=do_not_merge_reason,
+        )
+        return {"action": "DO_NOT_MERGE", "left_issue_id": left_id, "right_issue_id": right_id}
+    return {"action": "DO_NOT_MERGE", "left_issue_id": left_id, "right_issue_id": right_id}
+
+
+def _issue_merge_backfill_candidate_pairs(
+    issues: list[dict[str, Any]],
+    *,
+    top_k: int,
+) -> list[tuple[dict[str, Any], dict[str, Any]]]:
+    pairs: list[tuple[dict[str, Any], dict[str, Any]]] = []
+    for topic in sorted({str(issue.get("primary_topic") or "") for issue in issues}):
+        topic_issues = [issue for issue in issues if str(issue.get("primary_topic") or "") == topic]
+        pairs.extend(_issue_merge_backfill_topic_pairs(topic_issues, top_k=top_k))
+    return pairs
+
+
+def _issue_merge_backfill_topic_pairs(
+    issues: list[dict[str, Any]],
+    *,
+    top_k: int,
+) -> list[tuple[dict[str, Any], dict[str, Any]]]:
+    indexed_vectors = [
+        (index, list(issue.get("canonical_embedding") or issue.get("centroid_embedding") or []))
+        for index, issue in enumerate(issues)
+        if issue.get("canonical_embedding") or issue.get("centroid_embedding")
+    ]
+    if len(indexed_vectors) < 2:
+        return []
+    try:
+        import faiss
+        import numpy as np
+    except ImportError:
+        return _issue_merge_backfill_topic_pairs_with_sklearn(issues, indexed_vectors, top_k=top_k)
+    matrix = np.array([vector for _, vector in indexed_vectors], dtype="float32")
+    if matrix.ndim != 2 or matrix.shape[0] < 2:
+        return []
+    faiss.normalize_L2(matrix)
+    index = faiss.IndexFlatIP(matrix.shape[1])
+    index.add(matrix)
+    neighbor_count = min(matrix.shape[0], max(2, top_k + 1))
+    _scores, neighbors = index.search(matrix, neighbor_count)
+    pairs: list[tuple[dict[str, Any], dict[str, Any]]] = []
+    seen: set[tuple[int, int]] = set()
+    for row_index, neighbor_row in enumerate(neighbors):
+        left_issue_index = indexed_vectors[row_index][0]
+        for neighbor_index in neighbor_row:
+            if int(neighbor_index) < 0 or int(neighbor_index) == row_index:
+                continue
+            right_issue_index = indexed_vectors[int(neighbor_index)][0]
+            pair_key = tuple(sorted((int(issues[left_issue_index]["id"]), int(issues[right_issue_index]["id"]))))
+            if pair_key in seen:
+                continue
+            seen.add(pair_key)
+            pairs.append((issues[left_issue_index], issues[right_issue_index]))
+    return pairs
+
+
+def _issue_merge_backfill_topic_pairs_with_sklearn(
+    issues: list[dict[str, Any]],
+    indexed_vectors: list[tuple[int, list[float]]],
+    *,
+    top_k: int,
+) -> list[tuple[dict[str, Any], dict[str, Any]]]:
+    try:
+        import numpy as np
+        from sklearn.neighbors import NearestNeighbors
+    except ImportError as exc:
+        raise IssueDetectionError("FAISS atau scikit-learn dibutuhkan untuk merge issue backfill top-K.") from exc
+    matrix = np.array([vector for _, vector in indexed_vectors], dtype="float32")
+    if matrix.ndim != 2 or matrix.shape[0] < 2:
+        return []
+    logger.warning("Issue merge backfill FAISS unavailable; using sklearn nearest-neighbor top-k.")
+    neighbor_count = min(matrix.shape[0], max(2, top_k + 1))
+    nearest = NearestNeighbors(n_neighbors=neighbor_count, metric="cosine")
+    nearest.fit(matrix)
+    _distances, neighbors = nearest.kneighbors(matrix)
+    pairs: list[tuple[dict[str, Any], dict[str, Any]]] = []
+    seen: set[tuple[int, int]] = set()
+    for row_index, neighbor_row in enumerate(neighbors):
+        left_issue_index = indexed_vectors[row_index][0]
+        for neighbor_index in neighbor_row:
+            if int(neighbor_index) < 0 or int(neighbor_index) == row_index:
+                continue
+            right_issue_index = indexed_vectors[int(neighbor_index)][0]
+            pair_key = tuple(sorted((int(issues[left_issue_index]["id"]), int(issues[right_issue_index]["id"]))))
+            if pair_key in seen:
+                continue
+            seen.add(pair_key)
+            pairs.append((issues[left_issue_index], issues[right_issue_index]))
+    return pairs
 
 
 def _validate_ambiguous_merge_with_llm(
