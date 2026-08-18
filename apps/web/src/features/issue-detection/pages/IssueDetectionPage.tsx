@@ -7,6 +7,7 @@ import {
   DeleteOutlined,
   NodeIndexOutlined,
   EyeOutlined,
+  PlayCircleOutlined,
   ReloadOutlined,
 } from "@ant-design/icons";
 import { Alert, Button, Card, Checkbox, Col, Collapse, Descriptions, Drawer, Flex, Form, InputNumber, Row, Space, Table, Tabs, Tag, Typography } from "antd";
@@ -82,7 +83,7 @@ const STEP_CONFIGS: StepConfig[] = [
 
 function stepLabel(step: IssueDetectionStep) {
   if (step === "run_issue_detection_pipeline") {
-    return "Run Pipeline";
+    return "Run Full Issue Detection";
   }
   if (step === "generate_cluster_preview_issues") {
     return "Generate Preview Cluster Issues";
@@ -991,6 +992,8 @@ export default function IssueDetectionPage({
         void refreshClusterPreview();
         if (trackedJob.step === "run_cluster_preview_pipeline") {
           setActiveTab("cluster-preview");
+        } else if (trackedJob.step === "run_issue_detection_pipeline") {
+          setActiveTab("issues");
         }
       } catch {
         // Keep polling lightweight and silent; manual refresh remains available.
@@ -1081,8 +1084,8 @@ export default function IssueDetectionPage({
                     <Alert
                       type="info"
                       showIcon
-                      message="Flow manual sekarang berhenti di Cluster Preview agar cluster bisa direview sebelum generate issue."
-                      description="Setelah preview terbentuk, buka tab Cluster Preview untuk generate issue dari cluster terpilih atau semua cluster."
+                      message="Pilih mode preview-review atau jalankan full issue detection langsung."
+                      description="Run Until Cluster Preview berhenti setelah clustering untuk review manual. Run Full Issue Detection menjalankan job 5 penuh sampai generate/update issues."
                     />
                     <Form layout="inline">
                       <Form.Item label="Batch Size">
@@ -1100,8 +1103,20 @@ export default function IssueDetectionPage({
                       </Form.Item>
                       <Form.Item>
                         <Button
+                          type="primary"
+                          icon={<PlayCircleOutlined />}
+                          loading={runningStep === "run_issue_detection_pipeline"}
+                          disabled={runningStep !== null && runningStep !== "run_issue_detection_pipeline"}
+                          onClick={() => void handleRun("run_issue_detection_pipeline")}
+                        >
+                          Run Full Issue Detection
+                        </Button>
+                      </Form.Item>
+                      <Form.Item>
+                        <Button
                           icon={<BranchesOutlined />}
                           loading={runningStep === "run_cluster_preview_pipeline"}
+                          disabled={runningStep !== null && runningStep !== "run_cluster_preview_pipeline"}
                           onClick={() => void handleRun("run_cluster_preview_pipeline")}
                         >
                           Run Until Cluster Preview
