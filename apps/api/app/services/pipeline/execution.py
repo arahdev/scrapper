@@ -35,7 +35,6 @@ from app.services.pipeline.helpers import (
     stage5_progress,
 )
 
-MAX_COMMENT_CRAWL_TARGET = 1000
 DEFAULT_INCREMENTAL_EXISTING_LIMIT = 15
 
 
@@ -151,7 +150,7 @@ def comment_execution_options(
     return {
         "auto_scroll_comments": True,
         "target_comment_count": (
-            min(int(comment_count), MAX_COMMENT_CRAWL_TARGET)
+            min(int(comment_count), settings.pipeline_max_comment_crawl_target)
             if comment_count is not None
             else None
         ),

@@ -44,6 +44,7 @@ class Settings(BaseSettings):
     media_image_quality: int = 85
     pipeline_auto_interval_hours: int = 6
     pipeline_scheduler_poll_seconds: int = 60
+    pipeline_max_comment_crawl_target: int = 1000
     pipeline_issue_detection_enabled: bool = True
     pipeline_issue_detection_batch_size: int = 100
     pipeline_issue_detection_force_reprocess: bool = False
@@ -196,6 +197,8 @@ class Settings(BaseSettings):
             raise ValueError("PIPELINE_AUTO_INTERVAL_HOURS minimal 1.")
         if self.pipeline_scheduler_poll_seconds < 1:
             raise ValueError("PIPELINE_SCHEDULER_POLL_SECONDS minimal 1.")
+        if self.pipeline_max_comment_crawl_target < 1:
+            raise ValueError("PIPELINE_MAX_COMMENT_CRAWL_TARGET minimal 1.")
         if self.pipeline_issue_detection_batch_size < 1:
             raise ValueError("PIPELINE_ISSUE_DETECTION_BATCH_SIZE minimal 1.")
         if self.content_crawl_job_stale_after_hours < 1:

@@ -50,6 +50,7 @@ from app.repositories.job_repository import DatabaseJobStore
 from app.repositories.pipeline_repository import DatabasePipelineStore
 from app.services.pipeline.validation import validate_pipeline_payload
 from app.services.pipeline.execution import (
+    comment_execution_options as _comment_execution_options,
     continue_full_pipeline_once,
     discover_execution_options as _discover_execution_options,
     execute_full_pipeline_once,
@@ -684,6 +685,23 @@ class PipelineOrchestratorOptionTests(unittest.TestCase):
         self.assertEqual(options["max_new_posts"], payload.incremental_limits.max_posts)
         self.assertEqual(options["stop_after_existing_items"], 15)
         self.assertEqual(options["known_post_urls"], ["https://instagram.com/p/abc"])
+
+    def test_comment_execution_options_use_configured_target_cap(self) -> None:
+        payload = self._payload()
+
+        with patch("app.services.pipeline.execution.settings.pipeline_max_comment_crawl_target", 250):
+            options = _comment_execution_options(payload, comment_count=1200)
+
+        self.assertEqual(options["target_comment_count"], 250)
+        self.assertEqual(options["max_scroll"], payload.crawl_settings.max_scroll)
+
+    def test_comment_execution_options_keep_smaller_comment_count(self) -> None:
+        payload = self._payload()
+
+        with patch("app.services.pipeline.execution.settings.pipeline_max_comment_crawl_target", 250):
+            options = _comment_execution_options(payload, comment_count=80)
+
+        self.assertEqual(options["target_comment_count"], 80)
 
     def test_followup_limit_uses_discovered_count_when_available(self) -> None:
         self.assertEqual(_followup_content_limit(12), 12)
