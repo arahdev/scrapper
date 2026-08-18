@@ -42,6 +42,8 @@ from app.features.issue_detection.service import (
     _issue_merge_decision,
     _issue_detection_provider_options,
     _issue_metadata_error_kind,
+    _evaluate_issue_merge_pair,
+    _merge_llm_issue_payload,
     _is_closed_issue_reopen_match,
     _is_existing_issue_match_assignable,
     _refine_candidate_clusters,
@@ -169,6 +171,41 @@ def _paskibraka_issue(issue_id: int, *, embedding: list[float] | None = None) ->
         "centroid_embedding": vector,
         "content_count": 4,
         "member_count": 4,
+    }
+
+
+def _specific_event_issue(
+    issue_id: int,
+    *,
+    issue_name: str,
+    canonical_event_summary: str,
+    event_type: str,
+    main_entity: str,
+    location: str = "Jakarta",
+    event_date: str = "2026-08-15",
+    subtopic: str = "GOVERNMENT_ADMINISTRATION",
+    related_entities: list[str] | None = None,
+) -> dict:
+    return {
+        "id": issue_id,
+        "issue_name": issue_name,
+        "canonical_event_summary": canonical_event_summary,
+        "issue_scope": "SPECIFIC_EVENT",
+        "primary_topic": "POLITICS_GOVERNMENT",
+        "subtopic": subtopic,
+        "event_type": event_type,
+        "main_entity": main_entity,
+        "related_entities": related_entities or [],
+        "location": location,
+        "primary_location": location,
+        "locations": [location],
+        "event_date": event_date,
+        "event_start_date": event_date,
+        "event_end_date": event_date,
+        "canonical_embedding": [1.0, 0.0],
+        "centroid_embedding": [1.0, 0.0],
+        "content_count": 3,
+        "member_count": 3,
     }
 
 
@@ -1159,6 +1196,96 @@ class IssueDetectionMathTests(unittest.TestCase):
         self.assertIn("subtopic_mismatch_penalty", decision["conflict_reasons"])
         self.assertNotIn("subtopic_mismatch_without_case_anchor", decision["conflict_reasons"])
 
+    def test_issue_merge_identifying_detail_mismatch_ongoing_case_reaches_llm_candidate(self) -> None:
+        left = {
+            **_earthquake_issue(
+                34,
+                issue_name="Gempa M7,7 NTT dan pembukaan POSKO-A",
+                canonical_event_summary="BNPB membuka POSKO-A untuk penanganan gempa M7,7 di NTT.",
+                main_entity="BNPB",
+                location="NTT",
+                event_date="2026-08-15",
+            ),
+            "primary_topic": "ENVIRONMENT_DISAST",
+            "subtopic": "EARTHQUAKE_TSUNAMI",
+            "event_type": "gempa bumi",
+        }
+        right = {
+            **_earthquake_issue(
+                101,
+                issue_name="Penanganan darurat gempa NTT di POSKO-B",
+                canonical_event_summary="BNPB melakukan evakuasi dan bantuan darurat gempa NTT melalui POSKO-B.",
+                main_entity="BNPB",
+                location="NTT",
+                event_date="2026-08-15",
+            ),
+            "primary_topic": "ENVIRONMENT_DISAST",
+            "subtopic": "DISASTER_RESPONSE",
+            "event_type": "penanganan gempa bumi",
+        }
+
+        decision = _issue_merge_decision(left, right)
+
+        self.assertEqual(decision["decision"], "MERGE_CANDIDATE")
+        self.assertEqual(decision["reason"], "merge_candidate_llm_validation")
+        self.assertTrue(decision["case_anchor_compatible"])
+        self.assertIn("identifying_detail_mismatch", decision["conflict_reasons"])
+        self.assertIn("subtopic_mismatch_penalty", decision["conflict_reasons"])
+        self.assertGreater(decision["merge_score"], 0.0)
+
+    @patch("app.features.issue_detection.service.merge_issues")
+    @patch("app.features.issue_detection.service.record_issue_merge_decision")
+    @patch("app.features.issue_detection.service._validate_ambiguous_merge_with_llm", return_value="AUTO_MERGE")
+    @patch("app.features.issue_detection.service.has_do_not_merge_history", return_value=False)
+    def test_issue_merge_ongoing_case_identifying_detail_mismatch_can_merge_after_llm(
+        self,
+        _history,
+        validator,
+        record_decision,
+        merge_issues_mock,
+    ) -> None:
+        left = {
+            **_earthquake_issue(
+                34,
+                issue_name="Gempa M7,7 NTT dan pembukaan POSKO-A",
+                canonical_event_summary="BNPB membuka POSKO-A untuk penanganan gempa M7,7 di NTT.",
+                main_entity="BNPB",
+                location="NTT",
+                event_date="2026-08-15",
+            ),
+            "primary_topic": "ENVIRONMENT_DISAST",
+            "subtopic": "EARTHQUAKE_TSUNAMI",
+            "event_type": "gempa bumi",
+        }
+        right = {
+            **_earthquake_issue(
+                101,
+                issue_name="Penanganan darurat gempa NTT di POSKO-B",
+                canonical_event_summary="BNPB melakukan evakuasi dan bantuan darurat gempa NTT melalui POSKO-B.",
+                main_entity="BNPB",
+                location="NTT",
+                event_date="2026-08-15",
+            ),
+            "primary_topic": "ENVIRONMENT_DISAST",
+            "subtopic": "DISASTER_RESPONSE",
+            "event_type": "penanganan gempa bumi",
+        }
+
+        outcome = _evaluate_issue_merge_pair(
+            left,
+            right,
+            llm_client=None,
+            auto_merge_reason="auto_merge_by_embedding_and_metadata",
+            llm_auto_merge_reason="llm_validated_ambiguous_merge",
+            record_final_do_not_merge=True,
+            do_not_merge_reason="hard_reject_different_case",
+        )
+
+        self.assertEqual(outcome["action"], "AUTO_MERGE")
+        validator.assert_called_once()
+        merge_issues_mock.assert_called_once()
+        record_decision.assert_not_called()
+
     def test_issue_merge_same_event_same_entity_location_date_reaches_merge_path(self) -> None:
         left = _earthquake_issue(
             401,
@@ -1182,6 +1309,157 @@ class IssueDetectionMathTests(unittest.TestCase):
         self.assertIn(decision["decision"], {"AUTO_MERGE", "MERGE_CANDIDATE"})
         self.assertGreaterEqual(decision["merge_score"], settings.issue_detection_member_borderline_threshold)
         self.assertTrue(decision["case_anchor_compatible"])
+
+    def test_issue_merge_same_specific_event_can_merge(self) -> None:
+        left = _paskibraka_issue(801)
+        right = _specific_event_issue(
+            802,
+            issue_name="Gibran mengukuhkan 76 anggota Paskibraka Tingkat Pusat 2026",
+            canonical_event_summary=(
+                "Wapres Gibran mengukuhkan 76 anggota Paskibraka Tingkat Pusat 2026 "
+                "di Istana Negara, Jakarta."
+            ),
+            event_type="pengukuhan Paskibraka",
+            main_entity="Gibran Rakabuming Raka",
+            location="Jakarta",
+            event_date="2026-08-15",
+            related_entities=["Paskibraka"],
+        )
+
+        decision = _issue_merge_decision(left, right)
+
+        self.assertEqual(decision["decision"], "AUTO_MERGE")
+        self.assertTrue(decision["case_anchor_compatible"])
+        self.assertNotIn("specific_event_primary_action_mismatch", decision["conflict_reasons"])
+
+    def test_issue_merge_event_series_specific_event_pair_requires_llm_validation(self) -> None:
+        left = {
+            **_specific_event_issue(
+                811,
+                issue_name="Rangkaian HUT RI 2026 di Jakarta",
+                canonical_event_summary="Rangkaian HUT RI 2026 di Jakarta mencakup kegiatan kenegaraan dan seremoni.",
+                event_type="rangkaian HUT RI",
+                main_entity="Pemerintah RI",
+                location="Jakarta",
+                event_date="2026-08-17",
+                related_entities=["Paskibraka"],
+            ),
+            "issue_scope": "EVENT_SERIES",
+            "content_count": 6,
+            "member_count": 6,
+        }
+        right = _specific_event_issue(
+            812,
+            issue_name="Upacara HUT RI 2026 di Jakarta",
+            canonical_event_summary="Upacara HUT RI 2026 di Jakarta menjadi bagian dari rangkaian kenegaraan.",
+            event_type="upacara HUT RI",
+            main_entity="Pemerintah RI",
+            location="Jakarta",
+            event_date="2026-08-17",
+            related_entities=["Paskibraka"],
+        )
+
+        decision = _issue_merge_decision(left, right)
+
+        self.assertEqual(decision["decision"], "MERGE_CANDIDATE")
+        self.assertEqual(decision["reason"], "merge_candidate_llm_validation")
+
+    @patch("app.features.issue_detection.service.merge_issues")
+    @patch("app.features.issue_detection.service.record_issue_merge_decision")
+    @patch("app.features.issue_detection.service._validate_ambiguous_merge_with_llm", return_value="AUTO_MERGE")
+    @patch(
+        "app.features.issue_detection.service._issue_merge_decision",
+        return_value={
+            "decision": "MERGE_CANDIDATE",
+            "merge_score": 0.84,
+            "canonical_similarity": 0.91,
+            "centroid_similarity": 0.90,
+            "shared_case_anchors": ["entity", "location", "event_date", "event_context"],
+            "conflict_reasons": ["event_tokens_mismatch"],
+            "case_anchor_compatible": True,
+            "same_parent_event": False,
+            "score_components": {},
+            "reason": "merge_candidate_llm_validation",
+        },
+    )
+    @patch("app.features.issue_detection.service.has_do_not_merge_history", return_value=False)
+    def test_issue_merge_specific_event_llm_merge_is_overridden_when_primary_action_differs(
+        self,
+        _history,
+        _merge_decision,
+        validator,
+        record_decision,
+        merge_issues_mock,
+    ) -> None:
+        left = _paskibraka_issue(901)
+        right = _specific_event_issue(
+            902,
+            issue_name="Kirab Bendera Pusaka HUT 81 RI 2026",
+            canonical_event_summary=(
+                "Kirab Bendera Pusaka dalam rangka HUT ke-81 RI digelar di Jakarta "
+                "dengan peserta Paskibraka dan pejabat negara."
+            ),
+            event_type="kirab bendera pusaka",
+            main_entity="Gibran Rakabuming Raka",
+            location="Jakarta",
+            event_date="2026-08-16",
+            related_entities=["Paskibraka", "Bendera Pusaka"],
+        )
+
+        outcome = _evaluate_issue_merge_pair(
+            left,
+            right,
+            llm_client=None,
+            auto_merge_reason="auto_merge_by_embedding_and_metadata",
+            llm_auto_merge_reason="llm_validated_ambiguous_merge",
+            record_final_do_not_merge=True,
+            do_not_merge_reason="hard_reject_different_case",
+        )
+
+        self.assertEqual(outcome["action"], "DO_NOT_MERGE")
+        validator.assert_called_once()
+        merge_issues_mock.assert_not_called()
+        record_decision.assert_called_once()
+        self.assertEqual(record_decision.call_args.kwargs["decision"], "DO_NOT_MERGE")
+        self.assertEqual(record_decision.call_args.kwargs["reason"], "specific_event_primary_action_mismatch")
+
+    def test_issue_merge_rejects_same_broader_context_but_different_specific_events(self) -> None:
+        left = _specific_event_issue(
+            911,
+            issue_name="Sidang Tahunan MPR 2026",
+            canonical_event_summary="Sidang Tahunan MPR membahas agenda kenegaraan di Jakarta.",
+            event_type="sidang tahunan MPR",
+            main_entity="MPR",
+            location="Jakarta",
+            event_date="2026-08-16",
+        )
+        right = _specific_event_issue(
+            912,
+            issue_name="Upacara HUT RI 2026",
+            canonical_event_summary="Upacara HUT RI digelar di Jakarta sebagai agenda kenegaraan.",
+            event_type="upacara HUT RI",
+            main_entity="Pemerintah RI",
+            location="Jakarta",
+            event_date="2026-08-17",
+        )
+
+        decision = _issue_merge_decision(left, right)
+
+        self.assertEqual(decision["decision"], "DO_NOT_MERGE")
+        self.assertTrue(
+            {"main_entity_mismatch", "event_tokens_mismatch", "identifying_detail_mismatch"}
+            & set(decision["conflict_reasons"])
+        )
+
+    def test_merge_llm_payload_includes_primary_event_action(self) -> None:
+        payload = _merge_llm_issue_payload(_paskibraka_issue(921))
+
+        self.assertEqual(payload["name"], "Pengukuhan Paskibraka 2026 oleh Wapres Gibran")
+        self.assertEqual(payload["issue_scope"], "SPECIFIC_EVENT")
+        self.assertEqual(payload["primary_event_action"], "pengukuhan paskibraka")
+        self.assertIn("primary_event_action_tokens", payload)
+        self.assertIn("event_start_date", payload)
+        self.assertIn("event_end_date", payload)
 
     def test_issue_merge_rejects_same_broad_location_but_different_fire_events(self) -> None:
         left = {
@@ -1207,17 +1485,17 @@ class IssueDetectionMathTests(unittest.TestCase):
         }
         right = {
             "id": 502,
-            "issue_name": "Serangkaian kebakaran berbeda di lokasi lain Makassar",
-            "canonical_event_summary": "Kebakaran gudang dan kios di beberapa lokasi lain Makassar terjadi pada Oktober.",
+            "issue_name": "Kebakaran Tallasa City Makassar pada kejadian berbeda",
+            "canonical_event_summary": "Kebakaran terjadi di Tallasa City Makassar pada kejadian berbeda pada Oktober.",
             "issue_scope": "EVENT_SERIES",
             "primary_topic": "LAW_CRIME",
             "subtopic": "FIRE_INCIDENT",
             "event_type": "serangkaian kebakaran",
-            "main_entity": "beberapa lokasi lain Makassar",
+            "main_entity": "Tallasa City",
             "related_entities": [],
             "location": "Makassar",
             "primary_location": "Makassar",
-            "locations": ["Panakkukang", "Makassar"],
+            "locations": ["Tallasa City", "Makassar"],
             "event_date": "2026-10-10",
             "event_start_date": "2026-10-10",
             "event_end_date": "2026-10-10",

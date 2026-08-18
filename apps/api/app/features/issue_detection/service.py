@@ -111,6 +111,8 @@ _PARENT_EVENT_UPDATE_CONFLICTS = {
     "event_tokens_mismatch",
     "subtopic_mismatch_penalty",
 }
+_CASE_UPDATE_SCOPES = {"ONGOING_CASE", "EVENT_SERIES"}
+_SPECIFIC_EVENT_SCOPE = "SPECIFIC_EVENT"
 _CASE_ANCHOR_CONFLICTS = {
     "entity": {"main_entity_mismatch"},
     "location": {"location_mismatch"},
@@ -1463,6 +1465,18 @@ def _evaluate_issue_merge_pair(
             llm_client=llm_client,
         )
         if validated_decision == "AUTO_MERGE":
+            specific_event_guard_reason = _specific_event_merge_guard_reason(left, right)
+            if specific_event_guard_reason:
+                record_issue_merge_decision(
+                    left_issue_id=left_id,
+                    right_issue_id=right_id,
+                    decision="DO_NOT_MERGE",
+                    merge_score=float(decision["merge_score"]),
+                    shared_case_anchors=list(decision["shared_case_anchors"]),
+                    conflict_reasons=list(decision["conflict_reasons"]),
+                    reason=specific_event_guard_reason,
+                )
+                return {"action": "DO_NOT_MERGE", "left_issue_id": left_id, "right_issue_id": right_id}
             survivor, source = _choose_merge_survivor(left, right)
             if blocked_source_issue_ids and int(source["id"]) in blocked_source_issue_ids:
                 logger.warning(
@@ -1629,9 +1643,17 @@ def _validate_ambiguous_merge_with_llm(
 
     prompt = {
         "instruction": (
-            "Validate whether these two social-media issues describe the same ongoing case or event series. "
+            "Validate whether these two social-media issues describe the same issue or the same underlying ongoing case. "
             "Use only the issue-level metadata provided; no member content is included. "
-            "Take one decision based on compatible case/event anchors. "
+            "Internally classify the relationship as SAME_ISSUE, SAME_CASE_UPDATE, SAME_EVENT_SERIES, RELATED_CONTEXT, DIFFERENT_ISSUE, or UNKNOWN. "
+            "Return MERGE only for SAME_ISSUE or SAME_CASE_UPDATE. "
+            "Return DO_NOT_MERGE for SAME_EVENT_SERIES, RELATED_CONTEXT, DIFFERENT_ISSUE, or UNKNOWN. "
+            "Same broader context, same ceremony series, same institution, overlapping participants, same location, or nearby dates do not by themselves mean the same issue. "
+            "For SPECIFIC_EVENT, merge only when both issues refer to the same concrete event. "
+            "If the primary action/event is different, return DO_NOT_MERGE even if both events belong to the same broader event series. "
+            "Examples of different primary actions: pengukuhan != kirab, sidang != upacara, pelantikan != penggeledahan, penangkapan != konferensi pers, peluncuran != seremoni lain. "
+            "For ONGOING_CASE, different updates, stages, consequences, or response actions may still belong to the same underlying case when case anchors are compatible. "
+            "For EVENT_SERIES, do not merge a series with a separate specific event only because the event is part of the series. "
             "Do not merge only because cosine similarity is high. "
             "Return minified JSON only, exactly like {\"decision\":\"MERGE\",\"confidence\":0.97} "
             "or {\"decision\":\"DO_NOT_MERGE\",\"confidence\":0.99}. "
@@ -1807,6 +1829,8 @@ def _merge_llm_issue_payload(issue: dict[str, Any]) -> dict[str, Any]:
         "topic": issue.get("primary_topic"),
         "subtopic": issue.get("subtopic"),
         "event_type": issue.get("event_type"),
+        "primary_event_action": _primary_event_action_text(issue),
+        "primary_event_action_tokens": sorted(_primary_event_action_tokens(issue)),
         "main_entity": issue.get("main_entity"),
         "related_entities": issue.get("related_entities") or [],
         "location": issue.get("location"),
@@ -1848,6 +1872,15 @@ def _issue_merge_decision(left: dict[str, Any], right: dict[str, Any]) -> dict[s
             parent_event_compatible=same_parent_event,
         ),
     )
+    blocking_conflicts = _issue_merge_blocking_conflicts(
+        left=left,
+        right=right,
+        shared_case_anchors=shared_case_anchors,
+        conflict_reasons=conflict_reasons,
+        canonical_similarity=canonical_similarity,
+        centroid_similarity=centroid_similarity,
+        parent_event_compatible=same_parent_event,
+    )
     merge_score, score_components = _merge_score_components(
         left=left,
         right=right,
@@ -1861,13 +1894,18 @@ def _issue_merge_decision(left: dict[str, Any], right: dict[str, Any]) -> dict[s
     )
     case_anchor_compatible = _case_anchor_compatible(
         shared_case_anchors,
-        conflict_reasons,
+        blocking_conflicts,
         allow_context_only=False,
         parent_event_compatible=same_parent_event,
     )
-    blocking_conflicts = _compatibility_conflicts(
+    auto_action_conflicts = _compatibility_conflicts(
         conflict_reasons,
         parent_event_compatible=same_parent_event,
+    )
+    auto_requires_llm_validation = (
+        _has_auto_action_conflict(auto_action_conflicts)
+        or _is_event_series_specific_event_pair(left, right)
+        or bool(_specific_event_merge_guard_reason(left, right))
     )
     if consistency["status"] == "INCONSISTENT" or _has_hard_case_conflict(blocking_conflicts):
         decision = "DO_NOT_MERGE"
@@ -1878,7 +1916,7 @@ def _issue_merge_decision(left: dict[str, Any], right: dict[str, Any]) -> dict[s
         and centroid_similarity >= settings.issue_detection_member_borderline_threshold
         and case_anchor_compatible
     ):
-        decision = "MERGE_CANDIDATE" if _has_auto_action_conflict(blocking_conflicts) else "AUTO_MERGE"
+        decision = "MERGE_CANDIDATE" if auto_requires_llm_validation else "AUTO_MERGE"
         reason = "merge_candidate_llm_validation" if decision == "MERGE_CANDIDATE" else "auto_merge_by_embedding_and_metadata"
     elif (
         merge_score >= settings.issue_detection_member_borderline_threshold
@@ -4625,6 +4663,101 @@ def _merge_score_components(
     )
     merge_score += components["semantic_similarity"]
     return max(0.0, min(1.0, merge_score)), components
+
+
+def _issue_scope_pair(left: dict[str, Any], right: dict[str, Any]) -> set[str]:
+    return {
+        str(value or "").strip().upper()
+        for value in (left.get("issue_scope"), right.get("issue_scope"))
+        if str(value or "").strip()
+    }
+
+
+def _issue_merge_allows_case_update_conflicts(left: dict[str, Any], right: dict[str, Any]) -> bool:
+    scopes = _issue_scope_pair(left, right)
+    return bool(scopes) and scopes.issubset(_CASE_UPDATE_SCOPES)
+
+
+def _is_event_series_specific_event_pair(left: dict[str, Any], right: dict[str, Any]) -> bool:
+    return _issue_scope_pair(left, right) == {"EVENT_SERIES", _SPECIFIC_EVENT_SCOPE}
+
+
+def _has_strong_same_case_evidence(
+    shared_case_anchors: list[str] | set[str],
+    *,
+    canonical_similarity: float,
+    centroid_similarity: float,
+) -> bool:
+    anchors = set(shared_case_anchors)
+    if max(canonical_similarity, centroid_similarity) < settings.issue_detection_member_borderline_threshold:
+        return False
+    return any(
+        required.issubset(anchors)
+        for required in (
+            {"entity", "location", "event_context"},
+            {"entity", "location", "event_type"},
+            {"entity", "event_date", "event_context"},
+            {"location", "event_date", "event_context"},
+            {"location", "event_date", "event_type"},
+        )
+    )
+
+
+def _issue_merge_blocking_conflicts(
+    *,
+    left: dict[str, Any],
+    right: dict[str, Any],
+    shared_case_anchors: list[str] | set[str],
+    conflict_reasons: list[str] | set[str],
+    canonical_similarity: float,
+    centroid_similarity: float,
+    parent_event_compatible: bool,
+) -> list[str]:
+    conflicts = set(
+        _compatibility_conflicts(
+            conflict_reasons,
+            parent_event_compatible=parent_event_compatible,
+        )
+    )
+    if (
+        "identifying_detail_mismatch" in conflicts
+        and _issue_merge_allows_case_update_conflicts(left, right)
+        and _has_strong_same_case_evidence(
+            shared_case_anchors,
+            canonical_similarity=canonical_similarity,
+            centroid_similarity=centroid_similarity,
+        )
+    ):
+        conflicts.remove("identifying_detail_mismatch")
+    return list(conflicts)
+
+
+def _specific_event_merge_guard_reason(left: dict[str, Any], right: dict[str, Any]) -> str | None:
+    if _issue_scope_pair(left, right) != {_SPECIFIC_EVENT_SCOPE}:
+        return None
+    left_action_tokens = _primary_event_action_tokens(left)
+    right_action_tokens = _primary_event_action_tokens(right)
+    if not left_action_tokens or not right_action_tokens:
+        return None
+    overlap_count, overlap_ratio = _event_token_overlap(left_action_tokens, right_action_tokens)
+    if overlap_count == 0 or overlap_ratio < 0.34:
+        return "specific_event_primary_action_mismatch"
+    return None
+
+
+def _primary_event_action_text(issue: dict[str, Any]) -> str:
+    event_type = _normalize_fact_text(issue.get("event_type"))
+    if event_type:
+        return event_type[:180]
+    tokens = _event_context_tokens(issue.get("issue_name"), issue.get("canonical_event_summary"), limit=8)
+    return " ".join(tokens)[:180]
+
+
+def _primary_event_action_tokens(issue: dict[str, Any]) -> set[str]:
+    event_type_tokens = _event_type_token_set(issue.get("event_type"))
+    if event_type_tokens:
+        return event_type_tokens
+    return set(_event_context_tokens(issue.get("issue_name"), issue.get("canonical_event_summary"), limit=8))
 
 
 def _has_auto_action_conflict(conflict_reasons: list[str] | set[str]) -> bool:
