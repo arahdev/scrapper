@@ -27,6 +27,7 @@ from app.features.issue_detection.service import (
     _group_cluster_candidates_by_window,
     _group_key,
     _generate_issue_metadata_with_retries,
+    _generate_issues_from_clusters,
     _parse_issue_metadata,
     _validate_ambiguous_merge_with_llm,
     PROMPT_PATH,
@@ -39,6 +40,7 @@ from app.features.issue_detection.service import (
     _issue_merge_decision,
     _issue_detection_provider_options,
     _issue_metadata_error_kind,
+    _is_closed_issue_reopen_match,
     _is_existing_issue_match_assignable,
     _refine_candidate_clusters,
     _score_cluster_members_against_issue,
@@ -59,7 +61,11 @@ from app.repositories.issue_detection_repository import (
     clear_pending_cluster_members,
     delete_social_issue,
     has_do_not_merge_history,
+    list_active_issues,
     list_cluster_candidates,
+    list_merge_candidate_issues,
+    list_recent_closed_issues,
+    reopen_closed_issue,
 )
 from app.tasks.issue_detection import enqueue_issue_detection, enqueue_pipeline_issue_detection
 
@@ -606,6 +612,131 @@ class IssueDetectionMathTests(unittest.TestCase):
         assert match is not None
         self.assertEqual(match["issue_id"], 77)
         self.assertIn("entity", match["shared_case_anchors"])
+
+    @patch("app.features.issue_detection.service.list_recent_closed_issues")
+    @patch("app.features.issue_detection.service.list_active_issues")
+    def test_cluster_match_does_not_check_closed_when_normal_candidate_is_valid(
+        self,
+        list_active_issues,
+        list_recent_closed,
+    ) -> None:
+        cluster = IssueCluster(
+            cluster_id="cluster-raja-juli",
+            primary_topic="LAW_CRIME",
+            subtopic="CORRUPTION",
+            members=[
+                {"id": 1, "embedding": [1.0, 0.0], "caption_clean": "Amplop HPT Kuantan Singingi Raja Juli."},
+                {"id": 2, "embedding": [1.0, 0.0], "caption_clean": "KPK telusuri HPT Kuantan Singingi."},
+                {"id": 3, "embedding": [1.0, 0.0], "caption_clean": "Kasus HPT Raja Juli berlanjut."},
+            ],
+            centroid=[1.0, 0.0],
+            cohesion=1.0,
+        )
+        list_active_issues.return_value = [_raja_juli_issue(issue_id=88)]
+
+        match = _best_cluster_issue_match(
+            cluster=cluster,
+            issue_metadata={
+                "issue_name": "Dugaan suap HPT Raja Juli Antoni",
+                "issue_scope": "ONGOING_CASE",
+                "event_type": "dugaan suap pelepasan kawasan hutan HPT",
+                "main_entity": "Raja Juli Antoni",
+                "location": "Kuantan Singingi",
+                "event_date": "2026-08-13",
+                "canonical_event_summary": "Dugaan suap pelepasan kawasan hutan HPT di Kuantan Singingi.",
+            },
+            representation_embedding=[1.0, 0.0],
+        )
+
+        self.assertIsNotNone(match)
+        assert match is not None
+        self.assertEqual(match["issue_id"], 88)
+        self.assertFalse(match.get("reopen_candidate", False))
+        list_recent_closed.assert_not_called()
+
+    @patch("app.features.issue_detection.service.list_recent_closed_issues")
+    @patch("app.features.issue_detection.service.list_active_issues", return_value=[])
+    def test_recent_closed_issue_can_be_reopened_for_same_case(self, _list_active_issues, list_recent_closed) -> None:
+        cluster = IssueCluster(
+            cluster_id="cluster-raja-juli",
+            primary_topic="LAW_CRIME",
+            subtopic="CORRUPTION",
+            members=[
+                {"id": 1, "embedding": [1.0, 0.0], "caption_clean": "Amplop HPT Kuantan Singingi Raja Juli."},
+                {"id": 2, "embedding": [1.0, 0.0], "caption_clean": "KPK telusuri HPT Kuantan Singingi."},
+                {"id": 3, "embedding": [1.0, 0.0], "caption_clean": "Kasus HPT Raja Juli berlanjut."},
+            ],
+            centroid=[1.0, 0.0],
+            cohesion=1.0,
+        )
+        list_recent_closed.return_value = [_raja_juli_issue(issue_id=99)]
+
+        match = _best_cluster_issue_match(
+            cluster=cluster,
+            issue_metadata={
+                "issue_name": "Dugaan suap HPT Raja Juli Antoni",
+                "issue_scope": "ONGOING_CASE",
+                "event_type": "dugaan suap pelepasan kawasan hutan HPT",
+                "main_entity": "Raja Juli Antoni",
+                "location": "Kuantan Singingi",
+                "event_date": "2026-08-13",
+                "canonical_event_summary": (
+                    "Dugaan suap pelepasan kawasan hutan HPT dan amplop kepada Raja Juli Antoni "
+                    "di Kuantan Singingi."
+                ),
+            },
+            representation_embedding=[1.0, 0.0],
+        )
+
+        self.assertIsNotNone(match)
+        assert match is not None
+        self.assertEqual(match["issue_id"], 99)
+        self.assertTrue(match["reopen_candidate"])
+        self.assertTrue(_is_closed_issue_reopen_match(match))
+        self.assertTrue(_is_existing_issue_match_assignable(match))
+        self.assertGreaterEqual(match["merge_score"], settings.issue_detection_existing_issue_threshold + 0.05)
+        self.assertEqual(list_recent_closed.call_args.kwargs["window_days"], 14)
+
+    @patch("app.features.issue_detection.service.list_recent_closed_issues")
+    @patch("app.features.issue_detection.service.list_active_issues", return_value=[])
+    def test_closed_issue_with_hard_conflict_is_not_reopened(self, _list_active_issues, list_recent_closed) -> None:
+        cluster = IssueCluster(
+            cluster_id="cluster-yaqut",
+            primary_topic="LAW_CRIME",
+            subtopic="CORRUPTION",
+            members=[
+                {"id": 1, "embedding": [1.0, 0.0], "caption_clean": "Korupsi kuota haji Kemenag Yaqut."},
+                {"id": 2, "embedding": [1.0, 0.0], "caption_clean": "Sidang dakwaan kuota haji di Jakarta."},
+                {"id": 3, "embedding": [1.0, 0.0], "caption_clean": "Kasus kuota haji Yaqut berlanjut."},
+            ],
+            centroid=[1.0, 0.0],
+            cohesion=1.0,
+        )
+        list_recent_closed.return_value = [_raja_juli_issue(issue_id=99)]
+
+        match = _best_cluster_issue_match(
+            cluster=cluster,
+            issue_metadata={
+                "issue_name": "Dugaan korupsi kuota haji Kementerian Agama",
+                "issue_scope": "ONGOING_CASE",
+                "event_type": "dugaan korupsi kuota haji",
+                "main_entity": "Yaqut Cholil Qoumas",
+                "location": "Jakarta",
+                "event_date": "2026-08-13",
+                "canonical_event_summary": "Sidang dakwaan korupsi kuota haji di Kementerian Agama.",
+            },
+            representation_embedding=[1.0, 0.0],
+        )
+
+        self.assertIsNotNone(match)
+        assert match is not None
+        self.assertTrue(match["reopen_candidate"])
+        self.assertFalse(_is_closed_issue_reopen_match(match))
+        self.assertFalse(_is_existing_issue_match_assignable(match))
+        self.assertTrue(
+            {"main_entity_mismatch", "location_mismatch", "event_tokens_mismatch"}
+            & set(match["event_consistency_reasons"])
+        )
 
     def test_febrie_ongoing_case_merge_allows_subtopic_mismatch_with_case_anchor(self) -> None:
         left = {
@@ -1695,6 +1826,73 @@ class IssueDetectionRepositoryTests(unittest.TestCase):
         self.assertEqual(params, (10, 20, 10, 20))
 
     @patch("app.repositories.issue_detection_repository.db_connection")
+    def test_list_active_issues_includes_cooling_down_candidates(self, db_connection) -> None:
+        connection = MagicMock()
+        cursor = MagicMock()
+        db_connection.return_value.__enter__.return_value = connection
+        connection.cursor.return_value.__enter__.return_value = cursor
+        cursor.fetchall.return_value = []
+
+        issues = list_active_issues(primary_topic="LAW_CRIME", window_days=7)
+
+        query, params = cursor.execute.call_args.args
+        normalized = " ".join(query.lower().split())
+        self.assertEqual(issues, [])
+        self.assertIn("status in ('active', 'cooling_down')", normalized)
+        self.assertNotIn("'closed'", normalized)
+        self.assertEqual(params, ("LAW_CRIME", "7 days"))
+
+    @patch("app.repositories.issue_detection_repository.db_connection")
+    def test_list_merge_candidate_issues_excludes_closed_from_normal_candidates(self, db_connection) -> None:
+        connection = MagicMock()
+        cursor = MagicMock()
+        db_connection.return_value.__enter__.return_value = connection
+        connection.cursor.return_value.__enter__.return_value = cursor
+        cursor.fetchall.return_value = []
+
+        issues = list_merge_candidate_issues(window_days=90, limit=20)
+
+        query, params = cursor.execute.call_args.args
+        normalized = " ".join(query.lower().split())
+        self.assertEqual(issues, [])
+        self.assertIn("status in ('active', 'cooling_down')", normalized)
+        self.assertNotIn("'closed'", normalized)
+        self.assertEqual(params, ("90 days", 20))
+
+    @patch("app.repositories.issue_detection_repository.db_connection")
+    def test_list_recent_closed_issues_uses_reopen_window(self, db_connection) -> None:
+        connection = MagicMock()
+        cursor = MagicMock()
+        db_connection.return_value.__enter__.return_value = connection
+        connection.cursor.return_value.__enter__.return_value = cursor
+        cursor.fetchall.return_value = []
+
+        issues = list_recent_closed_issues(primary_topic="LAW_CRIME", window_days=14)
+
+        query, params = cursor.execute.call_args.args
+        normalized = " ".join(query.lower().split())
+        self.assertEqual(issues, [])
+        self.assertIn("status = 'closed'", normalized)
+        self.assertIn("last_seen_at >= now() - %s::interval", normalized)
+        self.assertEqual(params, ("LAW_CRIME", "14 days"))
+
+    @patch("app.repositories.issue_detection_repository.db_connection")
+    def test_reopen_closed_issue_only_reopens_closed_status(self, db_connection) -> None:
+        connection = MagicMock()
+        cursor = MagicMock()
+        db_connection.return_value.__enter__.return_value = connection
+        connection.cursor.return_value.__enter__.return_value = cursor
+
+        reopen_closed_issue(issue_id=42, reason="reopen_closed_issue_by_strong_cluster_match")
+
+        query, params = cursor.execute.call_args.args
+        normalized = " ".join(query.lower().split())
+        self.assertIn("set status = 'active'", normalized)
+        self.assertIn("where id = %s and status = 'closed'", normalized)
+        self.assertEqual(params, (42,))
+        connection.commit.assert_called_once()
+
+    @patch("app.repositories.issue_detection_repository.db_connection")
     def test_claim_embedding_candidates_only_uses_enriched_unassigned_content(self, db_connection) -> None:
         connection = MagicMock()
         cursor = MagicMock()
@@ -1847,6 +2045,98 @@ class IssueDetectionRepositoryTests(unittest.TestCase):
 
 
 class IssueDetectionServiceTests(unittest.TestCase):
+    @patch("app.features.issue_detection.service.create_issue")
+    @patch("app.features.issue_detection.service.reopen_closed_issue")
+    @patch("app.features.issue_detection.service.refresh_issue_metadata")
+    @patch("app.features.issue_detection.service.apply_issue_assignment_results", return_value={"assigned": 3, "low_confidence": 0, "pending": 0})
+    @patch("app.features.issue_detection.service.list_recent_closed_issues")
+    @patch("app.features.issue_detection.service.list_active_issues", return_value=[])
+    @patch("app.features.issue_detection.service._encode_texts", return_value=[[1.0, 0.0]])
+    @patch("app.features.issue_detection.service._generate_issue_metadata_with_retries")
+    def test_generate_cluster_reopens_recent_closed_issue(
+        self,
+        generate_metadata,
+        _encode,
+        _active_issues,
+        recent_closed_issues,
+        apply_results,
+        refresh_metadata,
+        reopen_issue,
+        create_issue_mock,
+    ) -> None:
+        cluster = IssueCluster(
+            cluster_id="cluster-raja-juli",
+            primary_topic="LAW_CRIME",
+            subtopic="CORRUPTION",
+            members=[
+                {
+                    "id": 1,
+                    "caption_clean": "Amplop HPT Kuantan Singingi Raja Juli.",
+                    "embedding": [1.0, 0.0],
+                    "subtopic": "CORRUPTION",
+                    "main_entity": "Raja Juli Antoni",
+                    "location": "Kuantan Singingi",
+                    "event_date": "2026-08-13",
+                },
+                {
+                    "id": 2,
+                    "caption_clean": "KPK telusuri HPT Kuantan Singingi.",
+                    "embedding": [1.0, 0.0],
+                    "subtopic": "CORRUPTION",
+                    "main_entity": "Raja Juli Antoni",
+                    "location": "Kuantan Singingi",
+                    "event_date": "2026-08-13",
+                },
+                {
+                    "id": 3,
+                    "caption_clean": "Kasus HPT Raja Juli berlanjut.",
+                    "embedding": [1.0, 0.0],
+                    "subtopic": "CORRUPTION",
+                    "main_entity": "Raja Juli Antoni",
+                    "location": "Kuantan Singingi",
+                    "event_date": "2026-08-13",
+                },
+            ],
+            centroid=[1.0, 0.0],
+            cohesion=1.0,
+        )
+        generate_metadata.return_value = {
+            "issue_name": "Dugaan suap HPT Raja Juli Antoni",
+            "issue_scope": "ONGOING_CASE",
+            "is_valid_issue": True,
+            "is_single_event": True,
+            "event_type": "dugaan suap pelepasan kawasan hutan HPT",
+            "main_entity": "Raja Juli Antoni",
+            "location": "Kuantan Singingi",
+            "event_date": "2026-08-13",
+            "canonical_event_summary": (
+                "Dugaan suap pelepasan kawasan hutan HPT dan amplop kepada Raja Juli Antoni "
+                "di Kuantan Singingi."
+            ),
+        }
+        recent_closed_issues.return_value = [_raja_juli_issue(issue_id=99)]
+
+        result = _generate_issues_from_clusters(
+            payload=IssueDetectionRunRequest(batch_size=10),
+            clusters=[cluster],
+            response_step="generate_issues",
+            llm_client=MagicMock(),
+            job_id=None,
+        )
+
+        self.assertEqual(result.issues_created, 0)
+        self.assertEqual(result.assigned, 3)
+        create_issue_mock.assert_not_called()
+        self.assertEqual(apply_results.call_args.kwargs["issue_id"], 99)
+        reopen_issue.assert_called_once_with(
+            issue_id=99,
+            reason="reopen_closed_issue_by_strong_cluster_match",
+        )
+        refresh_metadata.assert_called_once_with(
+            issue_id=99,
+            assignment_version=settings.issue_detection_assignment_version,
+        )
+
     def test_annotate_duplicate_preview_clusters_keeps_identical_member_fingerprint(self) -> None:
         cluster = IssueCluster(
             cluster_id="cluster-1",
@@ -2666,6 +2956,7 @@ class IssueDetectionServiceTests(unittest.TestCase):
     @patch("app.features.issue_detection.service.apply_issue_assignment_results", return_value={"assigned": 3, "low_confidence": 0, "pending": 0})
     @patch("app.features.issue_detection.service.refresh_issue_metadata")
     @patch("app.features.issue_detection.service.create_issue", side_effect=[77])
+    @patch("app.features.issue_detection.service.list_recent_closed_issues", return_value=[])
     @patch("app.features.issue_detection.service.list_active_issues", return_value=[])
     @patch("app.features.issue_detection.service._encode_texts", return_value=[[1.0, 0.0]])
     @patch("app.features.issue_detection.service._generate_issue_metadata_with_retries")
@@ -2706,6 +2997,7 @@ class IssueDetectionServiceTests(unittest.TestCase):
         generate_metadata,
         _encode,
         _active_issues,
+        _recent_closed_issues,
         _create_issue,
         _refresh_issue_metadata,
         _apply_results,

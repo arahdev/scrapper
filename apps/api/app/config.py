@@ -82,6 +82,7 @@ class Settings(BaseSettings):
     issue_detection_prompt_version: str = "issue-generation-v1"
     issue_detection_candidate_window_days: int = 7
     issue_detection_merge_window_days: int = 90
+    issue_detection_reopen_window_days: int = 14
     issue_detection_backfill_days: int = 365
     issue_detection_cluster_window_days: int = 7
     issue_detection_cluster_step_days: int = 7
@@ -263,6 +264,8 @@ class Settings(BaseSettings):
             raise ValueError("ISSUE_DETECTION_CENTROID_UPDATE_THRESHOLD harus berada di rentang 0 sampai 1.")
         if self.issue_detection_merge_window_days < self.issue_detection_candidate_window_days:
             raise ValueError("ISSUE_DETECTION_MERGE_WINDOW_DAYS harus >= ISSUE_DETECTION_CANDIDATE_WINDOW_DAYS.")
+        if self.issue_detection_reopen_window_days < 1:
+            raise ValueError("ISSUE_DETECTION_REOPEN_WINDOW_DAYS minimal 1.")
         if self.issue_detection_cluster_min_contents < 3:
             raise ValueError("ISSUE_DETECTION_CLUSTER_MIN_CONTENTS minimal 3.")
         if self.issue_detection_hdbscan_min_samples < 1:

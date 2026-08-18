@@ -112,8 +112,8 @@ Status issue:
 Arti dan asal status:
 
 - `ACTIVE`: status default saat issue baru dibuat dari cluster atau saat issue survivor tetap dipakai setelah merge. Issue dengan status ini masih bisa menerima assignment content baru, ikut kandidat merge issue existing, dan metadata-nya bisa di-refresh dari content yang `ASSIGNED`.
-- `COOLING_DOWN`: diubah oleh job `update_issue_lifecycle` ketika issue `ACTIVE` tidak menerima update baru setelah `ISSUE_DETECTION_COOLING_DOWN_AFTER_HOURS`, tetapi belum melewati `ISSUE_DETECTION_CLOSE_AFTER_HOURS`. Status ini menandai issue yang mulai stale namun masih berada di masa tunggu sebelum ditutup.
-- `CLOSED`: diubah oleh job `update_issue_lifecycle` ketika issue `ACTIVE` atau `COOLING_DOWN` memiliki `last_seen_at` lebih lama dari `ISSUE_DETECTION_CLOSE_AFTER_HOURS`. Status ini menandai issue yang sudah tidak aktif untuk assignment/merge rutin.
+- `COOLING_DOWN`: diubah oleh job `update_issue_lifecycle` ketika issue `ACTIVE` tidak menerima update baru setelah `ISSUE_DETECTION_COOLING_DOWN_AFTER_HOURS`, tetapi belum melewati `ISSUE_DETECTION_CLOSE_AFTER_HOURS`. Status ini menandai issue yang mulai stale namun masih berada di masa tunggu sebelum ditutup. Issue ini tetap bisa menjadi kandidat assignment/merge seperti `ACTIVE`.
+- `CLOSED`: diubah oleh job `update_issue_lifecycle` ketika issue `ACTIVE` atau `COOLING_DOWN` memiliki `last_seen_at` lebih lama dari `ISSUE_DETECTION_CLOSE_AFTER_HOURS`. Status ini tidak ikut kandidat assignment/merge normal, tetapi issue `CLOSED` yang masih berada dalam `ISSUE_DETECTION_REOPEN_WINDOW_DAYS` bisa diperiksa sebagai kandidat reopen dengan validasi lebih ketat.
 - `MERGED`: diubah oleh flow merge issue saat sebuah issue source digabung ke issue survivor. Source tidak dihapus; `merged_into_issue_id` menunjuk ke survivor dan assignment content source dipindahkan ke survivor.
 - `SPLIT`: nilai status yang masih diperbolehkan oleh constraint schema untuk kompatibilitas/histori. Flow refinement/split cluster saat ini tidak mengubah row `social_issues` menjadi `SPLIT`; hasil split dibuat sebagai cluster preview atau issue baru, sedangkan member yang keluar dari refined group tetap `PENDING`.
 - `DELETED`: diubah oleh endpoint delete issue ketika user menghapus issue. Row issue tetap disimpan untuk audit, status menjadi `DELETED`, `content_count` dan `member_count` direset ke `0`, dan content yang sebelumnya `ASSIGNED` ke issue tersebut dilepas kembali menjadi assignment `PENDING`.
@@ -454,7 +454,7 @@ Step ini berjalan sebelum clustering agar issue lama bisa dipakai ulang bila mas
 
 Filter issue existing:
 
-- `status = 'ACTIVE'`
+- `status in ('ACTIVE', 'COOLING_DOWN')`
 - `primary_topic` sama
 - `last_seen_at` masih di dalam `ISSUE_DETECTION_CANDIDATE_WINDOW_DAYS`
 - `centroid_embedding is not null`
@@ -1209,7 +1209,7 @@ Tujuannya:
 
 Kandidat merge diambil dari issue:
 
-- `status = 'ACTIVE'`
+- `status in ('ACTIVE', 'COOLING_DOWN')`
 - `last_seen_at` masih dalam `ISSUE_DETECTION_MERGE_WINDOW_DAYS`
 - `centroid_embedding is not null`
 
@@ -1217,6 +1217,7 @@ Window merge sengaja dipisah dari candidate assignment window:
 
 - `ISSUE_DETECTION_CANDIDATE_WINDOW_DAYS`, default 7 hari, dipakai untuk assignment content baru ke issue existing
 - `ISSUE_DETECTION_MERGE_WINDOW_DAYS`, default 90 hari, dipakai untuk membandingkan issue existing dengan issue existing
+- `ISSUE_DETECTION_REOPEN_WINDOW_DAYS`, default 14 hari, dipakai sebagai fallback untuk memeriksa issue `CLOSED` yang masih relatif baru ketika tidak ada match valid dari `ACTIVE`/`COOLING_DOWN`
 
 Alasannya: kasus `ONGOING_CASE` bisa punya update berjarak lebih dari 7 hari, misalnya `OTT` lalu `penyidikan`.
 
@@ -1468,6 +1469,7 @@ ISSUE_DETECTION_ASSIGNMENT_VERSION=issue-assignment-v1
 ISSUE_DETECTION_PROMPT_VERSION=issue-generation-v1
 ISSUE_DETECTION_CANDIDATE_WINDOW_DAYS=7
 ISSUE_DETECTION_MERGE_WINDOW_DAYS=90
+ISSUE_DETECTION_REOPEN_WINDOW_DAYS=14
 ISSUE_DETECTION_BACKFILL_DAYS=365
 ISSUE_DETECTION_CLUSTER_WINDOW_DAYS=7
 ISSUE_DETECTION_CLUSTER_STEP_DAYS=7

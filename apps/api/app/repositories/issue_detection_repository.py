@@ -1046,7 +1046,68 @@ def list_active_issues(*, primary_topic: str, window_days: int) -> list[dict[str
                     canonical_event_summary
                 from social_issues
                 where primary_topic = %s
-                  and status = 'ACTIVE'
+                  and status in ('ACTIVE', 'COOLING_DOWN')
+                  and last_seen_at >= now() - %s::interval
+                  and centroid_embedding is not null
+                order by last_seen_at desc, id desc
+                """,
+                (primary_topic, f"{window_days} days"),
+            )
+            rows = cursor.fetchall()
+    return [
+        {
+            "id": int(row[0]),
+            "centroid_embedding": list(row[1]),
+            "canonical_embedding": list(row[2]) if row[2] is not None else list(row[1]),
+            "content_count": int(row[3] or 0),
+            "member_count": int(row[4] or row[3] or 0),
+            "issue_name": row[5],
+            "issue_scope": row[6],
+            "primary_topic": row[7],
+            "subtopic": row[8],
+            "event_type": row[9],
+            "main_entity": row[10],
+            "related_entities": row[11] or [],
+            "location": row[12],
+            "primary_location": row[13],
+            "locations": row[14] or [],
+            "event_date": row[15],
+            "event_start_date": row[16],
+            "event_end_date": row[17],
+            "canonical_event_summary": row[18],
+        }
+        for row in rows
+    ]
+
+
+def list_recent_closed_issues(*, primary_topic: str, window_days: int) -> list[dict[str, Any]]:
+    with db_connection() as connection:
+        with connection.cursor() as cursor:
+            cursor.execute(
+                """
+                select
+                    id,
+                    centroid_embedding,
+                    canonical_embedding,
+                    content_count,
+                    member_count,
+                    name,
+                    issue_scope,
+                    primary_topic,
+                    subtopic,
+                    event_type,
+                    main_entity,
+                    related_entities,
+                    location,
+                    primary_location,
+                    locations,
+                    event_date,
+                    event_start_date,
+                    event_end_date,
+                    canonical_event_summary
+                from social_issues
+                where primary_topic = %s
+                  and status = 'CLOSED'
                   and last_seen_at >= now() - %s::interval
                   and centroid_embedding is not null
                 order by last_seen_at desc, id desc
@@ -1107,7 +1168,7 @@ def list_merge_candidate_issues(*, window_days: int, limit: int = 200) -> list[d
                     first_seen_at,
                     last_seen_at
                 from social_issues
-                where status = 'ACTIVE'
+                where status in ('ACTIVE', 'COOLING_DOWN')
                   and last_seen_at >= now() - %s::interval
                   and centroid_embedding is not null
                 order by primary_topic asc, subtopic asc nulls last, last_seen_at desc, id desc
@@ -1202,6 +1263,23 @@ def merge_issues(
                 issue_id=survivor_issue_id,
                 assignment_version=assignment_version,
                 canonical_embedding=None,
+            )
+        connection.commit()
+
+
+def reopen_closed_issue(*, issue_id: int, reason: str) -> None:
+    del reason
+    with db_connection() as connection:
+        with connection.cursor() as cursor:
+            cursor.execute(
+                """
+                update social_issues
+                set status = 'ACTIVE',
+                    updated_at = now()
+                where id = %s
+                  and status = 'CLOSED'
+                """,
+                (issue_id,),
             )
         connection.commit()
 

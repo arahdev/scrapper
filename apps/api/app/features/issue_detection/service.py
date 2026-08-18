@@ -46,6 +46,7 @@ from app.repositories.issue_detection_repository import (
     list_cluster_preview_snapshots,
     list_merge_candidate_issues,
     list_pending_clusters,
+    list_recent_closed_issues,
     merge_issues,
     clear_pending_cluster_members,
     mark_cluster_low_confidence,
@@ -54,6 +55,7 @@ from app.repositories.issue_detection_repository import (
     mark_embedding_failed,
     record_issue_merge_decision,
     refresh_issue_metadata,
+    reopen_closed_issue,
     save_content_embeddings,
     SocialIssueNotFoundError,
     update_cluster_preview_snapshot_status,
@@ -124,6 +126,15 @@ _MERGE_CONFLICT_PENALTIES = {
     "identifying_detail_mismatch": 0.22,
     "subtopic_mismatch_penalty": 0.02,
 }
+_REOPEN_HARD_CONFLICTS = {
+    "main_entity_mismatch",
+    "location_mismatch",
+    "event_tokens_mismatch",
+    "event_date_far",
+    "identifying_detail_mismatch",
+}
+_REOPEN_STRONG_CASE_ANCHORS = _STRUCTURED_CASE_ANCHORS | _CONTEXT_CASE_ANCHORS | {"identifying_detail"}
+_REOPEN_THRESHOLD_MARGIN = 0.05
 
 
 def _build_issue_detection_llm_config() -> LlmProviderConfig:
@@ -671,14 +682,29 @@ def _generate_issues_from_clusters(
         )
         existing_match_is_assignable = _is_existing_issue_match_assignable(existing_match)
         if existing_match is not None and existing_match_is_assignable:
+            issue_id = int(existing_match["issue_id"])
             persisted = apply_issue_assignment_results(
-                issue_id=int(existing_match["issue_id"]),
+                issue_id=issue_id,
                 cluster_id=cluster.cluster_id,
                 assignment_version=settings.issue_detection_assignment_version,
                 results=member_results,
             )
+            if bool(existing_match.get("reopen_candidate")) and persisted["assigned"] > 0:
+                reopen_closed_issue(
+                    issue_id=issue_id,
+                    reason="reopen_closed_issue_by_strong_cluster_match",
+                )
+                logger.warning(
+                    "Issue detection closed issue reopened: cluster_id=%s issue_id=%s merge_score=%.4f shared_case_anchors=%s conflict_reasons=%s reason=%s",
+                    cluster.cluster_id,
+                    issue_id,
+                    float(existing_match.get("merge_score") or 0.0),
+                    existing_match.get("shared_case_anchors"),
+                    existing_match.get("event_consistency_reasons"),
+                    "reopen_closed_issue_by_strong_cluster_match",
+                )
             refresh_issue_metadata(
-                issue_id=int(existing_match["issue_id"]),
+                issue_id=issue_id,
                 assignment_version=settings.issue_detection_assignment_version,
             )
             assigned += persisted["assigned"]
@@ -689,18 +715,19 @@ def _generate_issues_from_clusters(
                     cluster_run_id=cluster_run_id,
                     cluster_id=cluster.cluster_id,
                     status="GENERATED",
-                    generated_issue_id=int(existing_match["issue_id"]),
+                    generated_issue_id=issue_id,
                 )
             logger.warning(
-                "Issue detection cluster assigned to existing issue: cluster_id=%s issue_id=%s similarity=%.4f shared_case_anchors=%s conflict_reasons=%s assigned=%s low_confidence=%s pending=%s",
+                "Issue detection cluster assigned to existing issue: cluster_id=%s issue_id=%s similarity=%.4f shared_case_anchors=%s conflict_reasons=%s assigned=%s low_confidence=%s pending=%s reopen_candidate=%s",
                 cluster.cluster_id,
-                existing_match["issue_id"],
+                issue_id,
                 existing_match["similarity"],
                 existing_match["shared_case_anchors"],
                 existing_match["event_consistency_reasons"],
                 persisted["assigned"],
                 persisted["low_confidence"],
                 persisted["pending"],
+                bool(existing_match.get("reopen_candidate")),
             )
             continue
         if existing_match is not None:
@@ -1872,6 +1899,8 @@ def _best_issue_match(
 def _is_existing_issue_match_assignable(match: dict[str, Any] | None) -> bool:
     if match is None:
         return False
+    if bool(match.get("reopen_candidate")):
+        return _is_closed_issue_reopen_match(match)
     if not bool(match.get("case_anchor_compatible")):
         return False
     conflict_reasons = list(match.get("event_consistency_reasons") or [])
@@ -1896,6 +1925,31 @@ def _is_existing_issue_match_assignable(match: dict[str, Any] | None) -> bool:
             and bool(match.get("shared_case_anchors"))
         )
     return False
+
+
+def _is_closed_issue_reopen_match(match: dict[str, Any] | None) -> bool:
+    if match is None:
+        return False
+    merge_score = float(match.get("merge_score") or 0.0)
+    reopen_threshold = min(0.99, settings.issue_detection_existing_issue_threshold + _REOPEN_THRESHOLD_MARGIN)
+    if merge_score < reopen_threshold:
+        return False
+    conflict_reasons = list(match.get("event_consistency_reasons") or [])
+    blocking_conflicts = _compatibility_conflicts(
+        conflict_reasons,
+        parent_event_compatible=False,
+    )
+    if set(blocking_conflicts) & _REOPEN_HARD_CONFLICTS:
+        return False
+    anchors = set(match.get("shared_case_anchors") or [])
+    if not anchors & _REOPEN_STRONG_CASE_ANCHORS:
+        return False
+    return _case_anchor_compatible(
+        anchors,
+        blocking_conflicts,
+        allow_context_only=False,
+        parent_event_compatible=False,
+    )
 
 
 def _score_issue_candidate(
@@ -1991,14 +2045,45 @@ def _best_cluster_issue_match(
     issue_metadata: dict[str, Any],
     representation_embedding: list[float],
 ) -> dict[str, Any] | None:
-    issues = list_active_issues(
-        primary_topic=cluster.primary_topic,
-        window_days=settings.issue_detection_candidate_window_days,
-    )
-    if not issues:
-        return None
     cluster_facts = _issue_facts(issue_metadata)
+    normal_match = _best_cluster_issue_match_from_candidates(
+        cluster=cluster,
+        issue_metadata=issue_metadata,
+        representation_embedding=representation_embedding,
+        cluster_facts=cluster_facts,
+        issues=list_active_issues(
+            primary_topic=cluster.primary_topic,
+            window_days=settings.issue_detection_candidate_window_days,
+        ),
+        reopen_closed=False,
+    )
+    if _is_existing_issue_match_assignable(normal_match):
+        return normal_match
+    closed_match = _best_cluster_issue_match_from_candidates(
+        cluster=cluster,
+        issue_metadata=issue_metadata,
+        representation_embedding=representation_embedding,
+        cluster_facts=cluster_facts,
+        issues=list_recent_closed_issues(
+            primary_topic=cluster.primary_topic,
+            window_days=settings.issue_detection_reopen_window_days,
+        ),
+        reopen_closed=True,
+    )
+    return closed_match or normal_match
+
+
+def _best_cluster_issue_match_from_candidates(
+    *,
+    cluster: IssueCluster,
+    issue_metadata: dict[str, Any],
+    representation_embedding: list[float],
+    cluster_facts: dict[str, Any],
+    issues: list[dict[str, Any]],
+    reopen_closed: bool,
+) -> dict[str, Any] | None:
     best_match: dict[str, Any] | None = None
+    best_valid_match: dict[str, Any] | None = None
     for issue in issues:
         subtopic_mismatch = not _subtopic_compatible(cluster.subtopic, issue.get("subtopic"))
         if not _should_compare_despite_subtopic_mismatch(
@@ -2010,11 +2095,12 @@ def _best_cluster_issue_match(
             right_scope=issue.get("issue_scope"),
         ):
             logger.warning(
-                "Issue detection cluster existing issue skipped: cluster_id=%s issue_id=%s reason=subtopic_mismatch_without_case_anchor cluster_subtopic=%s issue_subtopic=%s",
+                "Issue detection cluster existing issue skipped: cluster_id=%s issue_id=%s reason=subtopic_mismatch_without_case_anchor cluster_subtopic=%s issue_subtopic=%s reopen_closed=%s",
                 cluster.cluster_id,
                 issue["id"],
                 cluster.subtopic,
                 issue.get("subtopic"),
+                reopen_closed,
             )
             continue
         candidate_match = _score_issue_candidate(
@@ -2023,24 +2109,97 @@ def _best_cluster_issue_match(
             issue=issue,
             subtopic_mismatch=subtopic_mismatch,
         )
-        logger.warning(
-            "Issue detection cluster existing issue candidate scored: cluster_id=%s issue_id=%s canonical_similarity=%.4f centroid_similarity=%.4f similarity=%.4f shared_case_anchors=%s conflict_reasons=%s relation_type=%s subtopic_mismatch=%s",
-            cluster.cluster_id,
-            candidate_match["issue_id"],
-            candidate_match["canonical_similarity"],
-            candidate_match["centroid_similarity"],
-            candidate_match["similarity"],
-            candidate_match["shared_case_anchors"],
-            candidate_match["event_consistency_reasons"],
-            candidate_match["relation_type"],
-            subtopic_mismatch,
-        )
-        if (
-            best_match is None
-            or float(candidate_match["similarity"]) > float(best_match["similarity"])
-        ):
+        if reopen_closed:
+            reopen_decision = _closed_issue_reopen_decision(
+                cluster=cluster,
+                issue_metadata=issue_metadata,
+                representation_embedding=representation_embedding,
+                issue=issue,
+            )
+            candidate_match = {
+                **candidate_match,
+                "reopen_candidate": True,
+                "merge_score": float(reopen_decision["merge_score"]),
+                "shared_case_anchors": list(reopen_decision["shared_case_anchors"]),
+                "event_consistency_reasons": list(reopen_decision["conflict_reasons"]),
+                "case_anchor_compatible": bool(reopen_decision["case_anchor_compatible"]),
+                "same_parent_event": bool(reopen_decision["same_parent_event"]),
+                "assignment_reason": "reopen_closed_issue_by_strong_cluster_match",
+            }
+            logger.warning(
+                "Issue detection closed issue reopen candidate scored: cluster_id=%s issue_id=%s merge_score=%.4f canonical_similarity=%.4f centroid_similarity=%.4f similarity=%.4f shared_case_anchors=%s conflict_reasons=%s valid_reopen=%s subtopic_mismatch=%s",
+                cluster.cluster_id,
+                candidate_match["issue_id"],
+                candidate_match["merge_score"],
+                candidate_match["canonical_similarity"],
+                candidate_match["centroid_similarity"],
+                candidate_match["similarity"],
+                candidate_match["shared_case_anchors"],
+                candidate_match["event_consistency_reasons"],
+                _is_closed_issue_reopen_match(candidate_match),
+                subtopic_mismatch,
+            )
+        else:
+            logger.warning(
+                "Issue detection cluster existing issue candidate scored: cluster_id=%s issue_id=%s canonical_similarity=%.4f centroid_similarity=%.4f similarity=%.4f shared_case_anchors=%s conflict_reasons=%s relation_type=%s subtopic_mismatch=%s",
+                cluster.cluster_id,
+                candidate_match["issue_id"],
+                candidate_match["canonical_similarity"],
+                candidate_match["centroid_similarity"],
+                candidate_match["similarity"],
+                candidate_match["shared_case_anchors"],
+                candidate_match["event_consistency_reasons"],
+                candidate_match["relation_type"],
+                subtopic_mismatch,
+            )
+        score_key = "merge_score" if reopen_closed else "similarity"
+        if best_match is None or float(candidate_match.get(score_key) or 0.0) > float(best_match.get(score_key) or 0.0):
             best_match = candidate_match
-    return best_match
+        is_valid = (
+            _is_closed_issue_reopen_match(candidate_match)
+            if reopen_closed
+            else _is_existing_issue_match_assignable(candidate_match)
+        )
+        if is_valid and (
+            best_valid_match is None
+            or float(candidate_match.get(score_key) or 0.0) > float(best_valid_match.get(score_key) or 0.0)
+        ):
+            best_valid_match = candidate_match
+    return best_valid_match or best_match
+
+
+def _closed_issue_reopen_decision(
+    *,
+    cluster: IssueCluster,
+    issue_metadata: dict[str, Any],
+    representation_embedding: list[float],
+    issue: dict[str, Any],
+) -> dict[str, Any]:
+    location = issue_metadata.get("location")
+    main_entity = issue_metadata.get("main_entity")
+    event_date = issue_metadata.get("event_date")
+    proposed_issue = {
+        "id": 0,
+        "centroid_embedding": representation_embedding,
+        "canonical_embedding": representation_embedding,
+        "content_count": max(1, len(cluster.members)),
+        "member_count": max(1, len(cluster.members)),
+        "issue_name": issue_metadata.get("issue_name"),
+        "issue_scope": issue_metadata.get("issue_scope"),
+        "primary_topic": cluster.primary_topic,
+        "subtopic": cluster.subtopic,
+        "event_type": issue_metadata.get("event_type"),
+        "main_entity": main_entity,
+        "related_entities": [main_entity] if main_entity else [],
+        "location": location,
+        "primary_location": location,
+        "locations": [location] if location else [],
+        "event_date": event_date,
+        "event_start_date": event_date,
+        "event_end_date": event_date,
+        "canonical_event_summary": issue_metadata.get("canonical_event_summary"),
+    }
+    return _issue_merge_decision(proposed_issue, issue)
 
 
 def _write_faiss_index(*, name: str, vectors: list[list[float]], ids: list[int]) -> None:
