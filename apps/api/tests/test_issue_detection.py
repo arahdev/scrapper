@@ -1113,7 +1113,225 @@ class IssueDetectionMathTests(unittest.TestCase):
         self.assertTrue(decision["case_anchor_compatible"])
         self.assertEqual(decision["decision"], "AUTO_MERGE")
         self.assertIn("identifying_detail", decision["shared_case_anchors"])
-        self.assertIn("event_tokens_mismatch", decision["conflict_reasons"])
+        self.assertIn("main_entity_mismatch", decision["conflict_reasons"])
+
+    def test_issue_merge_allows_ongoing_case_subtopic_mismatch_with_strong_earthquake_anchors(self) -> None:
+        left = {
+            **_earthquake_issue(
+                34,
+                issue_name="Gempa NTT dan penanganan darurat bencana",
+                canonical_event_summary=(
+                    "BNPB menangani dampak gempa magnitudo 7,7 di NTT melalui bantuan darurat."
+                ),
+                main_entity="BNPB",
+                location="NTT",
+                event_date="2026-08-15",
+            ),
+            "primary_topic": "ENVIRONMENT_DISAST",
+            "subtopic": "EARTHQUAKE_TSUNAMI",
+            "event_type": "gempa bumi",
+        }
+        right = {
+            **_earthquake_issue(
+                101,
+                issue_name="Gempa magnitudo 7,7 di NTT dan penanganannya",
+                canonical_event_summary=(
+                    "Penanganan darurat BNPB untuk gempa M7,7 di NTT mencakup evakuasi dan bantuan."
+                ),
+                main_entity="BNPB",
+                location="NTT",
+                event_date="2026-08-15",
+            ),
+            "primary_topic": "ENVIRONMENT_DISAST",
+            "subtopic": "DISASTER_RESPONSE",
+            "event_type": "penanganan darurat bencana",
+        }
+
+        decision = _issue_merge_decision(left, right)
+
+        self.assertIn(decision["decision"], {"AUTO_MERGE", "MERGE_CANDIDATE"})
+        self.assertGreater(decision["merge_score"], 0.0)
+        self.assertTrue(decision["case_anchor_compatible"])
+        self.assertIn("entity", decision["shared_case_anchors"])
+        self.assertIn("location", decision["shared_case_anchors"])
+        self.assertIn("event_date", decision["shared_case_anchors"])
+        self.assertIn("identifying_detail", decision["shared_case_anchors"])
+        self.assertIn("subtopic_mismatch_penalty", decision["conflict_reasons"])
+        self.assertNotIn("subtopic_mismatch_without_case_anchor", decision["conflict_reasons"])
+
+    def test_issue_merge_same_event_same_entity_location_date_reaches_merge_path(self) -> None:
+        left = _earthquake_issue(
+            401,
+            issue_name="Gempa M7,7 NTT",
+            canonical_event_summary="BNPB melaporkan gempa M7,7 di NTT dan kebutuhan bantuan.",
+            main_entity="BNPB",
+            location="NTT",
+            event_date="2026-08-15",
+        )
+        right = _earthquake_issue(
+            402,
+            issue_name="Gempa magnitudo 7,7 NTT",
+            canonical_event_summary="BNPB memperbarui penanganan gempa magnitudo 7,7 di NTT.",
+            main_entity="BNPB",
+            location="NTT",
+            event_date="2026-08-15",
+        )
+
+        decision = _issue_merge_decision(left, right)
+
+        self.assertIn(decision["decision"], {"AUTO_MERGE", "MERGE_CANDIDATE"})
+        self.assertGreaterEqual(decision["merge_score"], settings.issue_detection_member_borderline_threshold)
+        self.assertTrue(decision["case_anchor_compatible"])
+
+    def test_issue_merge_rejects_same_broad_location_but_different_fire_events(self) -> None:
+        left = {
+            "id": 501,
+            "issue_name": "Kebakaran permukiman Kandea Makassar",
+            "canonical_event_summary": "Kebakaran melanda permukiman Kandea di Makassar pada awal Agustus.",
+            "issue_scope": "SPECIFIC_EVENT",
+            "primary_topic": "LAW_CRIME",
+            "subtopic": "FIRE_INCIDENT",
+            "event_type": "kebakaran permukiman",
+            "main_entity": "permukiman Kandea",
+            "related_entities": [],
+            "location": "Makassar",
+            "primary_location": "Makassar",
+            "locations": ["Kandea", "Makassar"],
+            "event_date": "2026-08-01",
+            "event_start_date": "2026-08-01",
+            "event_end_date": "2026-08-01",
+            "canonical_embedding": [1.0, 0.0],
+            "centroid_embedding": [1.0, 0.0],
+            "content_count": 3,
+            "member_count": 3,
+        }
+        right = {
+            "id": 502,
+            "issue_name": "Serangkaian kebakaran berbeda di lokasi lain Makassar",
+            "canonical_event_summary": "Kebakaran gudang dan kios di beberapa lokasi lain Makassar terjadi pada Oktober.",
+            "issue_scope": "EVENT_SERIES",
+            "primary_topic": "LAW_CRIME",
+            "subtopic": "FIRE_INCIDENT",
+            "event_type": "serangkaian kebakaran",
+            "main_entity": "beberapa lokasi lain Makassar",
+            "related_entities": [],
+            "location": "Makassar",
+            "primary_location": "Makassar",
+            "locations": ["Panakkukang", "Makassar"],
+            "event_date": "2026-10-10",
+            "event_start_date": "2026-10-10",
+            "event_end_date": "2026-10-10",
+            "canonical_embedding": [1.0, 0.0],
+            "centroid_embedding": [1.0, 0.0],
+            "content_count": 3,
+            "member_count": 3,
+        }
+
+        decision = _issue_merge_decision(left, right)
+
+        self.assertEqual(decision["decision"], "DO_NOT_MERGE")
+        self.assertIn("event_date_far", decision["conflict_reasons"])
+
+    def test_issue_merge_rejects_burning_room_and_owl_cases(self) -> None:
+        left = {
+            "id": 601,
+            "issue_name": "Pegawai Diskominfo Kukar membakar ruang rapat",
+            "canonical_event_summary": "Pegawai Diskominfo Kukar membakar ruang rapat setelah konflik di kantor.",
+            "issue_scope": "SPECIFIC_EVENT",
+            "primary_topic": "LAW_CRIME",
+            "subtopic": "VIOLENT_CRIME",
+            "event_type": "pembakaran ruang rapat",
+            "main_entity": "Pegawai Diskominfo Kukar",
+            "related_entities": ["Diskominfo Kukar"],
+            "location": "Kutai Kartanegara",
+            "primary_location": "Kutai Kartanegara",
+            "locations": ["Kukar"],
+            "event_date": "2026-08-12",
+            "event_start_date": "2026-08-12",
+            "event_end_date": "2026-08-12",
+            "canonical_embedding": [1.0, 0.0],
+            "centroid_embedding": [1.0, 0.0],
+            "content_count": 3,
+            "member_count": 3,
+        }
+        right = {
+            "id": 602,
+            "issue_name": "Tiga pria membakar burung hantu di Manggarai Barat",
+            "canonical_event_summary": "Tiga pria membakar burung hantu di Manggarai Barat dan memicu kecaman.",
+            "issue_scope": "SPECIFIC_EVENT",
+            "primary_topic": "LAW_CRIME",
+            "subtopic": "VIOLENT_CRIME",
+            "event_type": "pembakaran satwa",
+            "main_entity": "tiga pria",
+            "related_entities": [],
+            "location": "Manggarai Barat",
+            "primary_location": "Manggarai Barat",
+            "locations": ["Manggarai Barat"],
+            "event_date": "2026-08-12",
+            "event_start_date": "2026-08-12",
+            "event_end_date": "2026-08-12",
+            "canonical_embedding": [1.0, 0.0],
+            "centroid_embedding": [1.0, 0.0],
+            "content_count": 3,
+            "member_count": 3,
+        }
+
+        decision = _issue_merge_decision(left, right)
+
+        self.assertEqual(decision["decision"], "DO_NOT_MERGE")
+        self.assertEqual(decision["reason"], "hard_reject_different_case")
+        self.assertIn("main_entity_mismatch", decision["conflict_reasons"])
+        self.assertIn("location_mismatch", decision["conflict_reasons"])
+
+    def test_issue_merge_can_reject_subtopic_mismatch_without_other_case_evidence(self) -> None:
+        left = {
+            "id": 701,
+            "issue_name": "Pembahasan APBN 2027",
+            "canonical_event_summary": "Pemerintah membahas defisit dan utang APBN 2027.",
+            "issue_scope": "ONGOING_CASE",
+            "primary_topic": "POLITICS_GOVERNMEN",
+            "subtopic": "PUBLIC_POLICY",
+            "event_type": "pembahasan APBN",
+            "main_entity": None,
+            "related_entities": [],
+            "location": None,
+            "primary_location": None,
+            "locations": [],
+            "event_date": None,
+            "event_start_date": None,
+            "event_end_date": None,
+            "canonical_embedding": [1.0, 0.0],
+            "centroid_embedding": [1.0, 0.0],
+            "content_count": 3,
+            "member_count": 3,
+        }
+        right = {
+            "id": 702,
+            "issue_name": "Hoaks pemilu di media sosial",
+            "canonical_event_summary": "Misinformasi pemilu menyebar di media sosial.",
+            "issue_scope": "ONGOING_CASE",
+            "primary_topic": "POLITICS_GOVERNMEN",
+            "subtopic": "GOVERNMENT_ADMINIS",
+            "event_type": "misinformasi pemilu",
+            "main_entity": None,
+            "related_entities": [],
+            "location": None,
+            "primary_location": None,
+            "locations": [],
+            "event_date": None,
+            "event_start_date": None,
+            "event_end_date": None,
+            "canonical_embedding": [1.0, 0.0],
+            "centroid_embedding": [1.0, 0.0],
+            "content_count": 3,
+            "member_count": 3,
+        }
+
+        decision = _issue_merge_decision(left, right)
+
+        self.assertEqual(decision["decision"], "DO_NOT_MERGE")
+        self.assertEqual(decision["reason"], "insufficient_case_anchor")
+        self.assertIn("subtopic_mismatch_penalty", decision["conflict_reasons"])
 
     def test_issue_merge_rejects_different_earthquake_parent_event(self) -> None:
         left = _earthquake_issue(
@@ -1394,7 +1612,7 @@ class IssueDetectionMathTests(unittest.TestCase):
         merge_issues_mock.assert_not_called()
         record_decision.assert_called_once()
         self.assertEqual(record_decision.call_args.kwargs["decision"], "DO_NOT_MERGE")
-        self.assertEqual(record_decision.call_args.kwargs["reason"], "merge_backfill_do_not_merge")
+        self.assertEqual(record_decision.call_args.kwargs["reason"], "hard_reject_different_case")
 
     @patch("app.features.issue_detection.service.merge_issues")
     @patch("app.features.issue_detection.service._issue_merge_decision", return_value=_merge_decision_payload("AUTO_MERGE"))
@@ -1487,6 +1705,61 @@ class IssueDetectionMathTests(unittest.TestCase):
         merge_issues_mock.assert_called_once()
         self.assertEqual(merge_issues_mock.call_args.kwargs["survivor_issue_id"], 1)
         self.assertEqual(merge_issues_mock.call_args.kwargs["source_issue_id"], 2)
+
+    @patch("app.features.issue_detection.service.merge_issues")
+    @patch("app.features.issue_detection.service.has_do_not_merge_history", return_value=False)
+    @patch("app.features.issue_detection.service._issue_merge_backfill_candidate_pairs")
+    @patch("app.features.issue_detection.service.list_issue_merge_backfill_candidates")
+    @patch("app.features.issue_detection.service.list_merge_candidate_issues")
+    def test_incremental_merge_and_backfill_use_same_issue_pair_decision_logic(
+        self,
+        list_incremental_candidates,
+        list_backfill_candidates,
+        pair_candidates,
+        _history,
+        merge_issues_mock,
+    ) -> None:
+        left = {
+            **_earthquake_issue(
+                34,
+                issue_name="Gempa NTT dan penanganan darurat bencana",
+                canonical_event_summary="BNPB menangani gempa M7,7 di NTT dan menyalurkan bantuan darurat.",
+                main_entity="BNPB",
+                location="NTT",
+                event_date="2026-08-15",
+            ),
+            "primary_topic": "ENVIRONMENT_DISAST",
+            "subtopic": "EARTHQUAKE_TSUNAMI",
+            "event_type": "gempa bumi",
+            "member_count": 4,
+        }
+        right = {
+            **_earthquake_issue(
+                101,
+                issue_name="Gempa magnitudo 7,7 di NTT dan penanganannya",
+                canonical_event_summary="Penanganan darurat BNPB untuk gempa magnitudo 7,7 di NTT terus berjalan.",
+                main_entity="BNPB",
+                location="NTT",
+                event_date="2026-08-15",
+            ),
+            "primary_topic": "ENVIRONMENT_DISAST",
+            "subtopic": "DISASTER_RESPONSE",
+            "event_type": "penanganan darurat bencana",
+            "member_count": 3,
+        }
+        list_incremental_candidates.return_value = [left, right]
+        list_backfill_candidates.return_value = [left, right]
+        pair_candidates.return_value = [(left, right)]
+
+        incremental_merged = detect_and_merge_existing_issues()
+        backfill_result = merge_issue_backfill(IssueDetectionRunRequest(platform="instagram"))
+
+        self.assertEqual(incremental_merged, 1)
+        self.assertEqual(backfill_result.auto_merged, 1)
+        self.assertEqual(merge_issues_mock.call_count, 2)
+        for call in merge_issues_mock.call_args_list:
+            self.assertEqual(call.kwargs["survivor_issue_id"], 34)
+            self.assertEqual(call.kwargs["source_issue_id"], 101)
 
     def test_coerce_datetime_utc_accepts_naive_and_aware(self) -> None:
         dt_module = __import__("datetime")
@@ -2244,7 +2517,7 @@ class IssueDetectionRepositoryTests(unittest.TestCase):
                 0.91,
                 ["entity", "event_context"],
                 [],
-                "merge_backfill_auto_merge",
+                "auto_merge_by_embedding_and_metadata",
                 "2026-08-18T10:00:00+07:00",
             )
         ]
@@ -2281,7 +2554,7 @@ class IssueDetectionRepositoryTests(unittest.TestCase):
             merge_score=0.91,
             shared_case_anchors=["entity"],
             conflict_reasons=[],
-            reason="merge_backfill_auto_merge",
+            reason="auto_merge_by_embedding_and_metadata",
         )
 
         executed_queries = [" ".join(call.args[0].lower().split()) for call in cursor.execute.call_args_list]
@@ -3697,7 +3970,7 @@ class IssueDetectionTaskTests(unittest.TestCase):
                 "merge_score": 0.92,
                 "shared_case_anchors": ["entity"],
                 "conflict_reasons": [],
-                "reason": "merge_backfill_auto_merge",
+                "reason": "auto_merge_by_embedding_and_metadata",
                 "created_at": "2026-08-18T10:00:00+07:00",
             }
         ],

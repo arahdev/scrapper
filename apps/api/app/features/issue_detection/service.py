@@ -1350,10 +1350,10 @@ def merge_issue_backfill(
                 left,
                 right,
                 llm_client=llm_client,
-                auto_merge_reason="merge_backfill_auto_merge",
-                llm_auto_merge_reason="merge_backfill_llm_validated_merge",
+                auto_merge_reason="auto_merge_by_embedding_and_metadata",
+                llm_auto_merge_reason="llm_validated_ambiguous_merge",
                 record_final_do_not_merge=True,
-                do_not_merge_reason="merge_backfill_do_not_merge",
+                do_not_merge_reason="hard_reject_different_case",
                 blocked_source_issue_ids=protected_survivors,
             )
         except Exception:
@@ -1498,7 +1498,7 @@ def _evaluate_issue_merge_pair(
             conflict_reasons=list(decision["conflict_reasons"]),
             reason="llm_validated_do_not_merge"
             if validated_decision == "DO_NOT_MERGE"
-            else "ambiguous_merge_requires_validation",
+            else "merge_candidate_llm_validation",
         )
         return {
             "action": "DO_NOT_MERGE" if validated_decision == "DO_NOT_MERGE" else "MERGE_CANDIDATE",
@@ -1513,7 +1513,7 @@ def _evaluate_issue_merge_pair(
             merge_score=float(decision["merge_score"]),
             shared_case_anchors=list(decision["shared_case_anchors"]),
             conflict_reasons=list(decision["conflict_reasons"]),
-            reason=do_not_merge_reason,
+            reason=str(decision.get("reason") or do_not_merge_reason),
         )
         return {"action": "DO_NOT_MERGE", "left_issue_id": left_id, "right_issue_id": right_id}
     return {"action": "DO_NOT_MERGE", "left_issue_id": left_id, "right_issue_id": right_id}
@@ -1824,15 +1824,7 @@ def _issue_merge_decision(left: dict[str, Any], right: dict[str, Any]) -> dict[s
         return _merge_decision_payload(left, right, decision="DO_NOT_MERGE", reason="topic_mismatch")
     left_facts = _issue_facts(left)
     right_facts = _issue_facts(right)
-    if not _should_compare_despite_subtopic_mismatch(
-        left_subtopic=left.get("subtopic"),
-        right_subtopic=right.get("subtopic"),
-        left_facts=left_facts,
-        right_facts=right_facts,
-        left_scope=left.get("issue_scope"),
-        right_scope=right.get("issue_scope"),
-    ):
-        return _merge_decision_payload(left, right, decision="DO_NOT_MERGE", reason="subtopic_mismatch_without_case_anchor")
+    subtopic_mismatch = not _subtopic_compatible(left.get("subtopic"), right.get("subtopic"))
     consistency = _check_event_consistency(left_facts, right_facts)
     conflict_reasons = list(consistency["reasons"])
     raw_shared_case_anchors = _shared_case_anchors(left_facts, right_facts)
@@ -1847,7 +1839,7 @@ def _issue_merge_decision(left: dict[str, Any], right: dict[str, Any]) -> dict[s
         list(right.get("canonical_embedding") or right["centroid_embedding"]),
     )
     centroid_similarity = _cosine(list(left["centroid_embedding"]), list(right["centroid_embedding"]))
-    if not _subtopic_compatible(left.get("subtopic"), right.get("subtopic")):
+    if subtopic_mismatch:
         conflict_reasons.append("subtopic_mismatch_penalty")
     shared_case_anchors = _sanitize_shared_case_anchors(
         raw_shared_case_anchors,
@@ -1879,6 +1871,7 @@ def _issue_merge_decision(left: dict[str, Any], right: dict[str, Any]) -> dict[s
     )
     if consistency["status"] == "INCONSISTENT" or _has_hard_case_conflict(blocking_conflicts):
         decision = "DO_NOT_MERGE"
+        reason = "hard_reject_different_case"
     elif (
         merge_score >= settings.issue_detection_existing_issue_threshold
         and canonical_similarity >= settings.issue_detection_member_borderline_threshold
@@ -1886,6 +1879,7 @@ def _issue_merge_decision(left: dict[str, Any], right: dict[str, Any]) -> dict[s
         and case_anchor_compatible
     ):
         decision = "MERGE_CANDIDATE" if _has_auto_action_conflict(blocking_conflicts) else "AUTO_MERGE"
+        reason = "merge_candidate_llm_validation" if decision == "MERGE_CANDIDATE" else "auto_merge_by_embedding_and_metadata"
     elif (
         merge_score >= settings.issue_detection_member_borderline_threshold
         and shared_case_anchors
@@ -1893,8 +1887,10 @@ def _issue_merge_decision(left: dict[str, Any], right: dict[str, Any]) -> dict[s
         and not _has_hard_case_conflict(blocking_conflicts)
     ):
         decision = "MERGE_CANDIDATE"
+        reason = "merge_candidate_llm_validation"
     else:
         decision = "DO_NOT_MERGE"
+        reason = "insufficient_case_anchor" if not case_anchor_compatible else "below_merge_threshold"
     return {
         "decision": decision,
         "merge_score": float(merge_score),
@@ -1905,6 +1901,7 @@ def _issue_merge_decision(left: dict[str, Any], right: dict[str, Any]) -> dict[s
         "case_anchor_compatible": case_anchor_compatible,
         "same_parent_event": same_parent_event,
         "score_components": score_components,
+        "reason": reason,
     }
 
 
@@ -1919,6 +1916,7 @@ def _merge_decision_payload(left: dict[str, Any], right: dict[str, Any], *, deci
         "case_anchor_compatible": False,
         "same_parent_event": False,
         "score_components": {},
+        "reason": reason,
     }
 
 
@@ -5040,20 +5038,12 @@ def _extract_event_facts(
     )
     text = " ".join(text.split())
     normalized = text.casefold()
-    event_tokens = sorted(
-        {
-            token.lower()
-            for token in re.findall(r"[A-Za-z]{4,}", text)
-            if token.lower()
-            not in {"dengan", "untuk", "karena", "dalam", "pada", "yang", "dari", "setelah"}
-        }
-    )[:8]
     return {
         "normalized_text": normalized,
         "location": _normalize_fact_text(location),
         "event_date": _normalize_event_date(event_date),
         "main_entity": _normalize_fact_text(main_entity),
-        "event_tokens": event_tokens,
+        "event_tokens": _event_context_tokens(text),
         "event_type": "",
         "identifying_details": _extract_identifying_details(text),
     }
@@ -5093,12 +5083,7 @@ def _issue_facts(issue: dict[str, Any]) -> dict[str, Any]:
         "main_entity": main_entity,
         "related_entities": related_entities,
         "event_type": event_type,
-        "event_tokens": sorted(
-            {
-                token.lower()
-                for token in re.findall(r"[A-Za-z]{4,}", summary)
-            }
-        )[:8],
+        "event_tokens": _event_context_tokens(summary, event_type, main_entity, location),
         "identifying_details": _extract_identifying_details(
             summary,
             event_type,
@@ -5189,6 +5174,36 @@ def _normalize_fact_text(value: Any) -> str:
     if raw in {"", "none", "null", "-"}:
         return ""
     return " ".join(raw.split())
+
+
+def _event_context_tokens(*values: Any, limit: int = 12) -> list[str]:
+    ignored_tokens = {
+        "atau",
+        "dalam",
+        "dan",
+        "dari",
+        "dengan",
+        "ini",
+        "itu",
+        "karena",
+        "oleh",
+        "pada",
+        "saat",
+        "setelah",
+        "the",
+        "untuk",
+        "yang",
+    }
+    tokens: list[str] = []
+    for value in values:
+        for token in _fact_tokens(value):
+            if token in ignored_tokens or len(token) < 3:
+                continue
+            if token not in tokens:
+                tokens.append(token)
+            if len(tokens) >= limit:
+                return tokens
+    return tokens
 
 
 def _extract_identifying_details(*values: Any) -> list[str]:
