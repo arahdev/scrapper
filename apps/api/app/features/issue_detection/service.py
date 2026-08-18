@@ -1654,22 +1654,16 @@ def _validate_ambiguous_merge_with_llm(
             "Examples of different primary actions: pengukuhan != kirab, sidang != upacara, pelantikan != penggeledahan, penangkapan != konferensi pers, peluncuran != seremoni lain. "
             "For ONGOING_CASE, different updates, stages, consequences, or response actions may still belong to the same underlying case when case anchors are compatible. "
             "For EVENT_SERIES, do not merge a series with a separate specific event only because the event is part of the series. "
-            "Do not merge only because cosine similarity is high. "
-            "Return minified JSON only, exactly like {\"decision\":\"MERGE\",\"confidence\":0.97} "
-            "or {\"decision\":\"DO_NOT_MERGE\",\"confidence\":0.99}. "
+            "Return minified JSON only, exactly like {\"relationship\":\"SAME_CASE_UPDATE\",\"decision\":\"MERGE\",\"confidence\":0.97} "
+            "or {\"relationship\":\"DIFFERENT_ISSUE\",\"decision\":\"DO_NOT_MERGE\",\"confidence\":0.99}. "
+            "Allowed relationship values are SAME_ISSUE, SAME_CASE_UPDATE, SAME_EVENT_SERIES, RELATED_CONTEXT, DIFFERENT_ISSUE, and UNKNOWN. "
             "Do not include reasoning or extra keys."
         ),
         "left_issue": _merge_llm_issue_payload(left),
         "right_issue": _merge_llm_issue_payload(right),
-        "scores": {
-            "merge_score": decision["merge_score"],
-            "canonical_similarity": decision["canonical_similarity"],
-            "centroid_similarity": decision["centroid_similarity"],
-            "score_components": decision.get("score_components") or {},
-            "shared_case_anchors": decision["shared_case_anchors"],
-            "conflict_reasons": decision["conflict_reasons"],
-        },
         "allowed_decisions": ["MERGE", "DO_NOT_MERGE"],
+        "merge_relationships": ["SAME_ISSUE", "SAME_CASE_UPDATE"],
+        "do_not_merge_relationships": ["SAME_EVENT_SERIES", "RELATED_CONTEXT", "DIFFERENT_ISSUE", "UNKNOWN"],
     }
     attempts = [
         {"attempt_mode": "normal", "max_tokens": _issue_detection_llm_normal_max_tokens()},
@@ -1803,17 +1797,23 @@ def _validate_ambiguous_merge_with_llm(
             time.sleep(0.25 * (2 ** (attempt_index - 1)))
     if parsed is None:
         return "MERGE_CANDIDATE"
+    relationship = str(parsed.get("relationship") or "").strip().upper()
     raw_decision = str(parsed.get("decision") or "").strip().upper()
-    if raw_decision == "MERGE":
+    merge_relationships = {"SAME_ISSUE", "SAME_CASE_UPDATE"}
+    do_not_merge_relationships = {"SAME_EVENT_SERIES", "RELATED_CONTEXT", "DIFFERENT_ISSUE", "UNKNOWN"}
+    if relationship not in merge_relationships | do_not_merge_relationships:
+        return "MERGE_CANDIDATE"
+    if raw_decision == "MERGE" and relationship in merge_relationships:
         validated = "AUTO_MERGE"
-    elif raw_decision in {"AUTO_MERGE", "DO_NOT_MERGE"}:
-        validated = raw_decision
+    elif raw_decision == "DO_NOT_MERGE" and relationship in do_not_merge_relationships:
+        validated = "DO_NOT_MERGE"
     else:
         return "MERGE_CANDIDATE"
     logger.warning(
-        "Issue detection merge LLM decision: left_issue_id=%s right_issue_id=%s decision=%s confidence=%s",
+        "Issue detection merge LLM decision: left_issue_id=%s right_issue_id=%s relationship=%s decision=%s confidence=%s",
         left["id"],
         right["id"],
+        relationship,
         validated,
         parsed.get("confidence"),
     )
@@ -1822,15 +1822,10 @@ def _validate_ambiguous_merge_with_llm(
 
 def _merge_llm_issue_payload(issue: dict[str, Any]) -> dict[str, Any]:
     return {
-        "issue_id": issue.get("id"),
         "name": issue.get("issue_name"),
-        "canonical_event_summary": issue.get("canonical_event_summary"),
         "issue_scope": issue.get("issue_scope"),
-        "topic": issue.get("primary_topic"),
-        "subtopic": issue.get("subtopic"),
+        "canonical_event_summary": issue.get("canonical_event_summary"),
         "event_type": issue.get("event_type"),
-        "primary_event_action": _primary_event_action_text(issue),
-        "primary_event_action_tokens": sorted(_primary_event_action_tokens(issue)),
         "main_entity": issue.get("main_entity"),
         "related_entities": issue.get("related_entities") or [],
         "location": issue.get("location"),
@@ -1839,7 +1834,6 @@ def _merge_llm_issue_payload(issue: dict[str, Any]) -> dict[str, Any]:
         "event_date": issue.get("event_date"),
         "event_start_date": issue.get("event_start_date"),
         "event_end_date": issue.get("event_end_date"),
-        "member_count": issue.get("member_count") or issue.get("content_count"),
     }
 
 

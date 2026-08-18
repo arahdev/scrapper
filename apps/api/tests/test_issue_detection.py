@@ -1451,15 +1451,28 @@ class IssueDetectionMathTests(unittest.TestCase):
             & set(decision["conflict_reasons"])
         )
 
-    def test_merge_llm_payload_includes_primary_event_action(self) -> None:
+    def test_merge_llm_payload_contains_only_factual_issue_metadata(self) -> None:
         payload = _merge_llm_issue_payload(_paskibraka_issue(921))
 
         self.assertEqual(payload["name"], "Pengukuhan Paskibraka 2026 oleh Wapres Gibran")
         self.assertEqual(payload["issue_scope"], "SPECIFIC_EVENT")
-        self.assertEqual(payload["primary_event_action"], "pengukuhan paskibraka")
-        self.assertIn("primary_event_action_tokens", payload)
+        self.assertEqual(payload["event_type"], "pengukuhan Paskibraka")
+        self.assertEqual(payload["main_entity"], "Gibran Rakabuming Raka")
+        self.assertIn("canonical_event_summary", payload)
+        self.assertIn("related_entities", payload)
+        self.assertIn("location", payload)
+        self.assertIn("locations", payload)
         self.assertIn("event_start_date", payload)
         self.assertIn("event_end_date", payload)
+        self.assertNotIn("merge_score", payload)
+        self.assertNotIn("canonical_similarity", payload)
+        self.assertNotIn("centroid_similarity", payload)
+        self.assertNotIn("shared_case_anchors", payload)
+        self.assertNotIn("conflict_reasons", payload)
+        self.assertNotIn("primary_event_action_tokens", payload)
+        self.assertNotIn("topic", payload)
+        self.assertNotIn("subtopic", payload)
+        self.assertNotIn("member_count", payload)
 
     def test_issue_merge_rejects_same_broad_location_but_different_fire_events(self) -> None:
         left = {
@@ -4060,7 +4073,7 @@ class IssueDetectionServiceTests(unittest.TestCase):
                 token_counts={"input_token_count": 800, "output_token_count": 1000},
             ),
             LlmChatResult(
-                content='{"decision":"MERGE","confidence":0.97}',
+                content='{"relationship":"SAME_CASE_UPDATE","decision":"MERGE","confidence":0.97}',
                 model="MiniMax-M2.7-highspeed",
                 provider="sumopod",
                 raw=SimpleNamespace(
@@ -4109,6 +4122,163 @@ class IssueDetectionServiceTests(unittest.TestCase):
             [call.kwargs["max_tokens"] for call in client.chat_completion.call_args_list],
             [1000, 1800],
         )
+
+    def test_merge_validator_uses_factual_payload_without_scores_for_same_earthquake_case(self) -> None:
+        client = MagicMock()
+        client.config = SimpleNamespace(provider="sumopod", model="MiniMax-M2.7-highspeed")
+        client.chat_completion.return_value = LlmChatResult(
+            content='{"relationship":"SAME_CASE_UPDATE","decision":"MERGE","confidence":0.97}',
+            model="MiniMax-M2.7-highspeed",
+            provider="sumopod",
+            raw=SimpleNamespace(
+                choices=[SimpleNamespace(finish_reason="stop")],
+                usage=SimpleNamespace(prompt_tokens=100, completion_tokens=20),
+            ),
+        )
+        left = {
+            **_earthquake_issue(
+                34,
+                issue_name="Gempa M7,7 NTT",
+                canonical_event_summary="Gempa M7,7 mengguncang NTT dan memicu penanganan darurat.",
+                main_entity="BNPB",
+                location="NTT",
+                event_date="2026-08-15",
+            ),
+            "primary_topic": "ENVIRONMENT_DISAST",
+            "subtopic": "EARTHQUAKE_TSUNAMI",
+        }
+        right = {
+            **_earthquake_issue(
+                101,
+                issue_name="Penanganan darurat gempa M7,7 NTT",
+                canonical_event_summary="BNPB melakukan evakuasi dan bantuan untuk gempa M7,7 di NTT.",
+                main_entity="BNPB",
+                location="NTT",
+                event_date="2026-08-15",
+            ),
+            "primary_topic": "ENVIRONMENT_DISAST",
+            "subtopic": "DISASTER_RESPONSE",
+            "event_type": "penanganan gempa bumi",
+        }
+
+        result = _validate_ambiguous_merge_with_llm(
+            left=left,
+            right=right,
+            decision=_merge_decision_payload("MERGE_CANDIDATE"),
+            llm_client=client,
+        )
+
+        self.assertEqual(result, "AUTO_MERGE")
+        user_prompt = json.loads(client.chat_completion.call_args.args[0][1].content)
+        self.assertNotIn("scores", user_prompt)
+        self.assertNotIn("merge_score", json.dumps(user_prompt))
+        self.assertNotIn("canonical_similarity", json.dumps(user_prompt))
+        self.assertNotIn("centroid_similarity", json.dumps(user_prompt))
+        self.assertNotIn("shared_case_anchors", json.dumps(user_prompt))
+        self.assertNotIn("conflict_reasons", json.dumps(user_prompt))
+        self.assertEqual(
+            set(user_prompt["left_issue"].keys()),
+            {
+                "name",
+                "issue_scope",
+                "canonical_event_summary",
+                "event_type",
+                "main_entity",
+                "related_entities",
+                "location",
+                "primary_location",
+                "locations",
+                "event_date",
+                "event_start_date",
+                "event_end_date",
+            },
+        )
+
+    def test_merge_validator_rejects_paskibraka_pengukuhan_vs_kirab_series(self) -> None:
+        client = MagicMock()
+        client.config = SimpleNamespace(provider="sumopod", model="MiniMax-M2.7-highspeed")
+        client.chat_completion.return_value = LlmChatResult(
+            content='{"relationship":"SAME_EVENT_SERIES","decision":"DO_NOT_MERGE","confidence":0.98}',
+            model="MiniMax-M2.7-highspeed",
+            provider="sumopod",
+            raw=SimpleNamespace(
+                choices=[SimpleNamespace(finish_reason="stop")],
+                usage=SimpleNamespace(prompt_tokens=100, completion_tokens=20),
+            ),
+        )
+        right = _specific_event_issue(
+            902,
+            issue_name="Kirab Bendera Pusaka HUT 81 RI 2026",
+            canonical_event_summary="Kirab Bendera Pusaka HUT ke-81 RI digelar di Jakarta.",
+            event_type="kirab bendera pusaka",
+            main_entity="Gibran Rakabuming Raka",
+            location="Jakarta",
+            event_date="2026-08-16",
+            related_entities=["Paskibraka", "Bendera Pusaka"],
+        )
+
+        result = _validate_ambiguous_merge_with_llm(
+            left=_paskibraka_issue(901),
+            right=right,
+            decision=_merge_decision_payload("MERGE_CANDIDATE"),
+            llm_client=client,
+        )
+
+        self.assertEqual(result, "DO_NOT_MERGE")
+
+    def test_merge_validator_merges_same_specific_event(self) -> None:
+        client = MagicMock()
+        client.config = SimpleNamespace(provider="sumopod", model="MiniMax-M2.7-highspeed")
+        client.chat_completion.return_value = LlmChatResult(
+            content='{"relationship":"SAME_ISSUE","decision":"MERGE","confidence":0.96}',
+            model="MiniMax-M2.7-highspeed",
+            provider="sumopod",
+            raw=SimpleNamespace(
+                choices=[SimpleNamespace(finish_reason="stop")],
+                usage=SimpleNamespace(prompt_tokens=100, completion_tokens=20),
+            ),
+        )
+        right = _specific_event_issue(
+            903,
+            issue_name="Gibran mengukuhkan 76 anggota Paskibraka 2026",
+            canonical_event_summary="Wapres Gibran mengukuhkan 76 anggota Paskibraka di Istana Negara.",
+            event_type="pengukuhan Paskibraka",
+            main_entity="Gibran Rakabuming Raka",
+            location="Jakarta",
+            event_date="2026-08-15",
+            related_entities=["Paskibraka"],
+        )
+
+        result = _validate_ambiguous_merge_with_llm(
+            left=_paskibraka_issue(901),
+            right=right,
+            decision=_merge_decision_payload("MERGE_CANDIDATE"),
+            llm_client=client,
+        )
+
+        self.assertEqual(result, "AUTO_MERGE")
+
+    def test_merge_validator_inconsistent_relationship_and_decision_is_not_auto_merge(self) -> None:
+        client = MagicMock()
+        client.config = SimpleNamespace(provider="sumopod", model="MiniMax-M2.7-highspeed")
+        client.chat_completion.return_value = LlmChatResult(
+            content='{"relationship":"SAME_EVENT_SERIES","decision":"MERGE","confidence":0.96}',
+            model="MiniMax-M2.7-highspeed",
+            provider="sumopod",
+            raw=SimpleNamespace(
+                choices=[SimpleNamespace(finish_reason="stop")],
+                usage=SimpleNamespace(prompt_tokens=100, completion_tokens=20),
+            ),
+        )
+
+        result = _validate_ambiguous_merge_with_llm(
+            left=_paskibraka_issue(901),
+            right=_paskibraka_issue(902),
+            decision=_merge_decision_payload("MERGE_CANDIDATE"),
+            llm_client=client,
+        )
+
+        self.assertEqual(result, "MERGE_CANDIDATE")
 
     def test_issue_generation_prompt_is_single_pass_without_chain_of_thought(self) -> None:
         prompt = PROMPT_PATH.read_text(encoding="utf-8")
