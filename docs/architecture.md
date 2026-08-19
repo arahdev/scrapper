@@ -49,6 +49,10 @@ Project ini diarahkan menjadi dashboard analytics dengan beberapa collector/scra
 - Kontrak data yang dipakai lintas aplikasi
 - Sumber schema untuk request/response/status job
 
+## Database Documentation
+
+Daftar tabel aktif, fungsi tiap tabel, data utama, relasi penting, dan catatan operasional untuk database manager ada di `docs/database-dictionary.md`.
+
 ## Data Flow
 
 1. Frontend mengirim request pembuatan job ke API.
