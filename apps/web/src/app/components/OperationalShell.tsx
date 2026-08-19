@@ -6,6 +6,7 @@ import {
   ExperimentOutlined,
   FileTextOutlined,
   LogoutOutlined,
+  MessageOutlined,
   MenuFoldOutlined,
   MenuUnfoldOutlined,
   SafetyCertificateOutlined,
@@ -43,10 +44,11 @@ const NAV_ITEMS: Array<{ id: PageId; label: string; kicker: string; icon: ReactN
   { id: "content-management", label: "Content Management", kicker: "02", icon: <FileTextOutlined /> },
   { id: "content-enrichment", label: "Content Enrichment", kicker: "03", icon: <BulbOutlined /> },
   { id: "issue-detection", label: "Issue Detection", kicker: "04", icon: <ClusterOutlined /> },
-  { id: "user-management", label: "User Management", kicker: "05", icon: <TeamOutlined /> },
-  { id: "instagram-auth", label: "Auth", kicker: "06", icon: <LogoutOutlined /> },
-  { id: "instagram-lab", label: "Lab", kicker: "07", icon: <ExperimentOutlined /> },
-  { id: "instagram-targets", label: "Targets", kicker: "08", icon: <AimOutlined /> },
+  { id: "comment-enrichment", label: "Comment Enrichment", kicker: "05", icon: <MessageOutlined /> },
+  { id: "user-management", label: "User Management", kicker: "06", icon: <TeamOutlined /> },
+  { id: "instagram-auth", label: "Auth", kicker: "07", icon: <LogoutOutlined /> },
+  { id: "instagram-lab", label: "Lab", kicker: "08", icon: <ExperimentOutlined /> },
+  { id: "instagram-targets", label: "Targets", kicker: "09", icon: <AimOutlined /> },
 ];
 
 export default function OperationalShell({
@@ -75,6 +77,7 @@ export default function OperationalShell({
       item.id === "running-jobs" ||
       item.id === "content-management" ||
       item.id === "content-enrichment" ||
+      item.id === "comment-enrichment" ||
       item.id === "issue-detection"
         ? item.label
         : `${platformNameLabel} ${item.label}`;

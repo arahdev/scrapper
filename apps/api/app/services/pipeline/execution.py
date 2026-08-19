@@ -33,6 +33,7 @@ from app.services.pipeline.helpers import (
     stage2_progress,
     stage3_progress,
     stage5_progress,
+    stage6_progress,
 )
 
 DEFAULT_INCREMENTAL_EXISTING_LIMIT = 15
@@ -822,9 +823,65 @@ def continue_full_pipeline_once(
         try_finalize_pipeline_cycle(cycle_id, payload.platform)
 
 
-def try_finalize_issue_detection_cycle(cycle_id: UUID | None, platform: str) -> PipelineExecutionSummary | None:
-    if cycle_id is None or not settings.pipeline_issue_detection_enabled:
+def try_finalize_comment_enrichment_cycle(
+    cycle_id: UUID | None,
+    platform: str,
+    *,
+    require_issue_detection: bool = True,
+) -> PipelineExecutionSummary | None:
+    if cycle_id is None or not settings.pipeline_comment_enrichment_enabled:
         return None
+    summary = pipeline_store.create_cycle_comment_enrichment_execution(
+        cycle_id=cycle_id,
+        platform=platform,
+        require_issue_detection=require_issue_detection,
+    )
+    if summary is None:
+        return None
+    from app.tasks.comment_enrichment import enqueue_pipeline_comment_enrichment
+
+    try:
+        enqueue_pipeline_comment_enrichment(
+            platform=platform,
+            cycle_id=str(cycle_id),
+            job_id=str(summary.job_id),
+        )
+    except Exception as exc:
+        finished_at = datetime.now(UTC)
+        started_at = summary.started_at or finished_at
+        pipeline_store.update_comment_enrichment_execution(
+            job_id=summary.job_id,
+            status="failed",
+            stage_progress=PipelineStageProgress(
+                job_6=stage6_progress(
+                    selected=0,
+                    processed=0,
+                    failed=1,
+                    pending=0,
+                    progress_percentage=0,
+                    current_step="completed",
+                    run_mode="AUTO",
+                )
+            ),
+            processed=0,
+            failed=1,
+            error_message=str(exc),
+            finished_at=finished_at,
+            duration=format_duration(started_at, finished_at),
+        )
+        raise
+    return summary
+
+
+def try_finalize_issue_detection_cycle(cycle_id: UUID | None, platform: str) -> PipelineExecutionSummary | None:
+    if cycle_id is None:
+        return None
+    if not settings.pipeline_issue_detection_enabled:
+        return try_finalize_comment_enrichment_cycle(
+            cycle_id,
+            platform,
+            require_issue_detection=False,
+        )
     summary = pipeline_store.create_cycle_issue_detection_execution(
         cycle_id=cycle_id,
         platform=platform,

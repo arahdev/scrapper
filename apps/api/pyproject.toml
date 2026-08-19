@@ -27,6 +27,10 @@ issue-detection = [
   "scikit-learn==1.7.2",
   "sentence-transformers==5.1.2",
 ]
+comment-enrichment = [
+  "onnxruntime>=1.20,<2.0",
+  "transformers>=4.57,<5.0",
+]
 
 [build-system]
 requires = ["setuptools==80.9.0", "wheel==0.45.1"]

@@ -126,6 +126,10 @@ export default function OperationalApp({ currentUser, onLogout }: OperationalApp
           activePlatform,
           platforms,
         }}
+        commentEnrichmentPageProps={{
+          activePlatform,
+          platforms,
+        }}
         contentManagementPageProps={{
           activePlatform,
           platforms,

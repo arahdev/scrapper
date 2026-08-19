@@ -56,6 +56,7 @@ class Settings(BaseSettings):
     pipeline_issue_detection_batch_size: int = 100
     pipeline_issue_detection_force_reprocess: bool = False
     pipeline_issue_detection_backfill_mode: bool = False
+    pipeline_comment_enrichment_enabled: bool = True
     llm_provider: str = "sumopod"
     llm_api_key: str = ""
     llm_base_url: str = ""
@@ -132,6 +133,24 @@ class Settings(BaseSettings):
     issue_merge_backfill_lookback_days: int = 14
     issue_merge_backfill_include_recent_closed: bool = False
     issue_merge_backfill_top_k: int = 10
+    comment_enrich_max_items_per_cycle: int = 300
+    comment_enrich_sentiment_enabled: bool = True
+    comment_enrich_emotion_enabled: bool = True
+    comment_enrich_embedding_enabled: bool = True
+    comment_sentiment_batch_size: int = 16
+    comment_emotion_batch_size: int = 16
+    comment_embedding_batch_size: int = 16
+    comment_enrich_concurrency: int = 1
+    comment_enrich_job_stale_after_minutes: int = 120
+    comment_enrichment_version: str = "comment-enrichment-v1"
+    comment_sentiment_provider: Literal["lexicon", "onnx"] = "lexicon"
+    comment_sentiment_model: str = "indobert-lite-sentiment-onnx"
+    comment_sentiment_onnx_model_path: str = ""
+    comment_sentiment_tokenizer_name: str = "indobenchmark/indobert-lite-base-p1"
+    comment_emotion_provider: Literal["lexicon"] = "lexicon"
+    comment_emotion_model: str = "indonesian-emotion-lexicon-v1"
+    comment_embedding_model: str = "intfloat/multilingual-e5-small"
+    comment_embedding_version: str = "comment-embedding-v1"
 
     model_config = SettingsConfigDict(
         env_file=".env",
@@ -225,6 +244,30 @@ class Settings(BaseSettings):
             raise ValueError("PIPELINE_MAX_COMMENT_CRAWL_TARGET minimal 1.")
         if self.pipeline_issue_detection_batch_size < 1:
             raise ValueError("PIPELINE_ISSUE_DETECTION_BATCH_SIZE minimal 1.")
+        if self.comment_enrich_max_items_per_cycle < 1:
+            raise ValueError("COMMENT_ENRICH_MAX_ITEMS_PER_CYCLE minimal 1.")
+        if self.comment_sentiment_batch_size < 1:
+            raise ValueError("COMMENT_SENTIMENT_BATCH_SIZE minimal 1.")
+        if self.comment_emotion_batch_size < 1:
+            raise ValueError("COMMENT_EMOTION_BATCH_SIZE minimal 1.")
+        if self.comment_embedding_batch_size < 1:
+            raise ValueError("COMMENT_EMBEDDING_BATCH_SIZE minimal 1.")
+        if self.comment_enrich_concurrency != 1:
+            raise ValueError("COMMENT_ENRICH_CONCURRENCY harus 1 untuk mencegah overlap inference berat.")
+        if self.comment_enrich_job_stale_after_minutes < 1:
+            raise ValueError("COMMENT_ENRICH_JOB_STALE_AFTER_MINUTES minimal 1.")
+        if not self.comment_enrichment_version.strip():
+            raise ValueError("COMMENT_ENRICHMENT_VERSION wajib diisi.")
+        if not self.comment_sentiment_model.strip():
+            raise ValueError("COMMENT_SENTIMENT_MODEL wajib diisi.")
+        if self.comment_sentiment_provider == "onnx" and not self.comment_sentiment_onnx_model_path.strip():
+            raise ValueError("COMMENT_SENTIMENT_ONNX_MODEL_PATH wajib diisi saat COMMENT_SENTIMENT_PROVIDER=onnx.")
+        if not self.comment_emotion_model.strip():
+            raise ValueError("COMMENT_EMOTION_MODEL wajib diisi.")
+        if not self.comment_embedding_model.strip():
+            raise ValueError("COMMENT_EMBEDDING_MODEL wajib diisi.")
+        if not self.comment_embedding_version.strip():
+            raise ValueError("COMMENT_EMBEDDING_VERSION wajib diisi.")
         if self.content_crawl_job_stale_after_hours < 1:
             raise ValueError("CONTENT_CRAWL_JOB_STALE_AFTER_HOURS minimal 1.")
         if not self.redis_key_prefix.strip():

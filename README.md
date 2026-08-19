@@ -41,6 +41,7 @@ Dokumen yang saat ini paling relevan untuk operasi harian:
 - `docs/architecture.md`
 - `docs/crawling-flow-instagram.md`
 - `docs/issue-detection.md`
+- `docs/comment-enrichment.md`
 - `docs/auth-security.md`
 
 ## Extraction Modes
@@ -135,6 +136,7 @@ python -m pip install -e ".[issue-detection]" -c constraints.issue-detection-cpu
 Catatan: langkah manual ini hanya diperlukan untuk setup `venv` lokal. Image Docker `apps/api` di `deploy/compose` sudah meng-install dependency embedding CPU yang sama saat build, sehingga `api`, `celery-worker`, dan `celery-beat` siap menjalankan issue detection tanpa install tambahan di dalam container.
 
 Dokumentasi flow, tabel, env, dan mode backfill untuk feature ini ada di `docs/issue-detection.md`.
+Dokumentasi Job 6 comment enrichment ada di `docs/comment-enrichment.md`.
 
 #### Test Issue Detection
 

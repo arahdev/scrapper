@@ -11,7 +11,7 @@ COPY apps/api/app ./app
 
 RUN pip install --no-cache-dir -c constraints.txt . \
     && pip install --no-cache-dir torch --index-url https://download.pytorch.org/whl/cpu \
-    && pip install --no-cache-dir -e ".[issue-detection]" -c constraints.issue-detection-cpu.txt
+    && pip install --no-cache-dir -e ".[issue-detection,comment-enrichment]" -c constraints.issue-detection-cpu.txt
 
 EXPOSE 8000
 

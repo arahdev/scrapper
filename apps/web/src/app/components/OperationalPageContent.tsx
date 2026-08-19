@@ -10,6 +10,9 @@ import PlatformLabPage, { type PlatformLabPageProps } from "../../features/lab/p
 import ContentEnrichmentPage, {
   type ContentEnrichmentPageProps,
 } from "../../features/content-enrichment/pages/ContentEnrichmentPage";
+import CommentEnrichmentPage, {
+  type CommentEnrichmentPageProps,
+} from "../../features/comment-enrichment/pages/CommentEnrichmentPage";
 import ContentManagementPage, {
   type ContentManagementPageProps,
 } from "../../features/content-management/pages/ContentManagementPage";
@@ -23,6 +26,7 @@ import UserManagementPage, {
 type OperationalPageContentProps = {
   activePage: PageId;
   accountsPageProps: PlatformAccountsPageProps;
+  commentEnrichmentPageProps: CommentEnrichmentPageProps;
   contentEnrichmentPageProps: ContentEnrichmentPageProps;
   contentManagementPageProps: ContentManagementPageProps;
   issueDetectionPageProps: IssueDetectionPageProps;
@@ -35,6 +39,7 @@ type OperationalPageContentProps = {
 export default function OperationalPageContent({
   activePage,
   accountsPageProps,
+  commentEnrichmentPageProps,
   contentEnrichmentPageProps,
   contentManagementPageProps,
   issueDetectionPageProps,
@@ -53,6 +58,10 @@ export default function OperationalPageContent({
 
   if (activePage === "content-enrichment") {
     return <ContentEnrichmentPage {...contentEnrichmentPageProps} />;
+  }
+
+  if (activePage === "comment-enrichment") {
+    return <CommentEnrichmentPage {...commentEnrichmentPageProps} />;
   }
 
   if (activePage === "issue-detection") {
