@@ -10,6 +10,7 @@ from app.features.comment_enrichment.emotion import (
 )
 from app.features.comment_enrichment.onnx_text_classification import (
     ClassificationPrediction,
+    _load_tokenizer,
     classify_logits,
     normalize_comment_text,
     validate_expected_labels,
@@ -97,6 +98,20 @@ class CommentEnrichmentProviderTests(unittest.TestCase):
         text = normalize_comment_text("  tidak    sukaaaa!!!  :) ")
 
         self.assertEqual(text, "tidak sukaaa!!! :)")
+
+    def test_emotion_tokenizer_uses_local_bert_vocab_with_slow_fallback(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tokenizer_dir = Path(tmp)
+            (tokenizer_dir / "vocab.txt").write_text("[PAD]\n[UNK]\n[CLS]\n[SEP]\n[MASK]\nuji\n", encoding="utf-8")
+            with patch("transformers.BertTokenizerFast.from_pretrained", side_effect=TypeError("spm failed")) as fast, patch(
+                "transformers.BertTokenizer.from_pretrained",
+                return_value="slow-bert-tokenizer",
+            ) as slow:
+                tokenizer = _load_tokenizer(tokenizer_dir, tokenizer_kind="bert", model_kind="emotion")
+
+        self.assertEqual(tokenizer, "slow-bert-tokenizer")
+        fast.assert_called_once_with(str(tokenizer_dir), local_files_only=True)
+        slow.assert_called_once_with(str(tokenizer_dir), local_files_only=True)
 
     def test_missing_local_sentiment_model_fails_fast(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

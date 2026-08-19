@@ -86,11 +86,13 @@ class LocalOnnxTextClassifier:
         model_kind: str,
         expected_labels: Mapping[int, str],
         max_length: int,
+        tokenizer_kind: str = "auto",
     ) -> None:
         self.model_path = Path(model_path)
         self.tokenizer_dir = Path(tokenizer_name)
         self.model_kind = model_kind
         self.max_length = max_length
+        self.tokenizer_kind = tokenizer_kind
         self.labels = validate_expected_labels(
             self.tokenizer_dir / "config.json",
             expected_labels=expected_labels,
@@ -131,9 +133,8 @@ class LocalOnnxTextClassifier:
             raise ValueError(f"{self.model_kind} tokenizer local tidak ditemukan: {self.tokenizer_dir}")
         try:
             import onnxruntime as ort
-            from transformers import AutoTokenizer
         except ImportError as exc:
-            raise ValueError("onnxruntime dan transformers harus terpasang untuk comment enrichment ONNX.") from exc
+            raise ValueError("onnxruntime harus terpasang untuk comment enrichment ONNX.") from exc
 
         session_options = ort.SessionOptions()
         session_options.intra_op_num_threads = 1
@@ -144,9 +145,10 @@ class LocalOnnxTextClassifier:
             pass
 
         load_started = time.perf_counter()
-        self._tokenizer = AutoTokenizer.from_pretrained(
-            str(self.tokenizer_dir),
-            local_files_only=True,
+        self._tokenizer = _load_tokenizer(
+            self.tokenizer_dir,
+            tokenizer_kind=self.tokenizer_kind,
+            model_kind=self.model_kind,
         )
         self._session = ort.InferenceSession(
             str(self.model_path),
@@ -227,3 +229,37 @@ def _coerce_int(value: Any) -> int | None:
 
 def _normalize_label(label: str) -> str:
     return re.sub(r"[^a-z0-9]+", "", str(label).strip().lower())
+
+
+def _load_tokenizer(tokenizer_dir: Path, *, tokenizer_kind: str, model_kind: str) -> Any:
+    if tokenizer_kind == "bert":
+        return _load_bert_tokenizer(tokenizer_dir, model_kind=model_kind)
+    try:
+        from transformers import AutoTokenizer
+    except ImportError as exc:
+        raise ValueError("transformers harus terpasang untuk tokenizer comment enrichment.") from exc
+    return AutoTokenizer.from_pretrained(
+        str(tokenizer_dir),
+        local_files_only=True,
+    )
+
+
+def _load_bert_tokenizer(tokenizer_dir: Path, *, model_kind: str) -> Any:
+    vocab_path = tokenizer_dir / "vocab.txt"
+    if not vocab_path.exists() or not vocab_path.is_file():
+        raise ValueError(f"{model_kind} tokenizer BERT membutuhkan vocab.txt: {vocab_path}")
+    try:
+        from transformers import BertTokenizer, BertTokenizerFast
+    except ImportError as exc:
+        raise ValueError("transformers harus terpasang untuk tokenizer BERT comment enrichment.") from exc
+
+    try:
+        return BertTokenizerFast.from_pretrained(
+            str(tokenizer_dir),
+            local_files_only=True,
+        )
+    except Exception:
+        return BertTokenizer.from_pretrained(
+            str(tokenizer_dir),
+            local_files_only=True,
+        )

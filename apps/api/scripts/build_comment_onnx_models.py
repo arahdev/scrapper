@@ -46,6 +46,10 @@ OPTIONAL_TOKENIZER_FILES = [
     "spiece.model",
     "tokenizer.json",
 ]
+EMOTION_OPTIONAL_TOKENIZER_FILES = [
+    "added_tokens.json",
+    "tokenizer.json",
+]
 
 SENTIMENT_LABELS = {0: "positive", 1: "neutral", 2: "negative"}
 EMOTION_LABELS = {0: "anger", 1: "fear", 2: "sadness", 3: "joy"}
@@ -112,28 +116,37 @@ def _build_emotion(*, source_dir: Path, pytorch_dir: Path, onnx_dir: Path, outpu
         revision=EMOTION_REVISION,
         files=EMOTION_SOURCE_FILES,
         target_dir=source_dir,
+        optional_files=EMOTION_OPTIONAL_TOKENIZER_FILES,
     )
     _validate_config_labels(source_dir / "config.json", EMOTION_LABELS, "emotion")
     _convert_tf_sequence_classifier(source_dir, pytorch_dir)
     _export_onnx(pytorch_dir, onnx_dir)
     _finalize_model(
-        source_dir=source_dir,
+        source_dir=pytorch_dir,
         onnx_dir=onnx_dir,
         output_dir=output_dir,
         expected_labels=EMOTION_LABELS,
         expected_classes=4,
         model_kind="emotion",
+        tokenizer_kind="bert",
     )
 
 
-def _download_snapshot(*, repo_id: str, revision: str, files: list[str], target_dir: Path) -> None:
+def _download_snapshot(
+    *,
+    repo_id: str,
+    revision: str,
+    files: list[str],
+    target_dir: Path,
+    optional_files: list[str] | None = None,
+) -> None:
     from huggingface_hub import snapshot_download
 
     print(f"[comment-model-build] downloading repo={repo_id} revision={revision}", flush=True)
     snapshot_download(
         repo_id=repo_id,
         revision=revision,
-        allow_patterns=files + OPTIONAL_TOKENIZER_FILES,
+        allow_patterns=files + (optional_files or OPTIONAL_TOKENIZER_FILES),
         local_dir=str(target_dir),
     )
     for file_name in files:
@@ -142,16 +155,17 @@ def _download_snapshot(*, repo_id: str, revision: str, files: list[str], target_
 
 def _convert_tf_sequence_classifier(source_dir: Path, output_dir: Path) -> None:
     print(f"[comment-model-build] converting TensorFlow model to PyTorch: {source_dir}", flush=True)
-    from transformers import AutoConfig, AutoModelForSequenceClassification, AutoTokenizer
+    from transformers import AlbertConfig, AlbertForSequenceClassification
 
-    config = AutoConfig.from_pretrained(str(source_dir), local_files_only=True)
-    model = AutoModelForSequenceClassification.from_pretrained(
+    _require_file(source_dir / "vocab.txt")
+    config = AlbertConfig.from_pretrained(str(source_dir), local_files_only=True)
+    model = AlbertForSequenceClassification.from_pretrained(
         str(source_dir),
         config=config,
         from_tf=True,
         local_files_only=True,
     )
-    tokenizer = AutoTokenizer.from_pretrained(str(source_dir), local_files_only=True)
+    tokenizer = _load_bert_tokenizer(source_dir)
     output_dir.mkdir(parents=True, exist_ok=True)
     model.save_pretrained(str(output_dir), safe_serialization=True)
     tokenizer.save_pretrained(str(output_dir))
@@ -181,6 +195,7 @@ def _finalize_model(
     expected_labels: dict[int, str],
     expected_classes: int,
     model_kind: str,
+    tokenizer_kind: str = "auto",
 ) -> None:
     output_dir.mkdir(parents=True, exist_ok=True)
     for file_name in TOKENIZER_FILES:
@@ -200,6 +215,7 @@ def _finalize_model(
         tokenizer_dir=output_dir,
         expected_classes=expected_classes,
         model_kind=model_kind,
+        tokenizer_kind=tokenizer_kind,
     )
 
 
@@ -220,12 +236,12 @@ def _validate_onnx_inference(
     tokenizer_dir: Path,
     expected_classes: int,
     model_kind: str,
+    tokenizer_kind: str = "auto",
 ) -> None:
     print(f"[comment-model-build] validating ONNX inference: {model_kind}", flush=True)
     import onnxruntime as ort
-    from transformers import AutoTokenizer
 
-    tokenizer = AutoTokenizer.from_pretrained(str(tokenizer_dir), local_files_only=True)
+    tokenizer = _load_tokenizer(tokenizer_dir, tokenizer_kind=tokenizer_kind)
     session_options = ort.SessionOptions()
     session_options.intra_op_num_threads = 1
     session_options.inter_op_num_threads = 1
@@ -250,6 +266,28 @@ def _validate_onnx_inference(
     shape = getattr(logits, "shape", None)
     if shape is None or len(shape) < 2 or int(shape[-1]) != expected_classes:
         raise RuntimeError(f"{model_kind} ONNX output shape invalid: {shape}")
+
+
+def _load_tokenizer(tokenizer_dir: Path, *, tokenizer_kind: str):
+    if tokenizer_kind == "bert":
+        return _load_bert_tokenizer(tokenizer_dir)
+    from transformers import AutoTokenizer
+
+    return AutoTokenizer.from_pretrained(str(tokenizer_dir), local_files_only=True)
+
+
+def _load_bert_tokenizer(tokenizer_dir: Path):
+    _require_file(tokenizer_dir / "vocab.txt")
+    from transformers import BertTokenizer, BertTokenizerFast
+
+    try:
+        return BertTokenizerFast.from_pretrained(str(tokenizer_dir), local_files_only=True)
+    except Exception as exc:
+        print(
+            f"[comment-model-build] BertTokenizerFast failed, falling back to BertTokenizer: {exc}",
+            flush=True,
+        )
+        return BertTokenizer.from_pretrained(str(tokenizer_dir), local_files_only=True)
 
 
 def _validate_config_labels(config_path: Path, expected_labels: dict[int, str], model_kind: str) -> None:

@@ -54,6 +54,7 @@ class OnnxEmotionProvider(EmotionProvider):
             model_kind="comment emotion",
             expected_labels=_EMOTION_LABELS,
             max_length=max_length,
+            tokenizer_kind="bert",
         )
         logger.warning(
             "[Job6][emotion] ready model=%s model_load_ms=%s neutral_threshold=%s",
