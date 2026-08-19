@@ -13,6 +13,7 @@ Source of truth teknis tetap berada di Alembic migration `apps/api/alembic/versi
 | Crawling dan pipeline | `content_crawl_configs`, `content_crawl_jobs`, `pipeline_statuses`, `pipeline_runs` | Konfigurasi extraction, audit job worker, status scheduler, dan histori pipeline |
 | Konten sosial | `social_contents`, `social_comments`, `social_user` | Post/content, komentar, dan identitas user sosial dari komentar |
 | Content enrichment | `content_enrichment_configs`, `social_content_enrichments` | Metadata analitik hasil LLM per content |
+| Comment enrichment | `social_comment_enrichments`, `comment_enrichment_jobs` | Sentiment, emotion, embedding komentar, dan audit Job 6 |
 | Issue detection | `social_content_embeddings`, `social_content_issue_assignments`, `social_issues`, `social_issue_cluster_runs`, `social_issue_cluster_snapshots`, `social_issue_cluster_snapshot_members`, `social_issue_merge_history`, `issue_detection_jobs` | Embedding, assignment content ke issue, issue operasional, cluster preview, audit merge, dan audit job issue detection |
 
 ## Alur Data Utama
@@ -25,7 +26,8 @@ Source of truth teknis tetap berada di Alembic migration `apps/api/alembic/versi
 6. Comment crawl menyimpan komentar ke `social_comments` dan, bila tersedia, identitas komentator ke `social_user`.
 7. Content enrichment membaca `social_contents.caption_clean` lalu menyimpan hasil analitik di `social_content_enrichments`.
 8. Issue detection membuat embedding di `social_content_embeddings`, assignment di `social_content_issue_assignments`, lalu membentuk issue di `social_issues`.
-9. Portal analytics membaca agregasi dari `social_contents` dan `social_content_enrichments`. Tidak ada tabel analytics materialized khusus saat ini.
+9. Comment enrichment membaca `social_comments.comment_text` lalu menyimpan sentiment, emotion, dan embedding komentar di `social_comment_enrichments`.
+10. Portal analytics membaca agregasi dari `social_contents` dan `social_content_enrichments`. Tidak ada tabel analytics materialized khusus saat ini.
 
 ## Auth dan User Aplikasi
 
@@ -289,10 +291,10 @@ Fungsi:
 Data utama:
 
 - `job_id`: UUID primary key run.
-- `cycle_id`: UUID siklus pipeline yang menghubungkan Job 1, Job 2, Job 3, Job 4, dan Job 5.
+- `cycle_id`: UUID siklus pipeline yang menghubungkan Job 1, Job 2, Job 3, Job 4, Job 5, dan Job 6.
 - `platform`: platform run.
 - `execution_type`: manual/auto atau tipe eksekusi lain.
-- `job_type`: jenis tahap, misalnya discovery/detail/comment/content_enrichment/issue_detection.
+- `job_type`: jenis tahap, misalnya discovery/detail/comment/content_enrichment/issue_detection/comment_enrichment.
 - `target_account_id`, `target_account`: target run.
 - `status`: queued/pending/running/succeeded/failed.
 - `assigned_worker`: worker yang menangani.
@@ -303,11 +305,11 @@ Data utama:
 Relasi:
 
 - Berhubungan logis dengan `content_crawl_jobs.pipeline_job_id`.
-- `cycle_id` dipakai untuk memastikan satu cycle hanya punya satu `content_enrichment` dan satu `issue_detection`.
+- `cycle_id` dipakai untuk memastikan satu cycle hanya punya satu `content_enrichment`, satu `issue_detection`, dan satu `comment_enrichment`.
 
 Catatan database manager:
 
-- Index parsial menjaga satu row `content_enrichment` per `cycle_id` dan satu row `issue_detection` per `cycle_id`.
+- Index parsial menjaga satu row `content_enrichment`, satu row `issue_detection`, dan satu row `comment_enrichment` per `cycle_id`.
 - Tabel ini penting untuk troubleshooting pipeline karena menyimpan `error_message`, progress, dan metrik.
 
 ## Konten Sosial
@@ -371,12 +373,14 @@ Relasi:
 
 - `content_id` mengarah ke `social_contents(id)` dengan `on delete cascade`.
 - `social_user_id` mengarah ke `social_user(id)` dengan `on delete set null`.
+- Direferensikan oleh `social_comment_enrichments.comment_id`.
 
 Catatan database manager:
 
 - Unique constraint ada pada `(content_id, comment_external_id)`.
 - Tabel ini bisa tumbuh sangat cepat, terutama jika `comments_crawl_mode = ALL`.
 - Jika komentar tampak duplikat, cek normalisasi `comment_external_id` dan `content_id`.
+- Job 3 tidak menyimpan komentar jika `comment_text` kosong, `null`, atau hanya whitespace.
 
 ### `social_user`
 
@@ -400,6 +404,78 @@ Catatan database manager:
 
 - Unique constraint ada pada `(platform, username)`.
 - Saat data user belum lengkap, komentar tetap bisa disimpan dengan `social_user_id = null`.
+
+## Comment Enrichment
+
+### `social_comment_enrichments`
+
+Fungsi:
+
+- Menyimpan hasil sentiment, emotion, dan embedding untuk satu komentar.
+- Menjadi source data analitik level komentar.
+- Mendukung retry per step karena setiap step punya status dan error sendiri.
+
+Data utama:
+
+- `comment_id`: FK ke `social_comments`.
+- `sentiment`: `POSITIVE`, `NEUTRAL`, atau `NEGATIVE`.
+- `sentiment_score`: confidence sentiment, rentang `0..1`.
+- `sentiment_model`: model sentiment yang dipakai.
+- `sentiment_status`: `PENDING`, `PROCESSING`, `DONE`, atau `FAILED`.
+- `sentiment_error_message`: error khusus step sentiment.
+- `emotion`: label emotion hasil mapping, termasuk `NEUTRAL` synthetic jika confidence rendah.
+- `emotion_score`: confidence emotion, rentang `0..1`.
+- `emotion_model`: model emotion yang dipakai.
+- `emotion_status`: `PENDING`, `PROCESSING`, `DONE`, atau `FAILED`.
+- `emotion_error_message`: error khusus step emotion.
+- `embedding`: array `double precision` untuk representasi komentar.
+- `embedding_model`: model embedding komentar.
+- `embedding_status`: `PENDING`, `PROCESSING`, `DONE`, atau `FAILED`.
+- `embedding_error_message`: error khusus step embedding.
+- `enrichment_version`: versi logic comment enrichment.
+- `processed_at`, `created_at`, `updated_at`.
+
+Relasi:
+
+- `comment_id` mengarah ke `social_comments(id)` dengan `on delete cascade`.
+
+Catatan database manager:
+
+- Unique constraint ada pada `comment_id`, jadi satu komentar hanya punya satu row enrichment aktif.
+- Kandidat Job 6 hanya komentar dengan `comment_text is not null` dan `btrim(comment_text) <> ''`.
+- Index per status step membantu pencarian kandidat retry/pending.
+- Kolom `embedding` bisa besar. Perhitungkan ukuran backup dan storage seperti pada embedding content.
+
+### `comment_enrichment_jobs`
+
+Fungsi:
+
+- Audit runtime Job 6 comment enrichment.
+- Menyimpan progress global untuk run manual dan auto pipeline.
+
+Data utama:
+
+- `job_id`: UUID primary key job.
+- `celery_task_id`: ID task Celery.
+- `platform`: platform job.
+- `run_mode`: `AUTO` atau `MANUAL`.
+- `status`: `QUEUED`, `RUNNING`, `SUCCEEDED`, atau `FAILED`.
+- `current_step`: `sentiment`, `emotion`, `embedding`, atau `completed`.
+- `requested_steps`: daftar step yang diminta.
+- `max_items`: limit kandidat dalam satu run.
+- `force_reprocess`, `retry_failed`: mode pemrosesan ulang.
+- `selected_count`, `processed_count`, `failed_count`, `progress_percentage`.
+- `payload_json`, `result_json`, `error_message`.
+- `started_at`, `finished_at`, `duration`, `created_at`, `updated_at`.
+
+Relasi:
+
+- Tidak memiliki FK langsung ke `pipeline_runs`; hubungan auto pipeline dicatat melalui `pipeline_runs.job_type = 'comment_enrichment'` dan payload/job metadata.
+
+Catatan database manager:
+
+- Unique index parsial menjaga hanya satu job berstatus `QUEUED` atau `RUNNING`.
+- Row `RUNNING` terlalu lama biasanya bisa ditandai stale oleh aplikasi sebelum job baru dibuat.
 
 ## Content Enrichment
 
@@ -711,19 +787,20 @@ Beberapa migration melakukan rename. Jika menemukan nama lama di catatan, log, a
 
 - `social_contents`: fact table post/content utama.
 - `social_comments`: bisa tumbuh paling cepat karena comment crawl.
+- `social_comment_enrichments`: satu row per komentar yang diproses Job 6, termasuk embedding komentar.
 - `social_content_embeddings`: menyimpan vector per content.
 - `social_issue_cluster_snapshot_members`: menyimpan salinan embedding dan caption untuk preview.
-- `pipeline_runs`, `content_crawl_jobs`, `issue_detection_jobs`: audit runtime yang bertambah setiap run.
+- `pipeline_runs`, `content_crawl_jobs`, `comment_enrichment_jobs`, `issue_detection_jobs`: audit runtime yang bertambah setiap run.
 
 ### Cleanup yang relatif aman setelah policy retensi jelas
 
 - `app_refresh_tokens` yang expired dan revoked.
-- `content_crawl_jobs`, `pipeline_runs`, dan `issue_detection_jobs` lama setelah kebutuhan audit terpenuhi.
+- `content_crawl_jobs`, `pipeline_runs`, `comment_enrichment_jobs`, dan `issue_detection_jobs` lama setelah kebutuhan audit terpenuhi.
 - Cluster preview lama di `social_issue_cluster_runs` akan cascade ke snapshots dan members jika run dihapus, tetapi pastikan tidak ada kebutuhan audit/preview.
 
 ### Data yang sebaiknya tidak di-hard-delete sembarangan
 
-- `social_contents`, karena menjadi induk comments, enrichment, embeddings, assignments, dan snapshot members.
+- `social_contents`, karena menjadi induk comments, comment enrichments melalui comments, content enrichment, embeddings, assignments, dan snapshot members.
 - `social_issues`, karena merge/delete memakai soft-state untuk audit.
 - `social_target_accounts`, karena histori content dan pipeline memakai id target.
 - `app_users`, kecuali memang ingin menghapus refresh token user via cascade.
@@ -750,6 +827,31 @@ left join social_content_enrichments e
     on e.social_content_id = c.id
 where c.platform = 'instagram'
 order by c.published_at desc nulls last, c.id desc
+limit 100;
+```
+
+Komentar dengan comment enrichment:
+
+```sql
+select
+    c.id as comment_id,
+    c.content_id,
+    c.username,
+    c.comment_text,
+    e.sentiment,
+    e.sentiment_status,
+    e.emotion,
+    e.emotion_status,
+    e.embedding_status,
+    e.enrichment_version,
+    e.processed_at
+from social_comments c
+left join social_comment_enrichments e
+    on e.comment_id = c.id
+where c.platform = 'instagram'
+  and c.comment_text is not null
+  and btrim(c.comment_text) <> ''
+order by c.id desc
 limit 100;
 ```
 
@@ -808,19 +910,43 @@ order by started_at desc
 limit 20;
 ```
 
+Job comment enrichment terbaru:
+
+```sql
+select
+    job_id,
+    run_mode,
+    status,
+    current_step,
+    requested_steps,
+    selected_count,
+    processed_count,
+    failed_count,
+    progress_percentage,
+    started_at,
+    finished_at,
+    error_message
+from comment_enrichment_jobs
+order by coalesce(started_at, created_at) desc
+limit 20;
+```
+
 ### Indikator data macet
 
 - `social_content_enrichments.enrichment_status = 'PROCESSING'` dengan `updated_at` lama.
+- `social_comment_enrichments.sentiment_status`, `emotion_status`, atau `embedding_status = 'PROCESSING'` dengan `updated_at` lama.
 - `social_content_embeddings.embedding_status = 'PROCESSING'` dengan `updated_at` lama.
+- `comment_enrichment_jobs.status in ('QUEUED', 'RUNNING')` terlalu lama.
 - `content_crawl_jobs.status in ('queued', 'running')` terlalu lama.
 - `pipeline_runs.status in ('queued', 'pending', 'running')` terlalu lama.
 - `app_auth_login_throttles.locked_until > now()` untuk user/IP yang tidak bisa login.
 
 ## Referensi Dokumen Terkait
 
-- `docs/content-ai-issue-data.md`: walkthrough detail bentuk data crawling, AI enrichment, issue detection, dan contoh row.
+- `docs/content-ai-issue-data.md`: walkthrough detail bentuk data crawling, AI enrichment, comment enrichment, issue detection, dan contoh row.
 - `docs/crawling-flow-instagram.md`: detail pipeline crawling dan scheduling Job 1-3.
 - `docs/content-enrichment.md`: detail Job 4 content enrichment.
 - `docs/issue-detection.md`: detail Job 5 issue detection, clustering, assignment, dan merge.
+- `docs/comment-enrichment.md`: detail Job 6 comment enrichment, provider ONNX, dan lifecycle runtime.
 - `docs/portal.md`: mapping endpoint analytics portal ke data `social_contents` dan `social_content_enrichments`.
 - `docs/auth-security.md`: detail auth, refresh token, dan login throttle.

@@ -14,7 +14,7 @@ Job 3 Crawl Comment
   -> social_comment_enrichments
 ```
 
-Job 3 keeps responsibility for comment crawl eligibility such as `comments_enabled`, minimum comment count, and max crawl target. Job 6 only processes existing comments with non-empty `comment_text`.
+Job 3 keeps responsibility for comment crawl eligibility such as `comments_enabled`, minimum comment count, and max crawl target. It also skips rows whose `comment_text` is empty, null, or whitespace-only. Job 6 only processes existing comments with non-empty `comment_text`.
 
 ## Auto Pipeline
 
