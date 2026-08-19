@@ -22,6 +22,7 @@ minio==7.2.15
 openai>=1.0.0,<3.0.0
 packaging==25.0
 Pillow==11.1.0
+pyotp==2.9.0
 prompt_toolkit==3.0.52
 psycopg==3.3.4
 psycopg-binary==3.3.4

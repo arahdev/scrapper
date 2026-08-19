@@ -1,5 +1,5 @@
 import { request } from "./client";
-import type { AuthTokenResponse, AuthUser } from "./types";
+import type { AuthLoginResponse, AuthTokenResponse, AuthTotpSetupResponse, AuthUser } from "./types";
 
 type LoginPayload = {
   email: string;
@@ -19,11 +19,53 @@ export function bootstrapAdmin(payload: BootstrapPayload) {
 }
 
 export function login(payload: LoginPayload) {
-  return request<AuthTokenResponse>("/auth/login", {
+  return request<AuthLoginResponse>("/auth/login", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(payload),
   });
+}
+
+function twoFactorHeaders(twoFactorToken: string) {
+  return {
+    "Content-Type": "application/json",
+    Authorization: `Bearer ${twoFactorToken}`,
+  };
+}
+
+export function startTotpSetup(twoFactorToken: string) {
+  return request<AuthTotpSetupResponse>(
+    "/auth/totp/setup",
+    {
+      method: "POST",
+      headers: twoFactorHeaders(twoFactorToken),
+    },
+    { retryOnAuthError: false },
+  );
+}
+
+export function verifyTotpSetup(twoFactorToken: string, code: string) {
+  return request<AuthTokenResponse>(
+    "/auth/totp/setup/verify",
+    {
+      method: "POST",
+      headers: twoFactorHeaders(twoFactorToken),
+      body: JSON.stringify({ code }),
+    },
+    { retryOnAuthError: false },
+  );
+}
+
+export function verifyTotpLogin(twoFactorToken: string, code: string) {
+  return request<AuthTokenResponse>(
+    "/auth/totp/verify",
+    {
+      method: "POST",
+      headers: twoFactorHeaders(twoFactorToken),
+      body: JSON.stringify({ code }),
+    },
+    { retryOnAuthError: false },
+  );
 }
 
 export function fetchCurrentUser() {

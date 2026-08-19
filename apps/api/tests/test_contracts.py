@@ -190,10 +190,10 @@ class ApiSuccessResponseContractTests(unittest.TestCase):
             "application/json"
         ]["schema"]
 
-        self.assertEqual(
-            login_response_schema["$ref"],
-            "#/components/schemas/ApiSuccessResponse_AuthTokenResponse_",
-        )
+        login_response_ref = login_response_schema["$ref"]
+        self.assertTrue(login_response_ref.startswith("#/components/schemas/ApiSuccessResponse_"))
+        self.assertIn("AuthTokenResponse", login_response_ref)
+        self.assertIn("AuthTwoFactorRequiredResponse", login_response_ref)
         self.assertEqual(
             validation_response_schema["$ref"],
             "#/components/schemas/ApiErrorResponse",

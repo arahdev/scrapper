@@ -2,12 +2,47 @@ import AppLoadingScreen from "../app/components/AppLoadingScreen";
 import OperationalApp from "../app/components/OperationalApp";
 import { useAuthSession } from "../features/auth/hooks/useAuthSession";
 import LoginPage from "../features/auth/pages/LoginPage";
+import SetupAuthenticatorPage from "../features/auth/pages/SetupAuthenticatorPage";
+import TwoFactorVerificationPage from "../features/auth/pages/TwoFactorVerificationPage";
 
 export default function AppRouter() {
-  const { error, signIn, signOut, status, user } = useAuthSession();
+  const {
+    completeTwoFactorSetup,
+    completeTwoFactorVerification,
+    error,
+    loadTwoFactorSetup,
+    signIn,
+    signOut,
+    status,
+    twoFactorUser,
+    user,
+  } = useAuthSession();
 
   if (status === "loading") {
     return <AppLoadingScreen />;
+  }
+
+  if (status === "totp_setup") {
+    return (
+      <SetupAuthenticatorPage
+        error={error}
+        userEmail={twoFactorUser?.email ?? null}
+        onCancel={() => void signOut()}
+        onLoadSetup={loadTwoFactorSetup}
+        onVerify={completeTwoFactorSetup}
+      />
+    );
+  }
+
+  if (status === "totp_verification") {
+    return (
+      <TwoFactorVerificationPage
+        error={error}
+        userEmail={twoFactorUser?.email ?? null}
+        onCancel={() => void signOut()}
+        onVerify={completeTwoFactorVerification}
+      />
+    );
   }
 
   if (!user) {

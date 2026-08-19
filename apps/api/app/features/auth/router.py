@@ -1,16 +1,19 @@
 from __future__ import annotations
 
-from fastapi import APIRouter, Cookie, Depends, Request, Response
+from fastapi import APIRouter, Cookie, Depends, HTTPException, Request, Response, status
 
 from app.config import settings
-from app.features.auth.dependencies import get_current_user
+from app.features.auth.dependencies import TwoFactorPrincipal, get_current_user, get_two_factor_principal
 from app.features.auth.schemas import (
     AuthBootstrapRequest,
+    AuthLoginResponse,
     AuthLoginRequest,
     AuthLogoutRequest,
     AuthLogoutResponse,
     AuthRefreshRequest,
     AuthTokenResponse,
+    AuthTotpSetupResponse,
+    AuthTotpVerifyRequest,
     AuthUserResponse,
     GoogleLoginRequest,
 )
@@ -21,6 +24,9 @@ from app.features.auth.service import (
     bootstrap_admin,
     refresh_auth_session,
     revoke_refresh_token,
+    start_totp_setup,
+    verify_totp_login,
+    verify_totp_setup,
 )
 from app.features.shared.response import ApiSuccessResponse, STANDARD_ERROR_RESPONSES
 from app.response import created_response, success_response
@@ -88,10 +94,67 @@ def bootstrap(payload: AuthBootstrapRequest) -> Response:
     return response
 
 
-@router.post("/login", response_model=ApiSuccessResponse[AuthTokenResponse])
+@router.post("/login", response_model=ApiSuccessResponse[AuthLoginResponse])
 def login(payload: AuthLoginRequest, request: Request) -> Response:
     auth_response = authenticate_user(payload, client_ip=_client_ip_from_request(request))
     response = success_response(auth_response, message="Login berhasil.")
+    if isinstance(auth_response, AuthTokenResponse):
+        _set_access_cookie(response, auth_response.access_token)
+        _set_refresh_cookie(response, auth_response.refresh_token)
+    else:
+        _clear_access_cookie(response)
+        _clear_refresh_cookie(response)
+    return response
+
+
+def _ensure_two_factor_challenge(principal: TwoFactorPrincipal, expected_challenge: str) -> None:
+    if principal.challenge != expected_challenge:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Challenge 2FA tidak sesuai.",
+        )
+
+
+@router.post("/totp/setup", response_model=ApiSuccessResponse[AuthTotpSetupResponse])
+def totp_setup(principal: TwoFactorPrincipal = Depends(get_two_factor_principal)) -> Response:
+    _ensure_two_factor_challenge(principal, "setup")
+    return success_response(
+        start_totp_setup(principal.user),
+        message="Setup Authenticator berhasil dibuat.",
+    )
+
+
+@router.post("/totp/setup/verify", response_model=ApiSuccessResponse[AuthTokenResponse])
+def totp_setup_verify(
+    payload: AuthTotpVerifyRequest,
+    request: Request,
+    principal: TwoFactorPrincipal = Depends(get_two_factor_principal),
+) -> Response:
+    _ensure_two_factor_challenge(principal, "setup")
+    auth_response = verify_totp_setup(
+        principal.user,
+        payload,
+        client_ip=_client_ip_from_request(request),
+    )
+    response = success_response(auth_response, message="Authenticator berhasil diaktifkan.")
+    _set_access_cookie(response, auth_response.access_token)
+    _set_refresh_cookie(response, auth_response.refresh_token)
+    return response
+
+
+@router.post("/totp/verify", response_model=ApiSuccessResponse[AuthTokenResponse])
+def totp_verify(
+    payload: AuthTotpVerifyRequest,
+    request: Request,
+    principal: TwoFactorPrincipal = Depends(get_two_factor_principal),
+) -> Response:
+    _ensure_two_factor_challenge(principal, "verify")
+    auth_response = verify_totp_login(
+        principal.user,
+        payload,
+        client_ip=_client_ip_from_request(request),
+    )
+    response = success_response(auth_response, message="Verifikasi 2FA berhasil.")
     _set_access_cookie(response, auth_response.access_token)
     _set_refresh_cookie(response, auth_response.refresh_token)
     return response

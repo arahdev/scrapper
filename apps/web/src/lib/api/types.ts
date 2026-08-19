@@ -26,6 +26,8 @@ export type AuthUser = {
   display_name: string | null;
   role: string;
   is_active: boolean;
+  totp_enabled?: boolean;
+  totp_verified_at?: string | null;
   last_login_at: string | null;
   created_at: string;
   updated_at: string;
@@ -38,6 +40,23 @@ export type AuthTokenResponse = {
   expires_at: string;
   refresh_expires_at: string;
   user: AuthUser;
+};
+
+export type AuthTwoFactorRequiredResponse = {
+  two_factor_required: true;
+  challenge: "setup" | "verify";
+  two_factor_token: string;
+  expires_at: string;
+  user: AuthUser;
+};
+
+export type AuthLoginResponse = AuthTokenResponse | AuthTwoFactorRequiredResponse;
+
+export type AuthTotpSetupResponse = {
+  provisioning_uri: string;
+  manual_setup_key: string;
+  issuer: string;
+  account_name: string;
 };
 
 export type UserListResponse = {

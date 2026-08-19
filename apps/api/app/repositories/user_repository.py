@@ -9,7 +9,7 @@ from app.features.auth.schemas import AuthUserResponse
 
 USER_SELECT_COLUMNS = """
 id, email, display_name, role, is_active, last_login_at, created_at, updated_at,
-google_sub, picture_url
+google_sub, picture_url, coalesce(totp_enabled, false), totp_verified_at
 """
 
 
@@ -26,6 +26,8 @@ def _row_to_user(row: tuple[Any, ...]) -> AuthUserResponse:
         role=row[3],
         status="ACTIVE" if is_active else "INACTIVE",
         is_active=is_active,
+        totp_enabled=bool(row[10]) if len(row) > 10 else False,
+        totp_verified_at=row[11] if len(row) > 11 else None,
         last_login_at=row[5],
         created_at=row[6],
         updated_at=row[7],
@@ -69,10 +71,12 @@ def create_user(
                 insert into app_users (
                     id, email, password_hash, display_name, role, is_active,
                     google_sub, picture_url,
+                    totp_enabled, totp_secret, totp_verified_at,
                     last_login_at, created_at, updated_at
-                ) values (%s, %s, %s, %s, %s, true, %s, %s, null, %s, %s)
+                ) values (%s, %s, %s, %s, %s, true, %s, %s, false, null, null, null, %s, %s)
                 returning id, email, display_name, role, is_active,
-                          last_login_at, created_at, updated_at, google_sub, picture_url
+                          last_login_at, created_at, updated_at, google_sub, picture_url,
+                          totp_enabled, totp_verified_at
                 """,
                 (
                     user_id,
@@ -98,7 +102,7 @@ def get_user_by_email(email: str) -> tuple[AuthUserResponse, str | None] | None:
                 """
                 select id, email, display_name, role, is_active,
                        last_login_at, created_at, updated_at, google_sub, picture_url,
-                       password_hash
+                       coalesce(totp_enabled, false), totp_verified_at, password_hash
                 from app_users
                 where email = %s
                 """,
@@ -107,7 +111,7 @@ def get_user_by_email(email: str) -> tuple[AuthUserResponse, str | None] | None:
             row = cursor.fetchone()
     if not row:
         return None
-    return _row_to_user(row[:10]), row[10]
+    return _row_to_user(row[:12]), row[12]
 
 
 def get_user_by_google_sub(google_sub: str) -> AuthUserResponse | None:
@@ -165,7 +169,8 @@ def set_user_active(user_id: UUID, is_active: bool) -> AuthUserResponse | None:
                     updated_at = %s
                 where id = %s
                 returning id, email, display_name, role, is_active,
-                          last_login_at, created_at, updated_at, google_sub, picture_url
+                          last_login_at, created_at, updated_at, google_sub, picture_url,
+                          totp_enabled, totp_verified_at
                 """,
                 (is_active, timestamp, user_id),
             )
@@ -185,7 +190,8 @@ def update_last_login_at(user_id: UUID) -> AuthUserResponse | None:
                     updated_at = %s
                 where id = %s
                 returning id, email, display_name, role, is_active,
-                          last_login_at, created_at, updated_at, google_sub, picture_url
+                          last_login_at, created_at, updated_at, google_sub, picture_url,
+                          totp_enabled, totp_verified_at
                 """,
                 (timestamp, timestamp, user_id),
             )
@@ -216,7 +222,8 @@ def upsert_google_user(
                         updated_at = %s
                     where id = %s
                     returning id, email, display_name, role, is_active,
-                              last_login_at, created_at, updated_at, google_sub, picture_url
+                              last_login_at, created_at, updated_at, google_sub, picture_url,
+                              totp_enabled, totp_verified_at
                     """,
                     (email, display_name, picture_url, timestamp, timestamp, existing.id),
                 )
@@ -239,7 +246,8 @@ def upsert_google_user(
                         updated_at = %s
                     where id = %s
                     returning id, email, display_name, role, is_active,
-                              last_login_at, created_at, updated_at, google_sub, picture_url
+                              last_login_at, created_at, updated_at, google_sub, picture_url,
+                              totp_enabled, totp_verified_at
                     """,
                     (google_sub, display_name, picture_url, timestamp, timestamp, user.id),
                 )
@@ -256,3 +264,69 @@ def upsert_google_user(
         picture_url=picture_url,
     )
     return update_last_login_at(user.id) or user
+
+
+def get_user_totp_state(user_id: UUID) -> dict[str, Any] | None:
+    with db_connection() as connection:
+        with connection.cursor() as cursor:
+            cursor.execute(
+                """
+                select id, email, role, is_active, coalesce(totp_enabled, false),
+                       totp_secret, totp_verified_at
+                from app_users
+                where id = %s
+                """,
+                (user_id,),
+            )
+            row = cursor.fetchone()
+    if not row:
+        return None
+    return {
+        "id": row[0],
+        "email": row[1],
+        "role": row[2],
+        "is_active": bool(row[3]),
+        "totp_enabled": bool(row[4]),
+        "totp_secret": row[5],
+        "totp_verified_at": row[6],
+    }
+
+
+def save_user_totp_secret(user_id: UUID, encrypted_secret: str) -> None:
+    timestamp = datetime.now(UTC)
+    with db_connection() as connection:
+        with connection.cursor() as cursor:
+            cursor.execute(
+                """
+                update app_users
+                set totp_enabled = false,
+                    totp_secret = %s,
+                    totp_verified_at = null,
+                    updated_at = %s
+                where id = %s
+                """,
+                (encrypted_secret, timestamp, user_id),
+            )
+        connection.commit()
+
+
+def activate_user_totp(user_id: UUID) -> AuthUserResponse | None:
+    timestamp = datetime.now(UTC)
+    with db_connection() as connection:
+        with connection.cursor() as cursor:
+            cursor.execute(
+                """
+                update app_users
+                set totp_enabled = true,
+                    totp_verified_at = %s,
+                    updated_at = %s
+                where id = %s
+                returning id, email, display_name, role, is_active,
+                          last_login_at, created_at, updated_at, google_sub, picture_url,
+                          totp_enabled, totp_verified_at
+                """,
+                (timestamp, timestamp, user_id),
+            )
+            row = cursor.fetchone()
+        connection.commit()
+    return _row_to_user(row) if row else None
