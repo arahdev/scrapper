@@ -4,6 +4,7 @@ from datetime import UTC, datetime
 from uuid import UUID, uuid4
 
 from app.clients.worker_client import WorkerClientError
+from app.config import settings
 from app.repositories.content_repository import (
     finalize_comment_crawl,
     list_content_urls,
@@ -31,9 +32,9 @@ from app.services.pipeline.helpers import (
     stage1_progress,
     stage2_progress,
     stage3_progress,
+    stage5_progress,
 )
 
-MAX_COMMENT_CRAWL_TARGET = 1000
 DEFAULT_INCREMENTAL_EXISTING_LIMIT = 15
 
 
@@ -149,7 +150,7 @@ def comment_execution_options(
     return {
         "auto_scroll_comments": True,
         "target_comment_count": (
-            min(int(comment_count), MAX_COMMENT_CRAWL_TARGET)
+            min(int(comment_count), settings.pipeline_max_comment_crawl_target)
             if comment_count is not None
             else None
         ),
@@ -299,6 +300,8 @@ def _run_stage3_comments(
     *,
     pipeline_job_id=None,
     target_account_id: int | None,
+    comments_crawl_mode: str | None,
+    comments_min_count: int | None,
     followup_limit: int,
 ) -> tuple[int, int, int, list[str], datetime, datetime, dict[str, int | str | None]]:
     comment_config = get_extraction_config(
@@ -319,6 +322,8 @@ def _run_stage3_comments(
             payload.platform,
             limit=followup_limit,
             target_account_id=target_account_id,
+            comments_crawl_mode=comments_crawl_mode,
+            comments_min_count=comments_min_count,
         )
         if target_account_id is not None and followup_limit > 0
         else []
@@ -490,13 +495,14 @@ def continue_discover_once(
     *,
     assigned_worker: str | None = None,
 ) -> PipelineExecutionSummary:
+    execution_started_at = datetime.now(UTC)
     target = resolve_targets(payload)[0]
     target_account_id = target_account_id_for_persistence(target)
     summary = build_running_execution_summary(
         job_id=execution_id,
         target=target,
         job_type="post",
-        started_at=started_at,
+        started_at=execution_started_at,
         target_account_id=target_account_id,
         assigned_worker=assigned_worker,
         execution_type="manual_once",
@@ -520,7 +526,7 @@ def continue_discover_once(
         _record_failed_execution(
             payload=payload,
             summary=summary.model_copy(update={"failed": 1}),
-            started_at=started_at,
+            started_at=execution_started_at,
             retry_kind="discover-once",
             error=exc,
         )
@@ -532,7 +538,7 @@ def continue_discover_once(
         update={
             "status": job.status,
             "finished_at": finished_at,
-            "duration": format_duration(started_at, finished_at),
+            "duration": format_duration(execution_started_at, finished_at),
             "error_message": job.error,
             "found": found,
             "new": persist_metrics["new"],
@@ -661,6 +667,8 @@ def _run_full_pipeline_once(
                 payload,
                 pipeline_job_id=execution_id,
                 target_account_id=target_account_id,
+                comments_crawl_mode=target.comments_crawl_mode,
+                comments_min_count=target.comments_min_count,
                 followup_limit=followup_limit,
             )
             errors.extend(stage3_errors)
@@ -798,15 +806,57 @@ def continue_full_pipeline_once(
     execution_type: str = "manual_once",
     mark_manual_activity: bool = True,
 ) -> None:
+    execution_started_at = datetime.now(UTC)
     try:
         _run_full_pipeline_once(
             payload,
             execution_id=execution_id,
-            started_at=started_at,
+            started_at=execution_started_at,
             assigned_worker=assigned_worker,
             cycle_id=cycle_id,
             execution_type=execution_type,
             mark_manual_activity=mark_manual_activity,
+            mark_platform_error=execution_type != "scheduled",
         )
     finally:
         try_finalize_pipeline_cycle(cycle_id, payload.platform)
+
+
+def try_finalize_issue_detection_cycle(cycle_id: UUID | None, platform: str) -> PipelineExecutionSummary | None:
+    if cycle_id is None or not settings.pipeline_issue_detection_enabled:
+        return None
+    summary = pipeline_store.create_cycle_issue_detection_execution(
+        cycle_id=cycle_id,
+        platform=platform,
+    )
+    if summary is None:
+        return None
+    from app.tasks.issue_detection import enqueue_pipeline_issue_detection
+
+    try:
+        enqueue_pipeline_issue_detection(
+            platform=platform,
+            cycle_id=str(cycle_id),
+            job_id=str(summary.job_id),
+        )
+    except Exception as exc:
+        finished_at = datetime.now(UTC)
+        started_at = summary.started_at or finished_at
+        pipeline_store.update_issue_detection_execution(
+            job_id=summary.job_id,
+            status="failed",
+            stage_progress=PipelineStageProgress(
+                job_5=stage5_progress(
+                    batch_size=settings.pipeline_issue_detection_batch_size,
+                    processed=0,
+                    failed=1,
+                )
+            ),
+            processed=0,
+            failed=1,
+            error_message=str(exc),
+            finished_at=finished_at,
+            duration=format_duration(started_at, finished_at),
+        )
+        raise
+    return summary

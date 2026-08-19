@@ -1,10 +1,19 @@
 from datetime import UTC, datetime
-from typing import Any
+from typing import Any, cast
 
 from app.db import db_connection
 from app.features.shared.platforms import PlatformName
-from app.features.targets.schemas import SocialTargetAccountResponse, SocialTargetAccountType
+from app.features.targets.schemas import (
+    SocialTargetAccountCommentsCrawlMode,
+    SocialTargetAccountResponse,
+    SocialTargetAccountType,
+)
 from app.repositories.platform_repository import require_social_platform
+
+COMMENTS_CRAWL_MODE_ALL = "ALL"
+COMMENTS_CRAWL_MODE_MIN_COMMENT_COUNT = "MIN_COMMENT_COUNT"
+DEFAULT_COMMENTS_CRAWL_MODE = COMMENTS_CRAWL_MODE_MIN_COMMENT_COUNT
+DEFAULT_COMMENTS_MIN_COUNT = 500
 
 
 def _has_target_account_column(connection, column_name: str) -> bool:
@@ -22,11 +31,35 @@ def _has_target_account_column(connection, column_name: str) -> bool:
         return cursor.fetchone() is not None
 
 
+def _normalize_comments_crawl_mode(
+    comments_crawl_mode: str | None,
+    *,
+    default: str,
+) -> SocialTargetAccountCommentsCrawlMode:
+    normalized = str(comments_crawl_mode or default).strip().upper()
+    if normalized not in {COMMENTS_CRAWL_MODE_ALL, COMMENTS_CRAWL_MODE_MIN_COMMENT_COUNT}:
+        raise ValueError("Mode crawl comments tidak valid.")
+    return cast(SocialTargetAccountCommentsCrawlMode, normalized)
+
+
+def _normalize_comments_min_count(
+    comments_crawl_mode: str,
+    comments_min_count: int | None,
+) -> int | None:
+    if comments_crawl_mode != COMMENTS_CRAWL_MODE_MIN_COMMENT_COUNT:
+        return None
+    if comments_min_count is None:
+        return DEFAULT_COMMENTS_MIN_COUNT
+    return max(0, int(comments_min_count))
+
+
 def _target_account_select_sql(
     *,
     include_only_active: bool,
     has_is_active: bool,
     has_comments_enabled: bool,
+    has_comments_crawl_mode: bool,
+    has_comments_min_count: bool,
     has_last_crawled_at: bool,
     has_account_type: bool,
     has_profile_picture_url: bool,
@@ -38,6 +71,16 @@ def _target_account_select_sql(
     is_active_select = "is_active" if has_is_active else "true as is_active"
     comments_enabled_select = (
         "comments_enabled" if has_comments_enabled else "true as comments_enabled"
+    )
+    comments_crawl_mode_select = (
+        "comments_crawl_mode"
+        if has_comments_crawl_mode
+        else "'ALL'::text as comments_crawl_mode"
+    )
+    comments_min_count_select = (
+        "comments_min_count"
+        if has_comments_min_count
+        else "null::integer as comments_min_count"
     )
     last_crawled_select = (
         "last_crawled_at"
@@ -67,7 +110,8 @@ def _target_account_select_sql(
     active_filter = "and is_active = true" if include_only_active and has_is_active else ""
     return f"""
         select id, platform, label, username, {account_type_select}, target_url,
-               {is_active_select}, {comments_enabled_select}, {last_crawled_select},
+               {is_active_select}, {comments_enabled_select}, {comments_crawl_mode_select},
+               {comments_min_count_select}, {last_crawled_select},
                {profile_picture_url_select}, {post_count_select}, {follower_count_select},
                {following_count_select}, {profile_description_select}, created_at, updated_at
         from social_target_accounts
@@ -87,14 +131,16 @@ def _row_to_target_account(row: tuple[Any, ...]) -> SocialTargetAccountResponse:
         target_url=row[5],
         is_active=row[6],
         comments_enabled=row[7],
-        last_crawled_at=row[8],
-        profile_picture_url=row[9],
-        post_count=row[10],
-        follower_count=row[11],
-        following_count=row[12],
-        profile_description=row[13],
-        created_at=row[14],
-        updated_at=row[15],
+        comments_crawl_mode=row[8] or COMMENTS_CRAWL_MODE_ALL,
+        comments_min_count=row[9],
+        last_crawled_at=row[10],
+        profile_picture_url=row[11],
+        post_count=row[12],
+        follower_count=row[13],
+        following_count=row[14],
+        profile_description=row[15],
+        created_at=row[16],
+        updated_at=row[17],
     )
 
 
@@ -119,6 +165,8 @@ def list_social_target_accounts(
     with db_connection() as connection:
         has_is_active = _has_target_account_column(connection, "is_active")
         has_comments_enabled = _has_target_account_column(connection, "comments_enabled")
+        has_comments_crawl_mode = _has_target_account_column(connection, "comments_crawl_mode")
+        has_comments_min_count = _has_target_account_column(connection, "comments_min_count")
         has_last_crawled_at = _has_target_account_column(connection, "last_crawled_at")
         has_account_type = _has_target_account_column(connection, "account_type")
         has_profile_picture_url = _has_target_account_column(connection, "profile_picture_url")
@@ -132,6 +180,8 @@ def list_social_target_accounts(
                     include_only_active=include_only_active,
                     has_is_active=has_is_active,
                     has_comments_enabled=has_comments_enabled,
+                    has_comments_crawl_mode=has_comments_crawl_mode,
+                    has_comments_min_count=has_comments_min_count,
                     has_last_crawled_at=has_last_crawled_at,
                     has_account_type=has_account_type,
                     has_profile_picture_url=has_profile_picture_url,
@@ -150,16 +200,30 @@ def create_social_target_account(
     username: str,
     account_type: SocialTargetAccountType,
     platform: PlatformName = "instagram",
+    *,
+    comments_enabled: bool = True,
+    comments_crawl_mode: SocialTargetAccountCommentsCrawlMode | None = None,
+    comments_min_count: int | None = None,
 ) -> SocialTargetAccountResponse:
     timestamp = datetime.now(UTC)
     require_social_platform(platform)
     normalized_username = _normalize_username(username)
     cleaned_label = label.strip() or normalized_username
     target_url = _build_target_url(platform, normalized_username)
+    effective_comments_crawl_mode = _normalize_comments_crawl_mode(
+        comments_crawl_mode,
+        default=DEFAULT_COMMENTS_CRAWL_MODE,
+    )
+    effective_comments_min_count = _normalize_comments_min_count(
+        effective_comments_crawl_mode,
+        comments_min_count,
+    )
 
     with db_connection() as connection:
         has_is_active = _has_target_account_column(connection, "is_active")
         has_comments_enabled = _has_target_account_column(connection, "comments_enabled")
+        has_comments_crawl_mode = _has_target_account_column(connection, "comments_crawl_mode")
+        has_comments_min_count = _has_target_account_column(connection, "comments_min_count")
         has_last_crawled_at = _has_target_account_column(connection, "last_crawled_at")
         has_account_type = _has_target_account_column(connection, "account_type")
         has_profile_picture_url = _has_target_account_column(connection, "profile_picture_url")
@@ -170,6 +234,16 @@ def create_social_target_account(
         is_active_select = "is_active" if has_is_active else "true as is_active"
         comments_enabled_select = (
             "comments_enabled" if has_comments_enabled else "true as comments_enabled"
+        )
+        comments_crawl_mode_select = (
+            "comments_crawl_mode"
+            if has_comments_crawl_mode
+            else "'ALL'::text as comments_crawl_mode"
+        )
+        comments_min_count_select = (
+            "comments_min_count"
+            if has_comments_min_count
+            else "null::integer as comments_min_count"
         )
         last_crawled_select = (
             "last_crawled_at"
@@ -184,8 +258,16 @@ def create_social_target_account(
         if has_account_type:
             insert_columns.append("account_type")
             insert_values.append(account_type)
-        insert_columns.extend(["target_url", "comments_enabled", "created_at", "updated_at"])
-        insert_values.extend([target_url, True, timestamp, timestamp])
+        insert_columns.extend(["target_url", "comments_enabled"])
+        insert_values.extend([target_url, comments_enabled])
+        if has_comments_crawl_mode:
+            insert_columns.append("comments_crawl_mode")
+            insert_values.append(effective_comments_crawl_mode)
+        if has_comments_min_count:
+            insert_columns.append("comments_min_count")
+            insert_values.append(effective_comments_min_count)
+        insert_columns.extend(["created_at", "updated_at"])
+        insert_values.extend([timestamp, timestamp])
         with connection.cursor() as cursor:
             cursor.execute(
                 f"""
@@ -193,7 +275,8 @@ def create_social_target_account(
                     {", ".join(insert_columns)}
                 ) values ({", ".join(["%s"] * len(insert_values))})
                 returning id, platform, label, username, {account_type_select}, target_url,
-                          {is_active_select}, {comments_enabled_select}, {last_crawled_select},
+                          {is_active_select}, {comments_enabled_select}, {comments_crawl_mode_select},
+                          {comments_min_count_select}, {last_crawled_select},
                           {"profile_picture_url" if has_profile_picture_url else "null::text as profile_picture_url"},
                           {"post_count" if has_post_count else "null::integer as post_count"},
                           {"follower_count" if has_follower_count else "null::integer as follower_count"},
@@ -217,6 +300,8 @@ def get_social_target_account(
     with db_connection() as connection:
         has_is_active = _has_target_account_column(connection, "is_active")
         has_comments_enabled = _has_target_account_column(connection, "comments_enabled")
+        has_comments_crawl_mode = _has_target_account_column(connection, "comments_crawl_mode")
+        has_comments_min_count = _has_target_account_column(connection, "comments_min_count")
         has_last_crawled_at = _has_target_account_column(connection, "last_crawled_at")
         has_account_type = _has_target_account_column(connection, "account_type")
         has_profile_picture_url = _has_target_account_column(connection, "profile_picture_url")
@@ -232,6 +317,8 @@ def get_social_target_account(
                        target_url,
                        {"is_active" if has_is_active else "true as is_active"},
                        {"comments_enabled" if has_comments_enabled else "true as comments_enabled"},
+                       {"comments_crawl_mode" if has_comments_crawl_mode else "'ALL'::text as comments_crawl_mode"},
+                       {"comments_min_count" if has_comments_min_count else "null::integer as comments_min_count"},
                        {"last_crawled_at" if has_last_crawled_at else "null::timestamptz as last_crawled_at"},
                        {"profile_picture_url" if has_profile_picture_url else "null::text as profile_picture_url"},
                        {"post_count" if has_post_count else "null::integer as post_count"},
@@ -279,6 +366,8 @@ def update_target_account_last_crawled_at(
             return get_social_target_account(target_account_id, platform)
         has_is_active = _has_target_account_column(connection, "is_active")
         has_comments_enabled = _has_target_account_column(connection, "comments_enabled")
+        has_comments_crawl_mode = _has_target_account_column(connection, "comments_crawl_mode")
+        has_comments_min_count = _has_target_account_column(connection, "comments_min_count")
         has_account_type = _has_target_account_column(connection, "account_type")
         has_profile_picture_url = _has_target_account_column(connection, "profile_picture_url")
         has_post_count = _has_target_account_column(connection, "post_count")
@@ -296,6 +385,8 @@ def update_target_account_last_crawled_at(
                           {"account_type" if has_account_type else "null::text as account_type"}, target_url,
                           {"is_active" if has_is_active else "true as is_active"},
                           {"comments_enabled" if has_comments_enabled else "true as comments_enabled"},
+                          {"comments_crawl_mode" if has_comments_crawl_mode else "'ALL'::text as comments_crawl_mode"},
+                          {"comments_min_count" if has_comments_min_count else "null::integer as comments_min_count"},
                           {"last_crawled_at" if has_last_crawled_at else "null::timestamptz as last_crawled_at"},
                           {"profile_picture_url" if has_profile_picture_url else "null::text as profile_picture_url"},
                           {"post_count" if has_post_count else "null::integer as post_count"},
@@ -318,15 +409,32 @@ def update_social_target_account(
     username: str | None = None,
     is_active: bool | None = None,
     comments_enabled: bool | None = None,
+    comments_crawl_mode: SocialTargetAccountCommentsCrawlMode | None = None,
+    comments_min_count: int | None = None,
     account_type: SocialTargetAccountType | None = None,
     platform: PlatformName = "instagram",
 ) -> SocialTargetAccountResponse | None:
     require_social_platform(platform)
     timestamp = datetime.now(UTC)
     normalized_username = _normalize_username(username) if username is not None else None
+    effective_comments_crawl_mode = (
+        _normalize_comments_crawl_mode(
+            comments_crawl_mode,
+            default=COMMENTS_CRAWL_MODE_ALL,
+        )
+        if comments_crawl_mode is not None
+        else None
+    )
+    effective_comments_min_count = (
+        _normalize_comments_min_count(effective_comments_crawl_mode, comments_min_count)
+        if effective_comments_crawl_mode is not None
+        else (max(0, int(comments_min_count)) if comments_min_count is not None else None)
+    )
     with db_connection() as connection:
         has_is_active = _has_target_account_column(connection, "is_active")
         has_comments_enabled = _has_target_account_column(connection, "comments_enabled")
+        has_comments_crawl_mode = _has_target_account_column(connection, "comments_crawl_mode")
+        has_comments_min_count = _has_target_account_column(connection, "comments_min_count")
         has_last_crawled_at = _has_target_account_column(connection, "last_crawled_at")
         has_account_type = _has_target_account_column(connection, "account_type")
         has_profile_picture_url = _has_target_account_column(connection, "profile_picture_url")
@@ -334,8 +442,11 @@ def update_social_target_account(
         has_follower_count = _has_target_account_column(connection, "follower_count")
         has_following_count = _has_target_account_column(connection, "following_count")
         has_profile_description = _has_target_account_column(connection, "profile_description")
-        if (is_active is not None and not has_is_active) or (
-            comments_enabled is not None and not has_comments_enabled
+        if (
+            (is_active is not None and not has_is_active)
+            or (comments_enabled is not None and not has_comments_enabled)
+            or (comments_crawl_mode is not None and not has_comments_crawl_mode)
+            or (comments_min_count is not None and not has_comments_min_count)
         ):
             return get_social_target_account(target_account_id, platform)
         next_target_url = (
@@ -364,6 +475,14 @@ def update_social_target_account(
         if has_comments_enabled:
             update_clauses.insert(-1, "comments_enabled = coalesce(%s, comments_enabled)")
             params.insert(-1, comments_enabled)
+        if has_comments_crawl_mode:
+            update_clauses.insert(-1, "comments_crawl_mode = coalesce(%s, comments_crawl_mode)")
+            params.insert(-1, effective_comments_crawl_mode)
+        if has_comments_min_count and effective_comments_crawl_mode == COMMENTS_CRAWL_MODE_ALL:
+            update_clauses.insert(-1, "comments_min_count = null")
+        elif has_comments_min_count and effective_comments_min_count is not None:
+            update_clauses.insert(-1, "comments_min_count = %s")
+            params.insert(-1, effective_comments_min_count)
         with connection.cursor() as cursor:
             cursor.execute(
                 f"""
@@ -375,6 +494,8 @@ def update_social_target_account(
                           target_url,
                           {"is_active" if has_is_active else "true as is_active"},
                           {"comments_enabled" if has_comments_enabled else "true as comments_enabled"},
+                          {"comments_crawl_mode" if has_comments_crawl_mode else "'ALL'::text as comments_crawl_mode"},
+                          {"comments_min_count" if has_comments_min_count else "null::integer as comments_min_count"},
                           {"last_crawled_at" if has_last_crawled_at else "null::timestamptz as last_crawled_at"},
                           {"profile_picture_url" if has_profile_picture_url else "null::text as profile_picture_url"},
                           {"post_count" if has_post_count else "null::integer as post_count"},
@@ -405,6 +526,8 @@ def update_social_target_account_profile(
     with db_connection() as connection:
         has_is_active = _has_target_account_column(connection, "is_active")
         has_comments_enabled = _has_target_account_column(connection, "comments_enabled")
+        has_comments_crawl_mode = _has_target_account_column(connection, "comments_crawl_mode")
+        has_comments_min_count = _has_target_account_column(connection, "comments_min_count")
         has_last_crawled_at = _has_target_account_column(connection, "last_crawled_at")
         has_account_type = _has_target_account_column(connection, "account_type")
         has_profile_picture_url = _has_target_account_column(connection, "profile_picture_url")
@@ -442,6 +565,8 @@ def update_social_target_account_profile(
                           target_url,
                           {"is_active" if has_is_active else "true as is_active"},
                           {"comments_enabled" if has_comments_enabled else "true as comments_enabled"},
+                          {"comments_crawl_mode" if has_comments_crawl_mode else "'ALL'::text as comments_crawl_mode"},
+                          {"comments_min_count" if has_comments_min_count else "null::integer as comments_min_count"},
                           {"last_crawled_at" if has_last_crawled_at else "null::timestamptz as last_crawled_at"},
                           {"profile_picture_url" if has_profile_picture_url else "null::text as profile_picture_url"},
                           {"post_count" if has_post_count else "null::integer as post_count"},

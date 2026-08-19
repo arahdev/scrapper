@@ -598,7 +598,15 @@ def list_due_comment_contents(
     *,
     limit: int,
     target_account_id: int | None = None,
+    comments_crawl_mode: str | None = None,
+    comments_min_count: int | None = None,
 ) -> list[dict[str, Any]]:
+    effective_comments_crawl_mode = str(comments_crawl_mode or "ALL").strip().upper()
+    effective_comments_min_count = (
+        max(0, int(comments_min_count))
+        if comments_min_count is not None
+        else 500
+    )
     with db_connection() as connection:
         with connection.cursor() as cursor:
             cursor.execute(
@@ -616,6 +624,10 @@ def list_due_comment_contents(
                   and comment_status = any(%s::text[])
                   and coalesce(comment_count, 0) > 0
                   and next_comment_crawl_at <= now()
+                  and (
+                    %s::text <> 'MIN_COMMENT_COUNT'
+                    or comment_count >= %s::integer
+                  )
                   and (%s::bigint is null or target_account_id = %s::bigint)
                 order by next_comment_crawl_at asc, first_discovered_at asc
                 limit %s
@@ -625,6 +637,8 @@ def list_due_comment_contents(
                     list(COMMENT_DETAIL_READY_STATUSES),
                     MATURE_READY_STATUS,
                     list(COMMENT_PENDING_STATUSES),
+                    effective_comments_crawl_mode,
+                    effective_comments_min_count,
                     target_account_id,
                     target_account_id,
                     limit,

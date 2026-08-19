@@ -9,6 +9,7 @@ import {
   getPlatformLabStatus,
   getPipelineStatus,
   getPipelineWorkerSessions,
+  getRecentCycleSummaries,
   getRecentJobs,
   listExtractionConfigs,
   listPlatformAccounts,
@@ -23,6 +24,7 @@ import {
   stopAutoPipeline,
   type ExtractionConfig,
   type ExtractionJobDetailList,
+  type PipelineCycleSummary,
   type PipelineExecutionSummary,
   type PipelineStatus,
   type PipelineStatusMode,
@@ -84,6 +86,7 @@ export function usePipelineDashboard({
   const [pipelineStatus, setPipelineStatus] = useState<PipelineStatus | null>(null);
   const [latestExecution, setLatestExecution] = useState<PipelineExecutionSummary | null>(null);
   const [recentExecutions, setRecentExecutions] = useState<PipelineExecutionSummary[]>([]);
+  const [recentCycleSummaries, setRecentCycleSummaries] = useState<PipelineCycleSummary[]>([]);
   const [pipelineApiUnavailable, setPipelineApiUnavailable] = useState(false);
   const [workerSession, setWorkerSession] = useState<WorkerSessionStatus | null>(null);
   const [workerPoolSessions, setWorkerPoolSessions] = useState<WorkerPoolSessionStatus[]>([]);
@@ -106,21 +109,24 @@ export function usePipelineDashboard({
   const activeTargetCount = targetAccounts.filter((target) => target.is_active !== false).length;
 
   async function loadPipelineWorkspace() {
-    const [statusResult, workerPoolResult, latestResult, recentResult] = await Promise.allSettled([
+    const [statusResult, workerPoolResult, latestResult, recentResult, cycleResult] = await Promise.allSettled([
       getPipelineStatus(activePlatform),
       getPipelineWorkerSessions(activePlatform),
       getLatestExecution(activePlatform),
       getRecentJobs(activePlatform),
+      getRecentCycleSummaries(activePlatform),
     ]);
 
     const unavailable =
       (statusResult.status === "rejected" ||
         latestResult.status === "rejected" ||
-        recentResult.status === "rejected") &&
+        recentResult.status === "rejected" ||
+        cycleResult.status === "rejected") &&
       !(
         statusResult.status === "fulfilled" ||
         latestResult.status === "fulfilled" ||
-        recentResult.status === "fulfilled"
+        recentResult.status === "fulfilled" ||
+        cycleResult.status === "fulfilled"
       );
 
     setPipelineApiUnavailable(unavailable);
@@ -130,6 +136,7 @@ export function usePipelineDashboard({
     );
     setLatestExecution(latestResult.status === "fulfilled" ? latestResult.value : null);
     setRecentExecutions(recentResult.status === "fulfilled" ? recentResult.value.items : []);
+    setRecentCycleSummaries(cycleResult.status === "fulfilled" ? cycleResult.value.items : []);
   }
 
   async function loadDashboard() {
@@ -526,6 +533,7 @@ export function usePipelineDashboard({
     pipelineStatus,
     pipelineTargetUrl,
     platforms,
+    recentCycleSummaries,
     recentJobRows,
     refreshExecutionDetail,
     refreshWorkerSession,

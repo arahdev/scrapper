@@ -3,7 +3,7 @@ from uuid import UUID
 from datetime import datetime
 from typing import Literal
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from app.features.shared.platforms import PlatformName
 
@@ -20,6 +20,7 @@ SocialTargetAccountType = Literal[
     "INFLUENCER",
     "NGO",
 ]
+SocialTargetAccountCommentsCrawlMode = Literal["ALL", "MIN_COMMENT_COUNT"]
 
 
 class SocialTargetAccountCreateRequest(BaseModel):
@@ -27,6 +28,9 @@ class SocialTargetAccountCreateRequest(BaseModel):
     label: str
     username: str
     account_type: SocialTargetAccountType
+    comments_enabled: bool = True
+    comments_crawl_mode: SocialTargetAccountCommentsCrawlMode = "MIN_COMMENT_COUNT"
+    comments_min_count: int | None = Field(default=500, ge=0)
 
 
 class SocialTargetAccountUpdateRequest(BaseModel):
@@ -34,6 +38,8 @@ class SocialTargetAccountUpdateRequest(BaseModel):
     username: str | None = None
     is_active: bool | None = None
     comments_enabled: bool | None = None
+    comments_crawl_mode: SocialTargetAccountCommentsCrawlMode | None = None
+    comments_min_count: int | None = Field(default=None, ge=0)
     account_type: SocialTargetAccountType | None = None
 
 
@@ -46,6 +52,8 @@ class SocialTargetAccountResponse(BaseModel):
     target_url: str
     is_active: bool = True
     comments_enabled: bool = True
+    comments_crawl_mode: SocialTargetAccountCommentsCrawlMode = "ALL"
+    comments_min_count: int | None = None
     last_crawled_at: datetime | None = None
     profile_picture_url: str | None = None
     post_count: int | None = None

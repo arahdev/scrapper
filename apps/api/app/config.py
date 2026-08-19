@@ -44,6 +44,11 @@ class Settings(BaseSettings):
     media_image_quality: int = 85
     pipeline_auto_interval_hours: int = 6
     pipeline_scheduler_poll_seconds: int = 60
+    pipeline_max_comment_crawl_target: int = 1000
+    pipeline_issue_detection_enabled: bool = True
+    pipeline_issue_detection_batch_size: int = 100
+    pipeline_issue_detection_force_reprocess: bool = False
+    pipeline_issue_detection_backfill_mode: bool = False
     llm_provider: str = "sumopod"
     llm_api_key: str = ""
     llm_base_url: str = ""
@@ -78,6 +83,7 @@ class Settings(BaseSettings):
     issue_detection_prompt_version: str = "issue-generation-v1"
     issue_detection_candidate_window_days: int = 7
     issue_detection_merge_window_days: int = 90
+    issue_detection_reopen_window_days: int = 14
     issue_detection_backfill_days: int = 365
     issue_detection_cluster_window_days: int = 7
     issue_detection_cluster_step_days: int = 7
@@ -116,6 +122,9 @@ class Settings(BaseSettings):
     issue_detection_max_retries: int = 2
     issue_detection_cooling_down_after_hours: int = 24
     issue_detection_close_after_hours: int = 72
+    issue_merge_backfill_lookback_days: int = 14
+    issue_merge_backfill_include_recent_closed: bool = False
+    issue_merge_backfill_top_k: int = 10
 
     model_config = SettingsConfigDict(
         env_file=".env",
@@ -191,6 +200,10 @@ class Settings(BaseSettings):
             raise ValueError("PIPELINE_AUTO_INTERVAL_HOURS minimal 1.")
         if self.pipeline_scheduler_poll_seconds < 1:
             raise ValueError("PIPELINE_SCHEDULER_POLL_SECONDS minimal 1.")
+        if self.pipeline_max_comment_crawl_target < 1:
+            raise ValueError("PIPELINE_MAX_COMMENT_CRAWL_TARGET minimal 1.")
+        if self.pipeline_issue_detection_batch_size < 1:
+            raise ValueError("PIPELINE_ISSUE_DETECTION_BATCH_SIZE minimal 1.")
         if self.content_crawl_job_stale_after_hours < 1:
             raise ValueError("CONTENT_CRAWL_JOB_STALE_AFTER_HOURS minimal 1.")
         if not self.redis_key_prefix.strip():
@@ -257,6 +270,8 @@ class Settings(BaseSettings):
             raise ValueError("ISSUE_DETECTION_CENTROID_UPDATE_THRESHOLD harus berada di rentang 0 sampai 1.")
         if self.issue_detection_merge_window_days < self.issue_detection_candidate_window_days:
             raise ValueError("ISSUE_DETECTION_MERGE_WINDOW_DAYS harus >= ISSUE_DETECTION_CANDIDATE_WINDOW_DAYS.")
+        if self.issue_detection_reopen_window_days < 1:
+            raise ValueError("ISSUE_DETECTION_REOPEN_WINDOW_DAYS minimal 1.")
         if self.issue_detection_cluster_min_contents < 3:
             raise ValueError("ISSUE_DETECTION_CLUSTER_MIN_CONTENTS minimal 3.")
         if self.issue_detection_hdbscan_min_samples < 1:
@@ -322,6 +337,10 @@ class Settings(BaseSettings):
             raise ValueError("ISSUE_DETECTION_COOLING_DOWN_AFTER_HOURS minimal 1.")
         if self.issue_detection_close_after_hours <= self.issue_detection_cooling_down_after_hours:
             raise ValueError("ISSUE_DETECTION_CLOSE_AFTER_HOURS harus lebih besar dari ISSUE_DETECTION_COOLING_DOWN_AFTER_HOURS.")
+        if self.issue_merge_backfill_lookback_days < 1:
+            raise ValueError("ISSUE_MERGE_BACKFILL_LOOKBACK_DAYS minimal 1.")
+        if self.issue_merge_backfill_top_k < 1:
+            raise ValueError("ISSUE_MERGE_BACKFILL_TOP_K minimal 1.")
         if self.media_use_minio:
             if not self.minio_endpoint.strip():
                 raise ValueError("MINIO_ENDPOINT wajib diisi saat MEDIA_USE_MINIO=true.")

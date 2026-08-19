@@ -4,8 +4,25 @@ from uuid import UUID, uuid4
 
 from app.db import db_connection
 from app.config import settings
-from app.features.pipeline.schemas import PipelineActionRequest, PipelineExecutionSummary, PipelineStageProgress, PipelineStatusResponse
+from app.features.pipeline.schemas import (
+    PipelineActionRequest,
+    PipelineCycleSummary,
+    PipelineExecutionSummary,
+    PipelineStageProgress,
+    PipelineStatusResponse,
+)
 from app.features.shared.platforms import PlatformName
+
+
+def _format_duration(started_at: datetime, finished_at: datetime) -> str:
+    total_seconds = max(0, int((finished_at - started_at).total_seconds()))
+    minutes, seconds = divmod(total_seconds, 60)
+    hours, minutes = divmod(minutes, 60)
+    if hours > 0:
+        return f"{hours}j {minutes}m"
+    if minutes > 0:
+        return f"{minutes}m {seconds}d"
+    return f"{seconds}d"
 
 
 def _default_status() -> PipelineStatusResponse:
@@ -27,6 +44,8 @@ def _row_to_status(row: tuple[object, ...] | None) -> PipelineStatusResponse:
         interval_label=row[4],
         message=row[5],
     )
+
+
 class DatabasePipelineStore:
     @property
     def _auto_interval(self) -> timedelta:
@@ -139,7 +158,14 @@ class DatabasePipelineStore:
 
     def mark_error(self, platform: PlatformName, message: str) -> PipelineStatusResponse:
         current = self.get_status(platform)
-        status = current.model_copy(update={"mode": "error", "message": message})
+        keep_auto_running = current.next_scheduled_run_at is not None
+        status = current.model_copy(
+            update={
+                "mode": "auto_running" if keep_auto_running else "error",
+                "interval_label": self._auto_interval_label if keep_auto_running else current.interval_label,
+                "message": message,
+            }
+        )
         return self._upsert_status(platform, status)
 
     def claim_due_auto_run(
@@ -153,13 +179,14 @@ class DatabasePipelineStore:
                 cursor.execute(
                     """
                     update pipeline_statuses
-                    set last_scheduled_run_at = %s,
+                    set mode = 'auto_running',
+                        last_scheduled_run_at = %s,
                         next_scheduled_run_at = %s,
                         interval_label = %s,
                         message = %s,
                         updated_at = %s
                     where platform = %s
-                      and mode = 'auto_running'
+                      and mode in ('auto_running', 'error')
                       and next_scheduled_run_at is not null
                       and next_scheduled_run_at <= %s
                       and auto_payload_json is not null
@@ -200,6 +227,49 @@ class DatabasePipelineStore:
             }
         )
         return self._upsert_status(platform, status)
+
+    def mark_stale_active_executions_failed(
+        self,
+        platform: PlatformName | None = None,
+        *,
+        job_type: str | None = None,
+        target_account_ids: list[int] | None = None,
+    ) -> int:
+        stale_after_hours = settings.content_crawl_job_stale_after_hours
+        error_message = (
+            "Marked failed automatically: stale queued/pending/running pipeline run exceeded "
+            f"{stale_after_hours} hours"
+        )
+        with db_connection() as connection:
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    """
+                    update pipeline_runs
+                    set status = 'failed',
+                        finished_at = now(),
+                        updated_at = now(),
+                        error_message = coalesce(error_message, %s),
+                        failed = greatest(coalesce(failed, 0), 1)
+                    where status in ('queued', 'pending', 'running')
+                      and coalesce(started_at, created_at) < now() - (%s * interval '1 hour')
+                      and (%s::text is null or platform = %s)
+                      and (%s::text is null or job_type = %s)
+                      and (%s::bigint[] is null or target_account_id = any(%s::bigint[]))
+                    """,
+                    (
+                        error_message,
+                        stale_after_hours,
+                        platform,
+                        platform,
+                        job_type,
+                        job_type,
+                        target_account_ids,
+                        target_account_ids,
+                    ),
+                )
+                updated_count = cursor.rowcount
+            connection.commit()
+        return updated_count
 
     def record_execution(
         self,
@@ -358,7 +428,78 @@ class DatabasePipelineStore:
         items = self.list_executions(platform)
         return items[0] if items else None
 
+    def list_cycle_summaries(self, platform: PlatformName) -> list[PipelineCycleSummary]:
+        with db_connection() as connection:
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    """
+                    select cycle_id,
+                           min(execution_type) as execution_type,
+                           min(started_at) as started_at,
+                           max(finished_at) as finished_at,
+                           count(*)::integer as total_executions,
+                           count(*) filter (where target_account_id is not null)::integer as target_runs,
+                           count(*) filter (where target_account_id is null)::integer as global_jobs,
+                           coalesce(sum(found), 0)::integer as found,
+                           coalesce(sum(new_count), 0)::integer as new_count,
+                           coalesce(sum(processed), 0)::integer as processed,
+                           coalesce(sum(failed), 0)::integer as failed,
+                           bool_or(status in ('queued', 'pending', 'running')) as has_active,
+                           bool_or(status = 'failed') as has_failed,
+                           bool_and(status = 'succeeded') as all_succeeded,
+                           max(coalesce(started_at, created_at)) as sort_at
+                    from pipeline_runs
+                    where platform = %s
+                      and cycle_id is not null
+                    group by cycle_id
+                    order by sort_at desc
+                    limit 20
+                    """,
+                    (platform,),
+                )
+                rows = cursor.fetchall()
+
+        now = datetime.now(UTC)
+        summaries: list[PipelineCycleSummary] = []
+        for row in rows:
+            has_active = bool(row[11])
+            has_failed = bool(row[12])
+            all_succeeded = bool(row[13])
+            status = (
+                "running"
+                if has_active
+                else "failed"
+                if has_failed
+                else "succeeded"
+                if all_succeeded
+                else "mixed"
+            )
+            started_at = row[2]
+            finished_at = None if has_active else row[3]
+            duration = None
+            if started_at is not None:
+                duration = _format_duration(started_at, now if has_active else finished_at or now)
+            summaries.append(
+                PipelineCycleSummary(
+                    cycle_id=row[0],
+                    execution_type=str(row[1]),
+                    status=status,
+                    started_at=started_at,
+                    finished_at=finished_at,
+                    duration=duration,
+                    total_executions=int(row[4] or 0),
+                    target_runs=int(row[5] or 0),
+                    global_jobs=int(row[6] or 0),
+                    found=int(row[7] or 0),
+                    new=int(row[8] or 0),
+                    processed=int(row[9] or 0),
+                    failed=int(row[10] or 0),
+                )
+            )
+        return summaries
+
     def has_running_execution(self, platform: PlatformName, *, job_type: str | None = None) -> bool:
+        self.mark_stale_active_executions_failed(platform, job_type=job_type)
         with db_connection() as connection:
             with connection.cursor() as cursor:
                 cursor.execute(
@@ -384,6 +525,11 @@ class DatabasePipelineStore:
     ) -> list[int]:
         if not target_account_ids:
             return []
+        self.mark_stale_active_executions_failed(
+            platform,
+            job_type=job_type,
+            target_account_ids=target_account_ids,
+        )
         with db_connection() as connection:
             with connection.cursor() as cursor:
                 cursor.execute(
@@ -423,6 +569,7 @@ class DatabasePipelineStore:
         cycle_id: UUID,
         platform: PlatformName,
     ) -> PipelineExecutionSummary | None:
+        self.mark_stale_active_executions_failed(platform, job_type="full_pipeline")
         timestamp = datetime.now(UTC)
         job_id = uuid4()
         with db_connection() as connection:
@@ -529,6 +676,140 @@ class DatabasePipelineStore:
                         updated_at = %s
                     where job_id = %s
                       and job_type = 'content_enrichment'
+                    """,
+                    (
+                        status,
+                        json.dumps(stage_progress.model_dump(mode="json")),
+                        processed,
+                        failed,
+                        error_message,
+                        finished_at,
+                        duration,
+                        timestamp,
+                        job_id,
+                    ),
+                )
+            connection.commit()
+
+    def create_cycle_issue_detection_execution(
+        self,
+        *,
+        cycle_id: UUID,
+        platform: PlatformName,
+    ) -> PipelineExecutionSummary | None:
+        self.mark_stale_active_executions_failed(platform, job_type="full_pipeline")
+        self.mark_stale_active_executions_failed(platform, job_type="content_enrichment")
+        timestamp = datetime.now(UTC)
+        job_id = uuid4()
+        with db_connection() as connection:
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    """
+                    with cycle_state as (
+                        select
+                            count(*) filter (
+                                where job_type = 'full_pipeline'
+                                  and status in ('queued', 'pending', 'running')
+                            ) as active_count,
+                            count(*) filter (where job_type = 'full_pipeline') as full_pipeline_count,
+                            count(*) filter (
+                                where job_type = 'content_enrichment'
+                                  and status = 'succeeded'
+                            ) as content_enrichment_succeeded_count,
+                            case
+                                when count(*) filter (
+                                    where job_type = 'full_pipeline'
+                                      and execution_type = 'scheduled'
+                                ) > 0 then 'scheduled'
+                                else 'manual_once'
+                            end as execution_type
+                        from pipeline_runs
+                        where cycle_id = %s
+                          and platform = %s
+                    )
+                    insert into pipeline_runs (
+                        job_id, cycle_id, platform, execution_type, job_type, target_account_id,
+                        target_account, status, started_at, stage_progress_json, processed, failed,
+                        created_at, updated_at
+                    )
+                    select
+                        %s, %s, %s, cycle_state.execution_type, 'issue_detection', null,
+                        'Global Issue Detection', 'queued', %s, %s::jsonb, 0, 0,
+                        %s, %s
+                    from cycle_state
+                    where cycle_state.active_count = 0
+                      and cycle_state.full_pipeline_count > 0
+                      and cycle_state.content_enrichment_succeeded_count > 0
+                    on conflict do nothing
+                    returning job_id, cycle_id, platform, execution_type, job_type, target_account_id,
+                              target_account, status, assigned_worker, started_at, finished_at,
+                              stage_progress_json, duration, error_message, found, new_count,
+                              processed, failed
+                    """,
+                    (
+                        cycle_id,
+                        platform,
+                        job_id,
+                        cycle_id,
+                        platform,
+                        timestamp,
+                        json.dumps({}),
+                        timestamp,
+                        timestamp,
+                    ),
+                )
+                row = cursor.fetchone()
+            connection.commit()
+        if row is None:
+            return None
+        return PipelineExecutionSummary(
+            job_id=row[0],
+            cycle_id=row[1],
+            execution_type=str(row[3]),
+            job_type=str(row[4]),
+            target_account_id=row[5],
+            target_account=row[6],
+            status=str(row[7]),
+            assigned_worker=row[8],
+            started_at=row[9],
+            finished_at=row[10],
+            stage_progress=row[11] if isinstance(row[11], dict) else None,
+            duration=row[12],
+            error_message=row[13],
+            found=row[14],
+            new=row[15],
+            processed=row[16],
+            failed=row[17],
+        )
+
+    def update_issue_detection_execution(
+        self,
+        *,
+        job_id: UUID,
+        status: str,
+        stage_progress: PipelineStageProgress,
+        processed: int,
+        failed: int,
+        error_message: str | None = None,
+        finished_at: datetime | None = None,
+        duration: str | None = None,
+    ) -> None:
+        timestamp = datetime.now(UTC)
+        with db_connection() as connection:
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    """
+                    update pipeline_runs
+                    set status = %s,
+                        stage_progress_json = %s::jsonb,
+                        processed = %s,
+                        failed = %s,
+                        error_message = %s,
+                        finished_at = %s,
+                        duration = %s,
+                        updated_at = %s
+                    where job_id = %s
+                      and job_type = 'issue_detection'
                     """,
                     (
                         status,

@@ -1,11 +1,14 @@
 from __future__ import annotations
 
 import logging
+from datetime import UTC, datetime
 from typing import Any
+from uuid import UUID
 
 from app.celery_app import celery_app
 from app.config import settings
 from app.features.issue_detection.schemas import IssueClusterGenerateRequest, IssueDetectionRunRequest, IssuePipelineStep
+from app.features.pipeline.schemas import PipelineStageProgress
 from app.features.issue_detection.service import (
     IssueDetectionError,
     assign_existing_issues,
@@ -13,6 +16,7 @@ from app.features.issue_detection.service import (
     generate_issues,
     generate_cluster_preview_issues,
     generate_pending_embeddings,
+    merge_issue_backfill,
     run_cluster_preview_pipeline,
     run_issue_detection_pipeline,
     update_issue_lifecycle,
@@ -22,12 +26,19 @@ from app.repositories.issue_detection_repository import (
     mark_issue_detection_job_failed,
     mark_issue_detection_job_succeeded,
 )
+from app.repositories.pipeline_repository import pipeline_store
+from app.services.pipeline.helpers import format_duration, stage5_progress
 
 logger = logging.getLogger(__name__)
 
 
 def enqueue_issue_detection(step: IssuePipelineStep, payload: IssueDetectionRunRequest) -> str:
     task = run_issue_detection_step_task.delay(step, payload.model_dump(mode="json"))
+    return str(task.id)
+
+
+def enqueue_pipeline_issue_detection(*, platform: str, cycle_id: str, job_id: str) -> str:
+    task = run_pipeline_issue_detection_task.delay(platform, cycle_id, job_id)
     return str(task.id)
 
 
@@ -38,6 +49,37 @@ ISSUE_TASK_RETRY_OPTIONS = {
     "retry_backoff": True,
     "retry_jitter": True,
 }
+
+
+def _pipeline_issue_detection_request(platform: str) -> IssueDetectionRunRequest:
+    return IssueDetectionRunRequest(
+        platform=platform,
+        batch_size=settings.pipeline_issue_detection_batch_size,
+        force_reprocess=settings.pipeline_issue_detection_force_reprocess,
+        backfill_mode=settings.pipeline_issue_detection_backfill_mode,
+    )
+
+
+def _pipeline_stage5_progress(result: dict[str, object], *, batch_size: int) -> PipelineStageProgress:
+    rejected_clusters = result.get("rejected_clusters")
+    return PipelineStageProgress(
+        job_5=stage5_progress(
+            batch_size=batch_size,
+            processed=int(result.get("processed") or 0),
+            assigned=int(result.get("assigned") or 0),
+            pending=int(result.get("pending") or 0),
+            low_confidence=int(result.get("low_confidence") or 0),
+            clusters=int(result.get("clusters") or 0),
+            issues_created=int(result.get("issues_created") or 0),
+            issues_updated=int(result.get("issues_updated") or 0),
+            rejected_clusters=(
+                len(rejected_clusters)
+                if isinstance(rejected_clusters, list)
+                else int(rejected_clusters or 0)
+            ),
+            failed=int(result.get("failed") or 0),
+        )
+    )
 
 
 def _run_tracked_step(task: Any, step: IssuePipelineStep, payload: dict[str, object]) -> dict[str, object]:
@@ -74,6 +116,8 @@ def _run_tracked_step(task: Any, step: IssuePipelineStep, payload: dict[str, obj
             result = generate_issues(request, job_id=job_id)
         elif step == "generate_cluster_preview_issues":
             result = generate_cluster_preview_issues(request, job_id=job_id)
+        elif step == "merge_issue_backfill":
+            result = merge_issue_backfill(request)
         elif step == "run_issue_detection_pipeline":
             result = run_issue_detection_pipeline(request, job_id=job_id)
         elif step == "run_cluster_preview_pipeline":
@@ -129,6 +173,72 @@ def generate_issues_task(self, payload: dict[str, object]) -> dict[str, object]:
 @celery_app.task(bind=True, name="app.tasks.issue_detection.run_issue_detection_pipeline", **ISSUE_TASK_RETRY_OPTIONS)
 def run_issue_detection_pipeline_task(self, payload: dict[str, object]) -> dict[str, object]:
     return _run_tracked_step(self, "run_issue_detection_pipeline", payload)
+
+
+@celery_app.task(bind=True, name="app.tasks.issue_detection.merge_issue_backfill", **ISSUE_TASK_RETRY_OPTIONS)
+def merge_issue_backfill_task(self, payload: dict[str, object]) -> dict[str, object]:
+    return _run_tracked_step(self, "merge_issue_backfill", payload)
+
+
+@celery_app.task(bind=True, name="app.tasks.issue_detection.run_pipeline_issue_detection", **ISSUE_TASK_RETRY_OPTIONS)
+def run_pipeline_issue_detection_task(self, platform: str, cycle_id: str, job_id: str) -> dict[str, object]:
+    started_at = datetime.now(UTC)
+    request = _pipeline_issue_detection_request(platform)
+    running_progress = PipelineStageProgress(
+        job_5=stage5_progress(
+            batch_size=request.batch_size,
+            processed=0,
+            failed=0,
+        )
+    )
+    pipeline_store.update_issue_detection_execution(
+        job_id=UUID(job_id),
+        status="running",
+        stage_progress=running_progress,
+        processed=0,
+        failed=0,
+    )
+    try:
+        result = _run_tracked_step(self, "run_issue_detection_pipeline", request.model_dump(mode="json"))
+    except Exception as exc:
+        retry_count = int(getattr(self.request, "retries", 0) or 0)
+        will_retry = not isinstance(exc, IssueDetectionError) and retry_count < settings.issue_detection_max_retries
+        finished_at = None if will_retry else datetime.now(UTC)
+        pipeline_store.update_issue_detection_execution(
+            job_id=UUID(job_id),
+            status="running" if will_retry else "failed",
+            stage_progress=PipelineStageProgress(
+                job_5=stage5_progress(
+                    batch_size=request.batch_size,
+                    processed=0,
+                    failed=0 if will_retry else 1,
+                )
+            ),
+            processed=0,
+            failed=0 if will_retry else 1,
+            error_message=None if will_retry else str(exc),
+            finished_at=finished_at,
+            duration=format_duration(started_at, finished_at) if finished_at is not None else None,
+        )
+        raise
+
+    finished_at = datetime.now(UTC)
+    progress = _pipeline_stage5_progress(result, batch_size=request.batch_size)
+    pipeline_store.update_issue_detection_execution(
+        job_id=UUID(job_id),
+        status="succeeded",
+        stage_progress=progress,
+        processed=int(result.get("processed") or 0),
+        failed=int(result.get("failed") or 0),
+        error_message=None,
+        finished_at=finished_at,
+        duration=format_duration(started_at, finished_at),
+    )
+    return {
+        "cycle_id": cycle_id,
+        "job_id": job_id,
+        **result,
+    }
 
 
 @celery_app.task(bind=True, name="app.tasks.issue_detection.update_issue_lifecycle", **ISSUE_TASK_RETRY_OPTIONS)

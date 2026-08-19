@@ -2,6 +2,7 @@ import { request } from "./client";
 import type {
   IssueClusterGeneratePayload,
   IssueDetectionJobsResponse,
+  IssueMergeHistoryResponse,
   PendingClusterPreviewDetail,
   PendingClusterPreview,
   IssueDetectionRunPayload,
@@ -25,9 +26,23 @@ export function runIssueDetectionStep(
   });
 }
 
+export function runIssueMergeBackfill(payload: IssueDetectionRunPayload) {
+  return request<IssueDetectionRunResponse>("/issue-detection/merge-backfill", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+}
+
 export function getIssueDetectionJobs(platform: PlatformName, limit = 20) {
   return request<IssueDetectionJobsResponse>(
     `/issue-detection/jobs?platform=${encodeURIComponent(platform)}&limit=${limit}`,
+  );
+}
+
+export function getIssueMergeHistory(platform: PlatformName, limit = 50) {
+  return request<IssueMergeHistoryResponse>(
+    `/issue-detection/merge-history?platform=${encodeURIComponent(platform)}&limit=${limit}`,
   );
 }
 

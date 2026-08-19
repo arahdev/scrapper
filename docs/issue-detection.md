@@ -6,6 +6,11 @@ Dokumen ini menjelaskan feature `issue_detection` yang berjalan di `apps/api` da
 
 Feature ini mengelompokkan `social_contents` yang sudah lolos `content_enrichment` menjadi issue operasional yang bisa dipantau, tanpa membuat microservice baru.
 
+Issue detection punya dua mode operasional:
+
+- mode manual dari halaman `Issue Detection`, yang bisa berhenti di Cluster Preview untuk review operator
+- mode otomatis sebagai `Job 5` pipeline, yang menjalankan `run_issue_detection_pipeline` end to end setelah `Job 4` content enrichment sukses
+
 Tujuan utamanya:
 
 - mencoba memasukkan content baru ke issue existing lebih dulu
@@ -102,6 +107,42 @@ Status issue:
 - `CLOSED`
 - `MERGED`
 - `SPLIT`
+- `DELETED`
+
+Arti dan asal status:
+
+- `ACTIVE`: status default saat issue baru dibuat dari cluster atau saat issue survivor tetap dipakai setelah merge. Issue dengan status ini masih bisa menerima assignment content baru, ikut kandidat merge issue existing, dan metadata-nya bisa di-refresh dari content yang `ASSIGNED`.
+- `COOLING_DOWN`: diubah oleh job `update_issue_lifecycle` ketika issue `ACTIVE` tidak menerima update baru setelah `ISSUE_DETECTION_COOLING_DOWN_AFTER_HOURS`, tetapi belum melewati `ISSUE_DETECTION_CLOSE_AFTER_HOURS`. Status ini menandai issue yang mulai stale namun masih berada di masa tunggu sebelum ditutup. Issue ini tetap bisa menjadi kandidat assignment/merge seperti `ACTIVE`.
+- `CLOSED`: diubah oleh job `update_issue_lifecycle` ketika issue `ACTIVE` atau `COOLING_DOWN` memiliki `last_seen_at` lebih lama dari `ISSUE_DETECTION_CLOSE_AFTER_HOURS`. Status ini tidak ikut kandidat assignment/merge normal, tetapi issue `CLOSED` yang masih berada dalam `ISSUE_DETECTION_REOPEN_WINDOW_DAYS` bisa diperiksa sebagai kandidat reopen dengan validasi lebih ketat.
+- `MERGED`: diubah oleh flow merge issue saat sebuah issue source digabung ke issue survivor. Source tidak dihapus; `merged_into_issue_id` menunjuk ke survivor dan assignment content source dipindahkan ke survivor.
+- `SPLIT`: nilai status yang masih diperbolehkan oleh constraint schema untuk kompatibilitas/histori. Flow refinement/split cluster saat ini tidak mengubah row `social_issues` menjadi `SPLIT`; hasil split dibuat sebagai cluster preview atau issue baru, sedangkan member yang keluar dari refined group tetap `PENDING`.
+- `DELETED`: diubah oleh endpoint delete issue ketika user menghapus issue. Row issue tetap disimpan untuk audit, status menjadi `DELETED`, `content_count` dan `member_count` direset ke `0`, dan content yang sebelumnya `ASSIGNED` ke issue tersebut dilepas kembali menjadi assignment `PENDING`.
+
+Transisi utama:
+
+```text
+cluster/LLM issue creation
+        -> ACTIVE
+
+ACTIVE + last_seen_at melewati cooling threshold
+        -> COOLING_DOWN
+
+ACTIVE/COOLING_DOWN + last_seen_at melewati close threshold
+        -> CLOSED
+
+AUTO_MERGE atau LLM validated merge
+        -> survivor tetap ACTIVE
+        -> source menjadi MERGED
+
+delete issue endpoint
+        -> DELETED
+```
+
+Catatan operasional:
+
+- perubahan `ACTIVE -> COOLING_DOWN -> CLOSED` hanya terjadi saat job `update_issue_lifecycle` berjalan
+- kandidat assignment existing issue dan merge issue existing hanya memakai issue `ACTIVE`
+- `MERGED` dan `DELETED` adalah soft-state untuk audit; row issue tidak dihapus fisik
 
 Catatan merge:
 
@@ -181,6 +222,14 @@ Menyimpan audit merge:
 - `conflict_reasons`
 - `reason`
 
+`decision` dapat berisi:
+
+- `AUTO_MERGE`: pair lolos gate metadata dan langsung digabung
+- `MERGE_CANDIDATE`: pair ambigu dan butuh validasi LLM; status ini sendiri tidak mengeksekusi merge
+- `DO_NOT_MERGE`: pair dinilai beda kasus dan menjadi guard agar pair yang sama tidak auto-merge pada run berikutnya
+
+Pair history diperlakukan unordered. Jika `(A, B)` pernah dicatat `DO_NOT_MERGE`, maka `(B, A)` juga dianggap sudah ditolak.
+
 ### `issue_detection_jobs`
 
 Menyimpan status Celery job issue detection.
@@ -198,6 +247,55 @@ Untuk job yang sukses, `result_json` berisi ringkasan step. Jika cluster ditolak
 ```
 
 `error_message` hanya terisi jika job gagal exception. Penolakan cluster oleh LLM bukan job error, jadi ditampilkan sebagai rejected cluster, bukan error.
+
+### `pipeline_runs` untuk Job 5
+
+Saat berjalan otomatis dari pipeline, backend juga membuat satu row global:
+
+```text
+job_type = issue_detection
+target_account_id = null
+target_account = Global Issue Detection
+cycle_id = cycle yang sama dengan Job 4
+status = queued/running/succeeded/failed
+```
+
+Row ini hanya wrapper operational agar tampil di `Running Jobs`. Audit detail tetap disimpan di `issue_detection_jobs`.
+
+### Parameter otomatis Job 5
+
+Job 5 memakai `IssueDetectionRunRequest` yang sama dengan tombol manual, tetapi nilainya diambil dari environment pipeline:
+
+```env
+PIPELINE_ISSUE_DETECTION_ENABLED=true
+PIPELINE_ISSUE_DETECTION_BATCH_SIZE=100
+PIPELINE_ISSUE_DETECTION_FORCE_REPROCESS=false
+PIPELINE_ISSUE_DETECTION_BACKFILL_MODE=false
+```
+
+Default produksi yang disarankan adalah:
+
+- `PIPELINE_ISSUE_DETECTION_ENABLED=true`
+- `PIPELINE_ISSUE_DETECTION_FORCE_REPROCESS=false`
+- `PIPELINE_ISSUE_DETECTION_BACKFILL_MODE=false`
+
+Dengan default itu, Job 5 berjalan rutin setelah Job 4 sukses dan hanya memproses kandidat pending/stale yang normal. Mode ini memakai window clustering rutin dari `ISSUE_DETECTION_CLUSTER_WINDOW_DAYS` dan `ISSUE_DETECTION_CLUSTER_STEP_DAYS`.
+
+Jika `PIPELINE_ISSUE_DETECTION_BACKFILL_MODE=true`, Job 5 memakai cakupan histori dari `ISSUE_DETECTION_BACKFILL_DAYS`. Mode ini cocok untuk bootstrap data lama atau reprocessing historis terkontrol, bukan untuk run harian.
+
+Window Job 5 selalu anchored ke waktu job berjalan, bukan ke tanggal data terakhir di database:
+
+```text
+normal mode:
+now() - ISSUE_DETECTION_CLUSTER_WINDOW_DAYS sampai now()
+
+backfill mode:
+now() - ISSUE_DETECTION_BACKFILL_DAYS sampai now()
+```
+
+Kandidat content difilter memakai `coalesce(published_at, created_at)`. Jika data terakhir lebih tua dari window normal, Job 5 bisa selesai dengan kandidat `0` walaupun masih ada data lama di database. Untuk memproses data lama, gunakan backfill mode atau perbesar window secara eksplisit.
+
+Jika `PIPELINE_ISSUE_DETECTION_FORCE_REPROCESS=true`, issue detection boleh mengambil ulang kandidat yang sudah punya state sebelumnya sesuai logic service issue detection. Gunakan ini hanya untuk maintenance atau setelah perubahan besar pada versi embedding/assignment/prompt, karena bisa membuat run lebih berat dan mengubah assignment yang sebelumnya sudah diproses.
 
 ## Embedding
 
@@ -356,7 +454,7 @@ Step ini berjalan sebelum clustering agar issue lama bisa dipakai ulang bila mas
 
 Filter issue existing:
 
-- `status = 'ACTIVE'`
+- `status in ('ACTIVE', 'COOLING_DOWN')`
 - `primary_topic` sama
 - `last_seen_at` masih di dalam `ISSUE_DETECTION_CANDIDATE_WINDOW_DAYS`
 - `centroid_embedding is not null`
@@ -1111,7 +1209,7 @@ Tujuannya:
 
 Kandidat merge diambil dari issue:
 
-- `status = 'ACTIVE'`
+- `status in ('ACTIVE', 'COOLING_DOWN')`
 - `last_seen_at` masih dalam `ISSUE_DETECTION_MERGE_WINDOW_DAYS`
 - `centroid_embedding is not null`
 
@@ -1119,8 +1217,11 @@ Window merge sengaja dipisah dari candidate assignment window:
 
 - `ISSUE_DETECTION_CANDIDATE_WINDOW_DAYS`, default 7 hari, dipakai untuk assignment content baru ke issue existing
 - `ISSUE_DETECTION_MERGE_WINDOW_DAYS`, default 90 hari, dipakai untuk membandingkan issue existing dengan issue existing
+- `ISSUE_DETECTION_REOPEN_WINDOW_DAYS`, default 14 hari, dipakai sebagai fallback untuk memeriksa issue `CLOSED` yang masih relatif baru ketika tidak ada match valid dari `ACTIVE`/`COOLING_DOWN`
 
 Alasannya: kasus `ONGOING_CASE` bisa punya update berjarak lebih dari 7 hari, misalnya `OTT` lalu `penyidikan`.
+
+Merge window juga anchored ke waktu job berjalan. Kandidat merge memakai `last_seen_at >= now() - ISSUE_DETECTION_MERGE_WINDOW_DAYS`, bukan dihitung dari issue terakhir yang ada di database.
 
 Sinyal merge:
 
@@ -1131,11 +1232,164 @@ Sinyal merge:
 - event consistency
 - shared case anchors seperti entity, lokasi, tanggal event, dan konteks event
 
+Urutan keputusan merge:
+
+```text
+candidate retrieval via embedding/window
+        -> case-anchor compatibility
+        -> conflict detection
+        -> merge score + conflict penalties
+        -> AUTO_MERGE / MERGE_CANDIDATE / DO_NOT_MERGE
+```
+
+Embedding similarity dipakai untuk menemukan kandidat yang perlu dibandingkan, tetapi tidak cukup untuk membuktikan dua issue adalah kasus yang sama.
+
+Aturan shared case anchor:
+
+- `entity` hanya shared jika `main_entity` atau `related_entities` benar-benar overlap/compatible
+- `location` hanya shared jika `location`, `primary_location`, atau `locations` overlap/compatible
+- `event_date` shared jika tanggal atau range tanggal consistent/loose
+- `event_context` shared jika token event overlap cukup kuat, bukan hanya satu token generik
+- anchor yang punya conflict terkait akan dibuang dari `shared_case_anchors`
+
+Invariant yang harus dijaga:
+
+- `shared_case_anchors` tidak boleh berisi `entity` jika ada `main_entity_mismatch`
+- `shared_case_anchors` tidak boleh berisi `location` jika ada `location_mismatch`
+- `shared_case_anchors` tidak boleh berisi `event_context` jika ada `event_tokens_mismatch`
+
+Hard case conflict:
+
+- kombinasi `main_entity_mismatch + location_mismatch` berarti beda case anchor utama dan harus `DO_NOT_MERGE`
+- kombinasi `main_entity_mismatch + event_tokens_mismatch` juga hard reject
+- kombinasi `location_mismatch + event_tokens_mismatch + event_date_far` juga hard reject
+
+Satu mismatch tunggal tidak selalu hard reject karena satu `ONGOING_CASE` bisa punya actor/lokasi penyebutan berbeda. Contoh yang masih bisa compatible: issue Raja Juli terkait HPT dengan update yang menyebut Suhardiman Amby, selama related entities/event/location menunjukkan kasus yang sama.
+
+`merge_score` menghitung kontribusi dari:
+
+- semantic similarity gabungan canonical dan centroid
+- `canonical_similarity`
+- `centroid_similarity`
+- entity
+- related entities
+- event tokens
+- location
+- event date
+- event type
+- topic
+- subtopic
+- conflict penalties
+
+Konflik seperti `main_entity_mismatch`, `location_mismatch`, `event_tokens_mismatch`, `event_date_far`, dan `subtopic_mismatch_penalty` menurunkan score. Karena itu pair dengan similarity tinggi tetapi case anchor utama berbeda tidak boleh tetap tinggi hanya karena embedding mirip.
+
 Keputusan:
 
 - `AUTO_MERGE`: langsung merge
 - `MERGE_CANDIDATE`: validasi dengan LLM merge validator
 - `DO_NOT_MERGE`: dicatat atau dilewati
+
+`AUTO_MERGE` hanya boleh terjadi jika similarity tinggi, case anchor compatible, dan tidak ada meaningful conflict. `MERGE_CANDIDATE` dikirim ke LLM validator dengan metadata issue-level saja, lalu hanya dieksekusi sebagai merge jika validator mengembalikan `MERGE`. Jika validator tidak tersedia/gagal atau hasilnya tetap ambigu, pair dicatat sebagai `MERGE_CANDIDATE` tanpa memanggil eksekusi merge. `DO_NOT_MERGE` menjadi guard untuk run berikutnya.
+
+LLM merge validator hanya dipanggil untuk pair dengan keputusan awal `MERGE_CANDIDATE`:
+
+```text
+_issue_merge_decision()
+        -> AUTO_MERGE      -> merge tanpa LLM
+        -> DO_NOT_MERGE    -> tidak merge tanpa LLM
+        -> MERGE_CANDIDATE -> validasi LLM
+```
+
+Payload LLM tidak mengirim seluruh content/member issue. Payload hanya berisi metadata issue-level:
+
+```json
+{
+  "instruction": "Validate whether these two social-media issues describe the same ongoing case or event series...",
+  "left_issue": {
+    "issue_id": 40,
+    "name": "Nama issue kiri",
+    "canonical_event_summary": "Ringkasan canonical issue kiri",
+    "issue_scope": "ONGOING_CASE",
+    "topic": "LAW_CRIME",
+    "subtopic": "CORRUPTION",
+    "event_type": "dugaan suap pelepasan kawasan hutan HPT",
+    "main_entity": "Raja Juli Antoni",
+    "related_entities": ["KPK", "Bupati Kuantan Singingi"],
+    "location": "Kuantan Singingi",
+    "primary_location": "Kuantan Singingi",
+    "locations": ["Kuantan Singingi"],
+    "event_date": "2026-08-13",
+    "event_start_date": "2026-08-12",
+    "event_end_date": "2026-08-14",
+    "member_count": 4
+  },
+  "right_issue": {
+    "issue_id": 56,
+    "name": "Nama issue kanan",
+    "canonical_event_summary": "Ringkasan canonical issue kanan",
+    "issue_scope": "SPECIFIC_EVENT",
+    "topic": "LAW_CRIME",
+    "subtopic": "PUBLIC_ORDER",
+    "event_type": "pembakaran ruang rapat",
+    "main_entity": "pegawai Diskominfo Kukar",
+    "related_entities": [],
+    "location": "Kutai Kartanegara",
+    "primary_location": "Kutai Kartanegara",
+    "locations": ["Kutai Kartanegara", "Kukar"],
+    "event_date": null,
+    "event_start_date": null,
+    "event_end_date": null,
+    "member_count": 3
+  },
+  "scores": {
+    "merge_score": 0.8,
+    "canonical_similarity": 0.9,
+    "centroid_similarity": 0.9,
+    "score_components": {
+      "semantic_similarity": 0.54,
+      "canonical_similarity": 0.36,
+      "centroid_similarity": 0.18,
+      "entity": 0.24,
+      "related_entities": 0.04,
+      "event_tokens": 0.12,
+      "location": 0.1,
+      "event_date": 0.06,
+      "event_type": 0.04,
+      "topic": 0.03,
+      "subtopic": 0.03,
+      "conflict_penalties": 0.0
+    },
+    "shared_case_anchors": ["entity", "event_context"],
+    "conflict_reasons": []
+  },
+  "allowed_decisions": ["MERGE", "DO_NOT_MERGE"]
+}
+```
+
+LLM harus mengembalikan JSON ringkas tanpa reasoning panjang:
+
+```json
+{"decision":"MERGE","confidence":0.97}
+```
+
+atau:
+
+```json
+{"decision":"DO_NOT_MERGE","confidence":0.99}
+```
+
+Mapping hasil validator:
+
+- `MERGE` -> dieksekusi sebagai merge
+- `DO_NOT_MERGE` -> dicatat sebagai `DO_NOT_MERGE`
+- response invalid, timeout, provider error, atau decision lain -> tetap `MERGE_CANDIDATE` dan tidak merge
+
+Contoh false merge yang harus ditolak:
+
+- issue `Tolak pasang bendera Merah Putih oleh tukang cukur Rancabungur`
+- issue `Pegawai Diskominfo Kukar bakar ruang rapat karena perundungan`
+
+Walaupun semantic similarity tinggi, pair ini harus `DO_NOT_MERGE` karena entity, location, dan event tokens berbeda. Output seperti `shared_case_anchors = ["entity", "location"]` bersamaan dengan `main_entity_mismatch` dan `location_mismatch` dianggap kontradiktif dan tidak boleh muncul.
 
 Saat merge:
 
@@ -1157,6 +1411,8 @@ Mode ini dipakai untuk:
 
 - memproses histori sampai `ISSUE_DETECTION_BACKFILL_DAYS`
 - tetapi tetap dipecah menjadi window cluster kecil yang overlap
+
+Backfill mode tetap anchored ke `now()` saat job berjalan. Artinya cakupan histori adalah `now() - ISSUE_DETECTION_BACKFILL_DAYS` sampai `now()`, berdasarkan `published_at` content dan fallback ke `created_at`.
 
 Mode rutin tanpa backfill:
 
@@ -1213,6 +1469,7 @@ ISSUE_DETECTION_ASSIGNMENT_VERSION=issue-assignment-v1
 ISSUE_DETECTION_PROMPT_VERSION=issue-generation-v1
 ISSUE_DETECTION_CANDIDATE_WINDOW_DAYS=7
 ISSUE_DETECTION_MERGE_WINDOW_DAYS=90
+ISSUE_DETECTION_REOPEN_WINDOW_DAYS=14
 ISSUE_DETECTION_BACKFILL_DAYS=365
 ISSUE_DETECTION_CLUSTER_WINDOW_DAYS=7
 ISSUE_DETECTION_CLUSTER_STEP_DAYS=7

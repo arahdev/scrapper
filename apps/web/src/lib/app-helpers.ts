@@ -192,9 +192,17 @@ export function flattenStageProgress(progress: PipelineStageProgress | null | un
   const found = progress.job_1?.found ?? null;
   const nextNew = progress.job_1?.new ?? null;
   const processed =
-    progress.job_3?.processed ?? progress.job_2?.processed ?? null;
+    progress.job_5?.processed ??
+    progress.job_4?.processed ??
+    progress.job_3?.processed ??
+    progress.job_2?.processed ??
+    null;
   const failed =
-    progress.job_3?.failed ?? progress.job_2?.failed ?? null;
+    progress.job_5?.failed ??
+    progress.job_4?.failed ??
+    progress.job_3?.failed ??
+    progress.job_2?.failed ??
+    null;
 
   return {
     found,

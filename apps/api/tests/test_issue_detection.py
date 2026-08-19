@@ -1,12 +1,14 @@
 import os
+import json
 import unittest
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 from uuid import uuid4
 
 from app.clients.llm import LlmChatResult, LlmClientError, LlmTimeoutError
-from app.config import Settings
-from app.features.issue_detection.schemas import IssueClusterGenerateRequest, IssueDetectionRunRequest
+from app.config import Settings, settings
+from app.features.issue_detection.schemas import IssueClusterGenerateRequest, IssueDetectionRunRequest, IssueDetectionRunResponse
 from app.features.issue_detection.service import (
     IssueCluster,
     IssueDetectionError,
@@ -27,6 +29,7 @@ from app.features.issue_detection.service import (
     _group_cluster_candidates_by_window,
     _group_key,
     _generate_issue_metadata_with_retries,
+    _generate_issues_from_clusters,
     _parse_issue_metadata,
     _validate_ambiguous_merge_with_llm,
     PROMPT_PATH,
@@ -39,8 +42,13 @@ from app.features.issue_detection.service import (
     _issue_merge_decision,
     _issue_detection_provider_options,
     _issue_metadata_error_kind,
+    _evaluate_issue_merge_pair,
+    _merge_llm_issue_payload,
+    _is_closed_issue_reopen_match,
+    _is_existing_issue_match_assignable,
     _refine_candidate_clusters,
     _score_cluster_members_against_issue,
+    _score_issue_candidate,
     _split_cluster_with_agglomerative,
     assign_existing_issues,
     cluster_pending_contents,
@@ -48,16 +56,27 @@ from app.features.issue_detection.service import (
     generate_cluster_preview_issues,
     generate_issues,
     get_pending_cluster_preview,
+    merge_issue_backfill,
     run_cluster_preview_pipeline,
+    run_issue_detection_pipeline,
 )
+from app.features.issue_detection.router import get_issue_detection_merge_history, run_issue_merge_backfill
 from app.repositories.issue_detection_repository import (
     PROCESSING_STALE_INTERVAL,
     claim_embedding_candidates,
     clear_pending_cluster_members,
     delete_social_issue,
+    has_do_not_merge_history,
+    list_active_issues,
     list_cluster_candidates,
+    list_issue_merge_history,
+    list_issue_merge_backfill_candidates,
+    list_merge_candidate_issues,
+    list_recent_closed_issues,
+    merge_issues,
+    reopen_closed_issue,
 )
-from app.tasks.issue_detection import enqueue_issue_detection
+from app.tasks.issue_detection import enqueue_issue_detection, enqueue_pipeline_issue_detection
 
 
 VALID_ISSUE_METADATA_JSON = (
@@ -66,6 +85,159 @@ VALID_ISSUE_METADATA_JSON = (
     '"location":"Jakarta","event_date":"2026-07-23",'
     '"canonical_event_summary":"Gangguan layanan PLN di Jakarta","reason":""}'
 )
+
+
+def _raja_juli_issue(issue_id: int = 100, *, centroid_embedding: list[float] | None = None) -> dict:
+    return {
+        "id": issue_id,
+        "issue_name": "Dugaan suap pelepasan HPT dan amplop kepada Raja Juli Antoni",
+        "issue_scope": "ONGOING_CASE",
+        "primary_topic": "LAW_CRIME",
+        "subtopic": "CORRUPTION",
+        "event_type": "dugaan suap pelepasan kawasan hutan HPT",
+        "main_entity": "Raja Juli Antoni",
+        "related_entities": ["KPK", "Bupati Kuantan Singingi"],
+        "location": "Kuantan Singingi",
+        "primary_location": "Kuantan Singingi",
+        "locations": ["Kuantan Singingi"],
+        "event_date": "2026-08-13",
+        "event_start_date": "2026-08-12",
+        "event_end_date": "2026-08-14",
+        "canonical_event_summary": (
+            "Dugaan suap pelepasan kawasan hutan HPT dan amplop kepada Raja Juli Antoni "
+            "di Kuantan Singingi."
+        ),
+        "content_count": 4,
+        "member_count": 4,
+        "canonical_embedding": [1.0, 0.0],
+        "centroid_embedding": centroid_embedding or [1.0, 0.0],
+    }
+
+
+def _earthquake_issue(
+    issue_id: int,
+    *,
+    issue_name: str,
+    canonical_event_summary: str,
+    main_entity: str = "BMKG",
+    location: str = "NTT",
+    event_date: str = "2026-08-15",
+) -> dict:
+    return {
+        "id": issue_id,
+        "issue_name": issue_name,
+        "canonical_event_summary": canonical_event_summary,
+        "issue_scope": "ONGOING_CASE",
+        "primary_topic": "DISASTER",
+        "subtopic": "EARTHQUAKE",
+        "event_type": "gempa bumi",
+        "main_entity": main_entity,
+        "related_entities": [],
+        "location": location,
+        "primary_location": location,
+        "locations": [location],
+        "event_date": event_date,
+        "event_start_date": event_date,
+        "event_end_date": event_date,
+        "canonical_embedding": [1.0, 0.0],
+        "centroid_embedding": [1.0, 0.0],
+        "content_count": 3,
+        "member_count": 3,
+    }
+
+
+def _paskibraka_issue(issue_id: int, *, embedding: list[float] | None = None) -> dict:
+    vector = embedding or [1.0, 0.0]
+    return {
+        "id": issue_id,
+        "issue_name": "Pengukuhan Paskibraka 2026 oleh Wapres Gibran",
+        "canonical_event_summary": (
+            "Wakil Presiden Gibran Rakabuming Raka mengukuhkan 76 anggota Paskibraka "
+            "Tingkat Pusat 2026 di Istana Negara, Jakarta."
+        ),
+        "issue_scope": "SPECIFIC_EVENT",
+        "primary_topic": "POLITICS_GOVERNMENT",
+        "subtopic": "GOVERNMENT_ADMINISTRATION",
+        "event_type": "pengukuhan Paskibraka",
+        "main_entity": "Gibran Rakabuming Raka",
+        "related_entities": ["Paskibraka"],
+        "location": "Jakarta",
+        "primary_location": "Jakarta",
+        "locations": ["Jakarta", "Istana Negara"],
+        "event_date": "2026-08-15",
+        "event_start_date": "2026-08-15",
+        "event_end_date": "2026-08-15",
+        "canonical_embedding": vector,
+        "centroid_embedding": vector,
+        "content_count": 4,
+        "member_count": 4,
+    }
+
+
+def _specific_event_issue(
+    issue_id: int,
+    *,
+    issue_name: str,
+    canonical_event_summary: str,
+    event_type: str,
+    main_entity: str,
+    location: str = "Jakarta",
+    event_date: str = "2026-08-15",
+    subtopic: str = "GOVERNMENT_ADMINISTRATION",
+    related_entities: list[str] | None = None,
+) -> dict:
+    return {
+        "id": issue_id,
+        "issue_name": issue_name,
+        "canonical_event_summary": canonical_event_summary,
+        "issue_scope": "SPECIFIC_EVENT",
+        "primary_topic": "POLITICS_GOVERNMENT",
+        "subtopic": subtopic,
+        "event_type": event_type,
+        "main_entity": main_entity,
+        "related_entities": related_entities or [],
+        "location": location,
+        "primary_location": location,
+        "locations": [location],
+        "event_date": event_date,
+        "event_start_date": event_date,
+        "event_end_date": event_date,
+        "canonical_embedding": [1.0, 0.0],
+        "centroid_embedding": [1.0, 0.0],
+        "content_count": 3,
+        "member_count": 3,
+    }
+
+
+def _merge_decision_payload(decision: str = "AUTO_MERGE") -> dict:
+    return {
+        "decision": decision,
+        "merge_score": 0.92,
+        "canonical_similarity": 0.94,
+        "centroid_similarity": 0.93,
+        "shared_case_anchors": ["entity", "location", "event_context"],
+        "conflict_reasons": [],
+        "case_anchor_compatible": True,
+        "same_parent_event": False,
+        "score_components": {},
+    }
+
+
+def _candidate_facts(
+    *,
+    caption: str,
+    main_event: str,
+    main_entity: str,
+    location: str,
+    event_date: str = "2026-08-13",
+) -> dict:
+    return _extract_event_facts(
+        caption=caption,
+        main_event=main_event,
+        main_entity=main_entity,
+        location=location,
+        event_date=event_date,
+    )
 
 
 class IssueDetectionMathTests(unittest.TestCase):
@@ -527,6 +699,265 @@ class IssueDetectionMathTests(unittest.TestCase):
         self.assertEqual(match["issue_id"], 77)
         self.assertIn("entity", match["shared_case_anchors"])
 
+    @patch("app.features.issue_detection.service.list_recent_closed_issues")
+    @patch("app.features.issue_detection.service.list_active_issues")
+    def test_cluster_match_does_not_check_closed_when_normal_candidate_is_valid(
+        self,
+        list_active_issues,
+        list_recent_closed,
+    ) -> None:
+        cluster = IssueCluster(
+            cluster_id="cluster-raja-juli",
+            primary_topic="LAW_CRIME",
+            subtopic="CORRUPTION",
+            members=[
+                {"id": 1, "embedding": [1.0, 0.0], "caption_clean": "Amplop HPT Kuantan Singingi Raja Juli."},
+                {"id": 2, "embedding": [1.0, 0.0], "caption_clean": "KPK telusuri HPT Kuantan Singingi."},
+                {"id": 3, "embedding": [1.0, 0.0], "caption_clean": "Kasus HPT Raja Juli berlanjut."},
+            ],
+            centroid=[1.0, 0.0],
+            cohesion=1.0,
+        )
+        list_active_issues.return_value = [_raja_juli_issue(issue_id=88)]
+
+        match = _best_cluster_issue_match(
+            cluster=cluster,
+            issue_metadata={
+                "issue_name": "Dugaan suap HPT Raja Juli Antoni",
+                "issue_scope": "ONGOING_CASE",
+                "event_type": "dugaan suap pelepasan kawasan hutan HPT",
+                "main_entity": "Raja Juli Antoni",
+                "location": "Kuantan Singingi",
+                "event_date": "2026-08-13",
+                "canonical_event_summary": "Dugaan suap pelepasan kawasan hutan HPT di Kuantan Singingi.",
+            },
+            representation_embedding=[1.0, 0.0],
+        )
+
+        self.assertIsNotNone(match)
+        assert match is not None
+        self.assertEqual(match["issue_id"], 88)
+        self.assertFalse(match.get("reopen_candidate", False))
+        list_recent_closed.assert_not_called()
+
+    @patch("app.features.issue_detection.service.list_recent_closed_issues", return_value=[])
+    @patch("app.features.issue_detection.service.list_active_issues")
+    def test_cluster_match_rejects_related_hut_ri_context_for_existing_paskibraka(
+        self,
+        list_active_issues,
+        _list_recent_closed,
+    ) -> None:
+        cluster = IssueCluster(
+            cluster_id="cluster-hut-ri",
+            primary_topic="POLITICS_GOVERNMENT",
+            subtopic="GOVERNMENT_ADMINISTRATION",
+            members=[
+                {
+                    "id": 1,
+                    "embedding": [1.0, 0.0],
+                    "caption_clean": "Agenda pejabat di Jakarta untuk Upacara HUT RI ke-81.",
+                    "main_entity": "Gibran Rakabuming Raka",
+                    "location": "Jakarta",
+                    "event_date": "2026-08-17",
+                },
+                {
+                    "id": 2,
+                    "embedding": [1.0, 0.0],
+                    "caption_clean": "Rangkaian kegiatan pejabat dalam peringatan HUT RI ke-81.",
+                    "main_entity": "Gibran Rakabuming Raka",
+                    "location": "Jakarta",
+                    "event_date": "2026-08-17",
+                },
+                {
+                    "id": 3,
+                    "embedding": [1.0, 0.0],
+                    "caption_clean": "Upacara kemerdekaan RI di Istana pada 17 Agustus 2026.",
+                    "main_entity": "Gibran Rakabuming Raka",
+                    "location": "Jakarta",
+                    "event_date": "2026-08-17",
+                },
+            ],
+            centroid=[1.0, 0.0],
+            cohesion=1.0,
+        )
+        list_active_issues.return_value = [_paskibraka_issue(issue_id=501)]
+
+        match = _best_cluster_issue_match(
+            cluster=cluster,
+            issue_metadata={
+                "issue_name": "Upacara HUT RI ke-81 dan kegiatan pejabat",
+                "issue_scope": "EVENT_SERIES",
+                "event_type": "upacara HUT RI",
+                "main_entity": "Gibran Rakabuming Raka",
+                "location": "Jakarta",
+                "event_date": "2026-08-17",
+                "canonical_event_summary": (
+                    "Rangkaian kegiatan pejabat negara dalam peringatan dan upacara HUT RI ke-81 "
+                    "di Jakarta."
+                ),
+            },
+            representation_embedding=[1.0, 0.0],
+        )
+
+        self.assertIsNotNone(match)
+        assert match is not None
+        self.assertEqual(match["issue_id"], 501)
+        self.assertEqual(match["issue_level_decision"], "RELATED_CONTEXT")
+        self.assertFalse(_is_existing_issue_match_assignable(match))
+
+    @patch("app.features.issue_detection.service.list_recent_closed_issues", return_value=[])
+    @patch("app.features.issue_detection.service.list_active_issues")
+    def test_cluster_match_reuses_same_parent_earthquake_update(
+        self,
+        list_active_issues,
+        list_recent_closed,
+    ) -> None:
+        cluster = IssueCluster(
+            cluster_id="cluster-gempa-ntt",
+            primary_topic="DISASTER",
+            subtopic="EARTHQUAKE",
+            members=[
+                {
+                    "id": 1,
+                    "embedding": [1.0, 0.0],
+                    "caption_clean": "Kerusakan rumah warga akibat gempa M 7,7 di NTT.",
+                    "main_entity": "BNPB",
+                    "location": "NTT",
+                    "event_date": "2026-08-15",
+                },
+                {
+                    "id": 2,
+                    "embedding": [1.0, 0.0],
+                    "caption_clean": "Evakuasi warga setelah gempa magnitudo 7,7 mengguncang NTT.",
+                    "main_entity": "BNPB",
+                    "location": "NTT",
+                    "event_date": "2026-08-15",
+                },
+                {
+                    "id": 3,
+                    "embedding": [1.0, 0.0],
+                    "caption_clean": "Update dampak gempa M7,7 NTT.",
+                    "main_entity": "BMKG",
+                    "location": "NTT",
+                    "event_date": "2026-08-15",
+                },
+            ],
+            centroid=[1.0, 0.0],
+            cohesion=1.0,
+        )
+        list_active_issues.return_value = [
+            _earthquake_issue(
+                issue_id=601,
+                issue_name="Gempa M 7,7 NTT dan peringatan tsunami BMKG",
+                canonical_event_summary="BMKG menerbitkan peringatan tsunami setelah gempa M 7,7 di NTT.",
+            )
+        ]
+
+        match = _best_cluster_issue_match(
+            cluster=cluster,
+            issue_metadata={
+                "issue_name": "Dampak gempa M 7,7 NTT",
+                "issue_scope": "ONGOING_CASE",
+                "event_type": "gempa bumi",
+                "main_entity": "BNPB",
+                "location": "NTT",
+                "event_date": "2026-08-15",
+                "canonical_event_summary": "Kerusakan dan evakuasi warga setelah gempa M 7,7 di NTT.",
+            },
+            representation_embedding=[1.0, 0.0],
+        )
+
+        self.assertIsNotNone(match)
+        assert match is not None
+        self.assertEqual(match["issue_id"], 601)
+        self.assertIn(match["issue_level_decision"], {"SAME_ISSUE", "SAME_CASE_UPDATE"})
+        self.assertTrue(_is_existing_issue_match_assignable(match))
+        list_recent_closed.assert_not_called()
+
+    @patch("app.features.issue_detection.service.list_recent_closed_issues")
+    @patch("app.features.issue_detection.service.list_active_issues", return_value=[])
+    def test_recent_closed_issue_can_be_reopened_for_same_case(self, _list_active_issues, list_recent_closed) -> None:
+        cluster = IssueCluster(
+            cluster_id="cluster-raja-juli",
+            primary_topic="LAW_CRIME",
+            subtopic="CORRUPTION",
+            members=[
+                {"id": 1, "embedding": [1.0, 0.0], "caption_clean": "Amplop HPT Kuantan Singingi Raja Juli."},
+                {"id": 2, "embedding": [1.0, 0.0], "caption_clean": "KPK telusuri HPT Kuantan Singingi."},
+                {"id": 3, "embedding": [1.0, 0.0], "caption_clean": "Kasus HPT Raja Juli berlanjut."},
+            ],
+            centroid=[1.0, 0.0],
+            cohesion=1.0,
+        )
+        list_recent_closed.return_value = [_raja_juli_issue(issue_id=99)]
+
+        match = _best_cluster_issue_match(
+            cluster=cluster,
+            issue_metadata={
+                "issue_name": "Dugaan suap HPT Raja Juli Antoni",
+                "issue_scope": "ONGOING_CASE",
+                "event_type": "dugaan suap pelepasan kawasan hutan HPT",
+                "main_entity": "Raja Juli Antoni",
+                "location": "Kuantan Singingi",
+                "event_date": "2026-08-13",
+                "canonical_event_summary": (
+                    "Dugaan suap pelepasan kawasan hutan HPT dan amplop kepada Raja Juli Antoni "
+                    "di Kuantan Singingi."
+                ),
+            },
+            representation_embedding=[1.0, 0.0],
+        )
+
+        self.assertIsNotNone(match)
+        assert match is not None
+        self.assertEqual(match["issue_id"], 99)
+        self.assertTrue(match["reopen_candidate"])
+        self.assertTrue(_is_closed_issue_reopen_match(match))
+        self.assertTrue(_is_existing_issue_match_assignable(match))
+        self.assertGreaterEqual(match["merge_score"], settings.issue_detection_existing_issue_threshold + 0.05)
+        self.assertEqual(list_recent_closed.call_args.kwargs["window_days"], 14)
+
+    @patch("app.features.issue_detection.service.list_recent_closed_issues")
+    @patch("app.features.issue_detection.service.list_active_issues", return_value=[])
+    def test_closed_issue_with_hard_conflict_is_not_reopened(self, _list_active_issues, list_recent_closed) -> None:
+        cluster = IssueCluster(
+            cluster_id="cluster-yaqut",
+            primary_topic="LAW_CRIME",
+            subtopic="CORRUPTION",
+            members=[
+                {"id": 1, "embedding": [1.0, 0.0], "caption_clean": "Korupsi kuota haji Kemenag Yaqut."},
+                {"id": 2, "embedding": [1.0, 0.0], "caption_clean": "Sidang dakwaan kuota haji di Jakarta."},
+                {"id": 3, "embedding": [1.0, 0.0], "caption_clean": "Kasus kuota haji Yaqut berlanjut."},
+            ],
+            centroid=[1.0, 0.0],
+            cohesion=1.0,
+        )
+        list_recent_closed.return_value = [_raja_juli_issue(issue_id=99)]
+
+        match = _best_cluster_issue_match(
+            cluster=cluster,
+            issue_metadata={
+                "issue_name": "Dugaan korupsi kuota haji Kementerian Agama",
+                "issue_scope": "ONGOING_CASE",
+                "event_type": "dugaan korupsi kuota haji",
+                "main_entity": "Yaqut Cholil Qoumas",
+                "location": "Jakarta",
+                "event_date": "2026-08-13",
+                "canonical_event_summary": "Sidang dakwaan korupsi kuota haji di Kementerian Agama.",
+            },
+            representation_embedding=[1.0, 0.0],
+        )
+
+        self.assertIsNotNone(match)
+        assert match is not None
+        self.assertTrue(match["reopen_candidate"])
+        self.assertFalse(_is_closed_issue_reopen_match(match))
+        self.assertFalse(_is_existing_issue_match_assignable(match))
+        self.assertTrue(
+            {"main_entity_mismatch", "location_mismatch", "event_tokens_mismatch"}
+            & set(match["event_consistency_reasons"])
+        )
+
     def test_febrie_ongoing_case_merge_allows_subtopic_mismatch_with_case_anchor(self) -> None:
         left = {
             "id": 1,
@@ -557,6 +988,849 @@ class IssueDetectionMathTests(unittest.TestCase):
         self.assertIn("entity", decision["shared_case_anchors"])
         self.assertIn("subtopic_mismatch_penalty", decision["conflict_reasons"])
 
+    def test_existing_assignment_rejects_unrelated_cases_despite_high_similarity(self) -> None:
+        cases = [
+            (
+                "Yaqut",
+                _candidate_facts(
+                    caption="Sidang dakwaan korupsi kuota haji di Kementerian Agama.",
+                    main_event="sidang dakwaan korupsi kuota haji",
+                    main_entity="Yaqut Cholil Qoumas",
+                    location="Jakarta",
+                ),
+            ),
+            (
+                "Bank BJB",
+                _candidate_facts(
+                    caption="Bank BJB korupsi pengadaan iklan dan penahanan tersangka.",
+                    main_event="korupsi pengadaan iklan Bank BJB",
+                    main_entity="Bank BJB",
+                    location="Bandung",
+                ),
+            ),
+            (
+                "Satpol PP Aceh",
+                _candidate_facts(
+                    caption="Petugas Satpol PP Aceh Utara diduga mengambil rokok pedagang saat razia.",
+                    main_event="dugaan pengambilan rokok pedagang saat razia",
+                    main_entity="Satpol PP Aceh Utara",
+                    location="Aceh Utara",
+                ),
+            ),
+        ]
+
+        for label, facts in cases:
+            with self.subTest(label=label):
+                match = _score_issue_candidate(
+                    query_embedding=[1.0, 0.0],
+                    query_facts=facts,
+                    issue=_raja_juli_issue(),
+                )
+
+                self.assertEqual(match["relation_type"], "LOW_CONFIDENCE")
+                self.assertFalse(match["case_anchor_compatible"])
+                self.assertFalse(_is_existing_issue_match_assignable(match))
+                self.assertIn("event_tokens_mismatch", match["event_consistency_reasons"])
+
+    def test_existing_assignment_allows_different_actor_with_same_case_anchor(self) -> None:
+        match = _score_issue_candidate(
+            query_embedding=[1.0, 0.0],
+            query_facts=_candidate_facts(
+                caption="KPK menelusuri amplop HPT dan kebocoran pemantauan di Kuantan Singingi.",
+                main_event="kebocoran pemantauan KPK terkait amplop HPT Kuantan Singingi",
+                main_entity="KPK",
+                location="Kuantan Singingi",
+            ),
+            issue=_raja_juli_issue(),
+        )
+
+        self.assertEqual(match["relation_type"], "RELATED_UPDATE")
+        self.assertTrue(match["case_anchor_compatible"])
+        self.assertTrue(_is_existing_issue_match_assignable(match))
+        self.assertNotIn("main_entity_mismatch", match["event_consistency_reasons"])
+        self.assertNotIn("event_tokens_mismatch", match["event_consistency_reasons"])
+
+    def test_existing_assignment_assigns_same_parent_earthquake_update(self) -> None:
+        issue = _earthquake_issue(
+            301,
+            issue_name="Gempa M7,7 guncang NTT dengan peringatan tsunami",
+            canonical_event_summary="Peringatan tsunami dan arahan menjauhi pantai diumumkan.",
+            main_entity="BMKG",
+        )
+        match = _score_issue_candidate(
+            query_embedding=[1.0, 0.0],
+            query_facts=_candidate_facts(
+                caption="Gempa M 7,7 di NTT menyebabkan kerusakan dan evakuasi",
+                main_event="kerusakan rumah evakuasi warga bantuan logistik darurat",
+                main_entity="BNPB",
+                location="NTT",
+                event_date="2026-08-15",
+            ),
+            issue=issue,
+        )
+
+        self.assertTrue(match["same_parent_event"])
+        self.assertTrue(match["case_anchor_compatible"])
+        self.assertEqual(match["relation_type"], "RELATED_UPDATE")
+        self.assertTrue(_is_existing_issue_match_assignable(match))
+        self.assertIn("event_tokens_mismatch", match["event_consistency_reasons"])
+
+    def test_issue_merge_rejects_rancabungur_and_diskominfo_kukar_case(self) -> None:
+        left = {
+            "id": 40,
+            "issue_name": "Tolak pasang bendera Merah Putih oleh tukang cukur Rancabungur",
+            "canonical_event_summary": "Tukang cukur di Rancabungur menolak pemasangan bendera Merah Putih.",
+            "issue_scope": "SPECIFIC_EVENT",
+            "primary_topic": "LAW_CRIME",
+            "subtopic": "PUBLIC_ORDER",
+            "event_type": "penolakan pemasangan bendera",
+            "main_entity": "tukang cukur Rancabungur",
+            "related_entities": [],
+            "location": "Rancabungur",
+            "primary_location": "Rancabungur",
+            "locations": ["Rancabungur"],
+            "event_date": None,
+            "event_start_date": None,
+            "event_end_date": None,
+            "canonical_embedding": [1.0, 0.0],
+            "centroid_embedding": [1.0, 0.0],
+            "content_count": 3,
+            "member_count": 3,
+        }
+        right = {
+            "id": 56,
+            "issue_name": "Pegawai Diskominfo Kukar bakar ruang rapat karena perundungan",
+            "canonical_event_summary": "Pegawai Diskominfo Kukar membakar ruang rapat karena perundungan.",
+            "issue_scope": "SPECIFIC_EVENT",
+            "primary_topic": "LAW_CRIME",
+            "subtopic": "PUBLIC_ORDER",
+            "event_type": "pembakaran ruang rapat",
+            "main_entity": "pegawai Diskominfo Kukar",
+            "related_entities": [],
+            "location": "Kutai Kartanegara",
+            "primary_location": "Kutai Kartanegara",
+            "locations": ["Kutai Kartanegara", "Kukar"],
+            "event_date": None,
+            "event_start_date": None,
+            "event_end_date": None,
+            "canonical_embedding": [1.0, 0.0],
+            "centroid_embedding": [1.0, 0.0],
+            "content_count": 3,
+            "member_count": 3,
+        }
+
+        decision = _issue_merge_decision(left, right)
+
+        self.assertEqual(decision["decision"], "DO_NOT_MERGE")
+        self.assertLess(decision["merge_score"], settings.issue_detection_member_borderline_threshold)
+        self.assertNotIn("entity", decision["shared_case_anchors"])
+        self.assertNotIn("location", decision["shared_case_anchors"])
+        self.assertNotIn("event_context", decision["shared_case_anchors"])
+        self.assertIn("main_entity_mismatch", decision["conflict_reasons"])
+        self.assertIn("location_mismatch", decision["conflict_reasons"])
+        self.assertIn("event_tokens_mismatch", decision["conflict_reasons"])
+
+    def test_issue_merge_merges_same_parent_earthquake_updates(self) -> None:
+        left = _earthquake_issue(
+            301,
+            issue_name="Gempa M7,7 guncang NTT dengan peringatan tsunami",
+            canonical_event_summary="Peringatan tsunami dan arahan menjauhi pantai diumumkan.",
+            main_entity="BMKG",
+        )
+        right = _earthquake_issue(
+            302,
+            issue_name="Gempa M 7,7 di NTT menyebabkan kerusakan dan evakuasi",
+            canonical_event_summary="Kerusakan rumah, evakuasi warga, bantuan logistik darurat berlangsung.",
+            main_entity="BNPB",
+        )
+
+        decision = _issue_merge_decision(left, right)
+
+        self.assertTrue(decision["same_parent_event"])
+        self.assertTrue(decision["case_anchor_compatible"])
+        self.assertEqual(decision["decision"], "AUTO_MERGE")
+        self.assertIn("identifying_detail", decision["shared_case_anchors"])
+        self.assertIn("main_entity_mismatch", decision["conflict_reasons"])
+
+    def test_issue_merge_allows_ongoing_case_subtopic_mismatch_with_strong_earthquake_anchors(self) -> None:
+        left = {
+            **_earthquake_issue(
+                34,
+                issue_name="Gempa NTT dan penanganan darurat bencana",
+                canonical_event_summary=(
+                    "BNPB menangani dampak gempa magnitudo 7,7 di NTT melalui bantuan darurat."
+                ),
+                main_entity="BNPB",
+                location="NTT",
+                event_date="2026-08-15",
+            ),
+            "primary_topic": "ENVIRONMENT_DISAST",
+            "subtopic": "EARTHQUAKE_TSUNAMI",
+            "event_type": "gempa bumi",
+        }
+        right = {
+            **_earthquake_issue(
+                101,
+                issue_name="Gempa magnitudo 7,7 di NTT dan penanganannya",
+                canonical_event_summary=(
+                    "Penanganan darurat BNPB untuk gempa M7,7 di NTT mencakup evakuasi dan bantuan."
+                ),
+                main_entity="BNPB",
+                location="NTT",
+                event_date="2026-08-15",
+            ),
+            "primary_topic": "ENVIRONMENT_DISAST",
+            "subtopic": "DISASTER_RESPONSE",
+            "event_type": "penanganan darurat bencana",
+        }
+
+        decision = _issue_merge_decision(left, right)
+
+        self.assertIn(decision["decision"], {"AUTO_MERGE", "MERGE_CANDIDATE"})
+        self.assertGreater(decision["merge_score"], 0.0)
+        self.assertTrue(decision["case_anchor_compatible"])
+        self.assertIn("entity", decision["shared_case_anchors"])
+        self.assertIn("location", decision["shared_case_anchors"])
+        self.assertIn("event_date", decision["shared_case_anchors"])
+        self.assertIn("identifying_detail", decision["shared_case_anchors"])
+        self.assertIn("subtopic_mismatch_penalty", decision["conflict_reasons"])
+        self.assertNotIn("subtopic_mismatch_without_case_anchor", decision["conflict_reasons"])
+
+    def test_issue_merge_identifying_detail_mismatch_ongoing_case_reaches_llm_candidate(self) -> None:
+        left = {
+            **_earthquake_issue(
+                34,
+                issue_name="Gempa M7,7 NTT dan pembukaan POSKO-A",
+                canonical_event_summary="BNPB membuka POSKO-A untuk penanganan gempa M7,7 di NTT.",
+                main_entity="BNPB",
+                location="NTT",
+                event_date="2026-08-15",
+            ),
+            "primary_topic": "ENVIRONMENT_DISAST",
+            "subtopic": "EARTHQUAKE_TSUNAMI",
+            "event_type": "gempa bumi",
+        }
+        right = {
+            **_earthquake_issue(
+                101,
+                issue_name="Penanganan darurat gempa NTT di POSKO-B",
+                canonical_event_summary="BNPB melakukan evakuasi dan bantuan darurat gempa NTT melalui POSKO-B.",
+                main_entity="BNPB",
+                location="NTT",
+                event_date="2026-08-15",
+            ),
+            "primary_topic": "ENVIRONMENT_DISAST",
+            "subtopic": "DISASTER_RESPONSE",
+            "event_type": "penanganan gempa bumi",
+        }
+
+        decision = _issue_merge_decision(left, right)
+
+        self.assertEqual(decision["decision"], "MERGE_CANDIDATE")
+        self.assertEqual(decision["reason"], "merge_candidate_llm_validation")
+        self.assertTrue(decision["case_anchor_compatible"])
+        self.assertIn("identifying_detail_mismatch", decision["conflict_reasons"])
+        self.assertIn("subtopic_mismatch_penalty", decision["conflict_reasons"])
+        self.assertGreater(decision["merge_score"], 0.0)
+
+    @patch("app.features.issue_detection.service.merge_issues")
+    @patch("app.features.issue_detection.service.record_issue_merge_decision")
+    @patch("app.features.issue_detection.service._validate_ambiguous_merge_with_llm", return_value="AUTO_MERGE")
+    @patch("app.features.issue_detection.service.has_do_not_merge_history", return_value=False)
+    def test_issue_merge_ongoing_case_identifying_detail_mismatch_can_merge_after_llm(
+        self,
+        _history,
+        validator,
+        record_decision,
+        merge_issues_mock,
+    ) -> None:
+        left = {
+            **_earthquake_issue(
+                34,
+                issue_name="Gempa M7,7 NTT dan pembukaan POSKO-A",
+                canonical_event_summary="BNPB membuka POSKO-A untuk penanganan gempa M7,7 di NTT.",
+                main_entity="BNPB",
+                location="NTT",
+                event_date="2026-08-15",
+            ),
+            "primary_topic": "ENVIRONMENT_DISAST",
+            "subtopic": "EARTHQUAKE_TSUNAMI",
+            "event_type": "gempa bumi",
+        }
+        right = {
+            **_earthquake_issue(
+                101,
+                issue_name="Penanganan darurat gempa NTT di POSKO-B",
+                canonical_event_summary="BNPB melakukan evakuasi dan bantuan darurat gempa NTT melalui POSKO-B.",
+                main_entity="BNPB",
+                location="NTT",
+                event_date="2026-08-15",
+            ),
+            "primary_topic": "ENVIRONMENT_DISAST",
+            "subtopic": "DISASTER_RESPONSE",
+            "event_type": "penanganan gempa bumi",
+        }
+
+        outcome = _evaluate_issue_merge_pair(
+            left,
+            right,
+            llm_client=None,
+            auto_merge_reason="auto_merge_by_embedding_and_metadata",
+            llm_auto_merge_reason="llm_validated_ambiguous_merge",
+            record_final_do_not_merge=True,
+            do_not_merge_reason="hard_reject_different_case",
+        )
+
+        self.assertEqual(outcome["action"], "AUTO_MERGE")
+        validator.assert_called_once()
+        merge_issues_mock.assert_called_once()
+        record_decision.assert_not_called()
+
+    def test_issue_merge_same_event_same_entity_location_date_reaches_merge_path(self) -> None:
+        left = _earthquake_issue(
+            401,
+            issue_name="Gempa M7,7 NTT",
+            canonical_event_summary="BNPB melaporkan gempa M7,7 di NTT dan kebutuhan bantuan.",
+            main_entity="BNPB",
+            location="NTT",
+            event_date="2026-08-15",
+        )
+        right = _earthquake_issue(
+            402,
+            issue_name="Gempa magnitudo 7,7 NTT",
+            canonical_event_summary="BNPB memperbarui penanganan gempa magnitudo 7,7 di NTT.",
+            main_entity="BNPB",
+            location="NTT",
+            event_date="2026-08-15",
+        )
+
+        decision = _issue_merge_decision(left, right)
+
+        self.assertIn(decision["decision"], {"AUTO_MERGE", "MERGE_CANDIDATE"})
+        self.assertGreaterEqual(decision["merge_score"], settings.issue_detection_member_borderline_threshold)
+        self.assertTrue(decision["case_anchor_compatible"])
+
+    def test_issue_merge_same_specific_event_can_merge(self) -> None:
+        left = _paskibraka_issue(801)
+        right = _specific_event_issue(
+            802,
+            issue_name="Gibran mengukuhkan 76 anggota Paskibraka Tingkat Pusat 2026",
+            canonical_event_summary=(
+                "Wapres Gibran mengukuhkan 76 anggota Paskibraka Tingkat Pusat 2026 "
+                "di Istana Negara, Jakarta."
+            ),
+            event_type="pengukuhan Paskibraka",
+            main_entity="Gibran Rakabuming Raka",
+            location="Jakarta",
+            event_date="2026-08-15",
+            related_entities=["Paskibraka"],
+        )
+
+        decision = _issue_merge_decision(left, right)
+
+        self.assertEqual(decision["decision"], "AUTO_MERGE")
+        self.assertTrue(decision["case_anchor_compatible"])
+        self.assertNotIn("specific_event_primary_action_mismatch", decision["conflict_reasons"])
+
+    def test_issue_merge_event_series_specific_event_pair_requires_llm_validation(self) -> None:
+        left = {
+            **_specific_event_issue(
+                811,
+                issue_name="Rangkaian HUT RI 2026 di Jakarta",
+                canonical_event_summary="Rangkaian HUT RI 2026 di Jakarta mencakup kegiatan kenegaraan dan seremoni.",
+                event_type="rangkaian HUT RI",
+                main_entity="Pemerintah RI",
+                location="Jakarta",
+                event_date="2026-08-17",
+                related_entities=["Paskibraka"],
+            ),
+            "issue_scope": "EVENT_SERIES",
+            "content_count": 6,
+            "member_count": 6,
+        }
+        right = _specific_event_issue(
+            812,
+            issue_name="Upacara HUT RI 2026 di Jakarta",
+            canonical_event_summary="Upacara HUT RI 2026 di Jakarta menjadi bagian dari rangkaian kenegaraan.",
+            event_type="upacara HUT RI",
+            main_entity="Pemerintah RI",
+            location="Jakarta",
+            event_date="2026-08-17",
+            related_entities=["Paskibraka"],
+        )
+
+        decision = _issue_merge_decision(left, right)
+
+        self.assertEqual(decision["decision"], "MERGE_CANDIDATE")
+        self.assertEqual(decision["reason"], "merge_candidate_llm_validation")
+
+    @patch("app.features.issue_detection.service.merge_issues")
+    @patch("app.features.issue_detection.service.record_issue_merge_decision")
+    @patch("app.features.issue_detection.service._validate_ambiguous_merge_with_llm", return_value="AUTO_MERGE")
+    @patch(
+        "app.features.issue_detection.service._issue_merge_decision",
+        return_value={
+            "decision": "MERGE_CANDIDATE",
+            "merge_score": 0.84,
+            "canonical_similarity": 0.91,
+            "centroid_similarity": 0.90,
+            "shared_case_anchors": ["entity", "location", "event_date", "event_context"],
+            "conflict_reasons": ["event_tokens_mismatch"],
+            "case_anchor_compatible": True,
+            "same_parent_event": False,
+            "score_components": {},
+            "reason": "merge_candidate_llm_validation",
+        },
+    )
+    @patch("app.features.issue_detection.service.has_do_not_merge_history", return_value=False)
+    def test_issue_merge_specific_event_llm_merge_is_overridden_when_primary_action_differs(
+        self,
+        _history,
+        _merge_decision,
+        validator,
+        record_decision,
+        merge_issues_mock,
+    ) -> None:
+        left = _paskibraka_issue(901)
+        right = _specific_event_issue(
+            902,
+            issue_name="Kirab Bendera Pusaka HUT 81 RI 2026",
+            canonical_event_summary=(
+                "Kirab Bendera Pusaka dalam rangka HUT ke-81 RI digelar di Jakarta "
+                "dengan peserta Paskibraka dan pejabat negara."
+            ),
+            event_type="kirab bendera pusaka",
+            main_entity="Gibran Rakabuming Raka",
+            location="Jakarta",
+            event_date="2026-08-16",
+            related_entities=["Paskibraka", "Bendera Pusaka"],
+        )
+
+        outcome = _evaluate_issue_merge_pair(
+            left,
+            right,
+            llm_client=None,
+            auto_merge_reason="auto_merge_by_embedding_and_metadata",
+            llm_auto_merge_reason="llm_validated_ambiguous_merge",
+            record_final_do_not_merge=True,
+            do_not_merge_reason="hard_reject_different_case",
+        )
+
+        self.assertEqual(outcome["action"], "DO_NOT_MERGE")
+        validator.assert_called_once()
+        merge_issues_mock.assert_not_called()
+        record_decision.assert_called_once()
+        self.assertEqual(record_decision.call_args.kwargs["decision"], "DO_NOT_MERGE")
+        self.assertEqual(record_decision.call_args.kwargs["reason"], "specific_event_primary_action_mismatch")
+
+    def test_issue_merge_rejects_same_broader_context_but_different_specific_events(self) -> None:
+        left = _specific_event_issue(
+            911,
+            issue_name="Sidang Tahunan MPR 2026",
+            canonical_event_summary="Sidang Tahunan MPR membahas agenda kenegaraan di Jakarta.",
+            event_type="sidang tahunan MPR",
+            main_entity="MPR",
+            location="Jakarta",
+            event_date="2026-08-16",
+        )
+        right = _specific_event_issue(
+            912,
+            issue_name="Upacara HUT RI 2026",
+            canonical_event_summary="Upacara HUT RI digelar di Jakarta sebagai agenda kenegaraan.",
+            event_type="upacara HUT RI",
+            main_entity="Pemerintah RI",
+            location="Jakarta",
+            event_date="2026-08-17",
+        )
+
+        decision = _issue_merge_decision(left, right)
+
+        self.assertEqual(decision["decision"], "DO_NOT_MERGE")
+        self.assertTrue(
+            {"main_entity_mismatch", "event_tokens_mismatch", "identifying_detail_mismatch"}
+            & set(decision["conflict_reasons"])
+        )
+
+    def test_merge_llm_payload_contains_only_factual_issue_metadata(self) -> None:
+        payload = _merge_llm_issue_payload(_paskibraka_issue(921))
+
+        self.assertEqual(payload["name"], "Pengukuhan Paskibraka 2026 oleh Wapres Gibran")
+        self.assertEqual(payload["issue_scope"], "SPECIFIC_EVENT")
+        self.assertEqual(payload["event_type"], "pengukuhan Paskibraka")
+        self.assertEqual(payload["main_entity"], "Gibran Rakabuming Raka")
+        self.assertIn("canonical_event_summary", payload)
+        self.assertIn("related_entities", payload)
+        self.assertIn("location", payload)
+        self.assertIn("locations", payload)
+        self.assertIn("event_start_date", payload)
+        self.assertIn("event_end_date", payload)
+        self.assertNotIn("merge_score", payload)
+        self.assertNotIn("canonical_similarity", payload)
+        self.assertNotIn("centroid_similarity", payload)
+        self.assertNotIn("shared_case_anchors", payload)
+        self.assertNotIn("conflict_reasons", payload)
+        self.assertNotIn("primary_event_action_tokens", payload)
+        self.assertNotIn("topic", payload)
+        self.assertNotIn("subtopic", payload)
+        self.assertNotIn("member_count", payload)
+
+    def test_issue_merge_rejects_same_broad_location_but_different_fire_events(self) -> None:
+        left = {
+            "id": 501,
+            "issue_name": "Kebakaran permukiman Kandea Makassar",
+            "canonical_event_summary": "Kebakaran melanda permukiman Kandea di Makassar pada awal Agustus.",
+            "issue_scope": "SPECIFIC_EVENT",
+            "primary_topic": "LAW_CRIME",
+            "subtopic": "FIRE_INCIDENT",
+            "event_type": "kebakaran permukiman",
+            "main_entity": "permukiman Kandea",
+            "related_entities": [],
+            "location": "Makassar",
+            "primary_location": "Makassar",
+            "locations": ["Kandea", "Makassar"],
+            "event_date": "2026-08-01",
+            "event_start_date": "2026-08-01",
+            "event_end_date": "2026-08-01",
+            "canonical_embedding": [1.0, 0.0],
+            "centroid_embedding": [1.0, 0.0],
+            "content_count": 3,
+            "member_count": 3,
+        }
+        right = {
+            "id": 502,
+            "issue_name": "Kebakaran Tallasa City Makassar pada kejadian berbeda",
+            "canonical_event_summary": "Kebakaran terjadi di Tallasa City Makassar pada kejadian berbeda pada Oktober.",
+            "issue_scope": "EVENT_SERIES",
+            "primary_topic": "LAW_CRIME",
+            "subtopic": "FIRE_INCIDENT",
+            "event_type": "serangkaian kebakaran",
+            "main_entity": "Tallasa City",
+            "related_entities": [],
+            "location": "Makassar",
+            "primary_location": "Makassar",
+            "locations": ["Tallasa City", "Makassar"],
+            "event_date": "2026-10-10",
+            "event_start_date": "2026-10-10",
+            "event_end_date": "2026-10-10",
+            "canonical_embedding": [1.0, 0.0],
+            "centroid_embedding": [1.0, 0.0],
+            "content_count": 3,
+            "member_count": 3,
+        }
+
+        decision = _issue_merge_decision(left, right)
+
+        self.assertEqual(decision["decision"], "DO_NOT_MERGE")
+        self.assertIn("event_date_far", decision["conflict_reasons"])
+
+    def test_issue_merge_rejects_burning_room_and_owl_cases(self) -> None:
+        left = {
+            "id": 601,
+            "issue_name": "Pegawai Diskominfo Kukar membakar ruang rapat",
+            "canonical_event_summary": "Pegawai Diskominfo Kukar membakar ruang rapat setelah konflik di kantor.",
+            "issue_scope": "SPECIFIC_EVENT",
+            "primary_topic": "LAW_CRIME",
+            "subtopic": "VIOLENT_CRIME",
+            "event_type": "pembakaran ruang rapat",
+            "main_entity": "Pegawai Diskominfo Kukar",
+            "related_entities": ["Diskominfo Kukar"],
+            "location": "Kutai Kartanegara",
+            "primary_location": "Kutai Kartanegara",
+            "locations": ["Kukar"],
+            "event_date": "2026-08-12",
+            "event_start_date": "2026-08-12",
+            "event_end_date": "2026-08-12",
+            "canonical_embedding": [1.0, 0.0],
+            "centroid_embedding": [1.0, 0.0],
+            "content_count": 3,
+            "member_count": 3,
+        }
+        right = {
+            "id": 602,
+            "issue_name": "Tiga pria membakar burung hantu di Manggarai Barat",
+            "canonical_event_summary": "Tiga pria membakar burung hantu di Manggarai Barat dan memicu kecaman.",
+            "issue_scope": "SPECIFIC_EVENT",
+            "primary_topic": "LAW_CRIME",
+            "subtopic": "VIOLENT_CRIME",
+            "event_type": "pembakaran satwa",
+            "main_entity": "tiga pria",
+            "related_entities": [],
+            "location": "Manggarai Barat",
+            "primary_location": "Manggarai Barat",
+            "locations": ["Manggarai Barat"],
+            "event_date": "2026-08-12",
+            "event_start_date": "2026-08-12",
+            "event_end_date": "2026-08-12",
+            "canonical_embedding": [1.0, 0.0],
+            "centroid_embedding": [1.0, 0.0],
+            "content_count": 3,
+            "member_count": 3,
+        }
+
+        decision = _issue_merge_decision(left, right)
+
+        self.assertEqual(decision["decision"], "DO_NOT_MERGE")
+        self.assertEqual(decision["reason"], "hard_reject_different_case")
+        self.assertIn("main_entity_mismatch", decision["conflict_reasons"])
+        self.assertIn("location_mismatch", decision["conflict_reasons"])
+
+    def test_issue_merge_can_reject_subtopic_mismatch_without_other_case_evidence(self) -> None:
+        left = {
+            "id": 701,
+            "issue_name": "Pembahasan APBN 2027",
+            "canonical_event_summary": "Pemerintah membahas defisit dan utang APBN 2027.",
+            "issue_scope": "ONGOING_CASE",
+            "primary_topic": "POLITICS_GOVERNMEN",
+            "subtopic": "PUBLIC_POLICY",
+            "event_type": "pembahasan APBN",
+            "main_entity": None,
+            "related_entities": [],
+            "location": None,
+            "primary_location": None,
+            "locations": [],
+            "event_date": None,
+            "event_start_date": None,
+            "event_end_date": None,
+            "canonical_embedding": [1.0, 0.0],
+            "centroid_embedding": [1.0, 0.0],
+            "content_count": 3,
+            "member_count": 3,
+        }
+        right = {
+            "id": 702,
+            "issue_name": "Hoaks pemilu di media sosial",
+            "canonical_event_summary": "Misinformasi pemilu menyebar di media sosial.",
+            "issue_scope": "ONGOING_CASE",
+            "primary_topic": "POLITICS_GOVERNMEN",
+            "subtopic": "GOVERNMENT_ADMINIS",
+            "event_type": "misinformasi pemilu",
+            "main_entity": None,
+            "related_entities": [],
+            "location": None,
+            "primary_location": None,
+            "locations": [],
+            "event_date": None,
+            "event_start_date": None,
+            "event_end_date": None,
+            "canonical_embedding": [1.0, 0.0],
+            "centroid_embedding": [1.0, 0.0],
+            "content_count": 3,
+            "member_count": 3,
+        }
+
+        decision = _issue_merge_decision(left, right)
+
+        self.assertEqual(decision["decision"], "DO_NOT_MERGE")
+        self.assertEqual(decision["reason"], "insufficient_case_anchor")
+        self.assertIn("subtopic_mismatch_penalty", decision["conflict_reasons"])
+
+    def test_issue_merge_rejects_different_earthquake_parent_event(self) -> None:
+        left = _earthquake_issue(
+            301,
+            issue_name="Gempa M7,7 NTT",
+            canonical_event_summary="Gempa M7,7 mengguncang NTT.",
+            main_entity="BMKG",
+            location="NTT",
+            event_date="2026-08-15",
+        )
+        right = _earthquake_issue(
+            302,
+            issue_name="Gempa M5,2 Sulawesi pada kejadian berbeda",
+            canonical_event_summary="Gempa M5,2 terjadi di Sulawesi pada kejadian berbeda.",
+            main_entity="BMKG",
+            location="Sulawesi",
+            event_date="2026-08-15",
+        )
+
+        decision = _issue_merge_decision(left, right)
+
+        self.assertFalse(decision["same_parent_event"])
+        self.assertFalse(decision["case_anchor_compatible"])
+        self.assertEqual(decision["decision"], "DO_NOT_MERGE")
+        self.assertIn("location_mismatch", decision["conflict_reasons"])
+        self.assertIn("identifying_detail_mismatch", decision["conflict_reasons"])
+
+    def test_issue_merge_rejects_raja_juli_and_yaqut_despite_high_similarity(self) -> None:
+        right = {
+            "id": 202,
+            "issue_name": "Dugaan korupsi kuota haji Yaqut Cholil Qoumas",
+            "canonical_event_summary": "Dugaan korupsi kuota haji yang melibatkan Yaqut Cholil Qoumas.",
+            "issue_scope": "ONGOING_CASE",
+            "primary_topic": "LAW_CRIME",
+            "subtopic": "CORRUPTION",
+            "event_type": "dugaan korupsi kuota haji",
+            "main_entity": "Yaqut Cholil Qoumas",
+            "related_entities": ["Kementerian Agama"],
+            "location": "Jakarta",
+            "primary_location": "Jakarta",
+            "locations": ["Jakarta"],
+            "event_date": "2026-08-13",
+            "event_start_date": "2026-08-13",
+            "event_end_date": "2026-08-13",
+            "canonical_embedding": [1.0, 0.0],
+            "centroid_embedding": [1.0, 0.0],
+            "content_count": 3,
+            "member_count": 3,
+        }
+
+        decision = _issue_merge_decision(_raja_juli_issue(), right)
+
+        self.assertEqual(decision["decision"], "DO_NOT_MERGE")
+        self.assertNotIn("entity", decision["shared_case_anchors"])
+        self.assertNotIn("location", decision["shared_case_anchors"])
+        self.assertIn("main_entity_mismatch", decision["conflict_reasons"])
+        self.assertIn("location_mismatch", decision["conflict_reasons"])
+
+    def test_issue_merge_allows_different_main_actor_with_same_case_anchors(self) -> None:
+        right = {
+            **_raja_juli_issue(issue_id=2),
+            "issue_name": "Suhardiman Amby diperiksa terkait amplop pelepasan HPT",
+            "canonical_event_summary": (
+                "Suhardiman Amby dimintai keterangan terkait amplop untuk pelepasan HPT "
+                "di Kuantan Singingi."
+            ),
+            "main_entity": "Suhardiman Amby",
+            "related_entities": ["Raja Juli Antoni", "KPK", "HPT", "Kuantan Singingi"],
+        }
+
+        decision = _issue_merge_decision(_raja_juli_issue(issue_id=1), right)
+
+        self.assertNotEqual(decision["decision"], "DO_NOT_MERGE")
+        self.assertTrue(decision["case_anchor_compatible"])
+        self.assertIn("entity", decision["shared_case_anchors"])
+        self.assertIn("location", decision["shared_case_anchors"])
+        self.assertNotIn("main_entity_mismatch", decision["conflict_reasons"])
+
+    def test_issue_merge_rejects_unrelated_cases_despite_high_similarity(self) -> None:
+        cases = [
+            {
+                "id": 201,
+                "issue_name": "Sidang korupsi kuota haji Yaqut Cholil Qoumas",
+                "canonical_event_summary": "Sidang dakwaan korupsi kuota haji di Kementerian Agama.",
+                "event_type": "sidang dakwaan korupsi kuota haji",
+                "main_entity": "Yaqut Cholil Qoumas",
+                "location": "Jakarta",
+            },
+            {
+                "id": 202,
+                "issue_name": "Korupsi pengadaan iklan Bank BJB",
+                "canonical_event_summary": "Korupsi pengadaan iklan Bank BJB dan penahanan tersangka di Bandung.",
+                "event_type": "korupsi pengadaan iklan",
+                "main_entity": "Bank BJB",
+                "location": "Bandung",
+            },
+            {
+                "id": 203,
+                "issue_name": "Dugaan Satpol PP Aceh Utara mengambil rokok pedagang",
+                "canonical_event_summary": "Dugaan petugas Satpol PP Aceh Utara mengambil rokok pedagang saat razia.",
+                "event_type": "dugaan pengambilan rokok pedagang",
+                "main_entity": "Satpol PP Aceh Utara",
+                "location": "Aceh Utara",
+            },
+        ]
+
+        for case in cases:
+            with self.subTest(issue_name=case["issue_name"]):
+                right = {
+                    **case,
+                    "issue_scope": "ONGOING_CASE",
+                    "primary_topic": "LAW_CRIME",
+                    "subtopic": "CORRUPTION",
+                    "canonical_embedding": [1.0, 0.0],
+                    "centroid_embedding": [1.0, 0.0],
+                    "event_date": "2026-08-13",
+                    "event_start_date": "2026-08-13",
+                    "event_end_date": "2026-08-13",
+                    "related_entities": [],
+                    "locations": [case["location"]],
+                    "content_count": 3,
+                    "member_count": 3,
+                }
+
+                decision = _issue_merge_decision(_raja_juli_issue(), right)
+
+                self.assertEqual(decision["decision"], "DO_NOT_MERGE")
+                self.assertFalse(decision["case_anchor_compatible"])
+                self.assertTrue(
+                    {"main_entity_mismatch", "location_mismatch", "event_tokens_mismatch"}
+                    & set(decision["conflict_reasons"])
+                )
+                if "main_entity_mismatch" in decision["conflict_reasons"]:
+                    self.assertNotIn("entity", decision["shared_case_anchors"])
+                if "location_mismatch" in decision["conflict_reasons"]:
+                    self.assertNotIn("location", decision["shared_case_anchors"])
+
+    def test_issue_merge_does_not_auto_merge_from_centroid_only(self) -> None:
+        left = _raja_juli_issue(issue_id=1, centroid_embedding=[1.0, 0.0])
+        right = {
+            **_raja_juli_issue(issue_id=2, centroid_embedding=[1.0, 0.0]),
+            "issue_name": "Dugaan suap HPT Kuantan Singingi lanjutan",
+            "canonical_event_summary": "Update dugaan suap HPT Kuantan Singingi yang masih ditelusuri.",
+            "canonical_embedding": [0.0, 1.0],
+        }
+
+        decision = _issue_merge_decision(left, right)
+
+        self.assertNotEqual(decision["decision"], "AUTO_MERGE")
+        self.assertEqual(decision["centroid_similarity"], 1.0)
+        self.assertLess(decision["canonical_similarity"], settings.issue_detection_member_borderline_threshold)
+
+    @patch("app.features.issue_detection.service.merge_issues")
+    @patch("app.features.issue_detection.service._issue_merge_decision")
+    @patch("app.features.issue_detection.service.has_do_not_merge_history", return_value=True)
+    @patch("app.features.issue_detection.service.list_merge_candidate_issues")
+    def test_detect_and_merge_existing_issues_skips_do_not_merge_history(
+        self,
+        list_candidates,
+        history,
+        merge_decision,
+        merge_issues_mock,
+    ) -> None:
+        list_candidates.return_value = [_raja_juli_issue(issue_id=1), _raja_juli_issue(issue_id=2)]
+
+        merged = detect_and_merge_existing_issues()
+
+        self.assertEqual(merged, 0)
+        history.assert_called_once_with(left_issue_id=1, right_issue_id=2)
+        merge_decision.assert_not_called()
+        merge_issues_mock.assert_not_called()
+
+    @patch("app.features.issue_detection.service.record_issue_merge_decision")
+    @patch("app.features.issue_detection.service.merge_issues")
+    @patch("app.features.issue_detection.service._validate_ambiguous_merge_with_llm", return_value="MERGE_CANDIDATE")
+    @patch(
+        "app.features.issue_detection.service._issue_merge_decision",
+        return_value={
+            "decision": "MERGE_CANDIDATE",
+            "merge_score": 0.8,
+            "canonical_similarity": 0.9,
+            "centroid_similarity": 0.9,
+            "shared_case_anchors": ["entity", "event_context"],
+            "conflict_reasons": [],
+            "case_anchor_compatible": True,
+            "score_components": {},
+        },
+    )
+    @patch("app.features.issue_detection.service.has_do_not_merge_history", return_value=False)
+    @patch("app.features.issue_detection.service.list_merge_candidate_issues")
+    def test_detect_and_merge_existing_issues_does_not_execute_unvalidated_candidate(
+        self,
+        list_candidates,
+        _history,
+        _merge_decision,
+        _validator,
+        merge_issues_mock,
+        record_decision,
+    ) -> None:
+        list_candidates.return_value = [_raja_juli_issue(issue_id=1), _raja_juli_issue(issue_id=2)]
+
+        merged = detect_and_merge_existing_issues()
+
+        self.assertEqual(merged, 0)
+        merge_issues_mock.assert_not_called()
+        record_decision.assert_called_once()
+        self.assertEqual(record_decision.call_args.kwargs["decision"], "MERGE_CANDIDATE")
+
     def test_detect_and_merge_existing_issues_uses_merge_window(self) -> None:
         with patch(
             "app.features.issue_detection.service.list_merge_candidate_issues",
@@ -566,6 +1840,217 @@ class IssueDetectionMathTests(unittest.TestCase):
 
         self.assertEqual(merged, 0)
         self.assertEqual(candidates.call_args.kwargs["window_days"], 90)
+
+    @patch("app.features.issue_detection.service.merge_issues")
+    @patch("app.features.issue_detection.service.record_issue_merge_decision")
+    @patch("app.features.issue_detection.service._issue_merge_decision", return_value=_merge_decision_payload("AUTO_MERGE"))
+    @patch("app.features.issue_detection.service.has_do_not_merge_history", return_value=False)
+    @patch("app.features.issue_detection.service._issue_merge_backfill_candidate_pairs")
+    @patch("app.features.issue_detection.service.list_issue_merge_backfill_candidates")
+    def test_merge_issue_backfill_auto_merges_active_duplicates(
+        self,
+        list_candidates,
+        pair_candidates,
+        _history,
+        _merge_decision,
+        record_decision,
+        merge_issues_mock,
+    ) -> None:
+        left = {**_raja_juli_issue(issue_id=1), "status": "ACTIVE"}
+        right = {**_raja_juli_issue(issue_id=2), "status": "ACTIVE"}
+        list_candidates.return_value = [left, right]
+        pair_candidates.return_value = [(left, right)]
+
+        result = merge_issue_backfill(IssueDetectionRunRequest(platform="instagram"))
+
+        self.assertEqual(result.processed_issues, 2)
+        self.assertEqual(result.candidate_pairs, 1)
+        self.assertEqual(result.auto_merged, 1)
+        self.assertEqual(result.do_not_merge, 0)
+        merge_issues_mock.assert_called_once()
+        record_decision.assert_not_called()
+
+    @patch("app.features.issue_detection.service.merge_issues")
+    @patch("app.features.issue_detection.service.record_issue_merge_decision")
+    @patch("app.features.issue_detection.service._issue_merge_decision", return_value=_merge_decision_payload("DO_NOT_MERGE"))
+    @patch("app.features.issue_detection.service.has_do_not_merge_history", return_value=False)
+    @patch("app.features.issue_detection.service._issue_merge_backfill_candidate_pairs")
+    @patch("app.features.issue_detection.service.list_issue_merge_backfill_candidates")
+    def test_merge_issue_backfill_records_do_not_merge_for_similar_different_issues(
+        self,
+        list_candidates,
+        pair_candidates,
+        _history,
+        _merge_decision,
+        record_decision,
+        merge_issues_mock,
+    ) -> None:
+        left = {**_raja_juli_issue(issue_id=1), "status": "ACTIVE"}
+        right = {
+            **_raja_juli_issue(issue_id=2),
+            "status": "ACTIVE",
+            "issue_name": "Dugaan korupsi kuota haji",
+            "main_entity": "Yaqut Cholil Qoumas",
+            "location": "Jakarta",
+        }
+        list_candidates.return_value = [left, right]
+        pair_candidates.return_value = [(left, right)]
+
+        result = merge_issue_backfill(IssueDetectionRunRequest(platform="instagram"))
+
+        self.assertEqual(result.auto_merged, 0)
+        self.assertEqual(result.do_not_merge, 1)
+        merge_issues_mock.assert_not_called()
+        record_decision.assert_called_once()
+        self.assertEqual(record_decision.call_args.kwargs["decision"], "DO_NOT_MERGE")
+        self.assertEqual(record_decision.call_args.kwargs["reason"], "hard_reject_different_case")
+
+    @patch("app.features.issue_detection.service.merge_issues")
+    @patch("app.features.issue_detection.service._issue_merge_decision", return_value=_merge_decision_payload("AUTO_MERGE"))
+    @patch("app.features.issue_detection.service.has_do_not_merge_history", return_value=False)
+    @patch("app.features.issue_detection.service._issue_merge_backfill_candidate_pairs")
+    @patch("app.features.issue_detection.service.list_issue_merge_backfill_candidates")
+    def test_merge_issue_backfill_processes_active_and_cooling_down_duplicates(
+        self,
+        list_candidates,
+        pair_candidates,
+        _history,
+        _merge_decision,
+        merge_issues_mock,
+    ) -> None:
+        left = {**_raja_juli_issue(issue_id=1), "status": "ACTIVE"}
+        right = {**_raja_juli_issue(issue_id=2), "status": "COOLING_DOWN"}
+        list_candidates.return_value = [left, right]
+        pair_candidates.return_value = [(left, right)]
+
+        result = merge_issue_backfill(IssueDetectionRunRequest(platform="instagram"))
+
+        self.assertEqual(result.auto_merged, 1)
+        merge_issues_mock.assert_called_once()
+
+    @patch("app.features.issue_detection.service._issue_merge_backfill_candidate_pairs", return_value=[])
+    @patch("app.features.issue_detection.service.list_issue_merge_backfill_candidates")
+    def test_merge_issue_backfill_excludes_deleted_and_merged_candidates(
+        self,
+        list_candidates,
+        pair_candidates,
+    ) -> None:
+        active = {**_raja_juli_issue(issue_id=1), "status": "ACTIVE"}
+        deleted = {**_raja_juli_issue(issue_id=2), "status": "DELETED"}
+        merged = {**_raja_juli_issue(issue_id=3), "status": "MERGED"}
+        list_candidates.return_value = [active, deleted, merged]
+
+        result = merge_issue_backfill(IssueDetectionRunRequest(platform="instagram"))
+
+        self.assertEqual(result.processed_issues, 1)
+        pair_candidates.assert_called_once()
+        self.assertEqual([issue["id"] for issue in pair_candidates.call_args.args[0]], [1])
+
+    @patch("app.features.issue_detection.service.merge_issues")
+    @patch("app.features.issue_detection.service._issue_merge_decision", return_value=_merge_decision_payload("AUTO_MERGE"))
+    @patch("app.features.issue_detection.service.has_do_not_merge_history", return_value=False)
+    @patch("app.features.issue_detection.service._issue_merge_backfill_candidate_pairs")
+    @patch("app.features.issue_detection.service.list_issue_merge_backfill_candidates")
+    def test_merge_issue_backfill_deduplicates_reverse_pairs_in_same_run(
+        self,
+        list_candidates,
+        pair_candidates,
+        _history,
+        merge_decision,
+        merge_issues_mock,
+    ) -> None:
+        left = {**_raja_juli_issue(issue_id=1), "status": "ACTIVE"}
+        right = {**_raja_juli_issue(issue_id=2), "status": "ACTIVE"}
+        list_candidates.return_value = [left, right]
+        pair_candidates.return_value = [(left, right), (right, left)]
+
+        result = merge_issue_backfill(IssueDetectionRunRequest(platform="instagram"))
+
+        self.assertEqual(result.candidate_pairs, 1)
+        self.assertEqual(result.auto_merged, 1)
+        merge_decision.assert_called_once()
+        merge_issues_mock.assert_called_once()
+
+    @patch("app.features.issue_detection.service.merge_issues")
+    @patch("app.features.issue_detection.service._issue_merge_decision", return_value=_merge_decision_payload("AUTO_MERGE"))
+    @patch("app.features.issue_detection.service.has_do_not_merge_history", return_value=False)
+    @patch("app.features.issue_detection.service._issue_merge_backfill_candidate_pairs")
+    @patch("app.features.issue_detection.service.list_issue_merge_backfill_candidates")
+    def test_merge_issue_backfill_does_not_make_survivor_source_in_same_run(
+        self,
+        list_candidates,
+        pair_candidates,
+        _history,
+        _merge_decision,
+        merge_issues_mock,
+    ) -> None:
+        issue_a = {**_raja_juli_issue(issue_id=1), "status": "ACTIVE", "member_count": 4}
+        issue_b = {**_raja_juli_issue(issue_id=2), "status": "ACTIVE", "member_count": 1}
+        issue_c = {**_raja_juli_issue(issue_id=3), "status": "ACTIVE", "member_count": 8}
+        list_candidates.return_value = [issue_a, issue_b, issue_c]
+        pair_candidates.return_value = [(issue_a, issue_b), (issue_c, issue_a)]
+
+        result = merge_issue_backfill(IssueDetectionRunRequest(platform="instagram"))
+
+        self.assertEqual(result.auto_merged, 1)
+        merge_issues_mock.assert_called_once()
+        self.assertEqual(merge_issues_mock.call_args.kwargs["survivor_issue_id"], 1)
+        self.assertEqual(merge_issues_mock.call_args.kwargs["source_issue_id"], 2)
+
+    @patch("app.features.issue_detection.service.merge_issues")
+    @patch("app.features.issue_detection.service.has_do_not_merge_history", return_value=False)
+    @patch("app.features.issue_detection.service._issue_merge_backfill_candidate_pairs")
+    @patch("app.features.issue_detection.service.list_issue_merge_backfill_candidates")
+    @patch("app.features.issue_detection.service.list_merge_candidate_issues")
+    def test_incremental_merge_and_backfill_use_same_issue_pair_decision_logic(
+        self,
+        list_incremental_candidates,
+        list_backfill_candidates,
+        pair_candidates,
+        _history,
+        merge_issues_mock,
+    ) -> None:
+        left = {
+            **_earthquake_issue(
+                34,
+                issue_name="Gempa NTT dan penanganan darurat bencana",
+                canonical_event_summary="BNPB menangani gempa M7,7 di NTT dan menyalurkan bantuan darurat.",
+                main_entity="BNPB",
+                location="NTT",
+                event_date="2026-08-15",
+            ),
+            "primary_topic": "ENVIRONMENT_DISAST",
+            "subtopic": "EARTHQUAKE_TSUNAMI",
+            "event_type": "gempa bumi",
+            "member_count": 4,
+        }
+        right = {
+            **_earthquake_issue(
+                101,
+                issue_name="Gempa magnitudo 7,7 di NTT dan penanganannya",
+                canonical_event_summary="Penanganan darurat BNPB untuk gempa magnitudo 7,7 di NTT terus berjalan.",
+                main_entity="BNPB",
+                location="NTT",
+                event_date="2026-08-15",
+            ),
+            "primary_topic": "ENVIRONMENT_DISAST",
+            "subtopic": "DISASTER_RESPONSE",
+            "event_type": "penanganan darurat bencana",
+            "member_count": 3,
+        }
+        list_incremental_candidates.return_value = [left, right]
+        list_backfill_candidates.return_value = [left, right]
+        pair_candidates.return_value = [(left, right)]
+
+        incremental_merged = detect_and_merge_existing_issues()
+        backfill_result = merge_issue_backfill(IssueDetectionRunRequest(platform="instagram"))
+
+        self.assertEqual(incremental_merged, 1)
+        self.assertEqual(backfill_result.auto_merged, 1)
+        self.assertEqual(merge_issues_mock.call_count, 2)
+        for call in merge_issues_mock.call_args_list:
+            self.assertEqual(call.kwargs["survivor_issue_id"], 34)
+            self.assertEqual(call.kwargs["source_issue_id"], 101)
 
     def test_coerce_datetime_utc_accepts_naive_and_aware(self) -> None:
         dt_module = __import__("datetime")
@@ -1226,6 +2711,182 @@ class IssueDetectionMathTests(unittest.TestCase):
 
 class IssueDetectionRepositoryTests(unittest.TestCase):
     @patch("app.repositories.issue_detection_repository.db_connection")
+    def test_has_do_not_merge_history_uses_unordered_issue_pair(self, db_connection) -> None:
+        connection = MagicMock()
+        cursor = MagicMock()
+        db_connection.return_value.__enter__.return_value = connection
+        connection.cursor.return_value.__enter__.return_value = cursor
+        cursor.fetchone.return_value = (True,)
+
+        result = has_do_not_merge_history(left_issue_id=10, right_issue_id=20)
+
+        query, params = cursor.execute.call_args.args
+        normalized = " ".join(query.lower().split())
+        self.assertTrue(result)
+        self.assertIn("decision = 'do_not_merge'", normalized)
+        self.assertIn("least(survivor_issue_id, source_issue_id) = least(%s, %s)", normalized)
+        self.assertIn("greatest(survivor_issue_id, source_issue_id) = greatest(%s, %s)", normalized)
+        self.assertEqual(params, (10, 20, 10, 20))
+
+    @patch("app.repositories.issue_detection_repository.db_connection")
+    def test_list_active_issues_includes_cooling_down_candidates(self, db_connection) -> None:
+        connection = MagicMock()
+        cursor = MagicMock()
+        db_connection.return_value.__enter__.return_value = connection
+        connection.cursor.return_value.__enter__.return_value = cursor
+        cursor.fetchall.return_value = []
+
+        issues = list_active_issues(primary_topic="LAW_CRIME", window_days=7)
+
+        query, params = cursor.execute.call_args.args
+        normalized = " ".join(query.lower().split())
+        self.assertEqual(issues, [])
+        self.assertIn("status in ('active', 'cooling_down')", normalized)
+        self.assertNotIn("'closed'", normalized)
+        self.assertEqual(params, ("LAW_CRIME", "7 days"))
+
+    @patch("app.repositories.issue_detection_repository.db_connection")
+    def test_list_merge_candidate_issues_excludes_closed_from_normal_candidates(self, db_connection) -> None:
+        connection = MagicMock()
+        cursor = MagicMock()
+        db_connection.return_value.__enter__.return_value = connection
+        connection.cursor.return_value.__enter__.return_value = cursor
+        cursor.fetchall.return_value = []
+
+        issues = list_merge_candidate_issues(window_days=90, limit=20)
+
+        query, params = cursor.execute.call_args.args
+        normalized = " ".join(query.lower().split())
+        self.assertEqual(issues, [])
+        self.assertIn("status in ('active', 'cooling_down')", normalized)
+        self.assertNotIn("'closed'", normalized)
+        self.assertEqual(params, ("90 days", 20))
+
+    @patch("app.repositories.issue_detection_repository.db_connection")
+    def test_list_issue_merge_backfill_candidates_filters_status_platform_and_closed_window(self, db_connection) -> None:
+        connection = MagicMock()
+        cursor = MagicMock()
+        db_connection.return_value.__enter__.return_value = connection
+        connection.cursor.return_value.__enter__.return_value = cursor
+        cursor.fetchall.return_value = []
+
+        issues = list_issue_merge_backfill_candidates(
+            platform="instagram",
+            assignment_version="issue-assignment-v1",
+            lookback_days=14,
+            include_recent_closed=True,
+            limit=10,
+        )
+
+        query, params = cursor.execute.call_args.args
+        normalized = " ".join(query.lower().split())
+        self.assertEqual(issues, [])
+        self.assertIn("si.status in ('active', 'cooling_down')", normalized)
+        self.assertIn("si.status = 'closed'", normalized)
+        self.assertIn("c.platform = %s", normalized)
+        self.assertIn("ass.assignment_version = %s", normalized)
+        self.assertNotIn("'merged'", normalized)
+        self.assertNotIn("'deleted'", normalized)
+        self.assertEqual(params, ("14 days", True, "14 days", "instagram", "issue-assignment-v1", 10))
+
+    @patch("app.repositories.issue_detection_repository.db_connection")
+    def test_list_issue_merge_history_filters_platform_and_maps_rows(self, db_connection) -> None:
+        connection = MagicMock()
+        cursor = MagicMock()
+        db_connection.return_value.__enter__.return_value = connection
+        connection.cursor.return_value.__enter__.return_value = cursor
+        cursor.fetchall.return_value = [
+            (
+                99,
+                1,
+                "Pengukuhan Paskibraka 2026 oleh Wapres Gibran",
+                "ACTIVE",
+                2,
+                "Paskibraka dikukuhkan Gibran",
+                "MERGED",
+                "AUTO_MERGE",
+                0.91,
+                ["entity", "event_context"],
+                [],
+                "auto_merge_by_embedding_and_metadata",
+                "2026-08-18T10:00:00+07:00",
+            )
+        ]
+
+        rows = list_issue_merge_history(
+            platform="instagram",
+            assignment_version="issue-assignment-v1",
+            limit=20,
+        )
+
+        query, params = cursor.execute.call_args.args
+        normalized = " ".join(query.lower().split())
+        self.assertIn("from social_issue_merge_history h", normalized)
+        self.assertIn("ass.issue_id = h.survivor_issue_id", normalized)
+        self.assertIn("c.platform = %s", normalized)
+        self.assertEqual(params, ("issue-assignment-v1", "instagram", 20))
+        self.assertEqual(rows[0]["id"], 99)
+        self.assertEqual(rows[0]["decision"], "AUTO_MERGE")
+        self.assertEqual(rows[0]["source_issue_status"], "MERGED")
+        self.assertEqual(rows[0]["shared_case_anchors"], ["entity", "event_context"])
+
+    @patch("app.repositories.issue_detection_repository.db_connection")
+    def test_merge_issues_records_social_issue_merge_history(self, db_connection) -> None:
+        connection = MagicMock()
+        cursor = MagicMock()
+        db_connection.return_value.__enter__.return_value = connection
+        connection.cursor.return_value.__enter__.return_value = cursor
+        cursor.fetchall.return_value = []
+
+        merge_issues(
+            survivor_issue_id=1,
+            source_issue_id=2,
+            assignment_version="issue-assignment-v1",
+            merge_score=0.91,
+            shared_case_anchors=["entity"],
+            conflict_reasons=[],
+            reason="auto_merge_by_embedding_and_metadata",
+        )
+
+        executed_queries = [" ".join(call.args[0].lower().split()) for call in cursor.execute.call_args_list]
+        self.assertTrue(any("insert into social_issue_merge_history" in query for query in executed_queries))
+        self.assertTrue(any("decision, merge_score" in query for query in executed_queries))
+        connection.commit.assert_called_once()
+
+    @patch("app.repositories.issue_detection_repository.db_connection")
+    def test_list_recent_closed_issues_uses_reopen_window(self, db_connection) -> None:
+        connection = MagicMock()
+        cursor = MagicMock()
+        db_connection.return_value.__enter__.return_value = connection
+        connection.cursor.return_value.__enter__.return_value = cursor
+        cursor.fetchall.return_value = []
+
+        issues = list_recent_closed_issues(primary_topic="LAW_CRIME", window_days=14)
+
+        query, params = cursor.execute.call_args.args
+        normalized = " ".join(query.lower().split())
+        self.assertEqual(issues, [])
+        self.assertIn("status = 'closed'", normalized)
+        self.assertIn("last_seen_at >= now() - %s::interval", normalized)
+        self.assertEqual(params, ("LAW_CRIME", "14 days"))
+
+    @patch("app.repositories.issue_detection_repository.db_connection")
+    def test_reopen_closed_issue_only_reopens_closed_status(self, db_connection) -> None:
+        connection = MagicMock()
+        cursor = MagicMock()
+        db_connection.return_value.__enter__.return_value = connection
+        connection.cursor.return_value.__enter__.return_value = cursor
+
+        reopen_closed_issue(issue_id=42, reason="reopen_closed_issue_by_strong_cluster_match")
+
+        query, params = cursor.execute.call_args.args
+        normalized = " ".join(query.lower().split())
+        self.assertIn("set status = 'active'", normalized)
+        self.assertIn("where id = %s and status = 'closed'", normalized)
+        self.assertEqual(params, (42,))
+        connection.commit.assert_called_once()
+
+    @patch("app.repositories.issue_detection_repository.db_connection")
     def test_claim_embedding_candidates_only_uses_enriched_unassigned_content(self, db_connection) -> None:
         connection = MagicMock()
         cursor = MagicMock()
@@ -1378,6 +3039,286 @@ class IssueDetectionRepositoryTests(unittest.TestCase):
 
 
 class IssueDetectionServiceTests(unittest.TestCase):
+    @patch("app.features.issue_detection.service.create_issue")
+    @patch("app.features.issue_detection.service.reopen_closed_issue")
+    @patch("app.features.issue_detection.service.refresh_issue_metadata")
+    @patch("app.features.issue_detection.service.apply_issue_assignment_results", return_value={"assigned": 3, "low_confidence": 0, "pending": 0})
+    @patch("app.features.issue_detection.service.list_recent_closed_issues")
+    @patch("app.features.issue_detection.service.list_active_issues", return_value=[])
+    @patch("app.features.issue_detection.service._encode_texts", return_value=[[1.0, 0.0]])
+    @patch("app.features.issue_detection.service._generate_issue_metadata_with_retries")
+    def test_generate_cluster_reopens_recent_closed_issue(
+        self,
+        generate_metadata,
+        _encode,
+        _active_issues,
+        recent_closed_issues,
+        apply_results,
+        refresh_metadata,
+        reopen_issue,
+        create_issue_mock,
+    ) -> None:
+        cluster = IssueCluster(
+            cluster_id="cluster-raja-juli",
+            primary_topic="LAW_CRIME",
+            subtopic="CORRUPTION",
+            members=[
+                {
+                    "id": 1,
+                    "caption_clean": "Amplop HPT Kuantan Singingi Raja Juli.",
+                    "embedding": [1.0, 0.0],
+                    "subtopic": "CORRUPTION",
+                    "main_entity": "Raja Juli Antoni",
+                    "location": "Kuantan Singingi",
+                    "event_date": "2026-08-13",
+                },
+                {
+                    "id": 2,
+                    "caption_clean": "KPK telusuri HPT Kuantan Singingi.",
+                    "embedding": [1.0, 0.0],
+                    "subtopic": "CORRUPTION",
+                    "main_entity": "Raja Juli Antoni",
+                    "location": "Kuantan Singingi",
+                    "event_date": "2026-08-13",
+                },
+                {
+                    "id": 3,
+                    "caption_clean": "Kasus HPT Raja Juli berlanjut.",
+                    "embedding": [1.0, 0.0],
+                    "subtopic": "CORRUPTION",
+                    "main_entity": "Raja Juli Antoni",
+                    "location": "Kuantan Singingi",
+                    "event_date": "2026-08-13",
+                },
+            ],
+            centroid=[1.0, 0.0],
+            cohesion=1.0,
+        )
+        generate_metadata.return_value = {
+            "issue_name": "Dugaan suap HPT Raja Juli Antoni",
+            "issue_scope": "ONGOING_CASE",
+            "is_valid_issue": True,
+            "is_single_event": True,
+            "event_type": "dugaan suap pelepasan kawasan hutan HPT",
+            "main_entity": "Raja Juli Antoni",
+            "location": "Kuantan Singingi",
+            "event_date": "2026-08-13",
+            "canonical_event_summary": (
+                "Dugaan suap pelepasan kawasan hutan HPT dan amplop kepada Raja Juli Antoni "
+                "di Kuantan Singingi."
+            ),
+        }
+        recent_closed_issues.return_value = [_raja_juli_issue(issue_id=99)]
+
+        result = _generate_issues_from_clusters(
+            payload=IssueDetectionRunRequest(batch_size=10),
+            clusters=[cluster],
+            response_step="generate_issues",
+            llm_client=MagicMock(),
+            job_id=None,
+        )
+
+        self.assertEqual(result.issues_created, 0)
+        self.assertEqual(result.assigned, 3)
+        create_issue_mock.assert_not_called()
+        self.assertEqual(apply_results.call_args.kwargs["issue_id"], 99)
+        reopen_issue.assert_called_once_with(
+            issue_id=99,
+            reason="reopen_closed_issue_by_strong_cluster_match",
+        )
+        refresh_metadata.assert_called_once_with(
+            issue_id=99,
+            assignment_version=settings.issue_detection_assignment_version,
+        )
+
+    @patch("app.features.issue_detection.service.create_issue", return_value=123)
+    @patch("app.features.issue_detection.service.refresh_issue_metadata")
+    @patch(
+        "app.features.issue_detection.service.apply_issue_assignment_results",
+        return_value={"assigned": 3, "low_confidence": 0, "pending": 0},
+    )
+    @patch("app.features.issue_detection.service.list_recent_closed_issues", return_value=[])
+    @patch("app.features.issue_detection.service.list_active_issues")
+    @patch("app.features.issue_detection.service._encode_texts", return_value=[[1.0, 0.0]])
+    @patch("app.features.issue_detection.service._generate_issue_metadata_with_retries")
+    def test_generate_cluster_creates_new_issue_when_existing_match_is_only_related_context(
+        self,
+        generate_metadata,
+        _encode,
+        list_active_issues,
+        _recent_closed_issues,
+        apply_results,
+        refresh_metadata,
+        create_issue_mock,
+    ) -> None:
+        cluster = IssueCluster(
+            cluster_id="cluster-hut-ri",
+            primary_topic="POLITICS_GOVERNMENT",
+            subtopic="GOVERNMENT_ADMINISTRATION",
+            members=[
+                {
+                    "id": 1,
+                    "caption_clean": "Gibran menghadiri rangkaian Upacara HUT RI ke-81 di Jakarta.",
+                    "embedding": [1.0, 0.0],
+                    "main_entity": "Gibran Rakabuming Raka",
+                    "location": "Jakarta",
+                    "event_date": "2026-08-17",
+                },
+                {
+                    "id": 2,
+                    "caption_clean": "Kegiatan pejabat negara dalam peringatan HUT RI ke-81 di Istana.",
+                    "embedding": [1.0, 0.0],
+                    "main_entity": "Gibran Rakabuming Raka",
+                    "location": "Jakarta",
+                    "event_date": "2026-08-17",
+                },
+                {
+                    "id": 3,
+                    "caption_clean": "Agenda upacara kemerdekaan RI berlangsung di Jakarta.",
+                    "embedding": [1.0, 0.0],
+                    "main_entity": "Gibran Rakabuming Raka",
+                    "location": "Jakarta",
+                    "event_date": "2026-08-17",
+                },
+            ],
+            centroid=[1.0, 0.0],
+            cohesion=1.0,
+        )
+        generate_metadata.return_value = {
+            "issue_name": "Upacara HUT RI ke-81 dan kegiatan pejabat",
+            "issue_scope": "EVENT_SERIES",
+            "is_valid_issue": True,
+            "is_single_event": False,
+            "event_type": "upacara HUT RI",
+            "main_entity": "Gibran Rakabuming Raka",
+            "location": "Jakarta",
+            "event_date": "2026-08-17",
+            "canonical_event_summary": "Rangkaian kegiatan pejabat dalam peringatan HUT RI ke-81 di Jakarta.",
+        }
+        list_active_issues.return_value = [_paskibraka_issue(issue_id=501)]
+
+        result = _generate_issues_from_clusters(
+            payload=IssueDetectionRunRequest(batch_size=10),
+            clusters=[cluster],
+            response_step="generate_issues",
+            llm_client=MagicMock(),
+            job_id=None,
+        )
+
+        self.assertEqual(result.issues_created, 1)
+        create_issue_mock.assert_called_once()
+        self.assertEqual(apply_results.call_args.kwargs["issue_id"], 123)
+        refresh_metadata.assert_called_once_with(
+            issue_id=123,
+            assignment_version=settings.issue_detection_assignment_version,
+            canonical_embedding=[1.0, 0.0],
+        )
+
+    @patch("app.features.issue_detection.service.create_issue")
+    @patch("app.features.issue_detection.service.reopen_closed_issue")
+    @patch("app.features.issue_detection.service.refresh_issue_metadata")
+    @patch("app.features.issue_detection.service.apply_issue_assignment_results")
+    @patch("app.features.issue_detection.service.list_recent_closed_issues", return_value=[])
+    @patch("app.features.issue_detection.service.list_active_issues")
+    @patch("app.features.issue_detection.service._encode_texts", return_value=[[1.0, 0.0]])
+    @patch("app.features.issue_detection.service._generate_issue_metadata_with_retries")
+    def test_generate_cluster_reuses_existing_issue_but_rescores_members_against_target_issue(
+        self,
+        generate_metadata,
+        _encode,
+        list_active_issues,
+        list_recent_closed,
+        apply_results,
+        refresh_metadata,
+        reopen_issue,
+        create_issue_mock,
+    ) -> None:
+        def persist_results(**kwargs):
+            results = kwargs["results"]
+            return {
+                "assigned": sum(1 for item in results if item["assignment_status"] == "ASSIGNED"),
+                "low_confidence": sum(1 for item in results if item["assignment_status"] == "LOW_CONFIDENCE"),
+                "pending": sum(1 for item in results if item["assignment_status"] == "PENDING"),
+            }
+
+        apply_results.side_effect = persist_results
+        cluster = IssueCluster(
+            cluster_id="cluster-gempa-ntt",
+            primary_topic="DISASTER",
+            subtopic="EARTHQUAKE",
+            members=[
+                {
+                    "id": 1,
+                    "caption_clean": "BMKG memperbarui informasi gempa M 7,7 di NTT.",
+                    "embedding": [1.0, 0.0],
+                    "main_entity": "BMKG",
+                    "location": "NTT",
+                    "event_date": "2026-08-15",
+                },
+                {
+                    "id": 2,
+                    "caption_clean": "BNPB mengevakuasi warga setelah gempa magnitudo 7,7 di NTT.",
+                    "embedding": [1.0, 0.0],
+                    "main_entity": "BNPB",
+                    "location": "NTT",
+                    "event_date": "2026-08-15",
+                },
+                {
+                    "id": 3,
+                    "caption_clean": "Pejabat menghadiri upacara HUT RI ke-81 di Jakarta.",
+                    "embedding": [1.0, 0.0],
+                    "main_entity": "Gibran Rakabuming Raka",
+                    "location": "Jakarta",
+                    "event_date": "2026-08-17",
+                },
+            ],
+            centroid=[1.0, 0.0],
+            cohesion=1.0,
+        )
+        generate_metadata.return_value = {
+            "issue_name": "Dampak gempa M 7,7 NTT",
+            "issue_scope": "ONGOING_CASE",
+            "is_valid_issue": True,
+            "is_single_event": False,
+            "event_type": "gempa bumi",
+            "main_entity": "BNPB",
+            "location": "NTT",
+            "event_date": "2026-08-15",
+            "canonical_event_summary": "Kerusakan dan evakuasi warga setelah gempa M 7,7 di NTT.",
+        }
+        list_active_issues.return_value = [
+            _earthquake_issue(
+                issue_id=601,
+                issue_name="Gempa M 7,7 NTT dan peringatan tsunami BMKG",
+                canonical_event_summary="BMKG menerbitkan peringatan tsunami setelah gempa M 7,7 di NTT.",
+            )
+        ]
+
+        result = _generate_issues_from_clusters(
+            payload=IssueDetectionRunRequest(batch_size=10),
+            clusters=[cluster],
+            response_step="generate_issues",
+            llm_client=MagicMock(),
+            job_id=None,
+        )
+
+        self.assertEqual(result.issues_created, 0)
+        self.assertEqual(result.assigned, 2)
+        create_issue_mock.assert_not_called()
+        reopen_issue.assert_not_called()
+        list_recent_closed.assert_not_called()
+        self.assertEqual(apply_results.call_args.kwargs["issue_id"], 601)
+        persisted_results = apply_results.call_args.kwargs["results"]
+        self.assertEqual([item["assignment_status"] for item in persisted_results], ["ASSIGNED", "ASSIGNED", "LOW_CONFIDENCE"])
+        self.assertTrue(all(item["similarity_source"] == "EXISTING_ISSUE_CENTROID" for item in persisted_results))
+        self.assertTrue(
+            all(item["assignment_reason"].startswith("cluster_reused_existing_issue:") for item in persisted_results)
+        )
+        refresh_metadata.assert_called_once_with(
+            issue_id=601,
+            assignment_version=settings.issue_detection_assignment_version,
+        )
+
     def test_annotate_duplicate_preview_clusters_keeps_identical_member_fingerprint(self) -> None:
         cluster = IssueCluster(
             cluster_id="cluster-1",
@@ -1553,6 +3494,46 @@ class IssueDetectionServiceTests(unittest.TestCase):
         generate.assert_not_called()
         merge.assert_not_called()
         update_status.assert_called_once_with(cluster_run_id=cluster_run_id, status="COMMITTED")
+
+    def test_run_issue_detection_pipeline_preserves_rejected_cluster_reasons(self) -> None:
+        rejected_clusters = [
+            {
+                "cluster_id": "LAW_CRIME-GENERAL-abc123",
+                "members": 3,
+                "reason": "Cluster berisi beberapa kejadian yang tidak konsisten.",
+            }
+        ]
+
+        with patch(
+            "app.features.issue_detection.service.generate_pending_embeddings",
+            return_value=IssueDetectionRunResponse(step="generate_pending_embeddings", processed=2),
+        ), patch(
+            "app.features.issue_detection.service.assign_existing_issues",
+            return_value=IssueDetectionRunResponse(step="assign_existing_issues", processed=1, assigned=1),
+        ), patch(
+            "app.features.issue_detection.service.cluster_pending_contents",
+            return_value=IssueDetectionRunResponse(step="cluster_pending_contents", processed=3, clusters=1),
+        ), patch(
+            "app.features.issue_detection.service.generate_issues",
+            return_value=IssueDetectionRunResponse(
+                step="generate_issues",
+                processed=3,
+                clusters=1,
+                low_confidence=3,
+                rejected_clusters=rejected_clusters,
+            ),
+        ), patch(
+            "app.features.issue_detection.service.detect_and_merge_existing_issues",
+            return_value=0,
+        ), patch(
+            "app.features.issue_detection.service.update_issue_lifecycle",
+            return_value=IssueDetectionRunResponse(step="update_issue_lifecycle"),
+        ):
+            result = run_issue_detection_pipeline(IssueDetectionRunRequest(batch_size=10))
+
+        self.assertEqual(result.step, "run_issue_detection_pipeline")
+        self.assertEqual(result.rejected_clusters[0].cluster_id, "LAW_CRIME-GENERAL-abc123")
+        self.assertEqual(result.rejected_clusters[0].reason, "Cluster berisi beberapa kejadian yang tidak konsisten.")
 
     def test_pending_cluster_preview_includes_duplicate_diagnostic_statuses(self) -> None:
         cluster_run_id = uuid4()
@@ -1749,7 +3730,17 @@ class IssueDetectionServiceTests(unittest.TestCase):
             }
         ],
     )
-    @patch("app.features.issue_detection.service._best_issue_match", return_value={"issue_id": 55, "similarity": 1.0})
+    @patch(
+        "app.features.issue_detection.service._best_issue_match",
+        return_value={
+            "issue_id": 55,
+            "similarity": 1.0,
+            "relation_type": "CORE_EVENT",
+            "case_anchor_compatible": True,
+            "shared_case_anchors": ["entity", "event_context"],
+            "event_consistency_reasons": [],
+        },
+    )
     def test_assign_existing_issues_assigns_above_threshold(self, _match, _candidates, _issues, assign_content) -> None:
         with patch("app.features.issue_detection.service.settings.issue_detection_existing_issue_threshold", 0.8), patch(
             "app.features.issue_detection.service.settings.issue_detection_centroid_update_threshold", 0.9
@@ -2082,7 +4073,7 @@ class IssueDetectionServiceTests(unittest.TestCase):
                 token_counts={"input_token_count": 800, "output_token_count": 1000},
             ),
             LlmChatResult(
-                content='{"decision":"AUTO_MERGE","reason":"same case anchors"}',
+                content='{"relationship":"SAME_CASE_UPDATE","decision":"MERGE","confidence":0.97}',
                 model="MiniMax-M2.7-highspeed",
                 provider="sumopod",
                 raw=SimpleNamespace(
@@ -2132,6 +4123,163 @@ class IssueDetectionServiceTests(unittest.TestCase):
             [1000, 1800],
         )
 
+    def test_merge_validator_uses_factual_payload_without_scores_for_same_earthquake_case(self) -> None:
+        client = MagicMock()
+        client.config = SimpleNamespace(provider="sumopod", model="MiniMax-M2.7-highspeed")
+        client.chat_completion.return_value = LlmChatResult(
+            content='{"relationship":"SAME_CASE_UPDATE","decision":"MERGE","confidence":0.97}',
+            model="MiniMax-M2.7-highspeed",
+            provider="sumopod",
+            raw=SimpleNamespace(
+                choices=[SimpleNamespace(finish_reason="stop")],
+                usage=SimpleNamespace(prompt_tokens=100, completion_tokens=20),
+            ),
+        )
+        left = {
+            **_earthquake_issue(
+                34,
+                issue_name="Gempa M7,7 NTT",
+                canonical_event_summary="Gempa M7,7 mengguncang NTT dan memicu penanganan darurat.",
+                main_entity="BNPB",
+                location="NTT",
+                event_date="2026-08-15",
+            ),
+            "primary_topic": "ENVIRONMENT_DISAST",
+            "subtopic": "EARTHQUAKE_TSUNAMI",
+        }
+        right = {
+            **_earthquake_issue(
+                101,
+                issue_name="Penanganan darurat gempa M7,7 NTT",
+                canonical_event_summary="BNPB melakukan evakuasi dan bantuan untuk gempa M7,7 di NTT.",
+                main_entity="BNPB",
+                location="NTT",
+                event_date="2026-08-15",
+            ),
+            "primary_topic": "ENVIRONMENT_DISAST",
+            "subtopic": "DISASTER_RESPONSE",
+            "event_type": "penanganan gempa bumi",
+        }
+
+        result = _validate_ambiguous_merge_with_llm(
+            left=left,
+            right=right,
+            decision=_merge_decision_payload("MERGE_CANDIDATE"),
+            llm_client=client,
+        )
+
+        self.assertEqual(result, "AUTO_MERGE")
+        user_prompt = json.loads(client.chat_completion.call_args.args[0][1].content)
+        self.assertNotIn("scores", user_prompt)
+        self.assertNotIn("merge_score", json.dumps(user_prompt))
+        self.assertNotIn("canonical_similarity", json.dumps(user_prompt))
+        self.assertNotIn("centroid_similarity", json.dumps(user_prompt))
+        self.assertNotIn("shared_case_anchors", json.dumps(user_prompt))
+        self.assertNotIn("conflict_reasons", json.dumps(user_prompt))
+        self.assertEqual(
+            set(user_prompt["left_issue"].keys()),
+            {
+                "name",
+                "issue_scope",
+                "canonical_event_summary",
+                "event_type",
+                "main_entity",
+                "related_entities",
+                "location",
+                "primary_location",
+                "locations",
+                "event_date",
+                "event_start_date",
+                "event_end_date",
+            },
+        )
+
+    def test_merge_validator_rejects_paskibraka_pengukuhan_vs_kirab_series(self) -> None:
+        client = MagicMock()
+        client.config = SimpleNamespace(provider="sumopod", model="MiniMax-M2.7-highspeed")
+        client.chat_completion.return_value = LlmChatResult(
+            content='{"relationship":"SAME_EVENT_SERIES","decision":"DO_NOT_MERGE","confidence":0.98}',
+            model="MiniMax-M2.7-highspeed",
+            provider="sumopod",
+            raw=SimpleNamespace(
+                choices=[SimpleNamespace(finish_reason="stop")],
+                usage=SimpleNamespace(prompt_tokens=100, completion_tokens=20),
+            ),
+        )
+        right = _specific_event_issue(
+            902,
+            issue_name="Kirab Bendera Pusaka HUT 81 RI 2026",
+            canonical_event_summary="Kirab Bendera Pusaka HUT ke-81 RI digelar di Jakarta.",
+            event_type="kirab bendera pusaka",
+            main_entity="Gibran Rakabuming Raka",
+            location="Jakarta",
+            event_date="2026-08-16",
+            related_entities=["Paskibraka", "Bendera Pusaka"],
+        )
+
+        result = _validate_ambiguous_merge_with_llm(
+            left=_paskibraka_issue(901),
+            right=right,
+            decision=_merge_decision_payload("MERGE_CANDIDATE"),
+            llm_client=client,
+        )
+
+        self.assertEqual(result, "DO_NOT_MERGE")
+
+    def test_merge_validator_merges_same_specific_event(self) -> None:
+        client = MagicMock()
+        client.config = SimpleNamespace(provider="sumopod", model="MiniMax-M2.7-highspeed")
+        client.chat_completion.return_value = LlmChatResult(
+            content='{"relationship":"SAME_ISSUE","decision":"MERGE","confidence":0.96}',
+            model="MiniMax-M2.7-highspeed",
+            provider="sumopod",
+            raw=SimpleNamespace(
+                choices=[SimpleNamespace(finish_reason="stop")],
+                usage=SimpleNamespace(prompt_tokens=100, completion_tokens=20),
+            ),
+        )
+        right = _specific_event_issue(
+            903,
+            issue_name="Gibran mengukuhkan 76 anggota Paskibraka 2026",
+            canonical_event_summary="Wapres Gibran mengukuhkan 76 anggota Paskibraka di Istana Negara.",
+            event_type="pengukuhan Paskibraka",
+            main_entity="Gibran Rakabuming Raka",
+            location="Jakarta",
+            event_date="2026-08-15",
+            related_entities=["Paskibraka"],
+        )
+
+        result = _validate_ambiguous_merge_with_llm(
+            left=_paskibraka_issue(901),
+            right=right,
+            decision=_merge_decision_payload("MERGE_CANDIDATE"),
+            llm_client=client,
+        )
+
+        self.assertEqual(result, "AUTO_MERGE")
+
+    def test_merge_validator_inconsistent_relationship_and_decision_is_not_auto_merge(self) -> None:
+        client = MagicMock()
+        client.config = SimpleNamespace(provider="sumopod", model="MiniMax-M2.7-highspeed")
+        client.chat_completion.return_value = LlmChatResult(
+            content='{"relationship":"SAME_EVENT_SERIES","decision":"MERGE","confidence":0.96}',
+            model="MiniMax-M2.7-highspeed",
+            provider="sumopod",
+            raw=SimpleNamespace(
+                choices=[SimpleNamespace(finish_reason="stop")],
+                usage=SimpleNamespace(prompt_tokens=100, completion_tokens=20),
+            ),
+        )
+
+        result = _validate_ambiguous_merge_with_llm(
+            left=_paskibraka_issue(901),
+            right=_paskibraka_issue(902),
+            decision=_merge_decision_payload("MERGE_CANDIDATE"),
+            llm_client=client,
+        )
+
+        self.assertEqual(result, "MERGE_CANDIDATE")
+
     def test_issue_generation_prompt_is_single_pass_without_chain_of_thought(self) -> None:
         prompt = PROMPT_PATH.read_text(encoding="utf-8")
 
@@ -2147,6 +4295,7 @@ class IssueDetectionServiceTests(unittest.TestCase):
     @patch("app.features.issue_detection.service.apply_issue_assignment_results", return_value={"assigned": 3, "low_confidence": 0, "pending": 0})
     @patch("app.features.issue_detection.service.refresh_issue_metadata")
     @patch("app.features.issue_detection.service.create_issue", side_effect=[77])
+    @patch("app.features.issue_detection.service.list_recent_closed_issues", return_value=[])
     @patch("app.features.issue_detection.service.list_active_issues", return_value=[])
     @patch("app.features.issue_detection.service._encode_texts", return_value=[[1.0, 0.0]])
     @patch("app.features.issue_detection.service._generate_issue_metadata_with_retries")
@@ -2187,6 +4336,7 @@ class IssueDetectionServiceTests(unittest.TestCase):
         generate_metadata,
         _encode,
         _active_issues,
+        _recent_closed_issues,
         _create_issue,
         _refresh_issue_metadata,
         _apply_results,
@@ -2214,7 +4364,86 @@ class IssueDetectionServiceTests(unittest.TestCase):
         mark_cluster_failed.assert_called_once()
 
 
+class IssueDetectionFrontendStaticTests(unittest.TestCase):
+    def test_issue_detection_page_has_merge_backfill_button_trigger_and_summary(self) -> None:
+        repo_root = Path(__file__).resolve().parents[3]
+        page = (
+            repo_root
+            / "apps"
+            / "web"
+            / "src"
+            / "features"
+            / "issue-detection"
+            / "pages"
+            / "IssueDetectionPage.tsx"
+        ).read_text(encoding="utf-8")
+        api = (
+            repo_root
+            / "apps"
+            / "web"
+            / "src"
+            / "lib"
+            / "api"
+            / "issue-detection.ts"
+        ).read_text(encoding="utf-8")
+
+        self.assertIn("Run Merge Issue Backfill?", page)
+        self.assertIn("Run Backfill", page)
+        self.assertIn("Merge Issue Backfill", page)
+        self.assertIn("runIssueMergeBackfill", page)
+        self.assertIn("getIssueMergeHistory", page)
+        self.assertIn("merge-history", page)
+        self.assertIn("Refresh History", page)
+        self.assertIn("processed_issues", page)
+        self.assertIn("candidate_pairs", page)
+        self.assertIn("auto_merged", page)
+        self.assertIn("do_not_merge", page)
+        self.assertIn("/issue-detection/merge-backfill", api)
+        self.assertIn("/issue-detection/merge-history", api)
+
+
 class IssueDetectionTaskTests(unittest.TestCase):
+    @patch(
+        "app.features.issue_detection.router.list_issue_merge_history",
+        return_value=[
+            {
+                "id": 1,
+                "survivor_issue_id": 10,
+                "survivor_issue_name": "Issue survivor",
+                "survivor_issue_status": "ACTIVE",
+                "source_issue_id": 11,
+                "source_issue_name": "Issue source",
+                "source_issue_status": "MERGED",
+                "decision": "AUTO_MERGE",
+                "merge_score": 0.92,
+                "shared_case_anchors": ["entity"],
+                "conflict_reasons": [],
+                "reason": "auto_merge_by_embedding_and_metadata",
+                "created_at": "2026-08-18T10:00:00+07:00",
+            }
+        ],
+    )
+    def test_get_issue_detection_merge_history_endpoint_returns_audit_rows(self, list_history) -> None:
+        response = get_issue_detection_merge_history(platform="instagram", limit=25)
+        body = json.loads(response.body)
+
+        list_history.assert_called_once()
+        self.assertEqual(list_history.call_args.kwargs["platform"], "instagram")
+        self.assertEqual(list_history.call_args.kwargs["limit"], 25)
+        self.assertEqual(body["data"]["items"][0]["decision"], "AUTO_MERGE")
+        self.assertEqual(body["data"]["items"][0]["source_issue_id"], 11)
+
+    @patch("app.features.issue_detection.router.enqueue_issue_detection", return_value="task-backfill")
+    def test_run_issue_merge_backfill_endpoint_dispatches_tracked_job(self, enqueue) -> None:
+        response = run_issue_merge_backfill(IssueDetectionRunRequest(platform="instagram", batch_size=25))
+        body = json.loads(response.body)
+
+        enqueue.assert_called_once()
+        self.assertEqual(enqueue.call_args.args[0], "merge_issue_backfill")
+        self.assertEqual(body["data"]["task_id"], "task-backfill")
+        self.assertEqual(body["data"]["step"], "merge_issue_backfill")
+        self.assertEqual(body["data"]["requested_batch_size"], 25)
+
     @patch("app.tasks.issue_detection.run_issue_detection_step_task.delay")
     def test_enqueue_issue_detection_returns_task_id(self, delay) -> None:
         delay.return_value = SimpleNamespace(id="task-issue")
@@ -2234,6 +4463,19 @@ class IssueDetectionTaskTests(unittest.TestCase):
                 "backfill_mode": False,
             },
         )
+
+    @patch("app.tasks.issue_detection.run_pipeline_issue_detection_task.delay")
+    def test_enqueue_pipeline_issue_detection_returns_task_id(self, delay) -> None:
+        delay.return_value = SimpleNamespace(id="task-pipeline-issue")
+
+        task_id = enqueue_pipeline_issue_detection(
+            platform="instagram",
+            cycle_id="cycle-123",
+            job_id="job-123",
+        )
+
+        self.assertEqual(task_id, "task-pipeline-issue")
+        delay.assert_called_once_with("instagram", "cycle-123", "job-123")
 
 
 if __name__ == "__main__":

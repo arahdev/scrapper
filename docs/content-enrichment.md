@@ -230,4 +230,14 @@ Saat enrichment berhasil dan `should_enrich = true`, repository menyiapkan conte
 - insert/update `social_content_embeddings` dengan `embedding_status = PENDING`
 - insert/update `social_content_issue_assignments` dengan `assignment_status = PENDING`
 
+Jika `PIPELINE_ISSUE_DETECTION_ENABLED=true`, Job 4 yang sukses akan otomatis membuat `Job 5` global dengan `job_type = issue_detection`. Job 5 menjalankan `run_issue_detection_pipeline` end to end, bukan berhenti di Cluster Preview.
+
+Parameter Job 5 diambil dari env pipeline:
+
+- `PIPELINE_ISSUE_DETECTION_BATCH_SIZE`
+- `PIPELINE_ISSUE_DETECTION_FORCE_REPROCESS`
+- `PIPELINE_ISSUE_DETECTION_BACKFILL_MODE`
+
+Default-nya `force_reprocess=false` dan `backfill_mode=false`, sehingga run otomatis bersifat rutin. Jika `backfill_mode=true`, Job 5 memakai cakupan histori issue detection sesuai `ISSUE_DETECTION_BACKFILL_DAYS`.
+
 Detail issue detection ada di `docs/issue-detection.md`.

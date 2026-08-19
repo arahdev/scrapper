@@ -9,6 +9,7 @@ from app.features.pipeline.schemas import (
     PipelineStage2Progress,
     PipelineStage3Progress,
     PipelineStage4Progress,
+    PipelineStage5Progress,
     PipelineStageProgress,
 )
 from app.features.targets.schemas import SocialTargetAccountResponse
@@ -113,5 +114,32 @@ def stage4_progress(
         processed=processed,
         enriched=enriched,
         skipped=skipped,
+        failed=failed,
+    )
+
+
+def stage5_progress(
+    *,
+    batch_size: int | None = None,
+    processed: int | None = None,
+    assigned: int | None = None,
+    pending: int | None = None,
+    low_confidence: int | None = None,
+    clusters: int | None = None,
+    issues_created: int | None = None,
+    issues_updated: int | None = None,
+    rejected_clusters: int | None = None,
+    failed: int | None = None,
+):
+    return PipelineStage5Progress(
+        batch_size=batch_size,
+        processed=processed,
+        assigned=assigned,
+        pending=pending,
+        low_confidence=low_confidence,
+        clusters=clusters,
+        issues_created=issues_created,
+        issues_updated=issues_updated,
+        rejected_clusters=rejected_clusters,
         failed=failed,
     )

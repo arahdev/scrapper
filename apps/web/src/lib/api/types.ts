@@ -17,6 +17,7 @@ export type SocialTargetAccountType =
   | "ACADEMIC"
   | "INFLUENCER"
   | "NGO";
+export type SocialTargetCommentsCrawlMode = "ALL" | "MIN_COMMENT_COUNT";
 export type SocialContentMaturityStatus = "UNKNOWN" | "IMMATURE" | "MATURE";
 
 export type AuthUser = {
@@ -95,6 +96,8 @@ export type SocialTargetAccount = {
   target_url: string;
   is_active?: boolean;
   comments_enabled?: boolean;
+  comments_crawl_mode?: SocialTargetCommentsCrawlMode;
+  comments_min_count?: number | null;
   last_crawled_at?: string | null;
   profile_picture_url?: string | null;
   post_count?: number | null;
@@ -237,6 +240,18 @@ export type PipelineStageProgress = {
     skipped?: number | null;
     failed?: number | null;
   } | null;
+  job_5?: {
+    batch_size?: number | null;
+    processed?: number | null;
+    assigned?: number | null;
+    pending?: number | null;
+    low_confidence?: number | null;
+    clusters?: number | null;
+    issues_created?: number | null;
+    issues_updated?: number | null;
+    rejected_clusters?: number | null;
+    failed?: number | null;
+  } | null;
 };
 
 export type PipelineExecutionSummary = {
@@ -256,6 +271,22 @@ export type PipelineExecutionSummary = {
   new?: number | null;
   processed?: number | null;
   failed?: number | null;
+};
+
+export type PipelineCycleSummary = {
+  cycle_id: string;
+  execution_type: "manual_once" | "scheduled";
+  status: string;
+  started_at: string | null;
+  finished_at: string | null;
+  duration: string | null;
+  target_runs: number;
+  global_jobs: number;
+  total_executions: number;
+  found: number;
+  new: number;
+  processed: number;
+  failed: number;
 };
 
 export type ContentEnrichmentSummary = {
@@ -311,6 +342,7 @@ export type IssueDetectionStep =
   | "cluster_pending_contents"
   | "generate_issues"
   | "generate_cluster_preview_issues"
+  | "merge_issue_backfill"
   | "run_cluster_preview_pipeline"
   | "run_issue_detection_pipeline"
   | "update_issue_lifecycle";
@@ -334,6 +366,14 @@ export type IssueDetectionRunResponse = {
   requested_batch_size: number;
   force_reprocess: boolean;
   backfill_mode: boolean;
+};
+
+export type IssueMergeBackfillResult = {
+  processed_issues: number;
+  candidate_pairs: number;
+  auto_merged: number;
+  do_not_merge: number;
+  failed: number;
 };
 
 export type RejectedClusterSummary = {
@@ -361,6 +401,26 @@ export type IssueDetectionJob = {
 
 export type IssueDetectionJobsResponse = {
   items: IssueDetectionJob[];
+};
+
+export type IssueMergeHistoryItem = {
+  id: number;
+  survivor_issue_id: number;
+  survivor_issue_name: string;
+  survivor_issue_status: string;
+  source_issue_id: number;
+  source_issue_name: string;
+  source_issue_status: string;
+  decision: "AUTO_MERGE" | "MERGE_CANDIDATE" | "DO_NOT_MERGE" | string;
+  merge_score: number | null;
+  shared_case_anchors: string[];
+  conflict_reasons: string[];
+  reason: string | null;
+  created_at: string;
+};
+
+export type IssueMergeHistoryResponse = {
+  items: IssueMergeHistoryItem[];
 };
 
 export type IssueDetectionSummary = {

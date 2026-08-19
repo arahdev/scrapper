@@ -136,6 +136,33 @@ Catatan: langkah manual ini hanya diperlukan untuk setup `venv` lokal. Image Doc
 
 Dokumentasi flow, tabel, env, dan mode backfill untuk feature ini ada di `docs/issue-detection.md`.
 
+#### Test Issue Detection
+
+Untuk test lokal issue detection, pakai virtualenv API yang sudah ada dan set env minimal yang dibutuhkan `Settings`. Di environment ini `pytest` belum tentu terpasang, jadi command paling aman adalah `unittest`:
+
+```bash
+cd apps/api
+env AUTH_JWT_SECRET=test-secret-for-issue-detection-unit-tests \
+  API_CORS_ALLOWED_ORIGINS=http://localhost:3000 \
+  .venv/bin/python -m unittest tests.test_issue_detection
+```
+
+Untuk verifikasi cepat perubahan flow reuse/merge issue tanpa menjalankan seluruh file test:
+
+```bash
+cd apps/api
+env AUTH_JWT_SECRET=test-secret-for-issue-detection-unit-tests \
+  API_CORS_ALLOWED_ORIGINS=http://localhost:3000 \
+  .venv/bin/python -m unittest \
+  tests.test_issue_detection.IssueDetectionMathTests.test_cluster_match_rejects_related_hut_ri_context_for_existing_paskibraka \
+  tests.test_issue_detection.IssueDetectionMathTests.test_cluster_match_reuses_same_parent_earthquake_update \
+  tests.test_issue_detection.IssueDetectionServiceTests.test_generate_cluster_creates_new_issue_when_existing_match_is_only_related_context \
+  tests.test_issue_detection.IssueDetectionServiceTests.test_generate_cluster_reuses_existing_issue_but_rescores_members_against_target_issue \
+  tests.test_issue_detection.IssueDetectionServiceTests.test_generate_cluster_reopens_recent_closed_issue
+```
+
+Jika menjalankan dari root monorepo, gunakan path interpreter `apps/api/.venv/bin/python` dan nama modul `apps.api.tests.test_issue_detection`.
+
 Jalankan FastAPI di terminal pertama:
 
 ```bash
