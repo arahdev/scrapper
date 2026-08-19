@@ -120,8 +120,6 @@ The Docker model builder downloads pinned source models from Hugging Face, expor
 /models/comment-emotion/model-int8.onnx
 ```
 
-The same build caches `intfloat/multilingual-e5-small` through the existing SentenceTransformers loader, so E5 is reused by Job 5 and Job 6 without a runtime model download.
-
 Runtime providers always use local tokenizer/model paths with `local_files_only=True`. Missing or corrupt files fail the step and do not fallback to lexicon or remote download.
 
 Sentiment labels are verified from local config and mapped as:

@@ -6,6 +6,7 @@ import re
 import shutil
 import subprocess
 import sys
+from argparse import ArgumentParser
 from pathlib import Path
 from typing import Any
 
@@ -51,6 +52,10 @@ EMOTION_LABELS = {0: "anger", 1: "fear", 2: "sadness", 3: "joy"}
 
 
 def main() -> None:
+    parser = ArgumentParser(description="Build comment enrichment ONNX INT8 artifacts.")
+    parser.add_argument("model", choices=["sentiment", "emotion"], help="Model artifact to build.")
+    args = parser.parse_args()
+
     work_dir = Path(os.getenv("COMMENT_MODEL_BUILD_WORKDIR", "/tmp/comment-model-build"))
     sentiment_source = work_dir / "comment-sentiment-source"
     sentiment_onnx = work_dir / "comment-sentiment-onnx"
@@ -60,41 +65,61 @@ def main() -> None:
     sentiment_output = Path(os.getenv("COMMENT_SENTIMENT_OUTPUT_DIR", "/models/comment-sentiment"))
     emotion_output = Path(os.getenv("COMMENT_EMOTION_OUTPUT_DIR", "/models/comment-emotion"))
 
-    for path in [sentiment_source, sentiment_onnx, emotion_source, emotion_pytorch, emotion_onnx]:
-        _reset_dir(path)
-    _reset_dir(sentiment_output)
-    _reset_dir(emotion_output)
+    if args.model == "sentiment":
+        for path in [sentiment_source, sentiment_onnx]:
+            _reset_dir(path)
+        _reset_dir(sentiment_output)
+        _build_sentiment(
+            source_dir=sentiment_source,
+            onnx_dir=sentiment_onnx,
+            output_dir=sentiment_output,
+        )
+        return
 
+    for path in [emotion_source, emotion_pytorch, emotion_onnx]:
+        _reset_dir(path)
+    _reset_dir(emotion_output)
+    _build_emotion(
+        source_dir=emotion_source,
+        pytorch_dir=emotion_pytorch,
+        onnx_dir=emotion_onnx,
+        output_dir=emotion_output,
+    )
+
+
+def _build_sentiment(*, source_dir: Path, onnx_dir: Path, output_dir: Path) -> None:
     _download_snapshot(
         repo_id=SENTIMENT_REPO,
         revision=SENTIMENT_REVISION,
         files=SENTIMENT_SOURCE_FILES,
-        target_dir=sentiment_source,
+        target_dir=source_dir,
     )
-    _validate_config_labels(sentiment_source / "config.json", SENTIMENT_LABELS, "sentiment")
-    _export_onnx(sentiment_source, sentiment_onnx)
+    _validate_config_labels(source_dir / "config.json", SENTIMENT_LABELS, "sentiment")
+    _export_onnx(source_dir, onnx_dir)
     _finalize_model(
-        source_dir=sentiment_source,
-        onnx_dir=sentiment_onnx,
-        output_dir=sentiment_output,
+        source_dir=source_dir,
+        onnx_dir=onnx_dir,
+        output_dir=output_dir,
         expected_labels=SENTIMENT_LABELS,
         expected_classes=3,
         model_kind="sentiment",
     )
 
+
+def _build_emotion(*, source_dir: Path, pytorch_dir: Path, onnx_dir: Path, output_dir: Path) -> None:
     _download_snapshot(
         repo_id=EMOTION_REPO,
         revision=EMOTION_REVISION,
         files=EMOTION_SOURCE_FILES,
-        target_dir=emotion_source,
+        target_dir=source_dir,
     )
-    _validate_config_labels(emotion_source / "config.json", EMOTION_LABELS, "emotion")
-    _convert_tf_sequence_classifier(emotion_source, emotion_pytorch)
-    _export_onnx(emotion_pytorch, emotion_onnx)
+    _validate_config_labels(source_dir / "config.json", EMOTION_LABELS, "emotion")
+    _convert_tf_sequence_classifier(source_dir, pytorch_dir)
+    _export_onnx(pytorch_dir, onnx_dir)
     _finalize_model(
-        source_dir=emotion_source,
-        onnx_dir=emotion_onnx,
-        output_dir=emotion_output,
+        source_dir=source_dir,
+        onnx_dir=onnx_dir,
+        output_dir=output_dir,
         expected_labels=EMOTION_LABELS,
         expected_classes=4,
         model_kind="emotion",
