@@ -25,6 +25,13 @@ class Settings(BaseSettings):
     auth_login_max_failures: int = 5
     auth_login_window_minutes: int = 15
     auth_login_lockout_minutes: int = 15
+    auth_totp_issuer: str = "Analytics Console"
+    auth_totp_pending_token_ttl_minutes: int = 10
+    auth_totp_valid_window_steps: int = 1
+    auth_totp_max_failures: int = 5
+    auth_totp_window_minutes: int = 5
+    auth_totp_lockout_minutes: int = 10
+    auth_totp_secret_encryption_key: str = ""
     api_cors_allowed_origins: str = ""
     google_oauth_client_id: str = ""
     google_tokeninfo_timeout_seconds: float = 5.0
@@ -194,6 +201,20 @@ class Settings(BaseSettings):
             raise ValueError("AUTH_LOGIN_WINDOW_MINUTES minimal 1.")
         if self.auth_login_lockout_minutes < 1:
             raise ValueError("AUTH_LOGIN_LOCKOUT_MINUTES minimal 1.")
+        if not self.auth_totp_issuer.strip():
+            raise ValueError("AUTH_TOTP_ISSUER wajib diisi.")
+        if self.auth_totp_pending_token_ttl_minutes < 1:
+            raise ValueError("AUTH_TOTP_PENDING_TOKEN_TTL_MINUTES minimal 1.")
+        if not 0 <= self.auth_totp_valid_window_steps <= 2:
+            raise ValueError("AUTH_TOTP_VALID_WINDOW_STEPS harus berada di rentang 0 sampai 2.")
+        if self.auth_totp_max_failures < 1:
+            raise ValueError("AUTH_TOTP_MAX_FAILURES minimal 1.")
+        if self.auth_totp_window_minutes < 1:
+            raise ValueError("AUTH_TOTP_WINDOW_MINUTES minimal 1.")
+        if self.auth_totp_lockout_minutes < 1:
+            raise ValueError("AUTH_TOTP_LOCKOUT_MINUTES minimal 1.")
+        if self.auth_totp_secret_encryption_key and len(self.auth_totp_secret_encryption_key.strip()) < 16:
+            raise ValueError("AUTH_TOTP_SECRET_ENCRYPTION_KEY minimal 16 karakter jika diisi.")
         if self.google_tokeninfo_timeout_seconds <= 0:
             raise ValueError("GOOGLE_TOKENINFO_TIMEOUT_SECONDS harus lebih besar dari 0.")
         if self.pipeline_auto_interval_hours < 1:

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from datetime import datetime
+from typing import Literal
 from uuid import UUID
 
 from pydantic import BaseModel, Field
@@ -31,6 +32,8 @@ class AuthUserResponse(BaseModel):
     role: str
     status: str = "ACTIVE"
     is_active: bool
+    totp_enabled: bool = False
+    totp_verified_at: datetime | None = None
     last_login_at: datetime | None
     created_at: datetime
     updated_at: datetime
@@ -47,6 +50,28 @@ class AuthTokenResponse(BaseModel):
     expires_at: datetime
     refresh_expires_at: datetime
     user: AuthUserResponse
+
+
+class AuthTwoFactorRequiredResponse(BaseModel):
+    two_factor_required: Literal[True] = True
+    challenge: Literal["setup", "verify"]
+    two_factor_token: str
+    expires_at: datetime
+    user: AuthUserResponse
+
+
+AuthLoginResponse = AuthTokenResponse | AuthTwoFactorRequiredResponse
+
+
+class AuthTotpSetupResponse(BaseModel):
+    provisioning_uri: str
+    manual_setup_key: str
+    issuer: str
+    account_name: str
+
+
+class AuthTotpVerifyRequest(BaseModel):
+    code: str = Field(min_length=1, max_length=16)
 
 
 class AuthLogoutRequest(BaseModel):

@@ -16,24 +16,40 @@ from app.repositories import user_repository
 from app.features.auth import repository as auth_repository
 from app.features.auth.schemas import (
     AuthBootstrapRequest,
+    AuthLoginResponse,
     AuthLoginRequest,
     AuthRefreshRequest,
     AuthTokenResponse,
+    AuthTotpSetupResponse,
+    AuthTotpVerifyRequest,
+    AuthTwoFactorRequiredResponse,
     AuthUserResponse,
     GoogleLoginRequest,
 )
 from app.features.auth.security import (
+    TotpSecretError,
+    build_totp_provisioning_uri,
     create_access_token,
+    create_two_factor_token,
+    decrypt_totp_secret,
+    encrypt_totp_secret,
     generate_refresh_token,
+    generate_totp_secret,
     hash_password,
     hash_refresh_token,
     refresh_token_expires_at,
+    verify_totp_code,
     verify_password,
 )
 from app.features.auth.login_throttle import (
     ensure_login_allowed,
     record_login_failure,
     reset_login_failures,
+)
+from app.features.auth.totp_throttle import (
+    ensure_totp_allowed,
+    record_totp_failure,
+    reset_totp_failures,
 )
 
 EMAIL_PATTERN = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
@@ -70,11 +86,17 @@ def validate_password_strength(password: str) -> None:
         )
 
 
-def _issue_session(user: AuthUserResponse) -> tuple[AuthTokenResponse, UUID]:
+def _requires_admin_totp(user: AuthUserResponse) -> bool:
+    return user.role.strip().lower() == "admin"
+
+
+def _issue_session(user: AuthUserResponse, *, totp_verified: bool | None = None) -> tuple[AuthTokenResponse, UUID]:
+    is_totp_verified = bool(totp_verified) if totp_verified is not None else not _requires_admin_totp(user)
     access_token, expires_at = create_access_token(
         subject=str(user.id),
         email=user.email,
         role=user.role,
+        extra_claims={"totp_verified": is_totp_verified},
     )
     refresh_token = generate_refresh_token()
     refresh_expires_at = refresh_token_expires_at()
@@ -82,6 +104,7 @@ def _issue_session(user: AuthUserResponse) -> tuple[AuthTokenResponse, UUID]:
         user_id=user.id,
         token_hash=hash_refresh_token(refresh_token),
         expires_at=refresh_expires_at,
+        totp_verified=is_totp_verified,
     )
     return (
         AuthTokenResponse(
@@ -92,6 +115,25 @@ def _issue_session(user: AuthUserResponse) -> tuple[AuthTokenResponse, UUID]:
             user=user,
         ),
         refresh_token_id,
+    )
+
+
+def _issue_two_factor_challenge(
+    user: AuthUserResponse,
+    *,
+    challenge: str,
+) -> AuthTwoFactorRequiredResponse:
+    two_factor_token, expires_at = create_two_factor_token(
+        subject=str(user.id),
+        email=user.email,
+        role=user.role,
+        challenge=challenge,
+    )
+    return AuthTwoFactorRequiredResponse(
+        challenge=challenge,
+        two_factor_token=two_factor_token,
+        expires_at=expires_at,
+        user=user,
     )
 
 
@@ -122,7 +164,7 @@ def _invalid_login_exception() -> HTTPException:
     )
 
 
-def authenticate_user(payload: AuthLoginRequest, *, client_ip: str | None = None) -> AuthTokenResponse:
+def authenticate_user(payload: AuthLoginRequest, *, client_ip: str | None = None) -> AuthLoginResponse:
     ensure_login_allowed(payload.email, client_ip)
     email = normalize_email(payload.email)
     user_record = user_repository.get_user_by_email(email)
@@ -144,6 +186,10 @@ def authenticate_user(payload: AuthLoginRequest, *, client_ip: str | None = None
         raise _invalid_login_exception()
 
     reset_login_failures(email, client_ip)
+    if _requires_admin_totp(user):
+        challenge = "verify" if user.totp_enabled else "setup"
+        return _issue_two_factor_challenge(user, challenge=challenge)
+
     user = user_repository.update_last_login_at(user.id) or user
     response, _ = _issue_session(user)
     return response
@@ -163,6 +209,154 @@ def authenticate_google_user(payload: GoogleLoginRequest) -> AuthTokenResponse:
             detail="User tidak aktif.",
         )
     response, _ = _issue_session(user)
+    return response
+
+
+def _invalid_totp_exception() -> HTTPException:
+    return HTTPException(
+        status_code=status.HTTP_401_UNAUTHORIZED,
+        detail="Kode OTP salah atau sudah kedaluwarsa.",
+        headers={"WWW-Authenticate": "Bearer"},
+    )
+
+
+def _ensure_totp_admin(user: AuthUserResponse) -> None:
+    if not _requires_admin_totp(user):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="2FA hanya diterapkan untuk dashboard operasional admin.",
+        )
+
+
+def _load_totp_state(user: AuthUserResponse) -> dict[str, object]:
+    state = user_repository.get_user_totp_state(user.id)
+    if state is None or not state["is_active"]:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="User tidak aktif atau tidak ditemukan.",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+    return state
+
+
+def _decrypt_totp_secret_or_error(encrypted_secret: str) -> str:
+    try:
+        return decrypt_totp_secret(encrypted_secret)
+    except TotpSecretError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Konfigurasi 2FA tidak dapat dibaca.",
+        ) from exc
+
+
+def _record_invalid_totp(user: AuthUserResponse, client_ip: str | None) -> None:
+    locked_until = record_totp_failure(user.id, client_ip)
+    if locked_until:
+        from app.features.auth.totp_throttle import _totp_lockout_exception
+
+        raise _totp_lockout_exception(locked_until)
+    raise _invalid_totp_exception()
+
+
+def start_totp_setup(user: AuthUserResponse) -> AuthTotpSetupResponse:
+    _ensure_totp_admin(user)
+    state = _load_totp_state(user)
+    if state["totp_enabled"]:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Authenticator sudah aktif untuk user ini.",
+        )
+
+    encrypted_secret = state.get("totp_secret")
+    if isinstance(encrypted_secret, str) and encrypted_secret.strip():
+        try:
+            secret = decrypt_totp_secret(encrypted_secret)
+        except TotpSecretError:
+            secret = generate_totp_secret()
+            user_repository.save_user_totp_secret(user.id, encrypt_totp_secret(secret))
+    else:
+        secret = generate_totp_secret()
+        user_repository.save_user_totp_secret(user.id, encrypt_totp_secret(secret))
+
+    issuer = settings.auth_totp_issuer.strip()
+    account_name = user.email
+    return AuthTotpSetupResponse(
+        provisioning_uri=build_totp_provisioning_uri(
+            secret=secret,
+            account_name=account_name,
+            issuer=issuer,
+        ),
+        manual_setup_key=secret,
+        issuer=issuer,
+        account_name=account_name,
+    )
+
+
+def verify_totp_setup(
+    user: AuthUserResponse,
+    payload: AuthTotpVerifyRequest,
+    *,
+    client_ip: str | None = None,
+) -> AuthTokenResponse:
+    _ensure_totp_admin(user)
+    ensure_totp_allowed(user.id, client_ip)
+    state = _load_totp_state(user)
+    if state["totp_enabled"]:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Authenticator sudah aktif untuk user ini.",
+        )
+
+    encrypted_secret = state.get("totp_secret")
+    if not isinstance(encrypted_secret, str) or not encrypted_secret.strip():
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Setup Authenticator belum dimulai.",
+        )
+
+    secret = _decrypt_totp_secret_or_error(encrypted_secret)
+    if not verify_totp_code(secret, payload.code):
+        _record_invalid_totp(user, client_ip)
+
+    reset_totp_failures(user.id, client_ip)
+    activated_user = user_repository.activate_user_totp(user.id)
+    if activated_user is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User tidak ditemukan.")
+    auth_repository.revoke_refresh_tokens_for_user(user.id)
+    activated_user = user_repository.update_last_login_at(user.id) or activated_user
+    response, _ = _issue_session(activated_user, totp_verified=True)
+    return response
+
+
+def verify_totp_login(
+    user: AuthUserResponse,
+    payload: AuthTotpVerifyRequest,
+    *,
+    client_ip: str | None = None,
+) -> AuthTokenResponse:
+    _ensure_totp_admin(user)
+    ensure_totp_allowed(user.id, client_ip)
+    state = _load_totp_state(user)
+    if not state["totp_enabled"]:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Setup Authenticator wajib diselesaikan terlebih dahulu.",
+        )
+
+    encrypted_secret = state.get("totp_secret")
+    if not isinstance(encrypted_secret, str) or not encrypted_secret.strip():
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Konfigurasi 2FA belum lengkap.",
+        )
+
+    secret = _decrypt_totp_secret_or_error(encrypted_secret)
+    if not verify_totp_code(secret, payload.code):
+        _record_invalid_totp(user, client_ip)
+
+    reset_totp_failures(user.id, client_ip)
+    verified_user = user_repository.update_last_login_at(user.id) or user
+    response, _ = _issue_session(verified_user, totp_verified=True)
     return response
 
 
@@ -252,7 +446,15 @@ def refresh_auth_session(
         )
 
     user = get_user_for_subject(str(token_record["user_id"]))
-    response, replacement_token_id = _issue_session(user)
+    session_totp_verified = bool(token_record.get("totp_verified"))
+    if _requires_admin_totp(user) and user.totp_enabled and not session_totp_verified:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Verifikasi 2FA wajib diselesaikan sebelum memperbarui session.",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+
+    response, replacement_token_id = _issue_session(user, totp_verified=session_totp_verified)
     auth_repository.replace_refresh_token(
         token_id=token_record["id"],
         replacement_token_id=replacement_token_id,
