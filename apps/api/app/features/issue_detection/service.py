@@ -63,6 +63,7 @@ from app.repositories.issue_detection_repository import (
     update_cluster_preview_run_status,
     update_issue_lifecycle_statuses,
 )
+from app.services.embedding import EmbeddingServiceError, encode_texts as encode_embedding_texts
 
 PROMPT_PATH = Path(__file__).resolve().with_name("prompt.txt")
 logger = logging.getLogger(__name__)
@@ -192,7 +193,6 @@ class IssueCluster:
     preview_status: str = "PREVIEW"
 
 
-_embedding_model: Any | None = None
 _BOILERPLATE_PATTERNS = [
     r"warning[:\-\s].*$",
     r"perhatian[:\-\s].*$",
@@ -1963,36 +1963,15 @@ def _choose_merge_survivor(left: dict[str, Any], right: dict[str, Any]) -> tuple
 
 
 def _encode_texts(texts: list[str]) -> list[list[float]]:
-    global _embedding_model
-    if _embedding_model is None:
-        logger.warning(
-            "Issue detection embedding model loading: model=%s device=cpu",
-            settings.issue_detection_embedding_model,
+    try:
+        return encode_embedding_texts(
+            texts,
+            model_name=settings.issue_detection_embedding_model,
+            batch_size=settings.issue_detection_embedding_batch_size,
+            log_prefix="Issue detection embedding",
         )
-        try:
-            from sentence_transformers import SentenceTransformer
-        except ImportError as exc:
-            raise IssueDetectionError("sentence-transformers belum terpasang.") from exc
-        _embedding_model = SentenceTransformer(settings.issue_detection_embedding_model, device="cpu")
-        logger.warning(
-            "Issue detection embedding model loaded: model=%s device=cpu",
-            settings.issue_detection_embedding_model,
-        )
-
-    logger.warning(
-        "Issue detection embedding encode started: text_count=%s batch_size=%s",
-        len(texts),
-        settings.issue_detection_embedding_batch_size,
-    )
-    vectors = _embedding_model.encode(
-        texts,
-        batch_size=settings.issue_detection_embedding_batch_size,
-        normalize_embeddings=True,
-        convert_to_numpy=True,
-        show_progress_bar=False,
-    )
-    logger.warning("Issue detection embedding encode finished: text_count=%s", len(texts))
-    return [[float(value) for value in vector] for vector in vectors.tolist()]
+    except EmbeddingServiceError as exc:
+        raise IssueDetectionError(str(exc)) from exc
 
 
 def _build_issue_cluster_view(contents: list[dict[str, Any]]) -> dict[str, Any] | None:

@@ -122,12 +122,23 @@ class PipelineStage5Progress(BaseModel):
     failed: int | None = None
 
 
+class PipelineStage6Progress(BaseModel):
+    selected: int | None = None
+    processed: int | None = None
+    failed: int | None = None
+    pending: int | None = None
+    progress_percentage: float | None = None
+    current_step: str | None = None
+    run_mode: str | None = None
+
+
 class PipelineStageProgress(BaseModel):
     job_1: PipelineStage1Progress | None = None
     job_2: PipelineStage2Progress | None = None
     job_3: PipelineStage3Progress | None = None
     job_4: PipelineStage4Progress | None = None
     job_5: PipelineStage5Progress | None = None
+    job_6: PipelineStage6Progress | None = None
 
 
 class PipelineExecutionSummary(BaseModel):

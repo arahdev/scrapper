@@ -186,6 +186,7 @@ Jika `published_at` masih kosong saat scheduling detail:
 Setelah `Job 3` sukses:
 
 - upsert data ke `social_comments`
+- skip row hasil worker dengan `comment_text` kosong, `null`, atau hanya whitespace
 - hitung total komentar unik yang tersimpan sebagai `comments_collected_count`
 - set `last_comment_crawled_at = now()`
 - hitung `next_comment_crawl_at` baru berdasarkan umur content

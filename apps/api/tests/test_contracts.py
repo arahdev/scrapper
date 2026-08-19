@@ -1171,6 +1171,42 @@ class CommentPersistenceTests(unittest.TestCase):
         self.assertEqual(comment_args[6], "https://cdn.example.com/alice.jpg")
         connection.commit.assert_called_once()
 
+    @patch("app.repositories.content_repository.require_social_platform")
+    @patch("app.repositories.content_repository.db_connection")
+    def test_upsert_comments_skips_empty_comment_text(self, db_connection, require_social_platform) -> None:
+        connection = MagicMock()
+        cursor = MagicMock()
+        db_connection.return_value.__enter__.return_value = connection
+        connection.cursor.return_value.__enter__.return_value = cursor
+        require_social_platform.return_value = MagicMock(platform_code="IG")
+        cursor.fetchone.return_value = (0,)
+
+        metrics = upsert_comments(
+            platform="instagram",
+            content_id=12,
+            rows=[
+                {
+                    "username": "alice",
+                    "comment_text": "   ",
+                    "comment_external_id": "comment-1",
+                },
+                {
+                    "username": "bob",
+                    "comment_text": None,
+                    "comment_external_id": "comment-2",
+                },
+            ],
+            label_map={},
+        )
+
+        self.assertEqual(metrics["processed"], 0)
+        self.assertEqual(metrics["collected_comments"], 0)
+        self.assertEqual(metrics["failed"], 0)
+        executed_sql = "\n".join(call_args[0][0].lower() for call_args in cursor.execute.call_args_list)
+        self.assertNotIn("insert into social_user", executed_sql)
+        self.assertNotIn("insert into social_comments", executed_sql)
+        connection.commit.assert_called_once()
+
 
 class PostDetailPersistenceTests(unittest.TestCase):
     @patch("app.repositories.content_repository.require_social_platform")

@@ -1,9 +1,10 @@
-# Content, AI Enrichment, dan Issue Detection Data
+# Content, AI Enrichment, Comment Enrichment, dan Issue Detection Data
 
 Dokumen ini khusus membahas bentuk data untuk tiga area yang paling sering dilihat database manager:
 
 - hasil crawling content dan komentar
 - hasil AI enrichment
+- hasil comment enrichment
 - hasil issue detection
 
 Contoh data di bawah adalah fiktif, tetapi mengikuti bentuk kolom yang dipakai aplikasi. Nilai embedding dipendekkan karena real value berupa array numerik panjang.
@@ -15,23 +16,27 @@ social_target_accounts
         |
         v
 social_contents
-        |----------------------.
-        v                      v
-social_comments          social_content_enrichments
-        |                      |
-        v                      v
-social_user        social_content_embeddings
-                               |
-                               v
-                 social_content_issue_assignments
-                               |
-                               v
-                         social_issues
+        |-> social_comments
+        |      |-> social_user
+        |      `-> social_comment_enrichments
+        |
+        `-> social_content_enrichments
+                  |
+                  v
+           social_content_embeddings
+                  |
+                  v
+      social_content_issue_assignments
+                  |
+                  v
+            social_issues
 ```
 
-Tabel cluster preview dan audit issue detection berada di samping flow utama:
+Tabel audit dan cluster preview berada di samping flow utama:
 
 ```text
+comment_enrichment_jobs
+
 issue_detection_jobs
         |
         v
@@ -56,6 +61,7 @@ Satu akun media Instagram dicrawl. Worker menemukan post tentang putusan kasus t
 4. issue detection membuat embedding di `social_content_embeddings`
 5. content diassign ke issue di `social_content_issue_assignments`
 6. issue operasional tersimpan di `social_issues`
+7. komentar yang punya teks dianalisis untuk sentiment, emotion, dan embedding komentar di `social_comment_enrichments`
 
 ## 1. Hasil Crawling Content
 
@@ -190,6 +196,7 @@ Cara membaca data:
 - `content_id` adalah penghubung utama ke post.
 - `comment_external_id` unik per content.
 - Jika `social_user_id` null, komentar tetap valid. Artinya normalisasi user belum tersedia atau username kosong.
+- Job 3 tidak menyimpan row komentar jika `comment_text` kosong, `null`, atau hanya whitespace.
 
 ### `social_user`
 
@@ -212,7 +219,7 @@ Cara membaca data:
 - `social_user` bukan user aplikasi. User aplikasi ada di `app_users`.
 - Row ini berasal dari data publik platform sosial yang ditemukan saat crawl komentar.
 
-## 2. AI Enrichment
+## 2. Content AI Enrichment
 
 AI enrichment membaca `social_contents.caption_clean`. Output-nya disimpan di `social_content_enrichments`.
 
@@ -320,7 +327,121 @@ Cara membaca data:
 - `FAILED` berarti ada error teknis/parse/LLM dan dapat diproses ulang.
 - `PROCESSING` terlalu lama biasanya dianggap stale oleh aplikasi dan bisa diklaim ulang.
 
-## 3. Issue Detection
+## 3. Comment Enrichment
+
+Comment enrichment membaca `social_comments.comment_text`. Output-nya disimpan di `social_comment_enrichments`.
+
+Job ini hanya memilih komentar dengan teks nyata:
+
+```sql
+c.comment_text is not null
+and btrim(c.comment_text) <> ''
+```
+
+### `social_comment_enrichments`
+
+Fungsi:
+
+- Menyimpan hasil enrichment per komentar.
+- Satu `comment_id` hanya punya satu row enrichment.
+- Setiap step punya status independen agar retry bisa dilakukan per step.
+
+Contoh row:
+
+| Kolom | Contoh nilai | Arti |
+| --- | --- | --- |
+| `id` | `9101` | ID enrichment komentar |
+| `comment_id` | `9001` | Link ke `social_comments.id` |
+| `sentiment` | `POSITIVE` | Label sentiment: `POSITIVE`, `NEUTRAL`, atau `NEGATIVE` |
+| `sentiment_score` | `0.8712` | Confidence sentiment |
+| `sentiment_model` | `tyqiangz/indobert-lite-large-p2-smsa` | Model sentiment |
+| `sentiment_status` | `DONE` | Status step sentiment |
+| `emotion` | `JOY` | Label emotion hasil mapping |
+| `emotion_score` | `0.7344` | Confidence emotion |
+| `emotion_model` | `celine/emotion-detection_indobenchmark-indobert-lite-base-p1` | Model emotion |
+| `emotion_status` | `DONE` | Status step emotion |
+| `embedding_model` | `intfloat/multilingual-e5-small` | Model embedding komentar |
+| `embedding_status` | `DONE` | Status step embedding |
+| `embedding` | `[0.018, -0.012, ..., 0.031]` | Vector embedding komentar, dipendekkan |
+| `enrichment_version` | `comment-enrichment-v2` | Versi logic enrichment komentar |
+| `processed_at` | `2026-08-18 12:08:00+07` | Waktu terakhir step selesai |
+
+Contoh bentuk SQL row:
+
+```sql
+insert into social_comment_enrichments (
+    comment_id,
+    sentiment,
+    sentiment_score,
+    sentiment_model,
+    sentiment_status,
+    emotion,
+    emotion_score,
+    emotion_model,
+    emotion_status,
+    embedding,
+    embedding_model,
+    embedding_status,
+    enrichment_version,
+    processed_at
+) values (
+    9001,
+    'POSITIVE',
+    0.8712,
+    'tyqiangz/indobert-lite-large-p2-smsa',
+    'DONE',
+    'JOY',
+    0.7344,
+    'celine/emotion-detection_indobenchmark-indobert-lite-base-p1',
+    'DONE',
+    array[0.018, -0.012, 0.031]::double precision[],
+    'intfloat/multilingual-e5-small',
+    'DONE',
+    'comment-enrichment-v2',
+    '2026-08-18 12:08:00+07'
+);
+```
+
+Cara membaca data:
+
+- Status step adalah `PENDING`, `PROCESSING`, `DONE`, atau `FAILED`.
+- `sentiment_error_message`, `emotion_error_message`, dan `embedding_error_message` menyimpan error per step.
+- `NEUTRAL` pada emotion bisa berasal dari threshold synthetic jika confidence emotion asli terlalu rendah.
+- `embedding` komentar bisa besar seperti embedding content, jadi perhatikan ukuran backup/storage.
+
+### `comment_enrichment_jobs`
+
+Fungsi:
+
+- Audit job global Comment Enrichment.
+- Mencatat progress run manual dan auto pipeline.
+- Menjaga agar hanya satu job queued/running aktif pada satu waktu.
+
+Contoh row sukses:
+
+| Kolom | Contoh nilai | Arti |
+| --- | --- | --- |
+| `job_id` | `6c1d0000-1111-4444-9999-120000000003` | ID job |
+| `celery_task_id` | `celery-comment-123` | ID task Celery |
+| `platform` | `instagram` | Platform |
+| `run_mode` | `AUTO` | `AUTO` atau `MANUAL` |
+| `status` | `SUCCEEDED` | Status job |
+| `current_step` | `completed` | Step terakhir |
+| `requested_steps` | `{sentiment,emotion,embedding}` | Step yang diminta |
+| `max_items` | `300` | Limit kandidat dalam run |
+| `selected_count` | `300` | Komentar yang diklaim |
+| `processed_count` | `300` | Komentar/step yang berhasil diproses |
+| `failed_count` | `0` | Jumlah gagal |
+| `progress_percentage` | `100.00` | Progress job |
+| `result_json` | `{"processed": 300}` | Ringkasan hasil |
+
+Cara membaca data:
+
+- `FAILED` berarti job gagal secara teknis; cek `error_message`.
+- Detail hasil per komentar tetap ada di `social_comment_enrichments`.
+- Untuk retry, aplikasi bisa menjalankan ulang step gagal tanpa mengulang semua step yang sudah `DONE`.
+
+## 4. Issue Detection
 
 Issue detection hanya memakai content yang sudah selesai enrichment dan relevan:
 
@@ -458,7 +579,7 @@ Cara membaca data:
 - Kandidat ambigu: `assignment_status = 'LOW_CONFIDENCE'`.
 - Assignment bersifat versioned. Satu content hanya punya satu row per `assignment_version`.
 
-## 4. Cluster Preview
+## 5. Cluster Preview
 
 Cluster preview dipakai saat issue detection menemukan calon issue, tetapi operator/LLM perlu memvalidasi sebelum issue dibuat.
 
@@ -533,7 +654,7 @@ Cara membaca cluster preview:
 - `social_issue_cluster_snapshot_members` = daftar content di dalam calon issue tersebut.
 - Jika snapshot `REJECTED`, lihat `rejection_reason`.
 
-## 5. Audit Merge Issue
+## 6. Audit Merge Issue
 
 ### `social_issue_merge_history`
 
@@ -572,7 +693,7 @@ Cara membaca data:
 - `MERGE_CANDIDATE` berarti butuh validasi LLM/operator dan belum tentu dieksekusi.
 - `DO_NOT_MERGE` menjadi guard agar pair yang sama tidak auto-merge di run berikutnya.
 
-## 6. Audit Job Issue Detection
+## 7. Audit Job Issue Detection
 
 ### `issue_detection_jobs`
 
@@ -617,7 +738,7 @@ Cara membaca data:
 - Cluster yang ditolak LLM bisa tetap muncul di job `SUCCEEDED` melalui `result_json.rejected_clusters`.
 - `input_token_count` dan `output_token_count` membantu memantau biaya LLM.
 
-## 7. Contoh State Berdasarkan Tahap
+## 8. Contoh State Berdasarkan Tahap
 
 ### Baru selesai Job 1 discovery
 
@@ -688,7 +809,21 @@ Makna:
 - Content sudah resmi masuk issue.
 - Untuk melihat detail issue, join ke `social_issues`.
 
-## 8. Query Praktis
+### Selesai comment enrichment
+
+```text
+social_comment_enrichments.sentiment_status = DONE
+social_comment_enrichments.emotion_status = DONE
+social_comment_enrichments.embedding_status = DONE
+social_comment_enrichments.enrichment_version = comment-enrichment-v2
+```
+
+Makna:
+
+- Komentar sudah punya sentiment, emotion, dan embedding.
+- Comment enrichment tidak mengubah status issue detection content.
+
+## 9. Query Praktis
 
 ### Melihat content dan enrichment
 
@@ -712,6 +847,34 @@ left join social_content_enrichments e
     on e.social_content_id = c.id
 where c.platform = 'instagram'
 order by c.published_at desc nulls last, c.id desc
+limit 50;
+```
+
+### Melihat hasil comment enrichment
+
+```sql
+select
+    c.id as comment_id,
+    c.content_id,
+    c.username,
+    c.comment_text,
+    e.sentiment,
+    e.sentiment_score,
+    e.sentiment_status,
+    e.emotion,
+    e.emotion_score,
+    e.emotion_status,
+    e.embedding_model,
+    e.embedding_status,
+    e.enrichment_version,
+    e.processed_at
+from social_comments c
+left join social_comment_enrichments e
+    on e.comment_id = c.id
+where c.platform = 'instagram'
+  and c.comment_text is not null
+  and btrim(c.comment_text) <> ''
+order by c.id desc
 limit 50;
 ```
 
@@ -784,7 +947,7 @@ where run.platform = 'instagram'
 order by run.created_at desc, snap.id, member.social_content_id;
 ```
 
-## 9. Pola Troubleshooting Data
+## 10. Pola Troubleshooting Data
 
 Content tidak muncul di analytics:
 
@@ -811,4 +974,11 @@ Jumlah komentar berbeda dengan platform:
 
 - `social_contents.comment_count` adalah angka dari metadata platform.
 - `social_contents.comments_collected_count` adalah komentar yang benar-benar tersimpan.
-- Selisih bisa terjadi karena limit crawl, komentar private/deleted, retry berhenti, atau `comments_crawl_mode`.
+- Selisih bisa terjadi karena limit crawl, komentar private/deleted, retry berhenti, `comments_crawl_mode`, atau row hasil worker dengan `comment_text` kosong yang diskip Job 3.
+
+Comment enrichment tidak memproses komentar:
+
+- Cek `social_comments.comment_text` tidak `null` dan bukan whitespace.
+- Cek status di `social_comment_enrichments`: `sentiment_status`, `emotion_status`, dan `embedding_status`.
+- Cek `comment_enrichment_jobs.status`, `current_step`, `error_message`, dan `result_json`.
+- Cek konfigurasi provider/model di env, terutama path ONNX lokal dan tokenizer lokal.

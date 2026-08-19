@@ -271,6 +271,15 @@ export type PipelineStageProgress = {
     rejected_clusters?: number | null;
     failed?: number | null;
   } | null;
+  job_6?: {
+    selected?: number | null;
+    processed?: number | null;
+    failed?: number | null;
+    pending?: number | null;
+    progress_percentage?: number | null;
+    current_step?: string | null;
+    run_mode?: string | null;
+  } | null;
 };
 
 export type PipelineExecutionSummary = {
@@ -353,6 +362,101 @@ export type ContentEnrichmentRunResponse = ContentEnrichmentStatus & {
   queued: boolean;
   requested_batches: number;
   batch_size: number;
+};
+
+export type CommentEnrichmentStep = "sentiment" | "emotion" | "embedding";
+export type CommentEnrichmentStepStatus = "PENDING" | "PROCESSING" | "DONE" | "FAILED";
+
+export type CommentEnrichmentStepBreakdown = {
+  pending: number;
+  done: number;
+  failed: number;
+};
+
+export type CommentEnrichmentSummary = {
+  total_comments: number;
+  pending_enrichment: number;
+  processed: number;
+  failed: number;
+  sentiment: CommentEnrichmentStepBreakdown;
+  emotion: CommentEnrichmentStepBreakdown;
+  embedding: CommentEnrichmentStepBreakdown;
+};
+
+export type CommentEnrichmentJobStatus = {
+  job_id: string;
+  celery_task_id?: string | null;
+  platform: PlatformName;
+  run_mode: "AUTO" | "MANUAL";
+  status: "QUEUED" | "RUNNING" | "SUCCEEDED" | "FAILED";
+  current_step?: string | null;
+  processed: number;
+  selected: number;
+  failed: number;
+  progress_percentage: number;
+  requested_steps: CommentEnrichmentStep[];
+  max_items: number;
+  force_reprocess: boolean;
+  retry_failed: boolean;
+  started_at?: string | null;
+  finished_at?: string | null;
+  duration?: string | null;
+  error_message?: string | null;
+};
+
+export type CommentEnrichmentItem = {
+  comment_id: number;
+  content_id: number;
+  username?: string | null;
+  comment_text?: string | null;
+  sentiment?: "POSITIVE" | "NEUTRAL" | "NEGATIVE" | null;
+  sentiment_score?: number | null;
+  sentiment_model?: string | null;
+  sentiment_status: CommentEnrichmentStepStatus;
+  sentiment_error_message?: string | null;
+  emotion?: string | null;
+  emotion_score?: number | null;
+  emotion_model?: string | null;
+  emotion_status: CommentEnrichmentStepStatus;
+  emotion_error_message?: string | null;
+  embedding_model?: string | null;
+  embedding_status: CommentEnrichmentStepStatus;
+  embedding_error_message?: string | null;
+  enrichment_version?: string | null;
+  processed_at?: string | null;
+  updated_at?: string | null;
+};
+
+export type CommentEnrichmentStatus = {
+  platform: PlatformName;
+  summary: CommentEnrichmentSummary;
+  current_job?: CommentEnrichmentJobStatus | null;
+  recent_items: CommentEnrichmentItem[];
+};
+
+export type CommentEnrichmentStatisticsResponse = {
+  platform: PlatformName;
+  summary: CommentEnrichmentSummary;
+};
+
+export type CommentEnrichmentRunPayload = {
+  platform: PlatformName;
+  max_items: number;
+  steps: CommentEnrichmentStep[];
+  force_reprocess: boolean;
+};
+
+export type CommentEnrichmentRunResponse = {
+  task_id: string;
+  job_id: string;
+  queued: boolean;
+  run_mode: "AUTO" | "MANUAL";
+  requested_max_items: number;
+  requested_steps: CommentEnrichmentStep[];
+  force_reprocess: boolean;
+  retry_failed: boolean;
+  summary: CommentEnrichmentSummary;
+  current_job?: CommentEnrichmentJobStatus | null;
 };
 
 export type IssueDetectionStep =

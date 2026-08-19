@@ -234,6 +234,17 @@ def run_pipeline_issue_detection_task(self, platform: str, cycle_id: str, job_id
         finished_at=finished_at,
         duration=format_duration(started_at, finished_at),
     )
+    try:
+        from app.services.pipeline.execution import try_finalize_comment_enrichment_cycle
+
+        try_finalize_comment_enrichment_cycle(UUID(cycle_id), platform)
+    except Exception:
+        logger.exception(
+            "Pipeline comment enrichment dispatch failed after issue detection success: cycle_id=%s job_id=%s platform=%s",
+            cycle_id,
+            job_id,
+            platform,
+        )
     return {
         "cycle_id": cycle_id,
         "job_id": job_id,

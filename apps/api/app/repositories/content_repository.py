@@ -707,9 +707,9 @@ def upsert_comments(
         with connection.cursor() as cursor:
             for row in rows:
                 comment_text = field(row, "comment_text", "content")
-                username = field(row, "username")
-                if not comment_text and not username:
+                if not comment_text:
                     continue
+                username = field(row, "username")
                 processed += 1
                 comment_url = field(row, "comment_url")
                 comment_external_id = field(row, "comment_external_id")
@@ -761,7 +761,7 @@ def upsert_comments(
                             field(row, "parent_comment_id"),
                             username or None,
                             username_picture_url,
-                            comment_text or None,
+                            comment_text,
                             _to_int(field(row, "like_count", "likes")),
                             _to_int(field(row, "reply_count", "replies")),
                             _to_datetime(field(row, "commented_at", "posted_at")),
