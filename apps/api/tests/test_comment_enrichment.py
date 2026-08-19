@@ -1,10 +1,28 @@
+import json
+import tempfile
 import unittest
-from unittest.mock import patch
+from pathlib import Path
+from unittest.mock import Mock, patch
 
-from app.features.comment_enrichment.emotion import LexiconEmotionProvider
-from app.features.comment_enrichment.schemas import CommentEnrichmentRunRequest
-from app.features.comment_enrichment.sentiment import LexiconSentimentProvider
-from app.features.comment_enrichment.service import default_comment_enrichment_steps
+from app.features.comment_enrichment.emotion import (
+    EmotionResult,
+    emotion_result_from_prediction,
+)
+from app.features.comment_enrichment.onnx_text_classification import (
+    ClassificationPrediction,
+    classify_logits,
+    normalize_comment_text,
+    validate_expected_labels,
+)
+from app.features.comment_enrichment.schemas import (
+    CommentEnrichmentRunRequest,
+    CommentEnrichmentSummary,
+)
+from app.features.comment_enrichment.sentiment import OnnxSentimentProvider, SentimentResult
+from app.features.comment_enrichment.service import (
+    default_comment_enrichment_steps,
+    run_comment_enrichment,
+)
 from app.features.pipeline.schemas import PipelineStageProgress
 from app.services.pipeline.helpers import stage6_progress
 
@@ -35,29 +53,200 @@ class CommentEnrichmentSchemaTests(unittest.TestCase):
 
 
 class CommentEnrichmentProviderTests(unittest.TestCase):
-    def test_lexicon_sentiment_provider_labels_negative_text(self) -> None:
-        provider = LexiconSentimentProvider(model_name="test-sentiment")
+    def test_sentiment_mapping_follows_local_config(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            config_path = _write_config(
+                Path(tmp),
+                {"0": "positive", "1": "neutral", "2": "negative"},
+            )
 
-        result = provider.predict(["Pelayanan buruk dan sangat mengecewakan"])[0]
+            labels = validate_expected_labels(
+                config_path,
+                expected_labels={0: "POSITIVE", 1: "NEUTRAL", 2: "NEGATIVE"},
+                model_kind="sentiment",
+            )
+            prediction = classify_logits([5.0, 1.0, 0.0], labels)
 
-        self.assertEqual(result.sentiment, "NEGATIVE")
-        self.assertGreater(result.sentiment_score, 0.5)
-        self.assertEqual(result.sentiment_model, "test-sentiment")
+            self.assertEqual(prediction.label, "POSITIVE")
+            self.assertGreater(prediction.score, 0.9)
 
-    def test_lexicon_emotion_provider_labels_fear_text(self) -> None:
-        provider = LexiconEmotionProvider(model_name="test-emotion")
+    def test_emotion_mapping_and_neutral_threshold(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            config_path = _write_config(
+                Path(tmp),
+                {"0": "anger", "1": "fear", "2": "sadness", "3": "joy"},
+            )
 
-        result = provider.predict(["Warga cemas dan takut melihat situasi ini"])[0]
+            labels = validate_expected_labels(
+                config_path,
+                expected_labels={0: "ANGER", 1: "FEAR", 2: "SADNESS", 3: "JOY"},
+                model_kind="emotion",
+            )
+            prediction = classify_logits([0.2, 0.1, 0.0, 3.0], labels)
 
-        self.assertEqual(result.emotion, "FEAR")
-        self.assertGreater(result.emotion_score, 0.5)
-        self.assertEqual(result.emotion_model, "test-emotion")
+            self.assertEqual(prediction.label, "JOY")
+            neutral = emotion_result_from_prediction(
+                ClassificationPrediction(label="ANGER", score=0.43),
+                model_name="test-emotion",
+                neutral_threshold=0.60,
+            )
+            self.assertEqual(neutral.emotion, "NEUTRAL")
+            self.assertEqual(neutral.emotion_score, 0.43)
+
+    def test_light_normalization_keeps_punctuation_and_negation(self) -> None:
+        text = normalize_comment_text("  tidak    sukaaaa!!!  :) ")
+
+        self.assertEqual(text, "tidak sukaaa!!! :)")
+
+    def test_missing_local_sentiment_model_fails_fast(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            config_path = _write_config(
+                Path(tmp),
+                {"0": "positive", "1": "neutral", "2": "negative"},
+            )
+
+            with self.assertRaisesRegex(ValueError, "ONNX model tidak ditemukan"):
+                OnnxSentimentProvider(
+                    model_path=str(config_path.parent / "missing.onnx"),
+                    tokenizer_name=str(config_path.parent),
+                    model_name="test-sentiment",
+                    max_length=128,
+                )
 
     def test_default_steps_follow_feature_flags(self) -> None:
         with patch("app.features.comment_enrichment.service.settings.comment_enrich_sentiment_enabled", True), patch(
             "app.features.comment_enrichment.service.settings.comment_enrich_emotion_enabled", False
         ), patch("app.features.comment_enrichment.service.settings.comment_enrich_embedding_enabled", True):
             self.assertEqual(default_comment_enrichment_steps(), ["sentiment", "embedding"])
+
+
+class CommentEnrichmentServiceLifecycleTests(unittest.TestCase):
+    def test_sentiment_provider_closes_before_emotion_loads(self) -> None:
+        events: list[str] = []
+
+        class FakeSentimentProvider:
+            model_name = "fake-sentiment"
+
+            def predict(self, texts: list[str]) -> list[SentimentResult]:
+                events.append("sentiment_predict")
+                return [SentimentResult("POSITIVE", 0.91, self.model_name) for _ in texts]
+
+            def close(self) -> None:
+                events.append("sentiment_close")
+
+        class FakeEmotionProvider:
+            model_name = "fake-emotion"
+
+            def predict(self, texts: list[str]) -> list[EmotionResult]:
+                events.append("emotion_predict")
+                return [EmotionResult("JOY", 0.87, self.model_name) for _ in texts]
+
+            def close(self) -> None:
+                events.append("emotion_close")
+
+        def build_emotion_provider() -> FakeEmotionProvider:
+            events.append("emotion_load")
+            self.assertIn("sentiment_close", events)
+            return FakeEmotionProvider()
+
+        result = _run_service_with_candidates(
+            [{"id": 1, "comment_text": "bagus", "plan_steps": ["sentiment", "emotion"]}],
+            steps=["sentiment", "emotion"],
+            patches=[
+                patch(
+                    "app.features.comment_enrichment.service.build_sentiment_provider",
+                    return_value=FakeSentimentProvider(),
+                ),
+                patch(
+                    "app.features.comment_enrichment.service.build_emotion_provider",
+                    side_effect=build_emotion_provider,
+                ),
+                patch("app.features.comment_enrichment.service.save_comment_emotion_results"),
+            ],
+        )
+
+        self.assertEqual(result.failed, 0)
+        self.assertEqual(events, ["sentiment_predict", "sentiment_close", "emotion_load", "emotion_predict", "emotion_close"])
+
+    def test_selective_sentiment_run_does_not_load_emotion_or_embedding(self) -> None:
+        class FakeSentimentProvider:
+            model_name = "fake-sentiment"
+
+            def predict(self, texts: list[str]) -> list[SentimentResult]:
+                return [SentimentResult("NEUTRAL", 0.64, self.model_name) for _ in texts]
+
+            def close(self) -> None:
+                return None
+
+        result = _run_service_with_candidates(
+            [{"id": 1, "comment_text": "biasa saja", "plan_steps": ["sentiment"]}],
+            steps=["sentiment"],
+            patches=[
+                patch(
+                    "app.features.comment_enrichment.service.build_sentiment_provider",
+                    return_value=FakeSentimentProvider(),
+                ),
+                patch(
+                    "app.features.comment_enrichment.service.build_emotion_provider",
+                    side_effect=AssertionError("emotion provider should not load"),
+                ),
+                patch(
+                    "app.features.comment_enrichment.service.encode_comment_embeddings",
+                    side_effect=AssertionError("embedding should not load"),
+                ),
+            ],
+        )
+
+        self.assertEqual(result.failed, 0)
+        self.assertEqual([item.step for item in result.step_results], ["sentiment"])
+
+    def test_missing_model_marks_step_failed_without_fallback(self) -> None:
+        mark_failed = Mock()
+        result = _run_service_with_candidates(
+            [{"id": 1, "comment_text": "bagus", "plan_steps": ["sentiment"]}],
+            steps=["sentiment"],
+            patches=[
+                patch(
+                    "app.features.comment_enrichment.service.build_sentiment_provider",
+                    side_effect=ValueError("missing local ONNX model"),
+                ),
+                patch("app.features.comment_enrichment.service.mark_comment_step_failed", mark_failed),
+            ],
+        )
+
+        self.assertEqual(result.step_results[0].failed, 1)
+        mark_failed.assert_called_once()
+
+
+def _run_service_with_candidates(
+    candidates: list[dict[str, object]],
+    *,
+    steps: list[str],
+    patches: list[object],
+):
+    base_patches = [
+        patch("app.features.comment_enrichment.service.claim_comment_enrichment_candidates", return_value=candidates),
+        patch("app.features.comment_enrichment.service.count_comment_enrichment_candidates", return_value=0),
+        patch("app.features.comment_enrichment.service.save_comment_sentiment_results"),
+        patch("app.features.comment_enrichment.service._summary", return_value=CommentEnrichmentSummary()),
+        patch("app.features.comment_enrichment.service._recent_items", return_value=[]),
+    ]
+    active_patches = [item.start() for item in [*base_patches, *patches]]
+    try:
+        return run_comment_enrichment(
+            CommentEnrichmentRunRequest(max_items=10, steps=steps),
+            run_mode="MANUAL",
+        )
+    finally:
+        for item in reversed([*base_patches, *patches]):
+            item.stop()
+        active_patches.clear()
+
+
+def _write_config(directory: Path, id2label: dict[str, str]) -> Path:
+    path = directory / "config.json"
+    path.write_text(json.dumps({"id2label": id2label}), encoding="utf-8")
+    return path
 
 
 if __name__ == "__main__":

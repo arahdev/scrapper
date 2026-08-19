@@ -142,13 +142,20 @@ class Settings(BaseSettings):
     comment_embedding_batch_size: int = 16
     comment_enrich_concurrency: int = 1
     comment_enrich_job_stale_after_minutes: int = 120
-    comment_enrichment_version: str = "comment-enrichment-v1"
-    comment_sentiment_provider: Literal["lexicon", "onnx"] = "lexicon"
-    comment_sentiment_model: str = "indobert-lite-sentiment-onnx"
-    comment_sentiment_onnx_model_path: str = ""
-    comment_sentiment_tokenizer_name: str = "indobenchmark/indobert-lite-base-p1"
-    comment_emotion_provider: Literal["lexicon"] = "lexicon"
-    comment_emotion_model: str = "indonesian-emotion-lexicon-v1"
+    comment_enrichment_version: str = "comment-enrichment-v2"
+    comment_sentiment_provider: Literal["onnx"] = "onnx"
+    comment_sentiment_model: str = "tyqiangz/indobert-lite-large-p2-smsa"
+    comment_sentiment_model_revision: str = "f6ce5bf41dddc95b653551dae711fbc1ddf7eee2"
+    comment_sentiment_onnx_model_path: str = "/models/comment-sentiment/model-int8.onnx"
+    comment_sentiment_tokenizer_name: str = "/models/comment-sentiment"
+    comment_sentiment_max_length: int = 128
+    comment_emotion_provider: Literal["onnx"] = "onnx"
+    comment_emotion_model: str = "celine/emotion-detection_indobenchmark-indobert-lite-base-p1"
+    comment_emotion_model_revision: str = "bf6185ac0d280b90af6d6eac20881a554bed55e4"
+    comment_emotion_onnx_model_path: str = "/models/comment-emotion/model-int8.onnx"
+    comment_emotion_tokenizer_name: str = "/models/comment-emotion"
+    comment_emotion_max_length: int = 128
+    comment_emotion_neutral_threshold: float = 0.60
     comment_embedding_model: str = "intfloat/multilingual-e5-small"
     comment_embedding_version: str = "comment-embedding-v1"
 
@@ -260,10 +267,26 @@ class Settings(BaseSettings):
             raise ValueError("COMMENT_ENRICHMENT_VERSION wajib diisi.")
         if not self.comment_sentiment_model.strip():
             raise ValueError("COMMENT_SENTIMENT_MODEL wajib diisi.")
-        if self.comment_sentiment_provider == "onnx" and not self.comment_sentiment_onnx_model_path.strip():
-            raise ValueError("COMMENT_SENTIMENT_ONNX_MODEL_PATH wajib diisi saat COMMENT_SENTIMENT_PROVIDER=onnx.")
+        if not self.comment_sentiment_model_revision.strip():
+            raise ValueError("COMMENT_SENTIMENT_MODEL_REVISION wajib diisi.")
+        if not self.comment_sentiment_onnx_model_path.strip():
+            raise ValueError("COMMENT_SENTIMENT_ONNX_MODEL_PATH wajib diisi.")
+        if not self.comment_sentiment_tokenizer_name.strip():
+            raise ValueError("COMMENT_SENTIMENT_TOKENIZER_NAME wajib diisi.")
+        if self.comment_sentiment_max_length < 1:
+            raise ValueError("COMMENT_SENTIMENT_MAX_LENGTH minimal 1.")
         if not self.comment_emotion_model.strip():
             raise ValueError("COMMENT_EMOTION_MODEL wajib diisi.")
+        if not self.comment_emotion_model_revision.strip():
+            raise ValueError("COMMENT_EMOTION_MODEL_REVISION wajib diisi.")
+        if not self.comment_emotion_onnx_model_path.strip():
+            raise ValueError("COMMENT_EMOTION_ONNX_MODEL_PATH wajib diisi.")
+        if not self.comment_emotion_tokenizer_name.strip():
+            raise ValueError("COMMENT_EMOTION_TOKENIZER_NAME wajib diisi.")
+        if self.comment_emotion_max_length < 1:
+            raise ValueError("COMMENT_EMOTION_MAX_LENGTH minimal 1.")
+        if not 0 <= self.comment_emotion_neutral_threshold <= 1:
+            raise ValueError("COMMENT_EMOTION_NEUTRAL_THRESHOLD harus berada di rentang 0 sampai 1.")
         if not self.comment_embedding_model.strip():
             raise ValueError("COMMENT_EMBEDDING_MODEL wajib diisi.")
         if not self.comment_embedding_version.strip():

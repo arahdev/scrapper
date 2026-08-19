@@ -94,19 +94,68 @@ COMMENT_EMBEDDING_MODEL=intfloat/multilingual-e5-small
 COMMENT_EMBEDDING_VERSION=comment-embedding-v1
 ```
 
-Sentiment is provider-based. The default provider is import-safe for local development:
+Production inference uses local ONNX artifacts prepared during `docker build`:
 
 ```env
-COMMENT_SENTIMENT_PROVIDER=lexicon
-```
-
-For ONNX Runtime CPU production inference, install the `comment-enrichment` extra and configure:
-
-```env
+COMMENT_ENRICHMENT_VERSION=comment-enrichment-v2
 COMMENT_SENTIMENT_PROVIDER=onnx
-COMMENT_SENTIMENT_MODEL=indobert-lite-sentiment-onnx
+COMMENT_SENTIMENT_MODEL=tyqiangz/indobert-lite-large-p2-smsa
+COMMENT_SENTIMENT_MODEL_REVISION=f6ce5bf41dddc95b653551dae711fbc1ddf7eee2
 COMMENT_SENTIMENT_ONNX_MODEL_PATH=/models/comment-sentiment/model-int8.onnx
-COMMENT_SENTIMENT_TOKENIZER_NAME=indobenchmark/indobert-lite-base-p1
+COMMENT_SENTIMENT_TOKENIZER_NAME=/models/comment-sentiment
+COMMENT_SENTIMENT_MAX_LENGTH=128
+COMMENT_EMOTION_PROVIDER=onnx
+COMMENT_EMOTION_MODEL=celine/emotion-detection_indobenchmark-indobert-lite-base-p1
+COMMENT_EMOTION_MODEL_REVISION=bf6185ac0d280b90af6d6eac20881a554bed55e4
+COMMENT_EMOTION_ONNX_MODEL_PATH=/models/comment-emotion/model-int8.onnx
+COMMENT_EMOTION_TOKENIZER_NAME=/models/comment-emotion
+COMMENT_EMOTION_MAX_LENGTH=128
+COMMENT_EMOTION_NEUTRAL_THRESHOLD=0.60
 ```
 
-Emotion is a separate provider and does not call an LLM.
+The Docker model builder downloads pinned source models from Hugging Face, exports text classification ONNX, validates local `config.json` labels, applies dynamic INT8 quantization, and copies final artifacts into the runtime image:
+
+```text
+/models/comment-sentiment/model-int8.onnx
+/models/comment-emotion/model-int8.onnx
+```
+
+The same build caches `intfloat/multilingual-e5-small` through the existing SentenceTransformers loader, so E5 is reused by Job 5 and Job 6 without a runtime model download.
+
+Runtime providers always use local tokenizer/model paths with `local_files_only=True`. Missing or corrupt files fail the step and do not fallback to lexicon or remote download.
+
+Sentiment labels are verified from local config and mapped as:
+
+```text
+0 = POSITIVE
+1 = NEUTRAL
+2 = NEGATIVE
+```
+
+Emotion native labels are verified from local config and mapped as:
+
+```text
+0 = ANGER
+1 = FEAR
+2 = SADNESS
+3 = JOY
+```
+
+`NEUTRAL` emotion is synthetic: if the best native emotion probability is below `COMMENT_EMOTION_NEUTRAL_THRESHOLD`, Job 6 stores `NEUTRAL` with the raw model confidence in `emotion_score`.
+
+## Runtime Lifecycle
+
+Job 6 keeps one heavy inference model active at a time:
+
+```text
+select comments
+  -> load sentiment ONNX
+  -> process all selected sentiment batches
+  -> release sentiment session/tokenizer
+  -> load emotion ONNX
+  -> process all selected emotion batches
+  -> release emotion session/tokenizer
+  -> load/reuse existing E5 embedding helper
+```
+
+Manual run, retry failed, and force reprocess keep the existing per-step behavior. If a manual run selects only sentiment, emotion and embedding providers are not initialized.

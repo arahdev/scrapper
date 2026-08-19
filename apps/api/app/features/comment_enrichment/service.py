@@ -115,6 +115,7 @@ def run_comment_enrichment(
         retry_failed=retry_failed,
     )
     selected = len(candidates)
+    logger.warning("[Job6] selected=%s", selected)
     if job_id is not None:
         update_comment_enrichment_job_progress(
             job_id=job_id,
@@ -287,13 +288,14 @@ def _run_sentiment_step(
             completed_comment_ids=completed_comment_ids,
             failed_comment_ids=failed_comment_ids,
         )
-        logger.exception("Comment sentiment provider failed to load.")
+        logger.exception("[Job6][sentiment] provider failed to load.")
         return 0, len(comment_ids), settings.comment_sentiment_model
     processed = 0
     failed = 0
     model_name = getattr(provider, "model_name", settings.comment_sentiment_model)
     try:
-        for batch in _batches(candidates, settings.comment_sentiment_batch_size):
+        for batch_number, batch in enumerate(_batches(candidates, settings.comment_sentiment_batch_size), start=1):
+            logger.warning("[Job6][sentiment] batch=%s size=%s", batch_number, len(batch))
             comment_ids = [int(item["id"]) for item in batch]
             try:
                 predictions = provider.predict([str(item["comment_text"]) for item in batch])
@@ -334,6 +336,12 @@ def _run_sentiment_step(
                 failed_comment_ids=failed_comment_ids,
             )
     finally:
+        logger.warning("[Job6][sentiment] success=%s failed=%s", processed, failed)
+        logger.warning("[Job6][sentiment] releasing")
+        try:
+            provider.close()
+        except Exception:
+            logger.exception("[Job6][sentiment] provider release failed.")
         del provider
     return processed, failed, model_name
 
@@ -366,13 +374,14 @@ def _run_emotion_step(
             completed_comment_ids=completed_comment_ids,
             failed_comment_ids=failed_comment_ids,
         )
-        logger.exception("Comment emotion provider failed to load.")
+        logger.exception("[Job6][emotion] provider failed to load.")
         return 0, len(comment_ids), settings.comment_emotion_model
     processed = 0
     failed = 0
     model_name = getattr(provider, "model_name", settings.comment_emotion_model)
     try:
-        for batch in _batches(candidates, settings.comment_emotion_batch_size):
+        for batch_number, batch in enumerate(_batches(candidates, settings.comment_emotion_batch_size), start=1):
+            logger.warning("[Job6][emotion] batch=%s size=%s", batch_number, len(batch))
             comment_ids = [int(item["id"]) for item in batch]
             try:
                 predictions = provider.predict([str(item["comment_text"]) for item in batch])
@@ -413,6 +422,12 @@ def _run_emotion_step(
                 failed_comment_ids=failed_comment_ids,
             )
     finally:
+        logger.warning("[Job6][emotion] success=%s failed=%s", processed, failed)
+        logger.warning("[Job6][emotion] releasing")
+        try:
+            provider.close()
+        except Exception:
+            logger.exception("[Job6][emotion] provider release failed.")
         del provider
     return processed, failed, model_name
 
@@ -428,7 +443,9 @@ def _run_embedding_step(
 ) -> tuple[int, int, str | None]:
     processed = 0
     failed = 0
-    for batch in _batches(candidates, settings.comment_embedding_batch_size):
+    logger.warning("[Job6][embedding] provider=e5 model=%s", settings.comment_embedding_model)
+    for batch_number, batch in enumerate(_batches(candidates, settings.comment_embedding_batch_size), start=1):
+        logger.warning("[Job6][embedding] batch=%s size=%s", batch_number, len(batch))
         comment_ids = [int(item["id"]) for item in batch]
         try:
             vectors = encode_comment_embeddings([str(item["comment_text"]) for item in batch])

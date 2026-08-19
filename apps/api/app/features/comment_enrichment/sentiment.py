@@ -1,49 +1,19 @@
 from __future__ import annotations
 
 import logging
-import math
-import re
 from dataclasses import dataclass
-from pathlib import Path
-from typing import Any
 
 from app.config import settings
+from app.features.comment_enrichment.onnx_text_classification import (
+    LocalOnnxTextClassifier,
+)
 
 logger = logging.getLogger(__name__)
 
-_TOKEN_PATTERN = re.compile(r"[a-zA-ZÀ-ÿ']+")
-
-_POSITIVE_TERMS = {
-    "aman",
-    "bagus",
-    "baik",
-    "benar",
-    "berhasil",
-    "hebat",
-    "jujur",
-    "keren",
-    "mantap",
-    "membantu",
-    "puas",
-    "setuju",
-    "suka",
-    "terbaik",
-}
-_NEGATIVE_TERMS = {
-    "buruk",
-    "bohong",
-    "curang",
-    "gagal",
-    "jahat",
-    "kecewa",
-    "korup",
-    "lambat",
-    "mahal",
-    "parah",
-    "sedih",
-    "susah",
-    "takut",
-    "tolol",
+_SENTIMENT_LABELS = {
+    0: "POSITIVE",
+    1: "NEUTRAL",
+    2: "NEGATIVE",
 }
 
 
@@ -60,91 +30,62 @@ class SentimentProvider:
     def predict(self, texts: list[str]) -> list[SentimentResult]:
         raise NotImplementedError
 
-
-class LexiconSentimentProvider(SentimentProvider):
-    def __init__(self, *, model_name: str) -> None:
-        self.model_name = model_name
-
-    def predict(self, texts: list[str]) -> list[SentimentResult]:
-        return [self._predict_one(text) for text in texts]
-
-    def _predict_one(self, text: str) -> SentimentResult:
-        tokens = [token.lower() for token in _TOKEN_PATTERN.findall(text)]
-        positive = sum(1 for token in tokens if token in _POSITIVE_TERMS)
-        negative = sum(1 for token in tokens if token in _NEGATIVE_TERMS)
-        diff = positive - negative
-        if diff > 0:
-            label = "POSITIVE"
-        elif diff < 0:
-            label = "NEGATIVE"
-        else:
-            label = "NEUTRAL"
-        confidence = 0.5 if diff == 0 else min(0.99, 0.55 + abs(diff) / max(4, positive + negative + 2))
-        return SentimentResult(
-            sentiment=label,
-            sentiment_score=round(float(confidence), 4),
-            sentiment_model=self.model_name,
-        )
+    def close(self) -> None:
+        return None
 
 
 class OnnxSentimentProvider(SentimentProvider):
-    def __init__(self, *, model_path: str, tokenizer_name: str, model_name: str) -> None:
-        if not model_path.strip():
-            raise ValueError("COMMENT_SENTIMENT_ONNX_MODEL_PATH belum dikonfigurasi.")
-        try:
-            import onnxruntime as ort
-            from transformers import AutoTokenizer
-        except ImportError as exc:
-            raise ValueError("onnxruntime dan transformers harus terpasang untuk sentiment ONNX.") from exc
-
+    def __init__(
+        self,
+        *,
+        model_path: str,
+        tokenizer_name: str,
+        model_name: str,
+        max_length: int,
+    ) -> None:
         self.model_name = model_name
-        self._tokenizer = AutoTokenizer.from_pretrained(tokenizer_name)
-        self._session = ort.InferenceSession(
-            str(Path(model_path)),
-            providers=["CPUExecutionProvider"],
+        self._classifier = LocalOnnxTextClassifier(
+            model_path=model_path,
+            tokenizer_name=tokenizer_name,
+            model_kind="comment sentiment",
+            expected_labels=_SENTIMENT_LABELS,
+            max_length=max_length,
         )
-        self._input_names = [item.name for item in self._session.get_inputs()]
+        logger.warning(
+            "[Job6][sentiment] ready model=%s model_load_ms=%s",
+            model_path,
+            self._classifier.model_load_ms,
+        )
 
     def predict(self, texts: list[str]) -> list[SentimentResult]:
-        encoded = self._tokenizer(
-            texts,
-            padding=True,
-            truncation=True,
-            max_length=128,
-            return_tensors="np",
-        )
-        inputs = {
-            name: encoded[name]
-            for name in self._input_names
-            if name in encoded
-        }
-        logits = self._session.run(None, inputs)[0]
-        return [self._result_from_logits(row) for row in logits]
+        predictions = self._classifier.predict(texts)
+        return [
+            SentimentResult(
+                sentiment=prediction.label,
+                sentiment_score=prediction.score,
+                sentiment_model=self.model_name,
+            )
+            for prediction in predictions
+        ]
 
-    def _result_from_logits(self, logits: Any) -> SentimentResult:
-        values = [float(value) for value in list(logits)]
-        if not values:
-            return SentimentResult("NEUTRAL", 0.5, self.model_name)
-        max_value = max(values)
-        exp_values = [math.exp(value - max_value) for value in values]
-        total = sum(exp_values) or 1.0
-        probabilities = [value / total for value in exp_values]
-        index = max(range(len(probabilities)), key=lambda idx: probabilities[idx])
-        labels = ["NEGATIVE", "NEUTRAL", "POSITIVE"]
-        label = labels[index] if index < len(labels) else "NEUTRAL"
-        return SentimentResult(label, round(float(probabilities[index]), 4), self.model_name)
+    def close(self) -> None:
+        self._classifier.close()
 
 
 def build_sentiment_provider() -> SentimentProvider:
-    if settings.comment_sentiment_provider == "onnx":
-        logger.warning(
-            "Comment sentiment ONNX provider loading: model=%s tokenizer=%s",
-            settings.comment_sentiment_model,
-            settings.comment_sentiment_tokenizer_name,
-        )
-        return OnnxSentimentProvider(
-            model_path=settings.comment_sentiment_onnx_model_path,
-            tokenizer_name=settings.comment_sentiment_tokenizer_name,
-            model_name=settings.comment_sentiment_model,
-        )
-    return LexiconSentimentProvider(model_name=settings.comment_sentiment_model)
+    if settings.comment_sentiment_provider != "onnx":
+        raise ValueError("COMMENT_SENTIMENT_PROVIDER harus onnx. Lexicon fallback tidak didukung.")
+    logger.warning(
+        "[Job6][sentiment] provider=onnx model=%s revision=%s path=%s tokenizer=%s",
+        settings.comment_sentiment_model,
+        settings.comment_sentiment_model_revision,
+        settings.comment_sentiment_onnx_model_path,
+        settings.comment_sentiment_tokenizer_name,
+    )
+    logger.warning("[Job6][sentiment] loading")
+    return OnnxSentimentProvider(
+        model_path=settings.comment_sentiment_onnx_model_path,
+        tokenizer_name=settings.comment_sentiment_tokenizer_name,
+        model_name=settings.comment_sentiment_model,
+        max_length=settings.comment_sentiment_max_length,
+    )

@@ -1,46 +1,21 @@
 from __future__ import annotations
 
-import re
+import logging
 from dataclasses import dataclass
 
 from app.config import settings
+from app.features.comment_enrichment.onnx_text_classification import (
+    ClassificationPrediction,
+    LocalOnnxTextClassifier,
+)
 
-_TOKEN_PATTERN = re.compile(r"[a-zA-ZÀ-ÿ']+")
-_EMOTION_TERMS = {
-    "ANGER": {
-        "benci",
-        "geram",
-        "kesal",
-        "marah",
-        "muak",
-        "protes",
-    },
-    "SADNESS": {
-        "duka",
-        "kecewa",
-        "menangis",
-        "sedih",
-        "susah",
-    },
-    "JOY": {
-        "bahagia",
-        "hebat",
-        "lega",
-        "senang",
-        "syukur",
-    },
-    "FEAR": {
-        "cemas",
-        "khawatir",
-        "ngeri",
-        "panik",
-        "takut",
-    },
-    "SURPRISE": {
-        "heran",
-        "kaget",
-        "terkejut",
-    },
+logger = logging.getLogger(__name__)
+
+_EMOTION_LABELS = {
+    0: "ANGER",
+    1: "FEAR",
+    2: "SADNESS",
+    3: "JOY",
 }
 
 
@@ -57,26 +32,79 @@ class EmotionProvider:
     def predict(self, texts: list[str]) -> list[EmotionResult]:
         raise NotImplementedError
 
+    def close(self) -> None:
+        return None
 
-class LexiconEmotionProvider(EmotionProvider):
-    def __init__(self, *, model_name: str) -> None:
+
+class OnnxEmotionProvider(EmotionProvider):
+    def __init__(
+        self,
+        *,
+        model_path: str,
+        tokenizer_name: str,
+        model_name: str,
+        max_length: int,
+        neutral_threshold: float,
+    ) -> None:
         self.model_name = model_name
+        self.neutral_threshold = neutral_threshold
+        self._classifier = LocalOnnxTextClassifier(
+            model_path=model_path,
+            tokenizer_name=tokenizer_name,
+            model_kind="comment emotion",
+            expected_labels=_EMOTION_LABELS,
+            max_length=max_length,
+        )
+        logger.warning(
+            "[Job6][emotion] ready model=%s model_load_ms=%s neutral_threshold=%s",
+            model_path,
+            self._classifier.model_load_ms,
+            neutral_threshold,
+        )
 
     def predict(self, texts: list[str]) -> list[EmotionResult]:
-        return [self._predict_one(text) for text in texts]
+        return [
+            emotion_result_from_prediction(
+                prediction,
+                model_name=self.model_name,
+                neutral_threshold=self.neutral_threshold,
+            )
+            for prediction in self._classifier.predict(texts)
+        ]
 
-    def _predict_one(self, text: str) -> EmotionResult:
-        tokens = [token.lower() for token in _TOKEN_PATTERN.findall(text)]
-        scores = {
-            emotion: sum(1 for token in tokens if token in terms)
-            for emotion, terms in _EMOTION_TERMS.items()
-        }
-        emotion, count = max(scores.items(), key=lambda item: item[1])
-        if count <= 0:
-            return EmotionResult("NEUTRAL", 0.5, self.model_name)
-        confidence = min(0.99, 0.55 + count / max(4, sum(scores.values()) + 2))
-        return EmotionResult(emotion, round(float(confidence), 4), self.model_name)
+    def close(self) -> None:
+        self._classifier.close()
+
+
+def emotion_result_from_prediction(
+    prediction: ClassificationPrediction,
+    *,
+    model_name: str,
+    neutral_threshold: float,
+) -> EmotionResult:
+    emotion = prediction.label if prediction.score >= neutral_threshold else "NEUTRAL"
+    return EmotionResult(
+        emotion=emotion,
+        emotion_score=prediction.score,
+        emotion_model=model_name,
+    )
 
 
 def build_emotion_provider() -> EmotionProvider:
-    return LexiconEmotionProvider(model_name=settings.comment_emotion_model)
+    if settings.comment_emotion_provider != "onnx":
+        raise ValueError("COMMENT_EMOTION_PROVIDER harus onnx. Lexicon fallback tidak didukung.")
+    logger.warning(
+        "[Job6][emotion] provider=onnx model=%s revision=%s path=%s tokenizer=%s",
+        settings.comment_emotion_model,
+        settings.comment_emotion_model_revision,
+        settings.comment_emotion_onnx_model_path,
+        settings.comment_emotion_tokenizer_name,
+    )
+    logger.warning("[Job6][emotion] loading")
+    return OnnxEmotionProvider(
+        model_path=settings.comment_emotion_onnx_model_path,
+        tokenizer_name=settings.comment_emotion_tokenizer_name,
+        model_name=settings.comment_emotion_model,
+        max_length=settings.comment_emotion_max_length,
+        neutral_threshold=settings.comment_emotion_neutral_threshold,
+    )
