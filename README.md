@@ -137,6 +137,7 @@ Catatan: langkah manual ini hanya diperlukan untuk setup `venv` lokal. Image Doc
 
 Dokumentasi flow, tabel, env, dan mode backfill untuk feature ini ada di `docs/issue-detection.md`.
 Dokumentasi Job 6 comment enrichment ada di `docs/comment-enrichment.md`.
+Dokumentasi GeoNormalizer standalone dan batch evaluator read-only ada di `docs/geo-normalizer.md`.
 
 #### Test Issue Detection
 

@@ -1,8 +1,10 @@
 from __future__ import annotations
 
+from contextlib import contextmanager
 from collections.abc import Sequence
-from typing import Any
+from typing import Any, Iterator
 
+from psycopg import Connection
 from psycopg.rows import dict_row
 
 from app.db import geo_reference_connection
@@ -18,6 +20,9 @@ OSM_TABLES: dict[GeoType, tuple[str, str, str]] = {
 
 
 class PsycopgGeoReferenceRepository:
+    def __init__(self, connection: Connection | None = None) -> None:
+        self.connection = connection
+
     def find_admin_by_normalized(
         self,
         normalized_names: Sequence[str],
@@ -120,13 +125,12 @@ class PsycopgGeoReferenceRepository:
             LIMIT %s
         """
         params.extend([query_normalized, limit])
-        with geo_reference_connection() as connection:
-            with connection.cursor(row_factory=dict_row) as cursor:
-                cursor.execute(sql, params)
-                return [
-                    (self._admin_from_row(row), float(row["score"] or 0.0))
-                    for row in cursor.fetchall()
-                ]
+        with self._cursor() as cursor:
+            cursor.execute(sql, params)
+            return [
+                (self._admin_from_row(row), float(row["score"] or 0.0))
+                for row in cursor.fetchall()
+            ]
 
     def get_admin_hierarchy(self, region_code: str) -> list[AdminRegion]:
         sql = """
@@ -263,13 +267,12 @@ class PsycopgGeoReferenceRepository:
             """
             params = [query_normalized, query_normalized, limit]
 
-        with geo_reference_connection() as connection:
-            with connection.cursor(row_factory=dict_row) as cursor:
-                cursor.execute(sql, params)
-                return [
-                    (self._osm_from_row(row, feature_kind), float(row["score"] or 0.0))
-                    for row in cursor.fetchall()
-                ]
+        with self._cursor() as cursor:
+            cursor.execute(sql, params)
+            return [
+                (self._osm_from_row(row, feature_kind), float(row["score"] or 0.0))
+                for row in cursor.fetchall()
+            ]
 
     def _append_admin_filters(
         self,
@@ -289,16 +292,24 @@ class PsycopgGeoReferenceRepository:
             params.append([int(level) for level in levels])
 
     def _fetch_admin(self, sql: str, params: Sequence[Any]) -> list[AdminRegion]:
-        with geo_reference_connection() as connection:
-            with connection.cursor(row_factory=dict_row) as cursor:
-                cursor.execute(sql, params)
-                return [self._admin_from_row(row) for row in cursor.fetchall()]
+        with self._cursor() as cursor:
+            cursor.execute(sql, params)
+            return [self._admin_from_row(row) for row in cursor.fetchall()]
 
     def _fetch_osm(self, sql: str, params: Sequence[Any], feature_kind: GeoType) -> list[OsmFeature]:
+        with self._cursor() as cursor:
+            cursor.execute(sql, params)
+            return [self._osm_from_row(row, feature_kind) for row in cursor.fetchall()]
+
+    @contextmanager
+    def _cursor(self) -> Iterator[Any]:
+        if self.connection is not None:
+            with self.connection.cursor(row_factory=dict_row) as cursor:
+                yield cursor
+            return
         with geo_reference_connection() as connection:
             with connection.cursor(row_factory=dict_row) as cursor:
-                cursor.execute(sql, params)
-                return [self._osm_from_row(row, feature_kind) for row in cursor.fetchall()]
+                yield cursor
 
     def _admin_from_row(self, row: dict[str, Any]) -> AdminRegion:
         return AdminRegion(

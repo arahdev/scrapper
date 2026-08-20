@@ -48,3 +48,51 @@ GEO_REFERENCE_DATABASE_URL=postgresql://postgres:postgres@localhost:5432/geo_ref
 
 Jika kandidat fuzzy terlalu dekat dan tidak ada context admin, hasil menjadi
 `AMBIGUOUS`, bukan asal memilih top-1.
+
+## Batch Evaluator
+
+Evaluator batch membaca `DISTINCT social_content_enrichments.location`,
+menjalankan `GeoNormalizer` secara sequential, lalu menulis CSV report. Command
+ini read-only terhadap database aplikasi dan tidak menyimpan hasil normalisasi
+ke tabel enrichment.
+
+Jalankan di server/container API:
+
+```bash
+docker compose -f deploy/compose/docker-compose.yml exec api \
+  python -m app.geo.batch_test \
+  --limit 500 \
+  --output /app/storage/geo_batch_test.csv
+```
+
+Opsi:
+
+```bash
+python -m app.geo.batch_test \
+  --limit 500 \
+  --seed 42 \
+  --low-confidence-threshold 0.80 \
+  --output /app/storage/geo_batch_test.csv
+```
+
+Output utama:
+
+```text
+/app/storage/geo_batch_test.csv
+```
+
+Audit tambahan ditulis di folder yang sama:
+
+```text
+geo_batch_ambiguous.csv
+geo_batch_unresolved.csv
+geo_batch_low_confidence.csv
+```
+
+Kolom utama CSV:
+
+```text
+raw_location, geo_type, status, matched_name, match_method, confidence,
+country, province, regency, district, village, street, osm_id,
+locations_json, error
+```
