@@ -61,6 +61,7 @@ class BatchReport:
     ambiguous_path: Path
     unresolved_path: Path
     low_confidence_path: Path
+    errors_path: Path
     rows: list[dict[str, str]]
 
 
@@ -99,6 +100,7 @@ def run_batch(
     normalizer: LocationNormalizer,
     output_path: str | Path,
     low_confidence_threshold: float = DEFAULT_LOW_CONFIDENCE_THRESHOLD,
+    on_error: Any | None = None,
 ) -> BatchReport:
     rows: list[dict[str, str]] = []
     counts: Counter[str] = Counter()
@@ -113,6 +115,8 @@ def run_batch(
             row = row_from_result(raw, result)
             status = row["status"] or "UNRESOLVED"
         except Exception as exc:
+            if on_error is not None:
+                on_error()
             row = error_row(raw, exc)
             status = "ERROR"
 
@@ -132,6 +136,7 @@ def run_batch(
         ambiguous_path=audit_paths["ambiguous"],
         unresolved_path=audit_paths["unresolved"],
         low_confidence_path=audit_paths["low_confidence"],
+        errors_path=audit_paths["errors"],
         rows=rows,
     )
 
@@ -181,9 +186,11 @@ def write_reports(
         "ambiguous": output_path.parent / "geo_batch_ambiguous.csv",
         "unresolved": output_path.parent / "geo_batch_unresolved.csv",
         "low_confidence": output_path.parent / "geo_batch_low_confidence.csv",
+        "errors": output_path.parent / "geo_batch_errors.csv",
     }
     write_csv(audit_paths["ambiguous"], [row for row in rows if row["status"] == "AMBIGUOUS"])
     write_csv(audit_paths["unresolved"], [row for row in rows if row["status"] == "UNRESOLVED"])
+    write_csv(audit_paths["errors"], [row for row in rows if row["status"] == "ERROR"])
     write_csv(
         audit_paths["low_confidence"],
         [
@@ -208,6 +215,8 @@ def print_summary(report: BatchReport, stream: TextIO = sys.stdout) -> None:
     for status in SUMMARY_STATUSES:
         count = report.counts.get(status, 0)
         print(f"{status:<15}: {count:<4} ({percentage(count, report.total):.1f}%)", file=stream)
+    for error, count in top_errors(report.rows):
+        print(f"ERROR sample    : {count}x {error}", file=stream)
 
 
 def split_multi_location(raw_location: str) -> list[str]:
@@ -265,6 +274,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             normalizer=normalizer,
             output_path=args.output,
             low_confidence_threshold=args.low_confidence_threshold,
+            on_error=geo_connection.rollback,
         )
 
     print_summary(report)
@@ -272,8 +282,14 @@ def main(argv: Sequence[str] | None = None) -> int:
     print(f"Ambiguous       : {report.ambiguous_path}")
     print(f"Unresolved      : {report.unresolved_path}")
     print(f"Low confidence  : {report.low_confidence_path}")
+    print(f"Errors          : {report.errors_path}")
     print(f"Source          : {SOURCE_TABLE}.{SOURCE_COLUMN}")
     return 0
+
+
+def top_errors(rows: Sequence[dict[str, str]], *, limit: int = 3) -> list[tuple[str, int]]:
+    counts = Counter(row["error"] for row in rows if row.get("status") == "ERROR" and row.get("error"))
+    return counts.most_common(limit)
 
 
 def _csv_value(value: object) -> str:

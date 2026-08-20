@@ -57,6 +57,7 @@ class GeoBatchTestCliTests(unittest.TestCase):
             self.assertTrue(report.ambiguous_path.exists())
             self.assertTrue(report.unresolved_path.exists())
             self.assertTrue(report.low_confidence_path.exists())
+            self.assertTrue(report.errors_path.exists())
 
             with output.open(newline="", encoding="utf-8") as handle:
                 rows = list(csv.DictReader(handle))
@@ -93,6 +94,12 @@ class GeoBatchTestCliTests(unittest.TestCase):
 
     def test_normalize_error_does_not_stop_batch(self) -> None:
         with tempfile.TemporaryDirectory() as temp_dir:
+            rollback_calls = 0
+
+            def rollback() -> None:
+                nonlocal rollback_calls
+                rollback_calls += 1
+
             report = run_batch(
                 locations=["Sleman", "Broken", "Bantul"],
                 normalizer=FakeBatchNormalizer(
@@ -103,14 +110,21 @@ class GeoBatchTestCliTests(unittest.TestCase):
                     }
                 ),
                 output_path=Path(temp_dir) / "geo_batch_test.csv",
+                on_error=rollback,
             )
 
             self.assertEqual(report.total, 3)
             self.assertEqual(report.counts["MATCHED"], 2)
             self.assertEqual(report.counts["ERROR"], 1)
+            self.assertEqual(rollback_calls, 1)
             error_rows = [row for row in report.rows if row["status"] == "ERROR"]
             self.assertEqual(error_rows[0]["raw_location"], "Broken")
             self.assertIn("reference lookup failed", error_rows[0]["error"])
+
+            with report.errors_path.open(newline="", encoding="utf-8") as handle:
+                audit_rows = list(csv.DictReader(handle))
+            self.assertEqual(len(audit_rows), 1)
+            self.assertEqual(audit_rows[0]["status"], "ERROR")
 
     def test_null_and_empty_locations_are_skipped(self) -> None:
         with tempfile.TemporaryDirectory() as temp_dir:

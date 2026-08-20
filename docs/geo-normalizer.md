@@ -87,6 +87,7 @@ Audit tambahan ditulis di folder yang sama:
 geo_batch_ambiguous.csv
 geo_batch_unresolved.csv
 geo_batch_low_confidence.csv
+geo_batch_errors.csv
 ```
 
 Kolom utama CSV:
@@ -96,3 +97,7 @@ raw_location, geo_type, status, matched_name, match_method, confidence,
 country, province, regency, district, village, street, osm_id,
 locations_json, error
 ```
+
+Jika ada error query database pada satu row, evaluator melakukan rollback
+koneksi referensi lalu lanjut ke row berikutnya. Console juga menampilkan contoh
+error terbanyak untuk membantu audit konfigurasi/table yang belum lengkap.
