@@ -10,6 +10,7 @@ class Settings(BaseSettings):
     app_name: str = "analytics-api"
     app_env: str = "development"
     database_url: str = "postgresql://postgres:postgres@localhost:5432/analytics"
+    geo_reference_database_url: str = "postgresql://postgres:postgres@localhost:5432/geo_reference"
     redis_url: str = "redis://localhost:6379/0"
     redis_key_prefix: str = "scraping_data:"
     celery_timezone: str = "Asia/Jakarta"
