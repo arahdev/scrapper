@@ -36,6 +36,7 @@ class ContentEnrichmentItem(BaseModel):
     main_entity: str | None = None
     main_event: str | None = None
     location: str | None = None
+    location_context: str | None = None
     event_date: date | None = None
     error_message: str | None = None
     processed_at: datetime | None = None

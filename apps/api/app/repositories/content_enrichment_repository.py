@@ -7,7 +7,7 @@ from app.config import settings
 from app.db import db_connection
 from app.features.shared.platforms import PlatformName
 
-SAVE_RESULT_PARAM_COUNT = 17
+SAVE_RESULT_PARAM_COUNT = 18
 PROCESSING_STALE_INTERVAL = "30 minutes"
 
 
@@ -266,6 +266,7 @@ def save_content_enrichment_results(
                         result.get("main_entity"),
                         result.get("main_event"),
                         result.get("location"),
+                        result.get("location_context"),
                         result.get("event_date"),
                         status,
                         input_text_hashes.get(content_id),
@@ -287,14 +288,14 @@ def save_content_enrichment_results(
                 """
                 insert into social_content_enrichments (
                     social_content_id, config_id, should_enrich, skip_reason, primary_topic,
-                    subtopic, main_entity, main_event, location, event_date, enrichment_status,
+                    subtopic, main_entity, main_event, location, location_context, event_date, enrichment_status,
                     input_text_hash, input_token_count, output_token_count,
                     processed_at, created_at, updated_at
                 ) values (
                     %s, %s, %s, %s, %s,
                     %s, %s, %s, %s, %s,
                     %s, %s, %s, %s,
-                    %s, %s, %s
+                    %s, %s, %s, %s
                 )
                 on conflict (social_content_id) do update
                 set should_enrich = excluded.should_enrich,
@@ -305,6 +306,7 @@ def save_content_enrichment_results(
                     main_entity = excluded.main_entity,
                     main_event = excluded.main_event,
                     location = excluded.location,
+                    location_context = excluded.location_context,
                     event_date = excluded.event_date,
                     enrichment_status = excluded.enrichment_status,
                     input_text_hash = excluded.input_text_hash,
@@ -543,12 +545,14 @@ def list_recent_content_enrichments(
             cursor.execute(
                 """
                 select e.social_content_id, e.enrichment_status, e.should_enrich, e.skip_reason,
-                       e.primary_topic, e.subtopic, e.main_entity, e.main_event, e.location, e.event_date,
+                       e.primary_topic, e.subtopic, e.main_entity, e.main_event, e.location, e.location_context,
+                       e.event_date,
                        e.error_message, e.processed_at, c.caption_clean
                 from social_contents c
                 join lateral (
                     select e.social_content_id, e.enrichment_status, e.should_enrich, e.skip_reason,
-                           e.primary_topic, e.subtopic, e.main_entity, e.main_event, e.location, e.event_date,
+                           e.primary_topic, e.subtopic, e.main_entity, e.main_event, e.location,
+                           e.location_context, e.event_date,
                            e.error_message, e.processed_at, e.updated_at, e.id
                     from social_content_enrichments e
                     where e.social_content_id = c.id
@@ -574,10 +578,11 @@ def list_recent_content_enrichments(
             "main_entity": row[6],
             "main_event": row[7],
             "location": row[8],
-            "event_date": row[9],
-            "error_message": row[10],
-            "processed_at": row[11],
-            "caption_clean": row[12],
+            "location_context": row[9],
+            "event_date": row[10],
+            "error_message": row[11],
+            "processed_at": row[12],
+            "caption_clean": row[13],
         }
         for row in rows
     ]

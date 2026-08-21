@@ -4,6 +4,7 @@ import unittest
 from unittest.mock import MagicMock, patch
 
 from app.clients.llm import LlmChatResult, LlmProviderConfig, LlmClientError, LlmTimeoutError
+from app.features.content_enrichment.schemas import ContentEnrichmentItem
 from app.features.content_enrichment.schemas import ContentEnrichmentRunRequest
 from app.features.content_enrichment.schemas import ContentEnrichmentSummary
 from app.features.content_enrichment.router import run_content_enrichment as dispatch_content_enrichment
@@ -123,7 +124,9 @@ class ContentEnrichmentParserTests(unittest.TestCase):
         self.assertEqual(results[0]["primary_topic"], "TECHNOLOGY_CYBER")
         self.assertEqual(results[0]["main_entity"], "OpenAI")
         self.assertIsNone(results[0]["main_event"])
+        self.assertIsNone(results[0]["location_context"])
         self.assertEqual(results[1]["skip_reason"], "LOW_INFORMATION")
+        self.assertIsNone(results[1]["location_context"])
 
     def test_parse_llm_results_accepts_optional_main_event(self) -> None:
         results = _parse_llm_results(
@@ -139,6 +142,7 @@ class ContentEnrichmentParserTests(unittest.TestCase):
                   "main_entity": "Polisi",
                   "main_event": "penyelidikan kasus kebakaran",
                   "location": "Kediri",
+                  "location_context": "Jawa Timur",
                   "event_date": "2026-07-16"
                 }
               ]
@@ -148,6 +152,31 @@ class ContentEnrichmentParserTests(unittest.TestCase):
         )
 
         self.assertEqual(results[0]["main_event"], "penyelidikan kasus kebakaran")
+        self.assertEqual(results[0]["location_context"], "Jawa Timur")
+
+    def test_parse_llm_results_rejects_location_context_for_skipped_content(self) -> None:
+        with self.assertRaises(ContentEnrichmentError):
+            _parse_llm_results(
+                """
+                {
+                  "results": [
+                    {
+                      "id": "101",
+                      "should_enrich": false,
+                      "skip_reason": "LOW_INFORMATION",
+                      "primary_topic": null,
+                      "subtopic": null,
+                      "main_entity": null,
+                      "main_event": null,
+                      "location": null,
+                      "location_context": "Jakarta",
+                      "event_date": null
+                    }
+                  ]
+                }
+                """,
+                expected_ids=[101],
+            )
 
     def test_normalize_main_event_is_defensive(self) -> None:
         self.assertEqual(normalize_main_event("  penyelidikan   kasus   kebakaran  "), "penyelidikan kasus kebakaran")
@@ -243,6 +272,7 @@ class ContentEnrichmentParserTests(unittest.TestCase):
                   "main_entity": null,
                   "main_event": null,
                   "location": null,
+                  "location_context": null,
                   "event_date": null
                 }
               ]
@@ -253,6 +283,7 @@ class ContentEnrichmentParserTests(unittest.TestCase):
         )
 
         self.assertIsNone(results[0]["event_date"])
+        self.assertIsNone(results[0]["location_context"])
 
     def test_parse_llm_results_keeps_other_fields_when_event_date_is_incomplete(self) -> None:
         with self.assertLogs("app.features.content_enrichment.service", level="WARNING"):
@@ -279,6 +310,19 @@ class ContentEnrichmentParserTests(unittest.TestCase):
         self.assertEqual(results[0]["main_entity"], "OpenAI")
         self.assertEqual(results[0]["location"], "Jakarta")
         self.assertIsNone(results[0]["event_date"])
+
+    def test_content_enrichment_item_accepts_old_rows_without_location_context(self) -> None:
+        item = ContentEnrichmentItem(
+            social_content_id=101,
+            enrichment_status="DONE",
+            should_enrich=True,
+            primary_topic="TECHNOLOGY_CYBER",
+            subtopic="GENERAL",
+            main_entity="OpenAI",
+            location="Jakarta",
+        )
+
+        self.assertIsNone(item.location_context)
 
 
 class FakeLlmClient:
@@ -893,7 +937,22 @@ class ContentEnrichmentRepositoryTests(unittest.TestCase):
         db_connection.return_value.__enter__.return_value = connection
         connection.cursor.return_value.__enter__.return_value = cursor
         cursor.fetchall.return_value = [
-            (101, "DONE", True, None, "LAW_CRIME", "GENERAL", "Polisi", "penyelidikan kasus", "Kediri", None, None, None, "caption")
+            (
+                101,
+                "DONE",
+                True,
+                None,
+                "LAW_CRIME",
+                "GENERAL",
+                "Polisi",
+                "penyelidikan kasus",
+                "Kediri",
+                "Jawa Timur",
+                None,
+                None,
+                None,
+                "caption",
+            )
         ]
 
         items = list_recent_content_enrichments(
@@ -909,6 +968,7 @@ class ContentEnrichmentRepositoryTests(unittest.TestCase):
         self.assertNotIn("config_id", query.lower())
         self.assertEqual(params, ("instagram", 10))
         self.assertEqual(items[0]["main_event"], "penyelidikan kasus")
+        self.assertEqual(items[0]["location_context"], "Jawa Timur")
 
     @patch("app.repositories.content_enrichment_repository.db_connection")
     def test_list_candidates_retries_failed_and_stale_processing_rows(self, db_connection) -> None:
@@ -1010,7 +1070,7 @@ class ContentEnrichmentRepositoryTests(unittest.TestCase):
         connection.commit.assert_called_once()
 
     @patch("app.repositories.content_enrichment_repository.db_connection")
-    def test_save_content_enrichment_results_uses_17_insert_parameters(self, db_connection) -> None:
+    def test_save_content_enrichment_results_uses_18_insert_parameters(self, db_connection) -> None:
         connection = MagicMock()
         cursor = MagicMock()
         db_connection.return_value.__enter__.return_value = connection
@@ -1028,6 +1088,7 @@ class ContentEnrichmentRepositoryTests(unittest.TestCase):
                     "main_entity": "OpenAI",
                     "main_event": "peluncuran model AI",
                     "location": "San Francisco",
+                    "location_context": "California",
                     "event_date": "2026-07-23",
                 }
             ],
@@ -1041,9 +1102,9 @@ class ContentEnrichmentRepositoryTests(unittest.TestCase):
 
         sql, rows = cursor.executemany.call_args_list[0].args
         self.assertIn("on conflict (social_content_id) do update", sql.lower())
-        self.assertEqual(sql.count("%s"), 17)
+        self.assertEqual(sql.count("%s"), 18)
         self.assertEqual(len(rows), 1)
-        self.assertEqual(len(rows[0]), 17)
+        self.assertEqual(len(rows[0]), 18)
         self.assertEqual(rows[0][0], 101)
         self.assertEqual(rows[0][1], 77)
         self.assertEqual(rows[0][2], True)
@@ -1053,14 +1114,15 @@ class ContentEnrichmentRepositoryTests(unittest.TestCase):
         self.assertEqual(rows[0][6], "OpenAI")
         self.assertEqual(rows[0][7], "peluncuran model AI")
         self.assertEqual(rows[0][8], "San Francisco")
-        self.assertEqual(rows[0][9], "2026-07-23")
-        self.assertEqual(rows[0][10], "DONE")
-        self.assertEqual(rows[0][11], "hash-101")
-        self.assertEqual(rows[0][12], 12)
-        self.assertEqual(rows[0][13], 8)
-        self.assertIsNotNone(rows[0][14])
+        self.assertEqual(rows[0][9], "California")
+        self.assertEqual(rows[0][10], "2026-07-23")
+        self.assertEqual(rows[0][11], "DONE")
+        self.assertEqual(rows[0][12], "hash-101")
+        self.assertEqual(rows[0][13], 12)
+        self.assertEqual(rows[0][14], 8)
         self.assertIsNotNone(rows[0][15])
         self.assertIsNotNone(rows[0][16])
+        self.assertIsNotNone(rows[0][17])
         embedding_sql, embedding_rows = cursor.executemany.call_args_list[1].args
         self.assertIn("social_content_embeddings", embedding_sql)
         self.assertEqual(embedding_rows, [(101, "intfloat/multilingual-e5-small", "issue-embedding-v1")])
@@ -1109,10 +1171,12 @@ class ContentEnrichmentRepositoryTests(unittest.TestCase):
         )
 
         _sql, rows = cursor.executemany.call_args_list[0].args
-        self.assertEqual(rows[0][12], 7)
-        self.assertEqual(rows[0][13], 6)
-        self.assertEqual(rows[1][12], 5)
-        self.assertEqual(rows[1][13], 2)
+        self.assertIsNone(rows[0][9])
+        self.assertEqual(rows[0][13], 7)
+        self.assertEqual(rows[0][14], 6)
+        self.assertIsNone(rows[1][9])
+        self.assertEqual(rows[1][13], 5)
+        self.assertEqual(rows[1][14], 2)
 
 
 if __name__ == "__main__":

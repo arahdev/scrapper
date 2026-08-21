@@ -1118,6 +1118,7 @@ def _parse_llm_results(
         main_entity = _normalize_optional_text(item.get("main_entity"), max_length=180)
         main_event = normalize_main_event(item.get("main_event"))
         location = _normalize_optional_text(item.get("location"), max_length=180)
+        location_context = _normalize_optional_text(item.get("location_context"), max_length=180)
         event_date = _normalize_event_date(item.get("event_date"))
         if should_enrich is True and event_date is None:
             event_date = _fallback_event_date_from_published_at(
@@ -1135,6 +1136,7 @@ def _parse_llm_results(
             or main_entity is not None
             or main_event is not None
             or location is not None
+            or location_context is not None
             or event_date is not None
         ):
             raise ContentEnrichmentError(
@@ -1151,6 +1153,8 @@ def _parse_llm_results(
             raise ContentEnrichmentError("Field main_entity harus string atau null.")
         if item.get("location") is not None and not isinstance(item.get("location"), str):
             raise ContentEnrichmentError("Field location harus string atau null.")
+        if item.get("location_context") is not None and not isinstance(item.get("location_context"), str):
+            raise ContentEnrichmentError("Field location_context harus string atau null.")
 
         parsed_by_id[content_id] = {
             "id": int(content_id),
@@ -1161,6 +1165,7 @@ def _parse_llm_results(
             "main_entity": main_entity,
             "main_event": main_event,
             "location": location,
+            "location_context": location_context,
             "event_date": event_date,
         }
     missing_ids = expected_id_texts - set(parsed_by_id)
