@@ -102,7 +102,7 @@ class PsycopgGeoReferenceRepository:
         if not query_normalized:
             return []
 
-        conditions = ["name_normalized % %s"]
+        conditions = ["name_normalized %% %s"]
         params: list[Any] = [query_normalized]
         self._append_admin_filters(
             conditions,
@@ -227,7 +227,7 @@ class PsycopgGeoReferenceRepository:
                          geometry,
                          similarity(name_normalized, %s) AS score
                   FROM {table}
-                  WHERE name_normalized % %s
+                  WHERE name_normalized %% %s
                   ORDER BY score DESC, id
                   LIMIT %s
                 ),
@@ -261,7 +261,7 @@ class PsycopgGeoReferenceRepository:
                 SELECT {select_columns},
                        similarity(name_normalized, %s) AS score
                 FROM {table}
-                WHERE name_normalized % %s
+                WHERE name_normalized %% %s
                 ORDER BY score DESC, id
                 LIMIT %s
             """
