@@ -587,6 +587,33 @@ class ContentEnrichmentServiceTests(unittest.TestCase):
 
         self.assertEqual(payload["items"][0]["published_at"], "2026-07-16T08:00:00+07:00")
 
+    def test_prompt_input_includes_account_geo_context_only_when_available(self) -> None:
+        payload = json.loads(
+            _build_prompt_input(
+                [
+                    {
+                        "id": 1,
+                        "caption_clean": "Insiden di Kampung Tegal Lempuyangan",
+                        "published_at": None,
+                        "geo_context": {
+                            "city": "Yogyakarta",
+                            "province": "DI Yogyakarta",
+                            "country": "Indonesia",
+                        },
+                    },
+                    {
+                        "id": 2,
+                        "caption_clean": "Insiden di Jalan Sudirman",
+                        "published_at": None,
+                        "geo_context": None,
+                    },
+                ]
+            )
+        )
+
+        self.assertEqual(payload["items"][0]["account_geo_context"], "Yogyakarta, DI Yogyakarta")
+        self.assertNotIn("account_geo_context", payload["items"][1])
+
     @patch("app.features.content_enrichment.service.mark_content_enrichments_pending")
     @patch("app.features.content_enrichment.service.save_content_enrichment_results")
     def test_finish_reason_length_marks_batch_pending_without_retry(self, save_results, mark_pending) -> None:

@@ -11,6 +11,17 @@ SAVE_RESULT_PARAM_COUNT = 18
 PROCESSING_STALE_INTERVAL = "30 minutes"
 
 
+def _content_enrichment_candidate_from_row(row: tuple[Any, ...]) -> dict[str, Any]:
+    candidate = {
+        "id": int(row[0]),
+        "caption_clean": str(row[1]),
+        "published_at": row[2],
+    }
+    if len(row) > 3 and row[3]:
+        candidate["geo_context"] = row[3]
+    return candidate
+
+
 def count_pending_content_enrichment_candidates(*, platform: PlatformName) -> int:
     with db_connection() as connection:
         with connection.cursor() as cursor:
@@ -64,8 +75,12 @@ def claim_content_enrichment_candidates(
             cursor.execute(
                 """
                 with candidates as (
-                    select c.id, c.caption_clean, c.published_at, c.created_at
+                    select c.id, c.caption_clean, c.published_at, c.created_at,
+                           to_jsonb(ta) -> 'geo_context' as geo_context
                     from social_contents c
+                    left join social_target_accounts ta
+                      on ta.id = c.target_account_id
+                     and ta.platform = c.platform
                     left join social_content_enrichments e
                       on e.social_content_id = c.id
                     where c.platform = %s
@@ -103,7 +118,7 @@ def claim_content_enrichment_candidates(
                        )
                     returning social_content_id
                 )
-                select c.id, c.caption_clean, c.published_at
+                select c.id, c.caption_clean, c.published_at, c.geo_context
                 from candidates c
                 join claimed on claimed.social_content_id = c.id
                 order by coalesce(c.published_at, c.created_at) desc, c.id desc
@@ -121,14 +136,7 @@ def claim_content_enrichment_candidates(
             )
             rows = cursor.fetchall()
         connection.commit()
-    return [
-        {
-            "id": int(row[0]),
-            "caption_clean": str(row[1]),
-            "published_at": row[2],
-        }
-        for row in rows
-    ]
+    return [_content_enrichment_candidate_from_row(row) for row in rows]
 
 
 def list_content_enrichment_candidates(
@@ -143,8 +151,12 @@ def list_content_enrichment_candidates(
         with connection.cursor() as cursor:
             cursor.execute(
                 """
-                select c.id, c.caption_clean, c.published_at
+                select c.id, c.caption_clean, c.published_at,
+                       to_jsonb(ta) -> 'geo_context' as geo_context
                 from social_contents c
+                left join social_target_accounts ta
+                  on ta.id = c.target_account_id
+                 and ta.platform = c.platform
                 left join social_content_enrichments e
                   on e.social_content_id = c.id
                 where c.platform = %s
@@ -164,14 +176,7 @@ def list_content_enrichment_candidates(
                 (platform, PROCESSING_STALE_INTERVAL, limit),
             )
             rows = cursor.fetchall()
-    return [
-        {
-            "id": int(row[0]),
-            "caption_clean": str(row[1]),
-            "published_at": row[2],
-        }
-        for row in rows
-    ]
+    return [_content_enrichment_candidate_from_row(row) for row in rows]
 
 
 def mark_content_enrichments_processing(

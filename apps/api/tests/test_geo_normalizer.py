@@ -34,12 +34,14 @@ class FakeGeoReferenceRepository:
             self._region("18.72.03.1001", "Kelurahan Yosodadi", 4, "VILLAGE", "18.72.03"),
             self._region("32", "Jawa Barat", 1, "PROVINCE", None),
             self._region("32.14", "Kabupaten Purwakarta", 2, "REGENCY_CITY", "32"),
+            self._region("32.76", "Kota Depok", 2, "REGENCY_CITY", "32"),
             self._region("35", "Jawa Timur", 1, "PROVINCE", None),
             self._region("35.13", "Kabupaten Probolinggo", 2, "REGENCY_CITY", "35"),
             self._region("64", "Kalimantan Timur", 1, "PROVINCE", None),
             self._region("64.02", "Kabupaten Kutai Kartanegara", 2, "REGENCY_CITY", "64"),
             self._region("73", "Sulawesi Selatan", 1, "PROVINCE", None),
             self._region("73.71", "Kota Makassar", 2, "REGENCY_CITY", "73"),
+            self._region("34.04.01", "Kecamatan Depok", 3, "DISTRICT", "34.04"),
         ]
         self.region_by_code = {region.code: region for region in self.regions}
         self.aliases = {
@@ -56,12 +58,16 @@ class FakeGeoReferenceRepository:
             self._osm(GeoType.STREET, 1001, "Jalan Godean", "primary", "34.04", -7.751, 110.310),
             self._osm(GeoType.STREET, 1002, "Jalan Kaliurang", "primary", "34.04", -7.710, 110.386),
             self._osm(GeoType.STREET, 1003, "Jalan AP Pettarani", "primary", "73.71", -5.158, 119.444),
+            self._osm(GeoType.STREET, 1004, "Jalan Sudirman", "primary", "34.71", -7.792, 110.367),
+            self._osm(GeoType.STREET, 1005, "Jalan Sudirman", "primary", "73.71", -5.141, 119.410),
             self._osm(GeoType.POI, 2001, "Monas", "tourism", "31.71", -6.175, 106.827),
             self._osm(GeoType.POI, 2002, "Bandara Soekarno Hatta", "aeroway", "36", -6.127, 106.653),
             self._osm(GeoType.POI, 2003, "Hotel The G", "tourism", "31.71.06.1005", -6.218, 106.830),
             self._osm(GeoType.NATURAL, 3001, "Gunung Bromo", "natural", "35.13", -7.942, 112.953),
             self._osm(GeoType.NATURAL, 3002, "Waduk Jatiluhur", "water", "32.14", -6.526, 107.384),
             self._osm(GeoType.NATURAL, 3003, "Pantai Parangtritis", "natural", "34.02", -8.025, 110.329),
+            self._osm(GeoType.PLACE, 4001, "Kampung Tegal Lempuyangan", "neighbourhood", "34.71", -7.789, 110.375),
+            self._osm(GeoType.PLACE, 4002, "Kampung Tegal Lempuyangan", "neighbourhood", "73.71", -5.149, 119.432),
         ]
         self.osm_region_codes = {feature.osm_id: region_code for feature, region_code in self.osm_features}
 
@@ -310,6 +316,72 @@ class GeoNormalizerTests(unittest.TestCase):
         self.assertEqual(alias_result.match_method, "ALIAS")
         self.assertEqual(ambiguous_result.status, GeoStatus.AMBIGUOUS)
         self.assertEqual(ambiguous_result.ambiguity_count, 2)
+
+    def test_location_context_beats_account_geo_context_for_admin(self) -> None:
+        result = self.normalizer.normalize_location(
+            "Depok",
+            location_context="Jawa Barat",
+            account_geo_context={"province": "DI Yogyakarta", "country": "Indonesia"},
+        )
+
+        self.assertEqual(result.status, GeoStatus.MATCHED)
+        self.assertEqual(result.regency, "Kota Depok")
+        self.assertNotIn("ACCOUNT_CONTEXT", result.match_method or "")
+
+    def test_account_geo_context_helps_ambiguous_local_admin(self) -> None:
+        result = self.normalizer.normalize_location(
+            "Depok",
+            account_geo_context={"province": "DI Yogyakarta", "country": "Indonesia"},
+        )
+
+        self.assertEqual(result.status, GeoStatus.MATCHED)
+        self.assertEqual(result.district, "Kecamatan Depok")
+        self.assertIn("ACCOUNT_CONTEXT", result.match_method or "")
+
+    def test_account_geo_context_helps_ambiguous_local_place(self) -> None:
+        result = self.normalizer.normalize_location(
+            "Kampung Tegal Lempuyangan",
+            account_geo_context={
+                "city": "Yogyakarta",
+                "province": "DI Yogyakarta",
+                "country": "Indonesia",
+            },
+        )
+
+        self.assertEqual(result.status, GeoStatus.MATCHED)
+        self.assertEqual(result.matched_name, "Kampung Tegal Lempuyangan")
+        self.assertEqual(result.regency, "Kota Yogyakarta")
+        self.assertIn("ACCOUNT_CONTEXT", result.match_method or "")
+
+    def test_account_geo_context_does_not_override_caption_context(self) -> None:
+        result = self.normalizer.normalize_location(
+            "Jalan Sudirman",
+            location_context="Yogyakarta",
+            account_geo_context={"city": "Makassar", "province": "Sulawesi Selatan"},
+        )
+
+        self.assertEqual(result.status, GeoStatus.MATCHED)
+        self.assertEqual(result.osm_id, 1004)
+        self.assertEqual(result.regency, "Kota Yogyakarta")
+        self.assertEqual(result.match_method, "OSM_EXACT_WITH_ADMIN_CONTEXT")
+
+    def test_account_geo_context_does_not_force_other_location(self) -> None:
+        result = self.normalizer.normalize_location(
+            "Jl AP Petarani",
+            account_geo_context={"city": "Yogyakarta", "province": "DI Yogyakarta"},
+        )
+
+        self.assertEqual(result.status, GeoStatus.MATCHED)
+        self.assertEqual(result.osm_id, 1003)
+        self.assertNotIn("ACCOUNT_CONTEXT", result.match_method or "")
+
+    def test_account_geo_context_does_not_force_unresolved_location(self) -> None:
+        result = self.normalizer.normalize_location(
+            "Kampung Tidak Ada",
+            account_geo_context={"city": "Yogyakarta", "province": "DI Yogyakarta"},
+        )
+
+        self.assertEqual(result.status, GeoStatus.UNRESOLVED)
 
 
 if __name__ == "__main__":

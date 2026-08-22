@@ -22,6 +22,7 @@ from app.features.geo_normalizer.text import (
     normalize_name,
     normalize_street,
     parse_location,
+    split_location_parts,
     with_street_context,
 )
 
@@ -29,6 +30,7 @@ from app.features.geo_normalizer.text import (
 ADMIN_FUZZY_THRESHOLD = 0.78
 OSM_FUZZY_THRESHOLD = 0.72
 FUZZY_AMBIGUITY_GAP = 0.04
+WEAK_CONTEXT_BONUS = 0.05
 
 
 class AdminRegionMatcher:
@@ -151,6 +153,7 @@ class OsmMatcher:
         query: str,
         *,
         context_match: AdminMatch | None = None,
+        weak_context_match: AdminMatch | None = None,
     ) -> OsmMatchOutcome:
         normalized = normalize_name(query)
         if not normalized:
@@ -164,11 +167,19 @@ class OsmMatcher:
             context_region_code=context_region_code,
         )
         if exact:
-            return self._candidate_outcome(
+            exact_outcome = self._candidate_outcome(
                 exact,
                 "OSM_EXACT_WITH_ADMIN_CONTEXT" if context_region_code else "OSM_EXACT",
                 0.95 if context_region_code else 0.90,
             )
+            if context_region_code is None and weak_context_match is not None:
+                return self._apply_weak_context_to_exact(
+                    feature_kind,
+                    variants,
+                    exact_outcome,
+                    weak_context_match,
+                )
+            return exact_outcome
 
         fuzzy = [
             (feature, score)
@@ -191,6 +202,13 @@ class OsmMatcher:
             )
             for feature, score in fuzzy
         ]
+        if context_region_code is None and weak_context_match is not None:
+            return self._apply_weak_context_to_fuzzy(
+                feature_kind,
+                normalized,
+                matches,
+                weak_context_match,
+            )
         return self._fuzzy_outcome(matches, has_context=context_region_code is not None)
 
     def _query_variants(self, feature_kind: GeoType, normalized: str) -> list[str]:
@@ -227,6 +245,90 @@ class OsmMatcher:
         ]
         return OsmMatchOutcome(status=GeoStatus.AMBIGUOUS, match=None, candidates=close_matches)
 
+    def _apply_weak_context_to_exact(
+        self,
+        feature_kind: GeoType,
+        variants: list[str],
+        outcome: OsmMatchOutcome,
+        weak_context_match: AdminMatch,
+    ) -> OsmMatchOutcome:
+        if outcome.status != GeoStatus.AMBIGUOUS or not outcome.candidates:
+            return outcome
+
+        context_features = self.repository.find_osm_by_normalized(
+            feature_kind,
+            variants,
+            context_region_code=weak_context_match.region.code,
+            limit=len(outcome.candidates),
+        )
+        context_ids = {feature.osm_id for feature in context_features}
+        boosted = [
+            self._boost_weak_context_match(match)
+            for match in outcome.candidates
+            if match.feature.osm_id in context_ids
+        ]
+        if len(boosted) != 1:
+            return outcome
+        candidates = [
+            boosted[0],
+            *[
+                match
+                for match in outcome.candidates
+                if match.feature.osm_id != boosted[0].feature.osm_id
+            ],
+        ]
+        return OsmMatchOutcome(status=GeoStatus.MATCHED, match=boosted[0], candidates=candidates)
+
+    def _apply_weak_context_to_fuzzy(
+        self,
+        feature_kind: GeoType,
+        normalized: str,
+        matches: list[OsmMatch],
+        weak_context_match: AdminMatch,
+    ) -> OsmMatchOutcome:
+        if len(matches) <= 1:
+            return self._fuzzy_outcome(matches, has_context=False)
+
+        context_features = self.repository.find_osm_fuzzy(
+            feature_kind,
+            normalized,
+            context_region_code=weak_context_match.region.code,
+            limit=len(matches),
+        )
+        context_ids = {feature.osm_id for feature, _score in context_features}
+        boosted_matches = [
+            self._boost_weak_context_match(match)
+            if match.feature.osm_id in context_ids
+            else match
+            for match in matches
+        ]
+        boosted_matches.sort(key=lambda match: match.similarity or 0.0, reverse=True)
+
+        top_score = boosted_matches[0].similarity or 0.0
+        second_score = boosted_matches[1].similarity or 0.0
+        if top_score - second_score >= FUZZY_AMBIGUITY_GAP:
+            return OsmMatchOutcome(
+                status=GeoStatus.MATCHED,
+                match=boosted_matches[0],
+                candidates=boosted_matches,
+            )
+        close_matches = [
+            match
+            for match in boosted_matches
+            if top_score - (match.similarity or 0.0) < FUZZY_AMBIGUITY_GAP
+        ]
+        return OsmMatchOutcome(status=GeoStatus.AMBIGUOUS, match=None, candidates=close_matches)
+
+    def _boost_weak_context_match(self, match: OsmMatch) -> OsmMatch:
+        similarity = match.similarity
+        boosted_similarity = round(min(1.0, (similarity or match.confidence) + WEAK_CONTEXT_BONUS), 3)
+        return replace(
+            match,
+            match_method=f"{match.match_method}_ACCOUNT_CONTEXT",
+            confidence=round(min(0.93, match.confidence + 0.03), 3),
+            similarity=boosted_similarity if similarity is not None else match.similarity,
+        )
+
 
 class GeoNormalizer:
     def __init__(self, repository: GeoReferenceRepository) -> None:
@@ -234,9 +336,18 @@ class GeoNormalizer:
         self.admin_matcher = AdminRegionMatcher(repository)
         self.osm_matcher = OsmMatcher(repository)
 
-    def normalize_location(self, raw_location: str) -> NormalizedGeoResult:
+    def normalize_location(
+        self,
+        raw_location: str,
+        *,
+        location_context: str | None = None,
+        account_geo_context: object | None = None,
+    ) -> NormalizedGeoResult:
         raw = (raw_location or "").strip()
         parsed = parse_location(raw)
+        explicit_context_parts = _context_parts_from_text(location_context)
+        has_caption_context = bool(parsed.context_parts or explicit_context_parts)
+        weak_context_match = None if has_caption_context else self._resolve_account_context(account_geo_context)
         if parsed.geo_type == GeoType.NOT_GEOGRAPHIC:
             return self._base_result(parsed, status=GeoStatus.NOT_GEOGRAPHIC)
         if parsed.geo_type == GeoType.FOREIGN:
@@ -244,17 +355,43 @@ class GeoNormalizer:
         if parsed.geo_type == GeoType.MULTI_LOCATION:
             return self._base_result(parsed, status=GeoStatus.MULTI_LOCATION)
         if parsed.geo_type == GeoType.STREET:
-            return self._normalize_street(parsed)
+            return self._normalize_street(parsed, explicit_context_parts, weak_context_match)
         if parsed.geo_type in {GeoType.POI, GeoType.NATURAL}:
-            return self._normalize_osm(parsed.geo_type, parsed.entity, parsed.context_parts, parsed)
+            return self._normalize_osm(
+                parsed.geo_type,
+                parsed.entity,
+                [*parsed.context_parts, *explicit_context_parts],
+                parsed,
+                weak_context_match=weak_context_match,
+            )
 
-        admin_result = self._normalize_admin(parsed)
+        admin_result = self._normalize_admin(
+            parsed,
+            explicit_context_parts,
+            weak_context_match,
+        )
         if admin_result.status != GeoStatus.UNRESOLVED or parsed.geo_type == GeoType.ADMIN:
             return admin_result
-        return self._normalize_osm(GeoType.PLACE, parsed.entity, parsed.context_parts, parsed)
+        return self._normalize_osm(
+            GeoType.PLACE,
+            parsed.entity,
+            [*parsed.context_parts, *explicit_context_parts],
+            parsed,
+            weak_context_match=weak_context_match,
+        )
 
-    def _normalize_admin(self, parsed: ParsedLocation) -> NormalizedGeoResult:
-        outcome = self._match_admin_parts(parsed.parts or [parsed.raw])
+    def _normalize_admin(
+        self,
+        parsed: ParsedLocation,
+        explicit_context_parts: list[str],
+        weak_context_match: AdminMatch | None,
+    ) -> NormalizedGeoResult:
+        parts = parsed.parts or [parsed.raw]
+        if explicit_context_parts:
+            parts = [parts[0], *parts[1:], *explicit_context_parts]
+        outcome = self._match_admin_parts(parts)
+        if weak_context_match is not None:
+            outcome = self._apply_weak_context_to_admin(outcome, weak_context_match)
         if outcome.status == GeoStatus.AMBIGUOUS:
             return replace(
                 self._base_result(parsed, status=GeoStatus.AMBIGUOUS),
@@ -294,16 +431,23 @@ class GeoNormalizer:
             )
         return self.admin_matcher.match(", ".join(parts))
 
-    def _normalize_street(self, parsed: ParsedLocation) -> NormalizedGeoResult:
+    def _normalize_street(
+        self,
+        parsed: ParsedLocation,
+        explicit_context_parts: list[str],
+        weak_context_match: AdminMatch | None,
+    ) -> NormalizedGeoResult:
         street = normalize_street(parsed.raw)
-        context_match = self._resolve_context(street.context_parts).match if street.context_parts else None
-        if context_match is None and not street.context_parts:
+        context_parts = [*street.context_parts, *explicit_context_parts]
+        context_match = self._resolve_context(context_parts).match if context_parts else None
+        if context_match is None and not context_parts:
             street, context_match = self._extract_trailing_street_context(street)
 
         outcome = self.osm_matcher.match(
             GeoType.STREET,
             street.street_query,
             context_match=context_match,
+            weak_context_match=weak_context_match if context_match is None else None,
         )
         if outcome.status == GeoStatus.AMBIGUOUS:
             return replace(
@@ -324,11 +468,12 @@ class GeoNormalizer:
                 street_number=street.number,
                 status=GeoStatus.UNRESOLVED,
             )
+        result_context_match = _result_context_match(context_match, weak_context_match, outcome.match.match_method)
         return self._result_from_osm_match(
             parsed.raw,
             GeoType.STREET,
             outcome.match,
-            context_match=context_match,
+            context_match=result_context_match,
             street=street,
         )
 
@@ -338,6 +483,8 @@ class GeoNormalizer:
         entity: str,
         context_parts: list[str],
         parsed: ParsedLocation,
+        *,
+        weak_context_match: AdminMatch | None = None,
     ) -> NormalizedGeoResult:
         context_outcome = self._resolve_context(context_parts) if context_parts else None
         if context_outcome and context_outcome.status == GeoStatus.AMBIGUOUS:
@@ -348,7 +495,12 @@ class GeoNormalizer:
             )
         context_match = context_outcome.match if context_outcome else None
 
-        outcome = self.osm_matcher.match(feature_kind, entity, context_match=context_match)
+        outcome = self.osm_matcher.match(
+            feature_kind,
+            entity,
+            context_match=context_match,
+            weak_context_match=weak_context_match if context_match is None and not context_parts else None,
+        )
         if outcome.status == GeoStatus.AMBIGUOUS:
             return replace(
                 self._result_from_context(parsed.raw, feature_kind, context_match),
@@ -362,11 +514,12 @@ class GeoNormalizer:
                 self._result_from_context(parsed.raw, feature_kind, context_match),
                 status=GeoStatus.UNRESOLVED,
             )
+        result_context_match = _result_context_match(context_match, weak_context_match, outcome.match.match_method)
         return self._result_from_osm_match(
             parsed.raw,
             feature_kind,
             outcome.match,
-            context_match=context_match,
+            context_match=result_context_match,
         )
 
     def _resolve_context(self, context_parts: list[str]) -> AdminMatchOutcome:
@@ -389,6 +542,42 @@ class GeoNormalizer:
         if context_match is None:
             return AdminMatchOutcome(status=GeoStatus.UNRESOLVED, match=None, candidates=[])
         return AdminMatchOutcome(status=GeoStatus.MATCHED, match=context_match, candidates=[context_match])
+
+    def _resolve_account_context(self, account_geo_context: object | None) -> AdminMatch | None:
+        context_parts = _context_parts_from_geo_context(account_geo_context)
+        if not context_parts:
+            return None
+        outcome = self._resolve_context(context_parts)
+        return outcome.match if outcome.status == GeoStatus.MATCHED else None
+
+    def _apply_weak_context_to_admin(
+        self,
+        outcome: AdminMatchOutcome,
+        weak_context_match: AdminMatch,
+    ) -> AdminMatchOutcome:
+        if outcome.status != GeoStatus.AMBIGUOUS or not outcome.candidates:
+            return outcome
+
+        boosted = [
+            replace(
+                match,
+                match_method=f"{match.match_method}_ACCOUNT_CONTEXT",
+                confidence=round(min(0.96, match.confidence + 0.02), 3),
+            )
+            for match in outcome.candidates
+            if _region_inside_context(match.region.code, weak_context_match.region.code)
+        ]
+        if len(boosted) != 1:
+            return outcome
+        candidates = [
+            boosted[0],
+            *[
+                match
+                for match in outcome.candidates
+                if match.region.code != boosted[0].region.code
+            ],
+        ]
+        return AdminMatchOutcome(status=GeoStatus.MATCHED, match=boosted[0], candidates=candidates)
 
     def _extract_trailing_street_context(
         self,
@@ -510,12 +699,71 @@ class GeoNormalizer:
         )
 
 
+def _context_parts_from_text(value: str | None) -> list[str]:
+    if not value:
+        return []
+    return [_normalize_context_part(part) for part in split_location_parts(value)]
+
+
+def _context_parts_from_geo_context(value: object | None) -> list[str]:
+    if value is None:
+        return []
+    if isinstance(value, str):
+        return _context_parts_from_text(value)
+    if not isinstance(value, dict):
+        return []
+
+    parts = []
+    for key in ("city", "regency", "province"):
+        text = str(value.get(key) or "").strip()
+        if text:
+            parts.append(_normalize_context_part(text))
+    country = str(value.get("country") or "").strip()
+    if country and country.casefold() != "indonesia":
+        parts.append(_normalize_context_part(country))
+    return parts
+
+
+def _normalize_context_part(value: str) -> str:
+    normalized = normalize_name(value)
+    if normalized == "di yogyakarta":
+        return "Daerah Istimewa Yogyakarta"
+    return value.strip()
+
+
+def _region_inside_context(region_code: str, context_code: str) -> bool:
+    return (
+        region_code == context_code
+        or region_code.startswith(f"{context_code}.")
+        or context_code.startswith(f"{region_code}.")
+    )
+
+
+def _result_context_match(
+    context_match: AdminMatch | None,
+    weak_context_match: AdminMatch | None,
+    match_method: str | None,
+) -> AdminMatch | None:
+    if context_match is not None:
+        return context_match
+    if weak_context_match is None or not match_method or not match_method.endswith("_ACCOUNT_CONTEXT"):
+        return None
+    return weak_context_match
+
+
 def normalize_location(
     raw_location: str,
+    *,
+    location_context: str | None = None,
+    account_geo_context: object | None = None,
     repository: GeoReferenceRepository | None = None,
 ) -> NormalizedGeoResult:
     if repository is None:
         from app.features.geo_normalizer.repository import PsycopgGeoReferenceRepository
 
         repository = PsycopgGeoReferenceRepository()
-    return GeoNormalizer(repository).normalize_location(raw_location)
+    return GeoNormalizer(repository).normalize_location(
+        raw_location,
+        location_context=location_context,
+        account_geo_context=account_geo_context,
+    )

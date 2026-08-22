@@ -418,7 +418,7 @@ def _build_dynamic_batches(
 
 def _prepare_candidate_for_llm(candidate: dict[str, Any]) -> dict[str, Any]:
     published_at = candidate.get("published_at")
-    return {
+    prepared = {
         "id": candidate["id"],
         "caption_clean": _limit_text_tokens(
             str(candidate.get("caption_clean") or ""),
@@ -426,6 +426,10 @@ def _prepare_candidate_for_llm(candidate: dict[str, Any]) -> dict[str, Any]:
         ),
         "published_at": published_at.isoformat() if hasattr(published_at, "isoformat") else published_at,
     }
+    account_geo_context = _format_account_geo_context(candidate.get("geo_context"))
+    if account_geo_context:
+        prepared["account_geo_context"] = account_geo_context
+    return prepared
 
 
 def _build_llm_batch(
@@ -921,15 +925,53 @@ def _mark_batch_pending(
 def _build_prompt_input(candidates: list[dict[str, Any]]) -> str:
     payload = {
         "items": [
-            {
-                "id": str(item["id"]),
-                "text": item["caption_clean"],
-                "published_at": item.get("published_at"),
-            }
+            _build_prompt_item(item)
             for item in candidates
         ]
     }
     return json.dumps(payload, ensure_ascii=False)
+
+
+def _build_prompt_item(item: dict[str, Any]) -> dict[str, Any]:
+    prompt_item = {
+        "id": str(item["id"]),
+        "text": item["caption_clean"],
+        "published_at": item.get("published_at"),
+    }
+    account_geo_context = item.get("account_geo_context") or _format_account_geo_context(
+        item.get("geo_context")
+    )
+    if account_geo_context:
+        prompt_item["account_geo_context"] = account_geo_context
+    return prompt_item
+
+
+def _format_account_geo_context(value: Any) -> str | None:
+    if value is None:
+        return None
+    if isinstance(value, str):
+        text = value.strip()
+        return text or None
+    if not isinstance(value, dict):
+        return None
+
+    parts = []
+    for key in ("city", "regency", "province"):
+        text = str(value.get(key) or "").strip()
+        if text:
+            parts.append(text)
+    country = str(value.get("country") or "").strip()
+    if country and country.casefold() != "indonesia":
+        parts.append(country)
+
+    deduped: list[str] = []
+    seen: set[str] = set()
+    for part in parts:
+        normalized = part.casefold()
+        if normalized not in seen:
+            seen.add(normalized)
+            deduped.append(part)
+    return ", ".join(deduped) or None
 
 
 def _estimate_tokens(text: str) -> int:
@@ -971,6 +1013,7 @@ def _estimate_item_token_counts(
             {
                 int(item["id"]): _estimate_tokens(str(item["id"]))
                 + _estimate_tokens(str(item.get("caption_clean") or ""))
+                + _estimate_tokens(str(item.get("account_geo_context") or ""))
                 for item in batch.candidates
             },
         ),

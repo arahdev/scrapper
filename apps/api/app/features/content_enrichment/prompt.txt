@@ -27,6 +27,8 @@ Untuk setiap postingan:
 * `main_event` adalah kejadian atau perkembangan utama yang dibahas dalam caption. Gunakan frasa singkat 2-8 kata; jika tidak ada kejadian yang jelas, isi `null`.
 * `location` adalah lokasi utama kejadian atau isu jika disebut atau dapat disimpulkan dengan jelas dari caption. Jika tidak ditemukan, isi `null`.
 * `location_context` adalah wilayah induk untuk disambiguasi `location`; isi jika disebut atau jelas dari caption, selain itu `null`. Jangan menebak.
+* `account_geo_context` adalah petunjuk wilayah akun; boleh digunakan untuk melengkapi `location_context` jika lokasi caption lokal/tidak lengkap dan tidak ada konteks yang bertentangan. Jangan paksa jika caption jelas membahas wilayah lain.
+* Prioritas konteks lokasi: lokasi/konteks eksplisit caption, konteks yang sangat jelas dari caption, `account_geo_context` sebagai weak prior, lalu `location_context=null` jika tidak yakin.
 * `event_date` adalah tanggal kejadian utama dalam format `YYYY-MM-DD` jika disebut atau dapat disimpulkan dengan jelas dari caption. Jika tidak ditemukan, isi `null`.
 * Setiap item input dapat memiliki `published_at`. Jika caption menyebut tanggal kejadian yang tidak lengkap, misalnya `Kamis (16/7)`, `16 Juli`, `kemarin`, atau tidak menyebut tahun, gunakan `published_at` sebagai konteks untuk melengkapi `event_date`.
 * Jika caption membahas event/kejadian nyata tetapi tidak menyebut tanggal kejadian sama sekali, boleh gunakan tanggal dari `published_at` sebagai fallback `event_date`.
@@ -228,7 +230,8 @@ Contoh yang boleh `PERSONAL_NON_PUBLIC`:
 "items": [
 {
 "id": "post_001",
-"text": "Isi postingan"
+"text": "Isi postingan",
+"account_geo_context": "Makassar, Sulawesi Selatan"
 }
 ]
 }
