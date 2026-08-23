@@ -106,6 +106,7 @@ export default function ContentEnrichmentPage({
         summary.eligible_content_count - summary.done_count - summary.skipped_count,
       )
     : 0;
+  const requestedContentCount = batchCount * batchSize;
 
   useEffect(() => {
     const intervalId = window.setInterval(() => {
@@ -234,37 +235,50 @@ export default function ContentEnrichmentPage({
 
       <Card className="panel-card" title="Batch Control" style={{ marginTop: 16 }}>
         <Flex vertical gap={16}>
-          <Form layout="inline">
-            <Form.Item label="Jumlah Batch">
-              <InputNumber min={1} max={20} value={batchCount} onChange={(value) => setBatchCount(value || 1)} />
-            </Form.Item>
-            <Form.Item
-              label="Content per Batch"
-              extra={
-                <Text type="secondary">
-                  Maksimal {MAX_CONTENT_PER_BATCH}; lebih dari itu bisa melebihi{" "}
-                  <Text code>requested_output_tokens=5000</Text> dan menyebabkan error.
-                </Text>
-              }
-            >
-              <InputNumber
-                min={1}
-                max={MAX_CONTENT_PER_BATCH}
-                value={batchSize}
-                onChange={(value) => setBatchSize(value || 1)}
-              />
-            </Form.Item>
-            <Form.Item>
-              <Space>
-                <Button icon={<ReloadOutlined />} loading={isLoading} onClick={() => void loadStatus()}>
-                  Refresh
-                </Button>
-                <Button type="primary" icon={<ThunderboltOutlined />} loading={isRunning} onClick={() => void handleRun()}>
-                  Run
-                </Button>
-              </Space>
-            </Form.Item>
+          <Form layout="vertical" className="batch-control-form">
+            <Row gutter={[16, 16]} align="bottom">
+              <Col xs={24} sm={8} md={6} xl={4}>
+                <Form.Item label="Jumlah Batch" style={{ marginBottom: 0 }}>
+                  <InputNumber
+                    min={1}
+                    max={20}
+                    value={batchCount}
+                    onChange={(value) => setBatchCount(value || 1)}
+                    style={{ width: "100%" }}
+                  />
+                </Form.Item>
+              </Col>
+              <Col xs={24} sm={8} md={6} xl={4}>
+                <Form.Item label="Konten per Batch" style={{ marginBottom: 0 }}>
+                  <InputNumber
+                    min={1}
+                    max={MAX_CONTENT_PER_BATCH}
+                    value={batchSize}
+                    onChange={(value) => setBatchSize(value || 1)}
+                    style={{ width: "100%" }}
+                  />
+                </Form.Item>
+              </Col>
+              <Col xs={24} sm={8} md={12} xl={16}>
+                <Space wrap className="batch-control-actions">
+                  <Button icon={<ReloadOutlined />} loading={isLoading} onClick={() => void loadStatus()}>
+                    Refresh
+                  </Button>
+                  <Button type="primary" icon={<ThunderboltOutlined />} loading={isRunning} onClick={() => void handleRun()}>
+                    Run
+                  </Button>
+                </Space>
+              </Col>
+            </Row>
           </Form>
+
+          <div className="batch-run-summary">
+            <Text strong>Hingga {requestedContentCount} konten per run</Text>
+            <Text type="secondary">
+              Maks. {MAX_CONTENT_PER_BATCH} konten per batch agar proses AI tetap stabil. Untuk volume lebih besar,
+              tambah jumlah batch.
+            </Text>
+          </div>
 
           {statusMessage ? (
             <Alert type="success" showIcon icon={<CheckCircleOutlined />} message={statusMessage} />

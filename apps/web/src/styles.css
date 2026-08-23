@@ -657,6 +657,27 @@ textarea {
   padding: 20px 24px 24px;
 }
 
+.batch-control-form {
+  width: 100%;
+}
+
+.batch-control-actions {
+  display: flex;
+  justify-content: flex-end;
+  width: 100%;
+}
+
+.batch-run-summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 14px;
+  padding: 10px 12px;
+  border: 1px solid var(--soft-panel-border);
+  border-radius: 8px;
+  background: var(--soft-panel-bg);
+}
+
 .panel-card-title {
   display: flex;
   flex-direction: column;
@@ -899,6 +920,12 @@ textarea {
 
   .target-stats-grid {
     grid-template-columns: 1fr;
+  }
+}
+
+@media (max-width: 575px) {
+  .batch-control-actions {
+    justify-content: flex-start;
   }
 }
 
