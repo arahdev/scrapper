@@ -19,6 +19,7 @@ from app.features.geo_normalizer.models import (
 )
 from app.features.geo_normalizer.text import (
     admin_search_variants,
+    is_foreign_text,
     normalize_name,
     normalize_street,
     parse_location,
@@ -168,9 +169,11 @@ class OsmMatcher:
         )
         if exact:
             exact_outcome = self._candidate_outcome(
+                feature_kind,
                 exact,
                 "OSM_EXACT_WITH_ADMIN_CONTEXT" if context_region_code else "OSM_EXACT",
                 0.95 if context_region_code else 0.90,
+                collapse_same_street=_can_group_street_segments(context_match),
             )
             if context_region_code is None and weak_context_match is not None:
                 return self._apply_weak_context_to_exact(
@@ -219,14 +222,19 @@ class OsmMatcher:
 
     def _candidate_outcome(
         self,
+        feature_kind: GeoType,
         features: list[OsmFeature],
         method: str,
         confidence: float,
+        *,
+        collapse_same_street: bool = False,
     ) -> OsmMatchOutcome:
         matches = [
             OsmMatch(feature=feature, match_method=method, confidence=confidence)
             for feature in features
         ]
+        if collapse_same_street:
+            matches = self._collapse_same_street_segments(feature_kind, matches)
         if len(matches) == 1:
             return OsmMatchOutcome(status=GeoStatus.MATCHED, match=matches[0], candidates=matches)
         return OsmMatchOutcome(status=GeoStatus.AMBIGUOUS, match=None, candidates=matches)
@@ -267,6 +275,8 @@ class OsmMatcher:
             for match in outcome.candidates
             if match.feature.osm_id in context_ids
         ]
+        if _can_group_street_segments(weak_context_match):
+            boosted = self._collapse_same_street_segments(feature_kind, boosted)
         if len(boosted) != 1:
             return outcome
         candidates = [
@@ -329,6 +339,24 @@ class OsmMatcher:
             similarity=boosted_similarity if similarity is not None else match.similarity,
         )
 
+    def _collapse_same_street_segments(
+        self,
+        feature_kind: GeoType,
+        matches: list[OsmMatch],
+    ) -> list[OsmMatch]:
+        if feature_kind != GeoType.STREET or len(matches) <= 1:
+            return matches
+
+        grouped: dict[str, OsmMatch] = {}
+        for match in matches:
+            key = match.feature.name_normalized or normalize_name(match.feature.name)
+            if key and key not in grouped:
+                grouped[key] = replace(
+                    match,
+                    match_method=f"{match.match_method}_SEGMENT_GROUP",
+                )
+        return list(grouped.values())
+
 
 class GeoNormalizer:
     def __init__(self, repository: GeoReferenceRepository) -> None:
@@ -350,8 +378,8 @@ class GeoNormalizer:
         weak_context_match = None if has_caption_context else self._resolve_account_context(account_geo_context)
         if parsed.geo_type == GeoType.NOT_GEOGRAPHIC:
             return self._base_result(parsed, status=GeoStatus.NOT_GEOGRAPHIC)
-        if parsed.geo_type == GeoType.FOREIGN:
-            return self._base_result(parsed, status=GeoStatus.FOREIGN)
+        if parsed.geo_type == GeoType.FOREIGN or _has_foreign_context(explicit_context_parts):
+            return self._foreign_result(parsed)
         if parsed.geo_type == GeoType.MULTI_LOCATION:
             return self._base_result(parsed, status=GeoStatus.MULTI_LOCATION)
         if parsed.geo_type == GeoType.STREET:
@@ -433,7 +461,16 @@ class GeoNormalizer:
             return entity_outcome
 
         primary_outcome = self.admin_matcher.match(primary_text)
-        if primary_outcome.status != GeoStatus.UNRESOLVED:
+        primary_conflicts_with_context = False
+        if context_outcome.match is not None and primary_outcome.status != GeoStatus.UNRESOLVED:
+            constrained_outcome = _constrain_admin_outcome_to_context(
+                primary_outcome,
+                context_outcome.match,
+            )
+            if constrained_outcome.status != GeoStatus.UNRESOLVED:
+                return constrained_outcome
+            primary_conflicts_with_context = True
+        if primary_outcome.status != GeoStatus.UNRESOLVED and not primary_conflicts_with_context:
             return primary_outcome
 
         if context_outcome.status == GeoStatus.AMBIGUOUS:
@@ -792,6 +829,12 @@ class GeoNormalizer:
             status=status,
         )
 
+    def _foreign_result(self, parsed: ParsedLocation) -> NormalizedGeoResult:
+        return replace(
+            self._base_result(parsed, status=GeoStatus.FOREIGN),
+            geo_type=GeoType.FOREIGN,
+        )
+
 
 def _context_parts_from_text(value: str | None) -> list[str]:
     if not value:
@@ -823,6 +866,34 @@ def _normalize_context_part(value: str) -> str:
     if normalized == "di yogyakarta":
         return "Daerah Istimewa Yogyakarta"
     return value.strip()
+
+
+def _has_foreign_context(context_parts: list[str]) -> bool:
+    return any(is_foreign_text(part) for part in context_parts)
+
+
+def _can_group_street_segments(context_match: AdminMatch | None) -> bool:
+    return context_match is not None and context_match.region.level >= 2
+
+
+def _constrain_admin_outcome_to_context(
+    outcome: AdminMatchOutcome,
+    context_match: AdminMatch,
+) -> AdminMatchOutcome:
+    context_code = context_match.region.code
+    candidates = [
+        match
+        for match in outcome.candidates
+        if _region_inside_context(match.region.code, context_code)
+    ]
+    if not candidates:
+        return AdminMatchOutcome(status=GeoStatus.UNRESOLVED, match=None, candidates=[])
+    if len(candidates) == 1:
+        match = candidates[0]
+        if "CONTEXT" not in match.match_method and not match.match_method.startswith("HIERARCHICAL"):
+            match = replace(match, match_method=f"{match.match_method}_WITH_ADMIN_CONTEXT")
+        return AdminMatchOutcome(status=GeoStatus.MATCHED, match=match, candidates=[match])
+    return AdminMatchOutcome(status=GeoStatus.AMBIGUOUS, match=None, candidates=candidates)
 
 
 def _region_inside_context(region_code: str, context_code: str) -> bool:

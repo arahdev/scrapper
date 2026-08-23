@@ -92,6 +92,12 @@ FOREIGN_TERMS = {
     "jepang",
     "japan",
     "korea selatan",
+    "kolombia",
+    "colombia",
+    "filipina",
+    "philippines",
+    "belgia",
+    "belgium",
 }
 
 KNOWN_MULTI_LOCATION_PARTS = {
@@ -183,7 +189,7 @@ def classify_location(raw: str) -> GeoType:
         return GeoType.UNKNOWN
     if normalized in NOT_GEOGRAPHIC_TERMS:
         return GeoType.NOT_GEOGRAPHIC
-    if any(normalized == term or normalized.endswith(f" {term}") for term in FOREIGN_TERMS):
+    if is_foreign_text(raw):
         return GeoType.FOREIGN
     if detect_multi_location(raw):
         return GeoType.MULTI_LOCATION
@@ -205,6 +211,11 @@ def classify_location(raw: str) -> GeoType:
     if len(normalized) <= 2:
         return GeoType.UNKNOWN
     return GeoType.PLACE
+
+
+def is_foreign_text(value: str) -> bool:
+    normalized = normalize_name(value)
+    return any(normalized == term or normalized.endswith(f" {term}") for term in FOREIGN_TERMS)
 
 
 def parse_location(raw: str) -> ParsedLocation:

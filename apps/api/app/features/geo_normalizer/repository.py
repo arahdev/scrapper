@@ -187,12 +187,11 @@ class PsycopgGeoReferenceRepository:
                 )
                 SELECT {self._candidate_select_without_geometry()}
                 FROM candidates
-                WHERE NOT EXISTS (SELECT 1 FROM context)
-                   OR EXISTS (
-                     SELECT 1
-                     FROM context
-                     WHERE ST_Intersects(context.geometry, candidates.geometry)
-                   )
+                WHERE EXISTS (
+                  SELECT 1
+                  FROM context
+                  WHERE ST_Intersects(context.geometry, candidates.geometry)
+                )
                 LIMIT %s
             """
             params: list[Any] = [names, max(limit * 5, 50), context_region_code, limit]
@@ -240,12 +239,11 @@ class PsycopgGeoReferenceRepository:
                 )
                 SELECT {self._candidate_select_without_geometry()}, score
                 FROM candidates
-                WHERE NOT EXISTS (SELECT 1 FROM context)
-                   OR EXISTS (
-                     SELECT 1
-                     FROM context
-                     WHERE ST_Intersects(context.geometry, candidates.geometry)
-                   )
+                WHERE EXISTS (
+                  SELECT 1
+                  FROM context
+                  WHERE ST_Intersects(context.geometry, candidates.geometry)
+                )
                 ORDER BY score DESC, id
                 LIMIT %s
             """
