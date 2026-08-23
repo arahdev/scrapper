@@ -12,6 +12,7 @@ from app.features.geo_normalizer.models import GeoStatus, GeoType, NormalizedGeo
 from app.geo.batch_test import (
     GeoBatchRecord,
     build_arg_parser,
+    comparison_bucket,
     fetch_location_records,
     print_context_ab_summary,
     print_summary,
@@ -67,6 +68,33 @@ class DifferentMatchedBatchNormalizer:
         return geo_result(raw_location, matched_name="Kota Depok", confidence=0.91)
 
 
+class PartialContextBatchNormalizer:
+    def normalize_location(
+        self,
+        raw_location: str,
+        *,
+        location_context: str | None = None,
+        account_geo_context: object | None = None,
+    ) -> NormalizedGeoResult:
+        if location_context:
+            return NormalizedGeoResult(
+                raw_location=raw_location,
+                geo_type=GeoType.PLACE,
+                country="Indonesia",
+                regency="Kota Administrasi Jakarta Pusat",
+                confidence=0.72,
+                status=GeoStatus.PARTIAL_MATCH,
+                match_method="ADMIN_CONTEXT_PARTIAL",
+            )
+        return geo_result(
+            raw_location,
+            status=GeoStatus.UNRESOLVED,
+            geo_type=GeoType.PLACE,
+            confidence=0.0,
+            matched_name=None,
+        )
+
+
 class FakeCursor:
     def __init__(self, rows: list[tuple[object, ...]]) -> None:
         self.rows = rows
@@ -99,7 +127,7 @@ def geo_result(
     status: GeoStatus = GeoStatus.MATCHED,
     geo_type: GeoType = GeoType.ADMIN,
     confidence: float = 0.95,
-    matched_name: str = "Kabupaten Sleman",
+    matched_name: str | None = "Kabupaten Sleman",
 ) -> NormalizedGeoResult:
     return NormalizedGeoResult(
         raw_location=raw,
@@ -349,6 +377,37 @@ class GeoBatchTestCliTests(unittest.TestCase):
             self.assertEqual(report.transition_counts["MATCHED -> different MATCHED"], 1)
             self.assertEqual(report.rows[0]["context_changed_result"], "true")
             self.assertEqual(report.rows[0]["context_improved_result"], "false")
+
+    def test_partial_match_is_counted_without_primary_canonical(self) -> None:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            report = run_context_ab_batch(
+                records=[
+                    GeoBatchRecord(
+                        social_content_id=101,
+                        location="Sarinah",
+                        location_context="Jakarta Pusat",
+                    )
+                ],
+                normalizer=PartialContextBatchNormalizer(),
+                output_path=Path(temp_dir) / "geo_batch_test.csv",
+            )
+
+            self.assertEqual(report.counts_without["UNRESOLVED"], 1)
+            self.assertEqual(report.counts_with["PARTIAL_MATCH"], 1)
+            self.assertEqual(report.transition_counts["UNRESOLVED -> PARTIAL_MATCH"], 1)
+            self.assertEqual(report.rows[0]["canonical_with_context"], "")
+            self.assertEqual(report.rows[0]["context_improved_result"], "false")
+
+    def test_partial_to_matched_transition_is_counted_as_improved(self) -> None:
+        row = {
+            "status_without_context": "PARTIAL_MATCH",
+            "status_with_context": "MATCHED",
+            "canonical_without_context": "",
+            "canonical_with_context": "Bundaran Hotel Indonesia",
+            "context_changed_result": "true",
+        }
+
+        self.assertEqual(comparison_bucket(row), "PARTIAL_MATCH -> MATCHED")
 
     def test_context_ab_summary_prints_required_sections(self) -> None:
         with tempfile.TemporaryDirectory() as temp_dir:

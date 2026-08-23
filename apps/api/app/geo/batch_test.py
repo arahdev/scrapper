@@ -23,6 +23,7 @@ SOURCE_TABLE = "social_content_enrichments"
 SOURCE_COLUMN = "location"
 SUMMARY_STATUSES = (
     "MATCHED",
+    "PARTIAL_MATCH",
     "AMBIGUOUS",
     "UNRESOLVED",
     "FOREIGN",
@@ -32,6 +33,7 @@ SUMMARY_STATUSES = (
 )
 CONTEXT_AB_SUMMARY_STATUSES = (
     "MATCHED",
+    "PARTIAL_MATCH",
     "AMBIGUOUS",
     "UNRESOLVED",
     "FOREIGN",
@@ -41,6 +43,8 @@ CONTEXT_AB_SUMMARY_STATUSES = (
 CONTEXT_AB_TRANSITIONS = (
     "AMBIGUOUS -> MATCHED",
     "UNRESOLVED -> MATCHED",
+    "UNRESOLVED -> PARTIAL_MATCH",
+    "PARTIAL_MATCH -> MATCHED",
     "MATCHED -> different MATCHED",
     "MATCHED -> worse result",
     "UNCHANGED",
@@ -675,6 +679,10 @@ def comparison_bucket(row: dict[str, str]) -> str:
         return "AMBIGUOUS -> MATCHED"
     if status_without == "UNRESOLVED" and status_with == "MATCHED":
         return "UNRESOLVED -> MATCHED"
+    if status_without == "UNRESOLVED" and status_with == "PARTIAL_MATCH":
+        return "UNRESOLVED -> PARTIAL_MATCH"
+    if status_without == "PARTIAL_MATCH" and status_with == "MATCHED":
+        return "PARTIAL_MATCH -> MATCHED"
     if (
         status_without == "MATCHED"
         and status_with == "MATCHED"
@@ -760,6 +768,8 @@ def _normalize_for_batch(
 def _canonical_value(result: NormalizedGeoResult | None) -> str:
     if result is None:
         return ""
+    if result.status == GeoStatus.PARTIAL_MATCH:
+        return ""
     for value in (
         result.matched_name,
         result.street,
@@ -784,7 +794,7 @@ def _context_changed(
 
 
 def _context_improved(status_without: str, status_with: str) -> bool:
-    return status_without in {"AMBIGUOUS", "UNRESOLVED"} and status_with == "MATCHED"
+    return status_without in {"AMBIGUOUS", "UNRESOLVED", "PARTIAL_MATCH"} and status_with == "MATCHED"
 
 
 def _bool_csv_value(value: bool) -> str:

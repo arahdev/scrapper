@@ -370,15 +370,21 @@ class GeoNormalizer:
             explicit_context_parts,
             weak_context_match,
         )
-        if admin_result.status != GeoStatus.UNRESOLVED or parsed.geo_type == GeoType.ADMIN:
+        if (
+            admin_result.status not in {GeoStatus.UNRESOLVED, GeoStatus.PARTIAL_MATCH}
+            or parsed.geo_type == GeoType.ADMIN
+        ):
             return admin_result
-        return self._normalize_osm(
+        osm_result = self._normalize_osm(
             GeoType.PLACE,
             parsed.entity,
             [*parsed.context_parts, *explicit_context_parts],
             parsed,
             weak_context_match=weak_context_match,
         )
+        if osm_result.status == GeoStatus.UNRESOLVED and admin_result.status == GeoStatus.PARTIAL_MATCH:
+            return admin_result
+        return osm_result
 
     def _normalize_admin(
         self,
@@ -402,6 +408,14 @@ class GeoNormalizer:
             )
         if outcome.match is None:
             return self._base_result(parsed, status=GeoStatus.UNRESOLVED)
+        if outcome.status == GeoStatus.PARTIAL_MATCH:
+            return self._partial_result_from_context(
+                parsed.raw,
+                GeoType.ADMIN,
+                outcome.match,
+                match_method=outcome.match.match_method,
+                confidence=outcome.match.confidence,
+            )
         return self._result_from_admin_match(parsed.raw, GeoType.ADMIN, outcome.match)
 
     def _match_admin_parts(self, parts: list[str]) -> AdminMatchOutcome:
@@ -409,23 +423,29 @@ class GeoNormalizer:
             return self.admin_matcher.match(parts[0] if parts else "")
 
         context_outcome = self._resolve_context(parts[1:])
-        if context_outcome.status == GeoStatus.AMBIGUOUS:
-            return context_outcome
+        primary_text = parts[0]
 
         parent_code = context_outcome.match.region.code if context_outcome.match else None
-        entity_outcome = self.admin_matcher.match(parts[0], parent_code=parent_code)
+        entity_outcome = self.admin_matcher.match(primary_text, parent_code=parent_code)
         if entity_outcome.status == GeoStatus.MATCHED:
             return entity_outcome
         if entity_outcome.status == GeoStatus.AMBIGUOUS:
             return entity_outcome
+
+        primary_outcome = self.admin_matcher.match(primary_text)
+        if primary_outcome.status != GeoStatus.UNRESOLVED:
+            return primary_outcome
+
+        if context_outcome.status == GeoStatus.AMBIGUOUS:
+            return context_outcome
         if context_outcome.match is not None:
             context_match = replace(
                 context_outcome.match,
-                match_method="HIERARCHICAL_CONTEXT",
-                confidence=min(context_outcome.match.confidence, 0.86),
+                match_method="ADMIN_CONTEXT_PARTIAL",
+                confidence=min(context_outcome.match.confidence, 0.72),
             )
             return AdminMatchOutcome(
-                status=GeoStatus.MATCHED,
+                status=GeoStatus.PARTIAL_MATCH,
                 match=context_match,
                 candidates=[context_match],
             )
@@ -443,15 +463,15 @@ class GeoNormalizer:
         if context_match is None and not context_parts:
             street, context_match = self._extract_trailing_street_context(street)
 
-        outcome = self.osm_matcher.match(
+        outcome, result_context_match = self._match_osm_with_context_fallback(
             GeoType.STREET,
             street.street_query,
-            context_match=context_match,
-            weak_context_match=weak_context_match if context_match is None else None,
+            context_match,
+            weak_context_match,
         )
         if outcome.status == GeoStatus.AMBIGUOUS:
             return replace(
-                self._result_from_context(parsed.raw, GeoType.STREET, context_match),
+                self._result_from_context(parsed.raw, GeoType.STREET, result_context_match),
                 street=street.street_display,
                 street_km=street.km,
                 street_number=street.number,
@@ -461,14 +481,25 @@ class GeoNormalizer:
                 confidence=outcome.candidates[0].confidence if outcome.candidates else 0.0,
             )
         if outcome.match is None:
+            if context_match is not None:
+                return replace(
+                    self._partial_result_from_context(
+                        parsed.raw,
+                        GeoType.STREET,
+                        context_match,
+                        match_method="ADMIN_CONTEXT_PARTIAL",
+                    ),
+                    street=street.street_display,
+                    street_km=street.km,
+                    street_number=street.number,
+                )
             return replace(
-                self._result_from_context(parsed.raw, GeoType.STREET, context_match),
+                self._result_from_context(parsed.raw, GeoType.STREET, result_context_match),
                 street=street.street_display,
                 street_km=street.km,
                 street_number=street.number,
                 status=GeoStatus.UNRESOLVED,
             )
-        result_context_match = _result_context_match(context_match, weak_context_match, outcome.match.match_method)
         return self._result_from_osm_match(
             parsed.raw,
             GeoType.STREET,
@@ -487,40 +518,85 @@ class GeoNormalizer:
         weak_context_match: AdminMatch | None = None,
     ) -> NormalizedGeoResult:
         context_outcome = self._resolve_context(context_parts) if context_parts else None
-        if context_outcome and context_outcome.status == GeoStatus.AMBIGUOUS:
-            return replace(
-                self._base_result(parsed, status=GeoStatus.AMBIGUOUS),
-                ambiguity_count=len(context_outcome.candidates),
-                match_method="ADMIN_CONTEXT_AMBIGUOUS",
-            )
-        context_match = context_outcome.match if context_outcome else None
-
-        outcome = self.osm_matcher.match(
+        context_match = (
+            context_outcome.match
+            if context_outcome and context_outcome.status == GeoStatus.MATCHED
+            else None
+        )
+        outcome, result_context_match = self._match_osm_with_context_fallback(
             feature_kind,
             entity,
             context_match=context_match,
-            weak_context_match=weak_context_match if context_match is None and not context_parts else None,
+            weak_context_match=weak_context_match,
         )
         if outcome.status == GeoStatus.AMBIGUOUS:
             return replace(
-                self._result_from_context(parsed.raw, feature_kind, context_match),
+                self._result_from_context(parsed.raw, feature_kind, result_context_match),
                 status=GeoStatus.AMBIGUOUS,
                 ambiguity_count=len(outcome.candidates),
                 match_method=outcome.candidates[0].match_method if outcome.candidates else None,
                 confidence=outcome.candidates[0].confidence if outcome.candidates else 0.0,
             )
         if outcome.match is None:
+            if context_match is not None:
+                return self._partial_result_from_context(
+                    parsed.raw,
+                    feature_kind,
+                    context_match,
+                    match_method="ADMIN_CONTEXT_PARTIAL",
+                )
             return replace(
-                self._result_from_context(parsed.raw, feature_kind, context_match),
+                self._result_from_context(parsed.raw, feature_kind, result_context_match),
                 status=GeoStatus.UNRESOLVED,
             )
-        result_context_match = _result_context_match(context_match, weak_context_match, outcome.match.match_method)
         return self._result_from_osm_match(
             parsed.raw,
             feature_kind,
             outcome.match,
             context_match=result_context_match,
         )
+
+    def _match_osm_with_context_fallback(
+        self,
+        feature_kind: GeoType,
+        entity: str,
+        context_match: AdminMatch | None,
+        weak_context_match: AdminMatch | None,
+    ) -> tuple[OsmMatchOutcome, AdminMatch | None]:
+        if context_match is not None:
+            context_outcome = self.osm_matcher.match(
+                feature_kind,
+                entity,
+                context_match=context_match,
+            )
+            if context_outcome.status != GeoStatus.UNRESOLVED:
+                return context_outcome, context_match
+
+            fallback_outcome = self.osm_matcher.match(
+                feature_kind,
+                entity,
+                weak_context_match=weak_context_match,
+            )
+            if fallback_outcome.status != GeoStatus.UNRESOLVED:
+                fallback_context = _result_context_match(
+                    None,
+                    weak_context_match,
+                    fallback_outcome.match.match_method if fallback_outcome.match else None,
+                )
+                return fallback_outcome, fallback_context
+            return context_outcome, context_match
+
+        outcome = self.osm_matcher.match(
+            feature_kind,
+            entity,
+            weak_context_match=weak_context_match,
+        )
+        result_context_match = _result_context_match(
+            None,
+            weak_context_match,
+            outcome.match.match_method if outcome.match else None,
+        )
+        return outcome, result_context_match
 
     def _resolve_context(self, context_parts: list[str]) -> AdminMatchOutcome:
         context_match: AdminMatch | None = None
@@ -633,6 +709,24 @@ class GeoNormalizer:
             match_method=match.match_method,
             confidence=match.confidence,
             status=GeoStatus.MATCHED,
+        )
+
+    def _partial_result_from_context(
+        self,
+        raw: str,
+        geo_type: GeoType,
+        context_match: AdminMatch,
+        *,
+        match_method: str,
+        confidence: float | None = None,
+    ) -> NormalizedGeoResult:
+        return replace(
+            self._result_from_context(raw, geo_type, context_match),
+            matched_name=None,
+            matched_code=None,
+            match_method=match_method,
+            confidence=confidence if confidence is not None else min(context_match.confidence, 0.72),
+            status=GeoStatus.PARTIAL_MATCH,
         )
 
     def _result_from_context(

@@ -19,6 +19,7 @@ class GeoType(StrEnum):
 
 class GeoStatus(StrEnum):
     MATCHED = "MATCHED"
+    PARTIAL_MATCH = "PARTIAL_MATCH"
     AMBIGUOUS = "AMBIGUOUS"
     UNRESOLVED = "UNRESOLVED"
     FOREIGN = "FOREIGN"
