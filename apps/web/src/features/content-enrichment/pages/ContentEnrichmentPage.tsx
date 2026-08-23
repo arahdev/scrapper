@@ -21,6 +21,7 @@ import { formatDate, platformLabel } from "../../../lib/app-helpers";
 
 const { Paragraph, Text, Title } = Typography;
 const AUTO_REFRESH_INTERVAL_MS = 60_000;
+const MAX_CONTENT_PER_BATCH = 15;
 
 export type ContentEnrichmentPageProps = {
   activePlatform: PlatformName;
@@ -48,7 +49,7 @@ export default function ContentEnrichmentPage({
   platforms,
 }: ContentEnrichmentPageProps) {
   const [batchCount, setBatchCount] = useState(5);
-  const [batchSize, setBatchSize] = useState(30);
+  const [batchSize, setBatchSize] = useState(15);
   const [status, setStatus] = useState<ContentEnrichmentStatus | null>(null);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -237,8 +238,21 @@ export default function ContentEnrichmentPage({
             <Form.Item label="Jumlah Batch">
               <InputNumber min={1} max={20} value={batchCount} onChange={(value) => setBatchCount(value || 1)} />
             </Form.Item>
-            <Form.Item label="Content per Batch">
-              <InputNumber min={1} max={100} value={batchSize} onChange={(value) => setBatchSize(value || 1)} />
+            <Form.Item
+              label="Content per Batch"
+              extra={
+                <Text type="secondary">
+                  Maksimal {MAX_CONTENT_PER_BATCH}; lebih dari itu bisa melebihi{" "}
+                  <Text code>requested_output_tokens=5000</Text> dan menyebabkan error.
+                </Text>
+              }
+            >
+              <InputNumber
+                min={1}
+                max={MAX_CONTENT_PER_BATCH}
+                value={batchSize}
+                onChange={(value) => setBatchSize(value || 1)}
+              />
             </Form.Item>
             <Form.Item>
               <Space>

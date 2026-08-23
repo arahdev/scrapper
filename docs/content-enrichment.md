@@ -60,7 +60,9 @@ Mode ini tetap memakai input user:
 - `batch_count`
 - `batch_size`
 
-Contoh default UI saat ini adalah `5` batch x `30` content.
+Contoh default UI saat ini adalah `5` batch x `15` content.
+
+Patokan operasional manual run: `Content per Batch` AI enrichment maksimal `15`. Nilai lebih besar dari `15` bisa membuat response LLM melebihi `requested_output_tokens=5000` dan batch error.
 
 Mode manual tidak bergantung pada `cycle_id`. Kandidat tetap diambil global dari `social_contents` platform aktif yang belum selesai enrichment.
 
