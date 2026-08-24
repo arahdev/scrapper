@@ -64,17 +64,20 @@ def run_geo_backfill(
     from app.db import geo_reference_connection
     from app.features.geo_normalizer import GeoNormalizer
     from app.features.geo_normalizer.repository import PsycopgGeoReferenceRepository
+    from app.geo.map_coordinates import PostgisCoordinateResolver
     from app.repositories.geo_normalization_repository import save_geo_normalization_payload
 
     with geo_reference_connection() as geo_connection:
         repository = PsycopgGeoReferenceRepository(connection=geo_connection)
         geo_normalizer = GeoNormalizer(repository)
+        coordinate_resolver = PostgisCoordinateResolver(geo_connection)
         return process_geo_normalization_candidates(
             selected_candidates,
             normalizer=geo_normalizer,
             save_payload=save_geo_normalization_payload,
             normalizer_version=normalizer_version,
             on_normalizer_error=geo_connection.rollback,
+            coordinate_resolver=coordinate_resolver,
         )
 
 

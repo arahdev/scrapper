@@ -1058,6 +1058,9 @@ class ContentEnrichmentRepositoryTests(unittest.TestCase):
                 "Monas",
                 "OSM_EXACT_WITH_ADMIN_CONTEXT",
                 0.99,
+                "POI",
+                "OSM",
+                "EXACT",
                 "Indonesia",
                 "Daerah Khusus Ibukota Jakarta",
                 "Kota Administrasi Jakarta Pusat",
@@ -1080,6 +1083,7 @@ class ContentEnrichmentRepositoryTests(unittest.TestCase):
 
         self.assertEqual(items[0]["geo_normalization"]["status"], "MATCHED")
         self.assertEqual(items[0]["geo_normalization"]["canonical_name"], "Monas")
+        self.assertEqual(items[0]["geo_normalization"]["map_resolution"], "POI")
         self.assertEqual(items[0]["geo_normalization"]["latitude"], -6.175)
 
     @patch("app.repositories.content_enrichment_repository.db_connection")

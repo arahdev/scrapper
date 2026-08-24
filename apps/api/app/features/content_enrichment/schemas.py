@@ -41,6 +41,9 @@ class GeoNormalizationItem(BaseModel):
     canonical_name: str | None = None
     match_method: str | None = None
     match_score: float | None = None
+    map_resolution: str | None = None
+    coordinate_source: str | None = None
+    coordinate_accuracy: str | None = None
     country: str | None = None
     province: str | None = None
     regency: str | None = None

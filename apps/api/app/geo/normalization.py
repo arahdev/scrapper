@@ -7,6 +7,7 @@ from datetime import UTC, datetime
 from typing import Any, Callable, Protocol
 
 from app.features.geo_normalizer.models import GeoStatus, NormalizedGeoResult
+from app.geo.map_coordinates import CoordinateResolver, apply_map_coordinate, resolve_payload_map_coordinate
 
 NORMALIZER_VERSION = "geo-normalizer-v1"
 ERROR_STATUS = "ERROR"
@@ -64,15 +65,17 @@ def payload_from_result(
     *,
     normalizer_version: str = NORMALIZER_VERSION,
     processed_at: datetime | None = None,
+    coordinate_resolver: CoordinateResolver | None = None,
 ) -> dict[str, Any]:
     status = _status_value(result.status)
     is_primary_matched = status == GeoStatus.MATCHED.value
-    return {
+    payload = {
         "social_content_id": candidate.social_content_id,
         "content_enrichment_id": candidate.content_enrichment_id,
         "location_raw": candidate.location_raw,
         "location_context": candidate.location_context,
         "account_geo_context": candidate.account_geo_context,
+        "geo_type": _status_value(result.geo_type),
         "status": status,
         "canonical_name": _canonical_name(result) if is_primary_matched else None,
         "geo_reference_id": _geo_reference_id(result) if is_primary_matched else None,
@@ -92,7 +95,14 @@ def payload_from_result(
         "normalizer_version": normalizer_version,
         "error_message": None,
         "processed_at": processed_at or datetime.now(UTC),
+        "map_resolution": None,
+        "coordinate_source": None,
+        "coordinate_accuracy": None,
     }
+    return apply_map_coordinate(
+        payload,
+        resolve_payload_map_coordinate(payload, coordinate_resolver),
+    )
 
 
 def error_payload(
@@ -108,6 +118,7 @@ def error_payload(
         "location_raw": candidate.location_raw,
         "location_context": candidate.location_context,
         "account_geo_context": candidate.account_geo_context,
+        "geo_type": None,
         "status": ERROR_STATUS,
         "canonical_name": None,
         "geo_reference_id": None,
@@ -127,6 +138,9 @@ def error_payload(
         "normalizer_version": normalizer_version,
         "error_message": _compact_error(exc),
         "processed_at": processed_at or datetime.now(UTC),
+        "map_resolution": None,
+        "coordinate_source": None,
+        "coordinate_accuracy": None,
     }
 
 
@@ -137,6 +151,7 @@ def process_geo_normalization_candidates(
     save_payload: SavePayload,
     normalizer_version: str = NORMALIZER_VERSION,
     on_normalizer_error: Callable[[], None] | None = None,
+    coordinate_resolver: CoordinateResolver | None = None,
 ) -> GeoNormalizationSummary:
     processed = 0
     saved = 0
@@ -186,6 +201,7 @@ def process_geo_normalization_candidates(
             candidate,
             result,
             normalizer_version=normalizer_version,
+            coordinate_resolver=coordinate_resolver,
         )
         save_payload(payload)
         processed += 1
@@ -212,6 +228,7 @@ def run_geo_normalization_for_content_ids(
     from app.db import geo_reference_connection
     from app.features.geo_normalizer import GeoNormalizer
     from app.features.geo_normalizer.repository import PsycopgGeoReferenceRepository
+    from app.geo.map_coordinates import PostgisCoordinateResolver
     from app.repositories.geo_normalization_repository import (
         list_geo_normalization_candidates,
         save_geo_normalization_payload,
@@ -226,12 +243,14 @@ def run_geo_normalization_for_content_ids(
     with geo_reference_connection() as geo_connection:
         repository = PsycopgGeoReferenceRepository(connection=geo_connection)
         normalizer = GeoNormalizer(repository)
+        coordinate_resolver = PostgisCoordinateResolver(geo_connection)
         return process_geo_normalization_candidates(
             candidates,
             normalizer=normalizer,
             save_payload=save_geo_normalization_payload,
             normalizer_version=normalizer_version,
             on_normalizer_error=geo_connection.rollback,
+            coordinate_resolver=coordinate_resolver,
         )
 
 
