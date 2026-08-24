@@ -1,0 +1,74 @@
+country,alias,alias_type
+Indonesia,Indonesia,CANONICAL
+Indonesia,Republik Indonesia,OFFICIAL
+Indonesia,RI,ABBREVIATION
+Tanzania,Tanzania,CANONICAL
+Tanzania,United Republic of Tanzania,OFFICIAL
+China,China,CANONICAL
+China,Tiongkok,LOCAL_NAME
+China,Republik Rakyat Tiongkok,OFFICIAL_LOCAL
+China,RRT,ABBREVIATION
+China,PRC,ABBREVIATION
+Iran,Iran,CANONICAL
+Iran,Islamic Republic of Iran,OFFICIAL
+Taiwan,Taiwan,CANONICAL
+Taiwan,Republic of China,OFFICIAL
+Colombia,Colombia,CANONICAL
+Colombia,Kolombia,LOCAL_NAME
+Philippines,Philippines,CANONICAL
+Philippines,Filipina,LOCAL_NAME
+Belgium,Belgium,CANONICAL
+Belgium,Belgia,LOCAL_NAME
+Venezuela,Venezuela,CANONICAL
+Thailand,Thailand,CANONICAL
+Thailand,Thailandia,LOCAL_NAME
+United States,United States,CANONICAL
+United States,United States of America,OFFICIAL
+United States,America,COMMON_NAME
+United States,Amerika Serikat,LOCAL_NAME
+United States,USA,ABBREVIATION
+United States,U S,ABBREVIATION
+Singapore,Singapore,CANONICAL
+Singapore,Singapura,LOCAL_NAME
+Malaysia,Malaysia,CANONICAL
+Japan,Japan,CANONICAL
+Japan,Jepang,LOCAL_NAME
+South Korea,South Korea,CANONICAL
+South Korea,Korea Selatan,LOCAL_NAME
+United Kingdom,United Kingdom,CANONICAL
+United Kingdom,Great Britain,COMMON_NAME
+United Kingdom,Britain,COMMON_NAME
+United Kingdom,Inggris,LOCAL_NAME
+United Kingdom,UK,ABBREVIATION
+Australia,Australia,CANONICAL
+Russia,Russia,CANONICAL
+Russia,Rusia,LOCAL_NAME
+Saudi Arabia,Saudi Arabia,CANONICAL
+Saudi Arabia,Arab Saudi,LOCAL_NAME
+United Arab Emirates,United Arab Emirates,CANONICAL
+United Arab Emirates,Uni Emirat Arab,LOCAL_NAME
+United Arab Emirates,UAE,ABBREVIATION
+Germany,Germany,CANONICAL
+Germany,Jerman,LOCAL_NAME
+France,France,CANONICAL
+France,Prancis,LOCAL_NAME
+Netherlands,Netherlands,CANONICAL
+Netherlands,Belanda,LOCAL_NAME
+India,India,CANONICAL
+Pakistan,Pakistan,CANONICAL
+Bangladesh,Bangladesh,CANONICAL
+Vietnam,Vietnam,CANONICAL
+Cambodia,Cambodia,CANONICAL
+Cambodia,Kamboja,LOCAL_NAME
+Laos,Laos,CANONICAL
+Myanmar,Myanmar,CANONICAL
+Brunei,Brunei,CANONICAL
+Timor-Leste,Timor Leste,CANONICAL
+Papua New Guinea,Papua New Guinea,CANONICAL
+Brazil,Brazil,CANONICAL
+Brazil,Brasil,LOCAL_NAME
+Argentina,Argentina,CANONICAL
+Mexico,Mexico,CANONICAL
+Mexico,Meksiko,LOCAL_NAME
+Canada,Canada,CANONICAL
+Canada,Kanada,LOCAL_NAME

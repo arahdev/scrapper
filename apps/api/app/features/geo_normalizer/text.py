@@ -1,6 +1,9 @@
 from __future__ import annotations
 
+import csv
 import re
+from functools import lru_cache
+from importlib.resources import files
 
 from app.features.geo_normalizer.models import GeoType, ParsedLocation, StreetParts
 
@@ -81,27 +84,6 @@ NOT_GEOGRAPHIC_TERMS = {
     "x",
     "media sosial",
     "online",
-}
-
-FOREIGN_TERMS = {
-    "venezuela",
-    "bangkok",
-    "thailand",
-    "new york",
-    "amerika serikat",
-    "united states",
-    "singapura",
-    "singapore",
-    "malaysia",
-    "jepang",
-    "japan",
-    "korea selatan",
-    "kolombia",
-    "colombia",
-    "filipina",
-    "philippines",
-    "belgia",
-    "belgium",
 }
 
 KNOWN_MULTI_LOCATION_PARTS = {
@@ -218,8 +200,37 @@ def classify_location(raw: str) -> GeoType:
 
 
 def is_foreign_text(value: str) -> bool:
+    country = country_alias_for_text(value)
+    return country is not None and normalize_name(country) != "indonesia"
+
+
+def country_alias_for_text(value: str) -> str | None:
     normalized = normalize_name(value)
-    return any(normalized == term or normalized.endswith(f" {term}") for term in FOREIGN_TERMS)
+    if not normalized:
+        return None
+
+    country_aliases = _country_alias_lookup()
+    country = country_aliases.get(normalized)
+    if country is not None:
+        return country
+
+    for alias, candidate_country in country_aliases.items():
+        if len(alias) >= 4 and normalized.endswith(f" {alias}"):
+            return candidate_country
+    return None
+
+
+@lru_cache(maxsize=1)
+def _country_alias_lookup() -> dict[str, str]:
+    path = files("app.features.geo_normalizer.data").joinpath("country_aliases.csv")
+    lookup: dict[str, str] = {}
+    with path.open(newline="", encoding="utf-8") as handle:
+        for row in csv.DictReader(handle):
+            country = (row.get("country") or "").strip()
+            alias = normalize_name(row.get("alias") or "")
+            if country and alias:
+                lookup[alias] = country
+    return lookup
 
 
 def parse_location(raw: str) -> ParsedLocation:

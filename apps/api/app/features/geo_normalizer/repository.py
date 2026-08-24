@@ -103,10 +103,10 @@ class PsycopgGeoReferenceRepository:
             return []
 
         conditions = ["name_normalized %% %s"]
-        params: list[Any] = [query_normalized]
+        where_params: list[Any] = [query_normalized]
         self._append_admin_filters(
             conditions,
-            params,
+            where_params,
             parent_code=parent_code,
             levels=levels,
             qualified=False,
@@ -124,7 +124,7 @@ class PsycopgGeoReferenceRepository:
             ORDER BY score DESC, level, code
             LIMIT %s
         """
-        params.extend([query_normalized, limit])
+        params: list[Any] = [query_normalized, *where_params, limit]
         with self._cursor() as cursor:
             cursor.execute(sql, params)
             return [

@@ -567,6 +567,10 @@ class GeoNormalizerTests(unittest.TestCase):
             ("Santa Marta", "Kolombia"),
             ("Zamboanga", "Filipina"),
             ("Sint-Gillis-Dendermonde", "Belgia"),
+            ("Gunung Kilimanjaro", "Tanzania"),
+            ("Guilin", "China"),
+            ("Selat Hormuz", "Iran"),
+            ("New Taipei City", "Taiwan"),
         ]
 
         for location, context in cases:
@@ -577,6 +581,24 @@ class GeoNormalizerTests(unittest.TestCase):
                 self.assertEqual(result.geo_type, GeoType.FOREIGN)
                 self.assertIsNone(result.country)
                 self.assertIsNone(result.matched_name)
+
+    def test_indonesia_country_context_is_not_foreign(self) -> None:
+        result = self.normalizer.normalize_location(
+            "Bandung",
+            location_context="Indonesia",
+        )
+
+        self.assertEqual(result.status, GeoStatus.AMBIGUOUS)
+        self.assertEqual(result.geo_type, GeoType.ADMIN)
+
+    def test_unknown_country_context_is_not_forced_foreign(self) -> None:
+        result = self.normalizer.normalize_location(
+            "Guilin",
+            location_context="Atlantis",
+        )
+
+        self.assertEqual(result.status, GeoStatus.UNRESOLVED)
+        self.assertNotEqual(result.geo_type, GeoType.FOREIGN)
 
 
 if __name__ == "__main__":
