@@ -17,6 +17,7 @@ from app.features.content_enrichment.service import (
     _build_llm_batch,
     _build_prompt_input,
     _content_enrichment_provider_options,
+    _enqueue_geo_normalization_for_results,
     _estimate_item_token_counts,
     _fallback_event_date_from_published_at,
     _limit_text_tokens,
@@ -814,6 +815,39 @@ class ContentEnrichmentServiceTests(unittest.TestCase):
         self.assertEqual(result.skipped, 1)
         save_results.assert_called_once()
 
+    def test_geo_normalization_dispatch_uses_only_results_with_location(self) -> None:
+        enqueue = MagicMock(return_value="geo-task-1")
+
+        _enqueue_geo_normalization_for_results(
+            [
+                {"id": 101, "should_enrich": True, "location": "Jakarta"},
+                {"id": 102, "should_enrich": True, "location": None},
+                {"id": 103, "should_enrich": False, "location": "Bandung"},
+            ],
+            enqueue_func=enqueue,
+        )
+
+        enqueue.assert_called_once_with([101])
+
+    def test_geo_normalization_dispatch_skips_records_without_location(self) -> None:
+        enqueue = MagicMock()
+
+        _enqueue_geo_normalization_for_results(
+            [{"id": 101, "should_enrich": True, "location": None}],
+            enqueue_func=enqueue,
+        )
+
+        enqueue.assert_not_called()
+
+    def test_geo_normalization_dispatch_error_does_not_fail_job_4(self) -> None:
+        def failing_enqueue(_content_ids: list[int]) -> str:
+            raise RuntimeError("queue down")
+
+        _enqueue_geo_normalization_for_results(
+            [{"id": 101, "should_enrich": True, "location": "Jakarta"}],
+            enqueue_func=failing_enqueue,
+        )
+
     @patch("app.features.content_enrichment.service._run_content_enrichment_core")
     def test_manual_content_enrichment_keeps_requested_batch_count(self, run_core) -> None:
         run_content_enrichment(ContentEnrichmentRunRequest(batch_count=5, batch_size=30))
@@ -993,9 +1027,60 @@ class ContentEnrichmentRepositoryTests(unittest.TestCase):
         query, params = cursor.execute.call_args.args
         self.assertIn("join lateral", query.lower())
         self.assertNotIn("config_id", query.lower())
+        self.assertIn("social_content_geo_normalizations", query.lower())
         self.assertEqual(params, ("instagram", 10))
         self.assertEqual(items[0]["main_event"], "penyelidikan kasus")
         self.assertEqual(items[0]["location_context"], "Jawa Timur")
+
+    @patch("app.repositories.content_enrichment_repository.db_connection")
+    def test_recent_items_include_geo_normalization_when_available(self, db_connection) -> None:
+        connection = MagicMock()
+        cursor = MagicMock()
+        db_connection.return_value.__enter__.return_value = connection
+        connection.cursor.return_value.__enter__.return_value = cursor
+        cursor.fetchall.return_value = [
+            (
+                101,
+                "DONE",
+                True,
+                None,
+                "LAW_CRIME",
+                "GENERAL",
+                "Polisi",
+                "penyelidikan kasus",
+                "Monas",
+                "Jakarta",
+                None,
+                None,
+                None,
+                "caption",
+                "MATCHED",
+                "Monas",
+                "OSM_EXACT_WITH_ADMIN_CONTEXT",
+                0.99,
+                "Indonesia",
+                "Daerah Khusus Ibukota Jakarta",
+                "Kota Administrasi Jakarta Pusat",
+                None,
+                None,
+                -6.175,
+                106.827,
+                "geo-normalizer-v1",
+                None,
+            )
+        ]
+
+        items = list_recent_content_enrichments(
+            platform="instagram",
+            provider="sumopod",
+            prompt_version="content-enrichment-v4",
+            model_name="MiniMax-M2.7-highspeed",
+            limit=10,
+        )
+
+        self.assertEqual(items[0]["geo_normalization"]["status"], "MATCHED")
+        self.assertEqual(items[0]["geo_normalization"]["canonical_name"], "Monas")
+        self.assertEqual(items[0]["geo_normalization"]["latitude"], -6.175)
 
     @patch("app.repositories.content_enrichment_repository.db_connection")
     def test_list_candidates_retries_failed_and_stale_processing_rows(self, db_connection) -> None:

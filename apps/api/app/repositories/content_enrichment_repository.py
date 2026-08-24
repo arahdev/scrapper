@@ -552,7 +552,20 @@ def list_recent_content_enrichments(
                 select e.social_content_id, e.enrichment_status, e.should_enrich, e.skip_reason,
                        e.primary_topic, e.subtopic, e.main_entity, e.main_event, e.location, e.location_context,
                        e.event_date,
-                       e.error_message, e.processed_at, c.caption_clean
+                       e.error_message, e.processed_at, c.caption_clean,
+                       g.status as geo_status,
+                       g.canonical_name as geo_canonical_name,
+                       g.match_method as geo_match_method,
+                       g.match_score as geo_match_score,
+                       g.country as geo_country,
+                       g.province as geo_province,
+                       g.regency as geo_regency,
+                       g.district as geo_district,
+                       g.village as geo_village,
+                       g.latitude as geo_latitude,
+                       g.longitude as geo_longitude,
+                       g.normalizer_version as geo_normalizer_version,
+                       g.processed_at as geo_processed_at
                 from social_contents c
                 join lateral (
                     select e.social_content_id, e.enrichment_status, e.should_enrich, e.skip_reason,
@@ -564,6 +577,25 @@ def list_recent_content_enrichments(
                     order by e.updated_at desc, e.id desc
                     limit 1
                 ) e on true
+                left join lateral (
+                    select g.status,
+                           g.canonical_name,
+                           g.match_method,
+                           g.match_score,
+                           g.country,
+                           g.province,
+                           g.regency,
+                           g.district,
+                           g.village,
+                           g.latitude,
+                           g.longitude,
+                           g.normalizer_version,
+                           g.processed_at
+                    from social_content_geo_normalizations g
+                    where g.content_enrichment_id = e.id
+                    order by g.updated_at desc, g.id desc
+                    limit 1
+                ) g on true
                 where c.platform = %s
                 order by e.updated_at desc, e.id desc
                 limit %s
@@ -588,9 +620,30 @@ def list_recent_content_enrichments(
             "error_message": row[11],
             "processed_at": row[12],
             "caption_clean": row[13],
+            "geo_normalization": _geo_normalization_from_row(row),
         }
         for row in rows
     ]
+
+
+def _geo_normalization_from_row(row: tuple[Any, ...]) -> dict[str, Any] | None:
+    if len(row) <= 14 or row[14] is None:
+        return None
+    return {
+        "status": row[14],
+        "canonical_name": row[15],
+        "match_method": row[16],
+        "match_score": float(row[17]) if row[17] is not None else None,
+        "country": row[18],
+        "province": row[19],
+        "regency": row[20],
+        "district": row[21],
+        "village": row[22],
+        "latitude": float(row[23]) if row[23] is not None else None,
+        "longitude": float(row[24]) if row[24] is not None else None,
+        "normalizer_version": row[25],
+        "processed_at": row[26],
+    }
 
 
 def _ensure_content_enrichment_config(

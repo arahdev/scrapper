@@ -594,6 +594,7 @@ def _process_llm_batch(
         input_token_count=estimated_token_counts["input_token_count"],
         output_token_count=estimated_token_counts["output_token_count"],
     )
+    _enqueue_geo_normalization_for_results(parsed_results)
     enriched = sum(1 for item in parsed_results if item["should_enrich"])
     skipped = sum(1 for item in parsed_results if not item["should_enrich"])
     logger.warning(
@@ -627,6 +628,37 @@ def _process_llm_batch(
         failed=0,
         llm_batches_started=1,
     )
+
+
+def _enqueue_geo_normalization_for_results(
+    results: list[dict[str, Any]],
+    *,
+    enqueue_func: Any | None = None,
+) -> None:
+    content_ids = [
+        int(item["id"])
+        for item in results
+        if bool(item.get("should_enrich")) and str(item.get("location") or "").strip()
+    ]
+    if not content_ids:
+        return
+    try:
+        if enqueue_func is None:
+            from app.tasks.geo_normalization import enqueue_geo_normalization
+
+            enqueue_func = enqueue_geo_normalization
+
+        task_id = enqueue_func(content_ids)
+        logger.warning(
+            "Geo normalization task queued after content enrichment: content_ids=%s task_id=%s",
+            content_ids,
+            task_id,
+        )
+    except Exception:
+        logger.exception(
+            "Geo normalization dispatch failed after content enrichment save: content_ids=%s",
+            content_ids,
+        )
 
 
 def _request_and_parse_llm_batch_with_timeout_retries(
