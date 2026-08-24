@@ -36,6 +36,7 @@ def create_target_account(payload):
         payload.username,
         payload.account_type,
         payload.platform,
+        geo_context=payload.geo_context,
         comments_enabled=payload.comments_enabled,
         comments_crawl_mode=payload.comments_crawl_mode,
         comments_min_count=payload.comments_min_count,
@@ -60,6 +61,8 @@ def update_target_account(
         comments_crawl_mode=payload.comments_crawl_mode,
         comments_min_count=payload.comments_min_count,
         account_type=payload.account_type,
+        geo_context=payload.geo_context,
+        geo_context_is_set="geo_context" in payload.model_fields_set,
         platform=platform,
     )
 

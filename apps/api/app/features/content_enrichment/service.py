@@ -418,7 +418,7 @@ def _build_dynamic_batches(
 
 def _prepare_candidate_for_llm(candidate: dict[str, Any]) -> dict[str, Any]:
     published_at = candidate.get("published_at")
-    return {
+    prepared = {
         "id": candidate["id"],
         "caption_clean": _limit_text_tokens(
             str(candidate.get("caption_clean") or ""),
@@ -426,6 +426,10 @@ def _prepare_candidate_for_llm(candidate: dict[str, Any]) -> dict[str, Any]:
         ),
         "published_at": published_at.isoformat() if hasattr(published_at, "isoformat") else published_at,
     }
+    account_geo_context = _format_account_geo_context(candidate.get("geo_context"))
+    if account_geo_context:
+        prepared["account_geo_context"] = account_geo_context
+    return prepared
 
 
 def _build_llm_batch(
@@ -590,6 +594,7 @@ def _process_llm_batch(
         input_token_count=estimated_token_counts["input_token_count"],
         output_token_count=estimated_token_counts["output_token_count"],
     )
+    _enqueue_geo_normalization_for_results(parsed_results)
     enriched = sum(1 for item in parsed_results if item["should_enrich"])
     skipped = sum(1 for item in parsed_results if not item["should_enrich"])
     logger.warning(
@@ -623,6 +628,37 @@ def _process_llm_batch(
         failed=0,
         llm_batches_started=1,
     )
+
+
+def _enqueue_geo_normalization_for_results(
+    results: list[dict[str, Any]],
+    *,
+    enqueue_func: Any | None = None,
+) -> None:
+    content_ids = [
+        int(item["id"])
+        for item in results
+        if bool(item.get("should_enrich")) and str(item.get("location") or "").strip()
+    ]
+    if not content_ids:
+        return
+    try:
+        if enqueue_func is None:
+            from app.tasks.geo_normalization import enqueue_geo_normalization
+
+            enqueue_func = enqueue_geo_normalization
+
+        task_id = enqueue_func(content_ids)
+        logger.warning(
+            "Geo normalization task queued after content enrichment: content_ids=%s task_id=%s",
+            content_ids,
+            task_id,
+        )
+    except Exception:
+        logger.exception(
+            "Geo normalization dispatch failed after content enrichment save: content_ids=%s",
+            content_ids,
+        )
 
 
 def _request_and_parse_llm_batch_with_timeout_retries(
@@ -921,15 +957,53 @@ def _mark_batch_pending(
 def _build_prompt_input(candidates: list[dict[str, Any]]) -> str:
     payload = {
         "items": [
-            {
-                "id": str(item["id"]),
-                "text": item["caption_clean"],
-                "published_at": item.get("published_at"),
-            }
+            _build_prompt_item(item)
             for item in candidates
         ]
     }
     return json.dumps(payload, ensure_ascii=False)
+
+
+def _build_prompt_item(item: dict[str, Any]) -> dict[str, Any]:
+    prompt_item = {
+        "id": str(item["id"]),
+        "text": item["caption_clean"],
+        "published_at": item.get("published_at"),
+    }
+    account_geo_context = item.get("account_geo_context") or _format_account_geo_context(
+        item.get("geo_context")
+    )
+    if account_geo_context:
+        prompt_item["account_geo_context"] = account_geo_context
+    return prompt_item
+
+
+def _format_account_geo_context(value: Any) -> str | None:
+    if value is None:
+        return None
+    if isinstance(value, str):
+        text = value.strip()
+        return text or None
+    if not isinstance(value, dict):
+        return None
+
+    parts = []
+    for key in ("city", "regency", "province"):
+        text = str(value.get(key) or "").strip()
+        if text:
+            parts.append(text)
+    country = str(value.get("country") or "").strip()
+    if country and country.casefold() != "indonesia":
+        parts.append(country)
+
+    deduped: list[str] = []
+    seen: set[str] = set()
+    for part in parts:
+        normalized = part.casefold()
+        if normalized not in seen:
+            seen.add(normalized)
+            deduped.append(part)
+    return ", ".join(deduped) or None
 
 
 def _estimate_tokens(text: str) -> int:
@@ -971,6 +1045,7 @@ def _estimate_item_token_counts(
             {
                 int(item["id"]): _estimate_tokens(str(item["id"]))
                 + _estimate_tokens(str(item.get("caption_clean") or ""))
+                + _estimate_tokens(str(item.get("account_geo_context") or ""))
                 for item in batch.candidates
             },
         ),
@@ -1118,6 +1193,7 @@ def _parse_llm_results(
         main_entity = _normalize_optional_text(item.get("main_entity"), max_length=180)
         main_event = normalize_main_event(item.get("main_event"))
         location = _normalize_optional_text(item.get("location"), max_length=180)
+        location_context = _normalize_optional_text(item.get("location_context"), max_length=180)
         event_date = _normalize_event_date(item.get("event_date"))
         if should_enrich is True and event_date is None:
             event_date = _fallback_event_date_from_published_at(
@@ -1135,6 +1211,7 @@ def _parse_llm_results(
             or main_entity is not None
             or main_event is not None
             or location is not None
+            or location_context is not None
             or event_date is not None
         ):
             raise ContentEnrichmentError(
@@ -1151,6 +1228,8 @@ def _parse_llm_results(
             raise ContentEnrichmentError("Field main_entity harus string atau null.")
         if item.get("location") is not None and not isinstance(item.get("location"), str):
             raise ContentEnrichmentError("Field location harus string atau null.")
+        if item.get("location_context") is not None and not isinstance(item.get("location_context"), str):
+            raise ContentEnrichmentError("Field location_context harus string atau null.")
 
         parsed_by_id[content_id] = {
             "id": int(content_id),
@@ -1161,6 +1240,7 @@ def _parse_llm_results(
             "main_entity": main_entity,
             "main_event": main_event,
             "location": location,
+            "location_context": location_context,
             "event_date": event_date,
         }
     missing_ids = expected_id_texts - set(parsed_by_id)

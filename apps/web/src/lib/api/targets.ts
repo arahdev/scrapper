@@ -5,6 +5,7 @@ import type {
   SocialTargetCommentsCrawlMode,
   PlatformName,
   SocialTargetAccount,
+  SocialTargetGeoContext,
   SocialTargetAccountProfileSyncResponse,
   SocialTargetAccountType,
 } from "./types";
@@ -27,6 +28,7 @@ export function createPlatformTargetAccount(
   commentsEnabled = true,
   commentsCrawlMode: SocialTargetCommentsCrawlMode = "MIN_COMMENT_COUNT",
   commentsMinCount: number | null = 500,
+  geoContext: SocialTargetGeoContext | null = null,
 ) {
   return request<SocialTargetAccount>("/social-target-accounts", {
     method: "POST",
@@ -36,6 +38,7 @@ export function createPlatformTargetAccount(
       label,
       username,
       account_type: accountType,
+      geo_context: geoContext,
       comments_enabled: commentsEnabled,
       comments_crawl_mode: commentsCrawlMode,
       comments_min_count: commentsCrawlMode === "MIN_COMMENT_COUNT" ? commentsMinCount : null,
@@ -66,6 +69,7 @@ export function updatePlatformTargetAccount(
     comments_crawl_mode?: SocialTargetCommentsCrawlMode;
     comments_min_count?: number | null;
     account_type?: SocialTargetAccountType;
+    geo_context?: SocialTargetGeoContext | null;
   },
 ) {
   return request<SocialTargetAccount>(

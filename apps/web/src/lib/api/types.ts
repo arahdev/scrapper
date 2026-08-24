@@ -112,6 +112,7 @@ export type SocialTargetAccount = {
   label: string;
   username: string;
   account_type?: SocialTargetAccountType | null;
+  geo_context?: SocialTargetGeoContext | null;
   target_url: string;
   is_active?: boolean;
   comments_enabled?: boolean;
@@ -125,6 +126,13 @@ export type SocialTargetAccount = {
   profile_description?: string | null;
   created_at: string;
   updated_at: string;
+};
+
+export type SocialTargetGeoContext = {
+  city?: string | null;
+  regency?: string | null;
+  province?: string | null;
+  country?: string | null;
 };
 
 export type WorkerSessionStatus = {

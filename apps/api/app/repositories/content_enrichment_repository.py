@@ -7,8 +7,19 @@ from app.config import settings
 from app.db import db_connection
 from app.features.shared.platforms import PlatformName
 
-SAVE_RESULT_PARAM_COUNT = 17
+SAVE_RESULT_PARAM_COUNT = 18
 PROCESSING_STALE_INTERVAL = "30 minutes"
+
+
+def _content_enrichment_candidate_from_row(row: tuple[Any, ...]) -> dict[str, Any]:
+    candidate = {
+        "id": int(row[0]),
+        "caption_clean": str(row[1]),
+        "published_at": row[2],
+    }
+    if len(row) > 3 and row[3]:
+        candidate["geo_context"] = row[3]
+    return candidate
 
 
 def count_pending_content_enrichment_candidates(*, platform: PlatformName) -> int:
@@ -64,8 +75,12 @@ def claim_content_enrichment_candidates(
             cursor.execute(
                 """
                 with candidates as (
-                    select c.id, c.caption_clean, c.published_at, c.created_at
+                    select c.id, c.caption_clean, c.published_at, c.created_at,
+                           to_jsonb(ta) -> 'geo_context' as geo_context
                     from social_contents c
+                    left join social_target_accounts ta
+                      on ta.id = c.target_account_id
+                     and ta.platform = c.platform
                     left join social_content_enrichments e
                       on e.social_content_id = c.id
                     where c.platform = %s
@@ -103,7 +118,7 @@ def claim_content_enrichment_candidates(
                        )
                     returning social_content_id
                 )
-                select c.id, c.caption_clean, c.published_at
+                select c.id, c.caption_clean, c.published_at, c.geo_context
                 from candidates c
                 join claimed on claimed.social_content_id = c.id
                 order by coalesce(c.published_at, c.created_at) desc, c.id desc
@@ -121,14 +136,7 @@ def claim_content_enrichment_candidates(
             )
             rows = cursor.fetchall()
         connection.commit()
-    return [
-        {
-            "id": int(row[0]),
-            "caption_clean": str(row[1]),
-            "published_at": row[2],
-        }
-        for row in rows
-    ]
+    return [_content_enrichment_candidate_from_row(row) for row in rows]
 
 
 def list_content_enrichment_candidates(
@@ -143,8 +151,12 @@ def list_content_enrichment_candidates(
         with connection.cursor() as cursor:
             cursor.execute(
                 """
-                select c.id, c.caption_clean, c.published_at
+                select c.id, c.caption_clean, c.published_at,
+                       to_jsonb(ta) -> 'geo_context' as geo_context
                 from social_contents c
+                left join social_target_accounts ta
+                  on ta.id = c.target_account_id
+                 and ta.platform = c.platform
                 left join social_content_enrichments e
                   on e.social_content_id = c.id
                 where c.platform = %s
@@ -164,14 +176,7 @@ def list_content_enrichment_candidates(
                 (platform, PROCESSING_STALE_INTERVAL, limit),
             )
             rows = cursor.fetchall()
-    return [
-        {
-            "id": int(row[0]),
-            "caption_clean": str(row[1]),
-            "published_at": row[2],
-        }
-        for row in rows
-    ]
+    return [_content_enrichment_candidate_from_row(row) for row in rows]
 
 
 def mark_content_enrichments_processing(
@@ -266,6 +271,7 @@ def save_content_enrichment_results(
                         result.get("main_entity"),
                         result.get("main_event"),
                         result.get("location"),
+                        result.get("location_context"),
                         result.get("event_date"),
                         status,
                         input_text_hashes.get(content_id),
@@ -287,14 +293,14 @@ def save_content_enrichment_results(
                 """
                 insert into social_content_enrichments (
                     social_content_id, config_id, should_enrich, skip_reason, primary_topic,
-                    subtopic, main_entity, main_event, location, event_date, enrichment_status,
+                    subtopic, main_entity, main_event, location, location_context, event_date, enrichment_status,
                     input_text_hash, input_token_count, output_token_count,
                     processed_at, created_at, updated_at
                 ) values (
                     %s, %s, %s, %s, %s,
                     %s, %s, %s, %s, %s,
                     %s, %s, %s, %s,
-                    %s, %s, %s
+                    %s, %s, %s, %s
                 )
                 on conflict (social_content_id) do update
                 set should_enrich = excluded.should_enrich,
@@ -305,6 +311,7 @@ def save_content_enrichment_results(
                     main_entity = excluded.main_entity,
                     main_event = excluded.main_event,
                     location = excluded.location,
+                    location_context = excluded.location_context,
                     event_date = excluded.event_date,
                     enrichment_status = excluded.enrichment_status,
                     input_text_hash = excluded.input_text_hash,
@@ -543,18 +550,58 @@ def list_recent_content_enrichments(
             cursor.execute(
                 """
                 select e.social_content_id, e.enrichment_status, e.should_enrich, e.skip_reason,
-                       e.primary_topic, e.subtopic, e.main_entity, e.main_event, e.location, e.event_date,
-                       e.error_message, e.processed_at, c.caption_clean
+                       e.primary_topic, e.subtopic, e.main_entity, e.main_event, e.location, e.location_context,
+                       e.event_date,
+                       e.error_message, e.processed_at, c.caption_clean,
+                       g.status as geo_status,
+                       g.canonical_name as geo_canonical_name,
+                       g.match_method as geo_match_method,
+                       g.match_score as geo_match_score,
+                       g.map_resolution as geo_map_resolution,
+                       g.coordinate_source as geo_coordinate_source,
+                       g.coordinate_accuracy as geo_coordinate_accuracy,
+                       g.country as geo_country,
+                       g.province as geo_province,
+                       g.regency as geo_regency,
+                       g.district as geo_district,
+                       g.village as geo_village,
+                       g.latitude as geo_latitude,
+                       g.longitude as geo_longitude,
+                       g.normalizer_version as geo_normalizer_version,
+                       g.processed_at as geo_processed_at
                 from social_contents c
                 join lateral (
                     select e.social_content_id, e.enrichment_status, e.should_enrich, e.skip_reason,
-                           e.primary_topic, e.subtopic, e.main_entity, e.main_event, e.location, e.event_date,
+                           e.primary_topic, e.subtopic, e.main_entity, e.main_event, e.location,
+                           e.location_context, e.event_date,
                            e.error_message, e.processed_at, e.updated_at, e.id
                     from social_content_enrichments e
                     where e.social_content_id = c.id
                     order by e.updated_at desc, e.id desc
                     limit 1
                 ) e on true
+                left join lateral (
+                    select g.status,
+                           g.canonical_name,
+                           g.match_method,
+                           g.match_score,
+                           g.map_resolution,
+                           g.coordinate_source,
+                           g.coordinate_accuracy,
+                           g.country,
+                           g.province,
+                           g.regency,
+                           g.district,
+                           g.village,
+                           g.latitude,
+                           g.longitude,
+                           g.normalizer_version,
+                           g.processed_at
+                    from social_content_geo_normalizations g
+                    where g.content_enrichment_id = e.id
+                    order by g.updated_at desc, g.id desc
+                    limit 1
+                ) g on true
                 where c.platform = %s
                 order by e.updated_at desc, e.id desc
                 limit %s
@@ -574,13 +621,38 @@ def list_recent_content_enrichments(
             "main_entity": row[6],
             "main_event": row[7],
             "location": row[8],
-            "event_date": row[9],
-            "error_message": row[10],
-            "processed_at": row[11],
-            "caption_clean": row[12],
+            "location_context": row[9],
+            "event_date": row[10],
+            "error_message": row[11],
+            "processed_at": row[12],
+            "caption_clean": row[13],
+            "geo_normalization": _geo_normalization_from_row(row),
         }
         for row in rows
     ]
+
+
+def _geo_normalization_from_row(row: tuple[Any, ...]) -> dict[str, Any] | None:
+    if len(row) <= 14 or row[14] is None:
+        return None
+    return {
+        "status": row[14],
+        "canonical_name": row[15],
+        "match_method": row[16],
+        "match_score": float(row[17]) if row[17] is not None else None,
+        "map_resolution": row[18],
+        "coordinate_source": row[19],
+        "coordinate_accuracy": row[20],
+        "country": row[21],
+        "province": row[22],
+        "regency": row[23],
+        "district": row[24],
+        "village": row[25],
+        "latitude": float(row[26]) if row[26] is not None else None,
+        "longitude": float(row[27]) if row[27] is not None else None,
+        "normalizer_version": row[28],
+        "processed_at": row[29],
+    }
 
 
 def _ensure_content_enrichment_config(

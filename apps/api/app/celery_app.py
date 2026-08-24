@@ -15,6 +15,7 @@ celery_app = Celery(
         "app.tasks.content_enrichment",
         "app.tasks.issue_detection",
         "app.tasks.comment_enrichment",
+        "app.tasks.geo_normalization",
     ],
 )
 
@@ -26,6 +27,7 @@ celery_app.conf.update(
         "app.tasks.content_enrichment.*": {"queue": settings.celery_queue_name},
         "app.tasks.issue_detection.*": {"queue": settings.celery_queue_name},
         "app.tasks.comment_enrichment.*": {"queue": settings.celery_queue_name},
+        "app.tasks.geo_normalization.*": {"queue": settings.celery_queue_name},
     },
     broker_transport_options={
         "global_keyprefix": f"{settings.redis_key_prefix}broker:",

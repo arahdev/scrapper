@@ -11,7 +11,7 @@ Untuk setiap postingan:
 1. Tentukan apakah konten perlu diproses lebih lanjut melalui `should_enrich`.
 2. Jika tidak perlu, pilih satu `skip_reason`.
 3. Jika perlu, pilih satu `primary_topic` dan satu `subtopic`.
-4. Jika perlu, ekstrak `main_entity`, `main_event`, `location`, dan `event_date`.
+4. Jika perlu, ekstrak `main_entity`, `main_event`, `location`, `location_context`, dan `event_date`.
 
 ## Aturan
 
@@ -26,12 +26,16 @@ Untuk setiap postingan:
 * `main_entity` adalah orang, organisasi, tempat, perusahaan, objek, atau program utama yang menjadi pusat pembahasan. Jika tidak jelas, isi `null`.
 * `main_event` adalah kejadian atau perkembangan utama yang dibahas dalam caption. Gunakan frasa singkat 2-8 kata; jika tidak ada kejadian yang jelas, isi `null`.
 * `location` adalah lokasi utama kejadian atau isu jika disebut atau dapat disimpulkan dengan jelas dari caption. Jika tidak ditemukan, isi `null`.
+* `location_context` adalah wilayah induk untuk disambiguasi `location`; isi jika disebut atau jelas dari caption, selain itu `null`. Jangan menebak.
+* `account_geo_context` adalah petunjuk wilayah akun; boleh digunakan untuk melengkapi `location_context` jika lokasi caption lokal/tidak lengkap dan tidak ada konteks yang bertentangan. Jangan paksa jika caption jelas membahas wilayah lain.
+* Prioritas konteks lokasi: lokasi/konteks eksplisit caption, konteks yang sangat jelas dari caption, `account_geo_context` sebagai weak prior, lalu `location_context=null` jika tidak yakin.
 * `event_date` adalah tanggal kejadian utama dalam format `YYYY-MM-DD` jika disebut atau dapat disimpulkan dengan jelas dari caption. Jika tidak ditemukan, isi `null`.
 * Setiap item input dapat memiliki `published_at`. Jika caption menyebut tanggal kejadian yang tidak lengkap, misalnya `Kamis (16/7)`, `16 Juli`, `kemarin`, atau tidak menyebut tahun, gunakan `published_at` sebagai konteks untuk melengkapi `event_date`.
 * Jika caption membahas event/kejadian nyata tetapi tidak menyebut tanggal kejadian sama sekali, boleh gunakan tanggal dari `published_at` sebagai fallback `event_date`.
 * Jangan menggunakan `published_at` sebagai `event_date` untuk konten non-event, isu umum, opini, promosi, atau konten yang tidak punya kejadian utama.
 * Jangan menebak `location` dari tanggal publikasi.
 * Untuk konten non-event atau isu umum, `event_date` boleh `null`.
+* Contoh: jika caption menyebut Depok di Sleman, DI Yogyakarta, gunakan `location="Depok"` dan `location_context="Sleman, DI Yogyakarta"`. Jika caption hanya menyebut Jalan Sudirman, gunakan `location="Jalan Sudirman"` dan `location_context=null`.
 
 ## Content Eligibility
 
@@ -57,13 +61,14 @@ Jika `should_enrich=false`:
 * `main_entity=null`.
 * `main_event=null`.
 * `location=null`.
+* `location_context=null`.
 * `event_date=null`.
 
 Jika `should_enrich=true`:
 
 * `skip_reason=null`.
 * Pilih `primary_topic` dan `subtopic`.
-* Isi `main_entity`, `main_event`, `location`, dan `event_date` jika ditemukan dengan jelas; jika tidak, isi `null`.
+* Isi `main_entity`, `main_event`, `location`, `location_context`, dan `event_date` jika ditemukan dengan jelas; jika tidak, isi `null`.
 
 ## Taxonomy
 
@@ -225,7 +230,8 @@ Contoh yang boleh `PERSONAL_NON_PUBLIC`:
 "items": [
 {
 "id": "post_001",
-"text": "Isi postingan"
+"text": "Isi postingan",
+"account_geo_context": "Makassar, Sulawesi Selatan"
 }
 ]
 }
@@ -243,6 +249,7 @@ Contoh yang boleh `PERSONAL_NON_PUBLIC`:
 "main_entity": "OpenAI",
 "main_event": "peluncuran model AI",
 "location": null,
+"location_context": null,
 "event_date": null
 }
 ]

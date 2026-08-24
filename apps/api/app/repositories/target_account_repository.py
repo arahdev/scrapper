@@ -1,3 +1,4 @@
+import json
 from datetime import UTC, datetime
 from typing import Any, cast
 
@@ -14,6 +15,7 @@ COMMENTS_CRAWL_MODE_ALL = "ALL"
 COMMENTS_CRAWL_MODE_MIN_COMMENT_COUNT = "MIN_COMMENT_COUNT"
 DEFAULT_COMMENTS_CRAWL_MODE = COMMENTS_CRAWL_MODE_MIN_COMMENT_COUNT
 DEFAULT_COMMENTS_MIN_COUNT = 500
+GEO_CONTEXT_KEYS = ("city", "regency", "province", "country")
 
 
 def _has_target_account_column(connection, column_name: str) -> bool:
@@ -53,6 +55,28 @@ def _normalize_comments_min_count(
     return max(0, int(comments_min_count))
 
 
+def _normalize_geo_context(value: object) -> dict[str, str] | None:
+    if value is None:
+        return None
+    if not isinstance(value, dict):
+        raise ValueError("geo_context harus berupa object atau null.")
+
+    normalized: dict[str, str] = {}
+    for key in GEO_CONTEXT_KEYS:
+        raw = value.get(key)
+        text = str(raw).strip() if raw is not None else ""
+        if text:
+            normalized[key] = text[:120]
+    return normalized or None
+
+
+def _geo_context_json(value: object) -> str | None:
+    normalized = _normalize_geo_context(value)
+    if normalized is None:
+        return None
+    return json.dumps(normalized, ensure_ascii=False)
+
+
 def _target_account_select_sql(
     *,
     include_only_active: bool,
@@ -67,6 +91,7 @@ def _target_account_select_sql(
     has_follower_count: bool,
     has_following_count: bool,
     has_profile_description: bool,
+    has_geo_context: bool,
 ) -> str:
     is_active_select = "is_active" if has_is_active else "true as is_active"
     comments_enabled_select = (
@@ -107,13 +132,17 @@ def _target_account_select_sql(
         if has_profile_description
         else "null::text as profile_description"
     )
+    geo_context_select = (
+        "geo_context" if has_geo_context else "null::jsonb as geo_context"
+    )
     active_filter = "and is_active = true" if include_only_active and has_is_active else ""
     return f"""
         select id, platform, label, username, {account_type_select}, target_url,
                {is_active_select}, {comments_enabled_select}, {comments_crawl_mode_select},
                {comments_min_count_select}, {last_crawled_select},
                {profile_picture_url_select}, {post_count_select}, {follower_count_select},
-               {following_count_select}, {profile_description_select}, created_at, updated_at
+               {following_count_select}, {profile_description_select}, {geo_context_select},
+               created_at, updated_at
         from social_target_accounts
         where platform = %s
           {active_filter}
@@ -128,6 +157,7 @@ def _row_to_target_account(row: tuple[Any, ...]) -> SocialTargetAccountResponse:
         label=row[2],
         username=row[3],
         account_type=row[4],
+        geo_context=_normalize_geo_context(row[16]),
         target_url=row[5],
         is_active=row[6],
         comments_enabled=row[7],
@@ -139,8 +169,8 @@ def _row_to_target_account(row: tuple[Any, ...]) -> SocialTargetAccountResponse:
         follower_count=row[13],
         following_count=row[14],
         profile_description=row[15],
-        created_at=row[16],
-        updated_at=row[17],
+        created_at=row[17],
+        updated_at=row[18],
     )
 
 
@@ -174,6 +204,7 @@ def list_social_target_accounts(
         has_follower_count = _has_target_account_column(connection, "follower_count")
         has_following_count = _has_target_account_column(connection, "following_count")
         has_profile_description = _has_target_account_column(connection, "profile_description")
+        has_geo_context = _has_target_account_column(connection, "geo_context")
         with connection.cursor() as cursor:
             cursor.execute(
                 _target_account_select_sql(
@@ -189,6 +220,7 @@ def list_social_target_accounts(
                     has_follower_count=has_follower_count,
                     has_following_count=has_following_count,
                     has_profile_description=has_profile_description,
+                    has_geo_context=has_geo_context,
                 ),
                 (platform,),
             )
@@ -201,6 +233,7 @@ def create_social_target_account(
     account_type: SocialTargetAccountType,
     platform: PlatformName = "instagram",
     *,
+    geo_context: dict[str, str] | None = None,
     comments_enabled: bool = True,
     comments_crawl_mode: SocialTargetAccountCommentsCrawlMode | None = None,
     comments_min_count: int | None = None,
@@ -218,6 +251,7 @@ def create_social_target_account(
         effective_comments_crawl_mode,
         comments_min_count,
     )
+    effective_geo_context = _normalize_geo_context(geo_context)
 
     with db_connection() as connection:
         has_is_active = _has_target_account_column(connection, "is_active")
@@ -231,6 +265,7 @@ def create_social_target_account(
         has_follower_count = _has_target_account_column(connection, "follower_count")
         has_following_count = _has_target_account_column(connection, "following_count")
         has_profile_description = _has_target_account_column(connection, "profile_description")
+        has_geo_context = _has_target_account_column(connection, "geo_context")
         is_active_select = "is_active" if has_is_active else "true as is_active"
         comments_enabled_select = (
             "comments_enabled" if has_comments_enabled else "true as comments_enabled"
@@ -253,27 +288,40 @@ def create_social_target_account(
         account_type_select = (
             "account_type" if has_account_type else "null::text as account_type"
         )
+        geo_context_select = (
+            "geo_context" if has_geo_context else "null::jsonb as geo_context"
+        )
         insert_columns = ["platform", "label", "username"]
         insert_values: list[Any] = [platform, cleaned_label, normalized_username]
+        insert_placeholders = ["%s", "%s", "%s"]
         if has_account_type:
             insert_columns.append("account_type")
             insert_values.append(account_type)
+            insert_placeholders.append("%s")
         insert_columns.extend(["target_url", "comments_enabled"])
         insert_values.extend([target_url, comments_enabled])
+        insert_placeholders.extend(["%s", "%s"])
         if has_comments_crawl_mode:
             insert_columns.append("comments_crawl_mode")
             insert_values.append(effective_comments_crawl_mode)
+            insert_placeholders.append("%s")
         if has_comments_min_count:
             insert_columns.append("comments_min_count")
             insert_values.append(effective_comments_min_count)
+            insert_placeholders.append("%s")
+        if has_geo_context:
+            insert_columns.append("geo_context")
+            insert_values.append(_geo_context_json(effective_geo_context))
+            insert_placeholders.append("%s::jsonb")
         insert_columns.extend(["created_at", "updated_at"])
         insert_values.extend([timestamp, timestamp])
+        insert_placeholders.extend(["%s", "%s"])
         with connection.cursor() as cursor:
             cursor.execute(
                 f"""
                 insert into social_target_accounts (
                     {", ".join(insert_columns)}
-                ) values ({", ".join(["%s"] * len(insert_values))})
+                ) values ({", ".join(insert_placeholders)})
                 returning id, platform, label, username, {account_type_select}, target_url,
                           {is_active_select}, {comments_enabled_select}, {comments_crawl_mode_select},
                           {comments_min_count_select}, {last_crawled_select},
@@ -282,6 +330,7 @@ def create_social_target_account(
                           {"follower_count" if has_follower_count else "null::integer as follower_count"},
                           {"following_count" if has_following_count else "null::integer as following_count"},
                           {"profile_description" if has_profile_description else "null::text as profile_description"},
+                          {geo_context_select},
                           created_at, updated_at
                 """,
                 tuple(insert_values),
@@ -309,6 +358,7 @@ def get_social_target_account(
         has_follower_count = _has_target_account_column(connection, "follower_count")
         has_following_count = _has_target_account_column(connection, "following_count")
         has_profile_description = _has_target_account_column(connection, "profile_description")
+        has_geo_context = _has_target_account_column(connection, "geo_context")
         with connection.cursor() as cursor:
             cursor.execute(
                 f"""
@@ -325,6 +375,7 @@ def get_social_target_account(
                        {"follower_count" if has_follower_count else "null::integer as follower_count"},
                        {"following_count" if has_following_count else "null::integer as following_count"},
                        {"profile_description" if has_profile_description else "null::text as profile_description"},
+                       {"geo_context" if has_geo_context else "null::jsonb as geo_context"},
                        created_at, updated_at
                 from social_target_accounts
                 where id = %s and platform = %s
@@ -374,6 +425,7 @@ def update_target_account_last_crawled_at(
         has_follower_count = _has_target_account_column(connection, "follower_count")
         has_following_count = _has_target_account_column(connection, "following_count")
         has_profile_description = _has_target_account_column(connection, "profile_description")
+        has_geo_context = _has_target_account_column(connection, "geo_context")
         with connection.cursor() as cursor:
             cursor.execute(
                 f"""
@@ -393,6 +445,7 @@ def update_target_account_last_crawled_at(
                           {"follower_count" if has_follower_count else "null::integer as follower_count"},
                           {"following_count" if has_following_count else "null::integer as following_count"},
                           {"profile_description" if has_profile_description else "null::text as profile_description"},
+                          {"geo_context" if has_geo_context else "null::jsonb as geo_context"},
                           created_at, updated_at
                 """,
                 (effective_last_crawled_at, timestamp, target_account_id, platform),
@@ -412,6 +465,8 @@ def update_social_target_account(
     comments_crawl_mode: SocialTargetAccountCommentsCrawlMode | None = None,
     comments_min_count: int | None = None,
     account_type: SocialTargetAccountType | None = None,
+    geo_context: dict[str, str] | None = None,
+    geo_context_is_set: bool = False,
     platform: PlatformName = "instagram",
 ) -> SocialTargetAccountResponse | None:
     require_social_platform(platform)
@@ -430,6 +485,7 @@ def update_social_target_account(
         if effective_comments_crawl_mode is not None
         else (max(0, int(comments_min_count)) if comments_min_count is not None else None)
     )
+    effective_geo_context = _normalize_geo_context(geo_context) if geo_context_is_set else None
     with db_connection() as connection:
         has_is_active = _has_target_account_column(connection, "is_active")
         has_comments_enabled = _has_target_account_column(connection, "comments_enabled")
@@ -442,11 +498,13 @@ def update_social_target_account(
         has_follower_count = _has_target_account_column(connection, "follower_count")
         has_following_count = _has_target_account_column(connection, "following_count")
         has_profile_description = _has_target_account_column(connection, "profile_description")
+        has_geo_context = _has_target_account_column(connection, "geo_context")
         if (
             (is_active is not None and not has_is_active)
             or (comments_enabled is not None and not has_comments_enabled)
             or (comments_crawl_mode is not None and not has_comments_crawl_mode)
             or (comments_min_count is not None and not has_comments_min_count)
+            or (geo_context_is_set and not has_geo_context)
         ):
             return get_social_target_account(target_account_id, platform)
         next_target_url = (
@@ -483,6 +541,9 @@ def update_social_target_account(
         elif has_comments_min_count and effective_comments_min_count is not None:
             update_clauses.insert(-1, "comments_min_count = %s")
             params.insert(-1, effective_comments_min_count)
+        if has_geo_context and geo_context_is_set:
+            update_clauses.insert(-1, "geo_context = %s::jsonb")
+            params.insert(-1, _geo_context_json(effective_geo_context))
         with connection.cursor() as cursor:
             cursor.execute(
                 f"""
@@ -502,6 +563,7 @@ def update_social_target_account(
                           {"follower_count" if has_follower_count else "null::integer as follower_count"},
                           {"following_count" if has_following_count else "null::integer as following_count"},
                           {"profile_description" if has_profile_description else "null::text as profile_description"},
+                          {"geo_context" if has_geo_context else "null::jsonb as geo_context"},
                           created_at, updated_at
                 """,
                 tuple([*params, target_account_id, platform]),
@@ -535,6 +597,7 @@ def update_social_target_account_profile(
         has_follower_count = _has_target_account_column(connection, "follower_count")
         has_following_count = _has_target_account_column(connection, "following_count")
         has_profile_description = _has_target_account_column(connection, "profile_description")
+        has_geo_context = _has_target_account_column(connection, "geo_context")
 
         update_clauses = ["updated_at = %s"]
         params: list[Any] = [timestamp]
@@ -573,6 +636,7 @@ def update_social_target_account_profile(
                           {"follower_count" if has_follower_count else "null::integer as follower_count"},
                           {"following_count" if has_following_count else "null::integer as following_count"},
                           {"profile_description" if has_profile_description else "null::text as profile_description"},
+                          {"geo_context" if has_geo_context else "null::jsonb as geo_context"},
                           created_at, updated_at
                 """,
                 tuple([*params, target_account_id, platform]),

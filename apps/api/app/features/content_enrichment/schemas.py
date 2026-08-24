@@ -9,6 +9,16 @@ from app.features.shared.platforms import PlatformName
 
 
 ContentEnrichmentStatus = Literal["PENDING", "PROCESSING", "DONE", "FAILED", "SKIPPED"]
+GeoNormalizationStatus = Literal[
+    "MATCHED",
+    "PARTIAL_MATCH",
+    "AMBIGUOUS",
+    "UNRESOLVED",
+    "FOREIGN",
+    "MULTI_LOCATION",
+    "NOT_GEOGRAPHIC",
+    "ERROR",
+]
 
 
 class ContentEnrichmentRunRequest(BaseModel):
@@ -26,6 +36,25 @@ class ContentEnrichmentSummary(BaseModel):
     failed_count: int
 
 
+class GeoNormalizationItem(BaseModel):
+    status: GeoNormalizationStatus
+    canonical_name: str | None = None
+    match_method: str | None = None
+    match_score: float | None = None
+    map_resolution: str | None = None
+    coordinate_source: str | None = None
+    coordinate_accuracy: str | None = None
+    country: str | None = None
+    province: str | None = None
+    regency: str | None = None
+    district: str | None = None
+    village: str | None = None
+    latitude: float | None = None
+    longitude: float | None = None
+    normalizer_version: str
+    processed_at: datetime | None = None
+
+
 class ContentEnrichmentItem(BaseModel):
     social_content_id: int
     enrichment_status: ContentEnrichmentStatus
@@ -36,10 +65,12 @@ class ContentEnrichmentItem(BaseModel):
     main_entity: str | None = None
     main_event: str | None = None
     location: str | None = None
+    location_context: str | None = None
     event_date: date | None = None
     error_message: str | None = None
     processed_at: datetime | None = None
     caption_clean: str | None = None
+    geo_normalization: GeoNormalizationItem | None = None
 
 
 class ContentEnrichmentRunResponse(BaseModel):

@@ -21,6 +21,7 @@ SocialTargetAccountType = Literal[
     "NGO",
 ]
 SocialTargetAccountCommentsCrawlMode = Literal["ALL", "MIN_COMMENT_COUNT"]
+SocialTargetAccountGeoContext = dict[str, str]
 
 
 class SocialTargetAccountCreateRequest(BaseModel):
@@ -28,6 +29,7 @@ class SocialTargetAccountCreateRequest(BaseModel):
     label: str
     username: str
     account_type: SocialTargetAccountType
+    geo_context: SocialTargetAccountGeoContext | None = None
     comments_enabled: bool = True
     comments_crawl_mode: SocialTargetAccountCommentsCrawlMode = "MIN_COMMENT_COUNT"
     comments_min_count: int | None = Field(default=500, ge=0)
@@ -41,6 +43,7 @@ class SocialTargetAccountUpdateRequest(BaseModel):
     comments_crawl_mode: SocialTargetAccountCommentsCrawlMode | None = None
     comments_min_count: int | None = Field(default=None, ge=0)
     account_type: SocialTargetAccountType | None = None
+    geo_context: SocialTargetAccountGeoContext | None = None
 
 
 class SocialTargetAccountResponse(BaseModel):
@@ -49,6 +52,7 @@ class SocialTargetAccountResponse(BaseModel):
     label: str
     username: str
     account_type: SocialTargetAccountType | None = None
+    geo_context: SocialTargetAccountGeoContext | None = None
     target_url: str
     is_active: bool = True
     comments_enabled: bool = True
