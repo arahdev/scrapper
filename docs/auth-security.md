@@ -381,7 +381,7 @@ Env wajib:
 Format:
 
 ```text
-http://localhost:5173,http://127.0.0.1:5173,https://socialintelligence.my.id
+http://localhost:5173,http://127.0.0.1:5173,https://socialintelligence.my.id,https://app.socialintelligence.my.id
 ```
 
 Aturan:
