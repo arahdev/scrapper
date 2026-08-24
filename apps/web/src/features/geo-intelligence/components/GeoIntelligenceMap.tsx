@@ -17,7 +17,9 @@ type GeoIntelligenceMapProps = {
   loading?: boolean;
   pointsLoading?: boolean;
   pointsError?: string | null;
+  selectedRegionCode?: string | null;
   onViewportChange?: (viewport: GeoMapViewport) => void;
+  onRegionSelect?: (region: GeoRegionItem) => void;
 };
 
 export const DETAIL_ZOOM_THRESHOLD = 7;
@@ -104,6 +106,19 @@ function regionBoundaryData(region: GeoRegionItem): GeoJsonObject | null {
   }
 }
 
+function regionLevelLabel(level: GeoRegionLevel) {
+  if (level === "province") {
+    return "Province";
+  }
+  if (level === "regency") {
+    return "Regency/City";
+  }
+  if (level === "district") {
+    return "District";
+  }
+  return "Village";
+}
+
 export default function GeoIntelligenceMap({
   regions,
   points,
@@ -111,7 +126,9 @@ export default function GeoIntelligenceMap({
   loading = false,
   pointsLoading = false,
   pointsError = null,
+  selectedRegionCode = null,
   onViewportChange,
+  onRegionSelect,
 }: GeoIntelligenceMapProps) {
   const [zoom, setZoom] = useState(5);
   const visibleRegions = regions.filter((region) => region.latitude !== null && region.longitude !== null);
@@ -140,7 +157,7 @@ export default function GeoIntelligenceMap({
       className="panel-card geo-map-card"
       title={
         <span>
-          Indonesia Map <Tag style={{ marginLeft: 8 }}>{level === "province" ? "Province" : "Regency/City"}</Tag>
+          Indonesia Map <Tag style={{ marginLeft: 8 }}>{regionLevelLabel(level)}</Tag>
         </span>
       }
       loading={loading}
@@ -160,12 +177,17 @@ export default function GeoIntelligenceMap({
           <GeoJSON
             key={`boundary-${level}-${region.region_code}-${region.content_count}`}
             data={boundary}
+            eventHandlers={{
+              click: () => onRegionSelect?.(region),
+            }}
             style={{
-              color: "#0f766e",
-              fillColor: "#14b8a6",
-              fillOpacity: regionFillOpacity(region.content_count, maxRegionContent),
-              opacity: 0.72,
-              weight: 1,
+              color: region.region_code === selectedRegionCode ? "#dc2626" : "#0f766e",
+              fillColor: region.region_code === selectedRegionCode ? "#fb923c" : "#14b8a6",
+              fillOpacity: region.region_code === selectedRegionCode
+                ? 0.66
+                : regionFillOpacity(region.content_count, maxRegionContent),
+              opacity: region.region_code === selectedRegionCode ? 0.92 : 0.72,
+              weight: region.region_code === selectedRegionCode ? 2.4 : 1,
             }}
           >
             <Tooltip sticky opacity={0.95}>
@@ -180,6 +202,8 @@ export default function GeoIntelligenceMap({
                   {region.ambiguous_count.toLocaleString("id-ID")} ambiguous admin
                 </>
               ) : null}
+              <br />
+              <Text type="secondary">View Content</Text>
             </Tooltip>
           </GeoJSON>
         ))}
@@ -189,12 +213,15 @@ export default function GeoIntelligenceMap({
             key={`${level}-${region.region_code}`}
             center={[region.latitude as number, region.longitude as number]}
             radius={regionRadius(region.content_count)}
+            eventHandlers={{
+              click: () => onRegionSelect?.(region),
+            }}
             pathOptions={{
-              color: "#2563eb",
-              fillColor: "#3b82f6",
-              fillOpacity: 0.32,
-              opacity: 0.74,
-              weight: 1.5,
+              color: region.region_code === selectedRegionCode ? "#dc2626" : "#2563eb",
+              fillColor: region.region_code === selectedRegionCode ? "#fb923c" : "#3b82f6",
+              fillOpacity: region.region_code === selectedRegionCode ? 0.68 : 0.32,
+              opacity: region.region_code === selectedRegionCode ? 0.96 : 0.74,
+              weight: region.region_code === selectedRegionCode ? 2.4 : 1.5,
             }}
           >
             <Tooltip direction="top" offset={[0, -4]} opacity={0.95}>
@@ -203,6 +230,8 @@ export default function GeoIntelligenceMap({
               {region.content_count.toLocaleString("id-ID")} content
               <br />
               {region.issue_count.toLocaleString("id-ID")} issue
+              <br />
+              <Text type="secondary">View Content</Text>
             </Tooltip>
           </CircleMarker>
         ))}

@@ -9,6 +9,7 @@ from app.features.geo_intelligence import repository
 
 MAX_REGION_LIMIT = 100
 MAX_POINT_LIMIT = 2000
+MAX_CONTENT_PAGE_SIZE = 100
 
 
 def build_filters(
@@ -76,6 +77,36 @@ def list_points(
             west=west,
         ),
         "limit": safe_limit,
+    }
+
+
+def list_contents(
+    filters: repository.GeoIntelligenceFilterParams,
+    *,
+    level: str,
+    region_code: str,
+    page: int,
+    page_size: int,
+) -> dict[str, Any]:
+    safe_page = max(page, 1)
+    safe_page_size = min(max(page_size, 1), MAX_CONTENT_PAGE_SIZE)
+    clean_region_code = region_code.strip()
+    if not clean_region_code:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="region_code wajib diisi.",
+        )
+    return {
+        "filters": _filters_payload(filters),
+        "level": level,
+        "region_code": clean_region_code,
+        **repository.list_contents(
+            filters,
+            level=level,
+            region_code=clean_region_code,
+            page=safe_page,
+            page_size=safe_page_size,
+        ),
     }
 
 

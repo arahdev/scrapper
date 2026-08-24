@@ -146,6 +146,7 @@ export type GeoMapResolution =
   | "COUNTRY";
 export type GeoCoordinateAccuracy = "EXACT" | "REPRESENTATIVE" | "APPROXIMATE";
 export type GeoMapStatus = "MATCHED" | "PARTIAL_MATCH";
+export type GeoRegionalStatus = "MATCHED" | "PARTIAL_MATCH" | "AMBIGUOUS";
 
 export type GeoIntelligenceQuery = {
   start_date?: string | null;
@@ -185,6 +186,8 @@ export type GeoIntelligenceSummary = {
   matched: number;
   partial_match: number;
   ambiguous: number;
+  region_count: number;
+  issue_count: number;
   top_province: GeoRegionItem | null;
   top_regency: GeoRegionItem | null;
 };
@@ -213,6 +216,31 @@ export type GeoPointsResponse = {
   filters: GeoIntelligenceFilters;
   items: GeoPointItem[];
   limit: number;
+};
+
+export type GeoContentItem = SocialContentManagementItem & {
+  content_url: string;
+  content_type: string | null;
+  media_type: string | null;
+  media_url: string | null;
+  like_count: number | null;
+  comment_count: number | null;
+  share_count: number | null;
+  view_count: number | null;
+  repost_count: number | null;
+  geo_status: GeoRegionalStatus;
+};
+
+export type GeoContentsResponse = {
+  filters: GeoIntelligenceFilters;
+  level: GeoRegionLevel;
+  region_code: string;
+  items: GeoContentItem[];
+  total: number;
+  total_items: number;
+  page: number;
+  page_size: number;
+  total_pages: number;
 };
 
 export type WorkerSessionStatus = {

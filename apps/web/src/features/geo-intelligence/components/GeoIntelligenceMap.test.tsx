@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import type React from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -27,16 +27,26 @@ vi.mock("react-leaflet", () => ({
   CircleMarker: ({
     children,
     center,
+    eventHandlers,
   }: {
     children: React.ReactNode;
     center: [number, number];
+    eventHandlers?: { click?: () => void };
   }) => (
-    <div data-center={JSON.stringify(center)} data-testid="circle-marker">
+    <div data-center={JSON.stringify(center)} data-testid="circle-marker" onClick={eventHandlers?.click}>
       {children}
     </div>
   ),
-  GeoJSON: ({ children }: { children: React.ReactNode }) => (
-    <div data-testid="geojson-boundary">{children}</div>
+  GeoJSON: ({
+    children,
+    eventHandlers,
+  }: {
+    children: React.ReactNode;
+    eventHandlers?: { click?: () => void };
+  }) => (
+    <div data-testid="geojson-boundary" onClick={eventHandlers?.click}>
+      {children}
+    </div>
   ),
   Popup: ({ children }: { children: React.ReactNode }) => <div data-testid="popup">{children}</div>,
   Tooltip: ({ children }: { children: React.ReactNode }) => <div data-testid="tooltip">{children}</div>,
@@ -136,5 +146,25 @@ describe("GeoIntelligenceMap", () => {
     );
 
     expect(screen.getByText("Gagal mengambil titik geo intelligence.")).toBeInTheDocument();
+  });
+
+  it("notifies selected regions from boundary and bubble clicks", () => {
+    const onRegionSelect = vi.fn();
+
+    render(
+      <GeoIntelligenceMap
+        regions={[region]}
+        points={[]}
+        level="province"
+        selectedRegionCode="32"
+        onRegionSelect={onRegionSelect}
+      />,
+    );
+
+    fireEvent.click(screen.getByTestId("geojson-boundary"));
+    fireEvent.click(screen.getByTestId("circle-marker"));
+
+    expect(onRegionSelect).toHaveBeenCalledTimes(2);
+    expect(onRegionSelect).toHaveBeenCalledWith(region);
   });
 });

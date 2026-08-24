@@ -978,6 +978,22 @@ textarea {
   min-width: 180px;
 }
 
+.geo-region-table-row {
+  cursor: pointer;
+}
+
+.geo-content-list-item {
+  cursor: pointer;
+  border-radius: 12px;
+  padding-inline: 12px !important;
+  transition: background-color 160ms ease;
+}
+
+.geo-content-list-item:hover,
+.geo-content-list-item:focus-visible {
+  background: color-mix(in srgb, var(--accent-soft) 60%, transparent);
+}
+
 .geo-map-card .leaflet-container {
   font-family: inherit;
   color: #1f2937;

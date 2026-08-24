@@ -1,5 +1,6 @@
 import { request } from "./client";
 import type {
+  GeoContentsResponse,
   GeoIntelligenceQuery,
   GeoIntelligenceSummary,
   GeoPointsResponse,
@@ -20,6 +21,13 @@ export type GeoPointsQuery = GeoIntelligenceQuery & {
   west?: number | null;
 };
 
+export type GeoContentsQuery = GeoIntelligenceQuery & {
+  level: GeoRegionLevel;
+  region_code: string;
+  page?: number;
+  page_size?: number;
+};
+
 export function getGeoIntelligenceSummary(query: GeoIntelligenceQuery = {}) {
   return request<GeoIntelligenceSummary>(`/geo-intelligence/summary${toQueryString(query)}`);
 }
@@ -34,6 +42,13 @@ export function getGeoIntelligenceRegions(query: GeoRegionsQuery = {}) {
 export function getGeoIntelligencePoints(query: GeoPointsQuery = {}) {
   const { limit = 500, ...filters } = query;
   return request<GeoPointsResponse>(`/geo-intelligence/points${toQueryString({ ...filters, limit })}`);
+}
+
+export function getGeoIntelligenceContents(query: GeoContentsQuery) {
+  const { page = 1, page_size = 20, ...filters } = query;
+  return request<GeoContentsResponse>(
+    `/geo-intelligence/contents${toQueryString({ ...filters, page, page_size })}`,
+  );
 }
 
 function toQueryString(query: Record<string, string | number | null | undefined>) {

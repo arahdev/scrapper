@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import date
+from math import ceil
 from typing import Any
 
 from app.db import db_connection, geo_reference_connection
@@ -71,12 +72,15 @@ def get_summary(filters: GeoIntelligenceFilterParams) -> dict[str, Any]:
                     count(*)::integer,
                     count(*) filter (where status = 'MATCHED')::integer,
                     count(*) filter (where status = 'PARTIAL_MATCH')::integer,
-                    count(*) filter (where status = 'AMBIGUOUS')::integer
+                    count(*) filter (where status = 'AMBIGUOUS')::integer,
+                    count(distinct coalesce(village_code, district_code, regency_code, province_code))
+                        filter (where coalesce(village_code, district_code, regency_code, province_code) is not null)::integer,
+                    count(distinct issue_id) filter (where issue_id is not null)::integer
                 from filtered_geo
                 """,
                 params,
             )
-            row = cursor.fetchone() or (0, 0, 0, 0)
+            row = cursor.fetchone() or (0, 0, 0, 0, 0, 0)
 
             top_province = _fetch_regions(cursor, filters, "province", limit=1)
             top_regency = _fetch_regions(cursor, filters, "regency", limit=1)
@@ -87,6 +91,8 @@ def get_summary(filters: GeoIntelligenceFilterParams) -> dict[str, Any]:
         "matched": int(row[1] or 0),
         "partial_match": int(row[2] or 0),
         "ambiguous": int(row[3] or 0),
+        "region_count": int(row[4] or 0),
+        "issue_count": int(row[5] or 0),
         "top_province": top_province[0] if top_province else None,
         "top_regency": top_regency[0] if top_regency else None,
     }
@@ -190,6 +196,81 @@ def list_points(
     ]
 
 
+def list_contents(
+    filters: GeoIntelligenceFilterParams,
+    *,
+    level: str,
+    region_code: str,
+    page: int,
+    page_size: int,
+) -> dict[str, Any]:
+    fields = REGION_FIELDS[level]
+    code_field = fields["code"]
+    offset = (page - 1) * page_size
+    cte, params = _filtered_geo_cte(filters)
+
+    with db_connection() as connection:
+        with connection.cursor() as cursor:
+            cursor.execute(
+                cte
+                + f"""
+                select count(*)::integer
+                from filtered_geo
+                where {code_field} = %s
+                """,
+                [*params, region_code],
+            )
+            total_items = int((cursor.fetchone() or (0,))[0] or 0)
+
+            cursor.execute(
+                cte
+                + f"""
+                select
+                    social_content_id,
+                    platform,
+                    author_username,
+                    caption,
+                    published_at,
+                    content_url,
+                    content_type,
+                    media_type,
+                    media_url,
+                    like_count,
+                    comment_count,
+                    share_count,
+                    view_count,
+                    repost_count,
+                    primary_topic,
+                    subtopic,
+                    main_entity,
+                    main_event,
+                    event_date,
+                    enrichment_status,
+                    issue_id,
+                    issue_name,
+                    issue_scope,
+                    issue_status,
+                    issue_assignment_status,
+                    status as geo_status
+                from filtered_geo
+                where {code_field} = %s
+                order by published_at desc nulls last, social_content_id desc
+                limit %s offset %s
+                """,
+                [*params, region_code, page_size, offset],
+            )
+            rows = cursor.fetchall()
+
+    return {
+        "items": [_content_from_row(row) for row in rows],
+        "total": total_items,
+        "total_items": total_items,
+        "page": page,
+        "page_size": page_size,
+        "total_pages": ceil(total_items / page_size) if total_items else 0,
+    }
+
+
 def _fetch_regions(
     cursor: Any,
     filters: GeoIntelligenceFilterParams,
@@ -290,10 +371,29 @@ def _filtered_geo_cte(filters: GeoIntelligenceFilterParams) -> tuple[str, list[A
                 g.coordinate_accuracy,
                 g.processed_at,
                 c.platform,
+                c.author_username,
+                c.caption,
+                c.content_url,
+                c.content_type,
+                c.media_type,
+                c.media_url,
+                c.like_count,
+                c.comment_count,
+                c.share_count,
+                c.view_count,
+                c.repost_count,
                 c.published_at,
                 e.primary_topic,
                 e.subtopic,
-                ass.issue_id
+                e.main_entity,
+                e.main_event,
+                e.event_date,
+                e.enrichment_status,
+                ass.issue_id,
+                si.name as issue_name,
+                si.issue_scope,
+                si.status as issue_status,
+                ass.assignment_status as issue_assignment_status
             from social_content_geo_normalizations g
             join social_contents c
               on c.id = g.social_content_id
@@ -302,6 +402,9 @@ def _filtered_geo_cte(filters: GeoIntelligenceFilterParams) -> tuple[str, list[A
             left join latest_issue_assignment ass
               on ass.social_content_id = g.social_content_id
              and ass.assignment_status = 'ASSIGNED'
+            left join social_issues si
+              on si.id = ass.issue_id
+             and si.status <> 'DELETED'
             where {" and ".join(clauses)}
         )
         """,
@@ -322,6 +425,37 @@ def _region_from_row(row: tuple[Any, ...]) -> dict[str, Any]:
         "latitude": None,
         "longitude": None,
         "boundary_geojson": None,
+    }
+
+
+def _content_from_row(row: tuple[Any, ...]) -> dict[str, Any]:
+    return {
+        "id": int(row[0]),
+        "platform": row[1],
+        "author_username": row[2],
+        "caption": row[3],
+        "published_at": row[4],
+        "content_url": row[5],
+        "content_type": row[6],
+        "media_type": row[7],
+        "media_url": row[8],
+        "like_count": row[9],
+        "comment_count": row[10],
+        "share_count": row[11],
+        "view_count": row[12],
+        "repost_count": row[13],
+        "primary_topic": row[14],
+        "subtopic": row[15],
+        "main_entity": row[16],
+        "main_event": row[17],
+        "event_date": row[18],
+        "enrichment_status": row[19],
+        "issue_id": row[20],
+        "issue_name": row[21],
+        "issue_scope": row[22],
+        "issue_status": row[23],
+        "issue_assignment_status": row[24],
+        "geo_status": row[25],
     }
 
 

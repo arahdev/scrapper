@@ -4,7 +4,7 @@ import sys
 import types
 import unittest
 from contextlib import contextmanager
-from datetime import date
+from datetime import date, datetime
 from unittest.mock import patch
 
 try:
@@ -155,7 +155,7 @@ class GeoIntelligenceRepositoryTests(unittest.TestCase):
     def test_summary_returns_top_regions_and_status_counts(self) -> None:
         self._patch_connection(
             [
-                [(8, 5, 2, 1)],
+                [(8, 5, 2, 1, 2, 3)],
                 [("31", "DKI Jakarta", None, 6, 3, 4, 1, 1)],
                 [("31.71", "Kota Administrasi Jakarta Pusat", "31", 4, 2, 3, 1, 0)],
             ],
@@ -172,6 +172,8 @@ class GeoIntelligenceRepositoryTests(unittest.TestCase):
         self.assertEqual(summary["matched"], 5)
         self.assertEqual(summary["partial_match"], 2)
         self.assertEqual(summary["ambiguous"], 1)
+        self.assertEqual(summary["region_count"], 2)
+        self.assertEqual(summary["issue_count"], 3)
         self.assertEqual(summary["top_province"]["region_code"], "31")
         self.assertEqual(summary["top_regency"]["region_code"], "31.71")
 
@@ -240,6 +242,105 @@ class GeoIntelligenceRepositoryTests(unittest.TestCase):
         self.assertIn("regency_code as parent_code", cursor.queries[0])
         self.assertIn("village_code as region_code", cursor.queries[1])
         self.assertIn("district_code as parent_code", cursor.queries[1])
+
+    def test_region_contents_use_canonical_regency_filter_and_pagination(self) -> None:
+        cursor = self._patch_connection(
+            [
+                [(21,)],
+                [
+                    (
+                        1001,
+                        "instagram",
+                        "lombok.update",
+                        "Banjir menggenangi jalan utama Lombok Tengah.",
+                        datetime(2026, 8, 23, 12, 30),
+                        "https://instagram.com/p/abc",
+                        "image",
+                        "photo",
+                        "https://cdn.example.test/abc.jpg",
+                        120,
+                        8,
+                        3,
+                        500,
+                        1,
+                        "ENVIRONMENT_DISASTER",
+                        "FLOOD",
+                        "Sungai",
+                        "Banjir",
+                        date(2026, 8, 23),
+                        "DONE",
+                        42,
+                        "Banjir Lombok",
+                        "REGIONAL",
+                        "ACTIVE",
+                        "ASSIGNED",
+                        "PARTIAL_MATCH",
+                    )
+                ],
+            ]
+        )
+        filters = repository.build_filters(
+            start_date=date(2026, 8, 1),
+            end_date=date(2026, 8, 24),
+            platform="instagram",
+            primary_topic="ENVIRONMENT_DISASTER",
+            issue_id=42,
+        )
+
+        result = repository.list_contents(
+            filters,
+            level="regency",
+            region_code="52.02",
+            page=2,
+            page_size=20,
+        )
+
+        self.assertEqual(result["total"], 21)
+        self.assertEqual(result["total_items"], 21)
+        self.assertEqual(result["total_pages"], 2)
+        self.assertEqual(result["items"][0]["id"], 1001)
+        self.assertEqual(result["items"][0]["geo_status"], "PARTIAL_MATCH")
+        self.assertEqual(result["items"][0]["media_url"], "https://cdn.example.test/abc.jpg")
+        count_query = cursor.queries[0]
+        list_query = cursor.queries[1]
+        self.assertIn("where regency_code = %s", count_query)
+        self.assertIn("where regency_code = %s", list_query)
+        self.assertIn("g.status in ('MATCHED', 'PARTIAL_MATCH', 'AMBIGUOUS')", list_query)
+        self.assertIn("c.published_at >= %s::date", list_query)
+        self.assertIn("c.platform = %s", list_query)
+        self.assertIn("e.primary_topic = %s", list_query)
+        self.assertIn("ass.issue_id = %s", list_query)
+        self.assertNotIn("location_raw", list_query)
+        self.assertNotIn("map_resolution in ('POI', 'STREET')", list_query)
+        self.assertEqual(
+            cursor.params[0],
+            [date(2026, 8, 1), date(2026, 8, 24), "instagram", "ENVIRONMENT_DISASTER", 42, "52.02"],
+        )
+        self.assertEqual(
+            cursor.params[1],
+            [date(2026, 8, 1), date(2026, 8, 24), "instagram", "ENVIRONMENT_DISASTER", 42, "52.02", 20, 20],
+        )
+
+    def test_region_contents_support_province_district_and_village_codes(self) -> None:
+        cursor = self._patch_connection(
+            [
+                [(0,)],
+                [],
+                [(0,)],
+                [],
+                [(0,)],
+                [],
+            ]
+        )
+        filters = repository.build_filters()
+
+        repository.list_contents(filters, level="province", region_code="32", page=1, page_size=10)
+        repository.list_contents(filters, level="district", region_code="32.01.06", page=1, page_size=10)
+        repository.list_contents(filters, level="village", region_code="32.01.06.2001", page=1, page_size=10)
+
+        self.assertIn("where province_code = %s", cursor.queries[0])
+        self.assertIn("where district_code = %s", cursor.queries[2])
+        self.assertIn("where village_code = %s", cursor.queries[4])
 
 
 if __name__ == "__main__":

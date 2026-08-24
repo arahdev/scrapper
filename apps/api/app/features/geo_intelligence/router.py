@@ -7,6 +7,7 @@ from fastapi import APIRouter, Depends, Query
 from app.features.geo_intelligence import service
 from app.features.geo_intelligence.repository import GeoIntelligenceFilterParams
 from app.features.geo_intelligence.schemas import (
+    GeoContentsResponse,
     GeoIntelligenceSummary,
     GeoPointsResponse,
     GeoRegionLevel,
@@ -60,6 +61,26 @@ def list_geo_intelligence_regions(
     return success_response(
         service.list_regions(filters, level=level, limit=limit),
         message="Agregasi wilayah geo intelligence berhasil diambil.",
+    )
+
+
+@router.get("/contents", response_model=ApiSuccessResponse[GeoContentsResponse])
+def list_geo_intelligence_contents(
+    level: GeoRegionLevel = Query(default="province"),
+    region_code: str = Query(min_length=1, max_length=40),
+    page: int = Query(default=1, ge=1),
+    page_size: int = Query(default=20, ge=1, le=100),
+    filters: GeoIntelligenceFilterParams = Depends(geo_intelligence_filters),
+):
+    return success_response(
+        service.list_contents(
+            filters,
+            level=level,
+            region_code=region_code,
+            page=page,
+            page_size=page_size,
+        ),
+        message="Daftar konten wilayah geo intelligence berhasil diambil.",
     )
 
 
