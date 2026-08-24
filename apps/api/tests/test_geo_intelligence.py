@@ -77,36 +77,55 @@ class CapturingConnection:
 
 
 class GeoIntelligenceRepositoryTests(unittest.TestCase):
-    def _patch_connection(self, results: list[list[tuple[object, ...]]]):
+    def _patch_connection(
+        self,
+        results: list[list[tuple[object, ...]]],
+        geo_results: list[list[tuple[object, ...]]] | None = None,
+    ):
         cursor = CapturingCursor(results)
         connection = CapturingConnection(cursor)
         patcher = patch("app.features.geo_intelligence.repository.db_connection", return_value=connection)
         self.addCleanup(patcher.stop)
         patcher.start()
+        self.geo_cursor = CapturingCursor(geo_results or [[]])
+        geo_connection = CapturingConnection(self.geo_cursor)
+        geo_patcher = patch(
+            "app.features.geo_intelligence.repository.geo_reference_connection",
+            return_value=geo_connection,
+        )
+        self.addCleanup(geo_patcher.stop)
+        geo_patcher.start()
         return cursor
 
     def test_province_aggregation_uses_region_code_and_excludes_non_indonesia_statuses(self) -> None:
         cursor = self._patch_connection(
-            [[("32", "Jawa Barat", None, 2, 1, -6.9, 107.6)]]
+            [[("32", "Jawa Barat", None, 2, 1, 1, 0, 1)]],
+            [[("32", "Jawa Barat", -6.9, 107.6, '{"type":"Polygon","coordinates":[]}')]],
         )
         filters = repository.build_filters(platform="instagram")
 
         items = repository.list_regions(filters, level="province", limit=10)
 
         self.assertEqual(items[0]["region_code"], "32")
+        self.assertEqual(items[0]["latitude"], -6.9)
+        self.assertEqual(items[0]["boundary_geojson"], '{"type":"Polygon","coordinates":[]}')
         query = cursor.queries[0]
-        self.assertIn("g.status in ('MATCHED', 'PARTIAL_MATCH')", query)
+        self.assertIn("g.status in ('MATCHED', 'PARTIAL_MATCH', 'AMBIGUOUS')", query)
         self.assertIn("coalesce(g.country, 'Indonesia') = 'Indonesia'", query)
         self.assertIn("province_code as region_code", query)
         self.assertIn("where province_code is not null", query)
         self.assertIn("group by province_code, null::varchar", query)
+        self.assertIn("count(*) filter (where status = 'AMBIGUOUS')", query)
         self.assertNotIn("location_raw", query)
         self.assertNotIn("canonical_name as region_code", query)
         self.assertNotIn("group by province_code, province", query)
+        self.assertIn("ST_PointOnSurface", self.geo_cursor.queries[0])
+        self.assertIn("admin_region_boundaries", self.geo_cursor.queries[0])
 
     def test_regency_aggregation_uses_parent_region_filters_and_partial_match_clause(self) -> None:
         cursor = self._patch_connection(
-            [[("32.04", "Kabupaten Bandung", "32", 3, 2, -7.0, 107.6)]]
+            [[("32.04", "Kabupaten Bandung", "32", 3, 2, 1, 1, 1)]],
+            [[("32.04", "Kabupaten Bandung", -7.0, 107.6, None)]],
         )
         filters = repository.build_filters(
             start_date=date(2026, 8, 1),
@@ -124,7 +143,7 @@ class GeoIntelligenceRepositoryTests(unittest.TestCase):
         self.assertIn("regency_code as region_code", query)
         self.assertIn("province_code as parent_code", query)
         self.assertIn("where regency_code is not null", query)
-        self.assertIn("g.status in ('MATCHED', 'PARTIAL_MATCH')", query)
+        self.assertIn("g.status in ('MATCHED', 'PARTIAL_MATCH', 'AMBIGUOUS')", query)
         self.assertIn("e.primary_topic = %s", query)
         self.assertIn("e.subtopic = %s", query)
         self.assertIn("ass.issue_id = %s", query)
@@ -136,18 +155,23 @@ class GeoIntelligenceRepositoryTests(unittest.TestCase):
     def test_summary_returns_top_regions_and_status_counts(self) -> None:
         self._patch_connection(
             [
-                [(7, 5, 2)],
-                [("31", "DKI Jakarta", None, 6, 3, -6.2, 106.8)],
-                [("31.71", "Kota Administrasi Jakarta Pusat", "31", 4, 2, -6.18, 106.83)],
-            ]
+                [(8, 5, 2, 1)],
+                [("31", "DKI Jakarta", None, 6, 3, 4, 1, 1)],
+                [("31.71", "Kota Administrasi Jakarta Pusat", "31", 4, 2, 3, 1, 0)],
+            ],
+            [
+                [("31", "DKI Jakarta", -6.2, 106.8, None)],
+                [("31.71", "Kota Administrasi Jakarta Pusat", -6.18, 106.83, None)],
+            ],
         )
         filters = repository.build_filters()
 
         summary = repository.get_summary(filters)
 
-        self.assertEqual(summary["total_geocoded_content"], 7)
+        self.assertEqual(summary["total_geocoded_content"], 8)
         self.assertEqual(summary["matched"], 5)
         self.assertEqual(summary["partial_match"], 2)
+        self.assertEqual(summary["ambiguous"], 1)
         self.assertEqual(summary["top_province"]["region_code"], "31")
         self.assertEqual(summary["top_regency"]["region_code"], "31.71")
 
@@ -170,16 +194,20 @@ class GeoIntelligenceRepositoryTests(unittest.TestCase):
         query = cursor.queries[0]
         self.assertIn("latitude is not null", query)
         self.assertIn("longitude is not null", query)
-        self.assertIn("g.status in ('MATCHED', 'PARTIAL_MATCH')", query)
+        self.assertIn("g.status in ('MATCHED', 'PARTIAL_MATCH', 'AMBIGUOUS')", query)
+        self.assertIn("status = 'MATCHED'", query)
+        self.assertIn("canonical_name is not null", query)
+        self.assertIn("coordinate_source = 'OSM'", query)
         self.assertIn("coalesce(g.country, 'Indonesia') = 'Indonesia'", query)
-        self.assertIn("map_resolution in ('POI', 'STREET', 'VILLAGE', 'DISTRICT', 'REGENCY_CITY', 'PROVINCE')", query)
+        self.assertIn("map_resolution in ('POI', 'STREET')", query)
         self.assertIn("latitude <= %s", query)
         self.assertIn("latitude >= %s", query)
         self.assertEqual(cursor.params[0], ["instagram", -6.0, -6.4, 107.0, 106.6, 100])
 
     def test_aggregation_groups_by_region_code_not_region_name(self) -> None:
         cursor = self._patch_connection(
-            [[("32.04", "Kabupaten Bandung", "32", 5, 2, -7.0, 107.6)]]
+            [[("32.04", "Kabupaten Bandung", "32", 5, 2, 3, 1, 1)]],
+            [[("32.04", "Kabupaten Bandung", -7.0, 107.6, None)]],
         )
         filters = repository.build_filters()
 
@@ -189,6 +217,29 @@ class GeoIntelligenceRepositoryTests(unittest.TestCase):
         self.assertIn("coalesce(min(nullif(btrim(regency), '')), regency_code) as region_name", query)
         self.assertIn("group by regency_code, province_code", query)
         self.assertNotIn("group by regency_code, regency, province_code", query)
+
+    def test_district_and_village_aggregation_use_canonical_parent_codes(self) -> None:
+        cursor = self._patch_connection(
+            [
+                [("32.01.06", "Kecamatan Cileungsi", "32.01", 4, 1, 2, 1, 1)],
+                [("32.01.06.2001", "Desa Situsari", "32.01.06", 2, 1, 1, 1, 0)],
+            ],
+            [
+                [("32.01.06", "Kecamatan Cileungsi", -6.4, 106.96, None)],
+                [("32.01.06.2001", "Desa Situsari", -6.42, 106.97, None)],
+            ],
+        )
+        filters = repository.build_filters()
+
+        district_items = repository.list_regions(filters, level="district", limit=10)
+        village_items = repository.list_regions(filters, level="village", limit=10)
+
+        self.assertEqual(district_items[0]["parent_code"], "32.01")
+        self.assertEqual(village_items[0]["parent_code"], "32.01.06")
+        self.assertIn("district_code as region_code", cursor.queries[0])
+        self.assertIn("regency_code as parent_code", cursor.queries[0])
+        self.assertIn("village_code as region_code", cursor.queries[1])
+        self.assertIn("district_code as parent_code", cursor.queries[1])
 
 
 if __name__ == "__main__":

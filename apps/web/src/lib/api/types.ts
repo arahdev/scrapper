@@ -135,7 +135,7 @@ export type SocialTargetGeoContext = {
   country?: string | null;
 };
 
-export type GeoRegionLevel = "province" | "regency";
+export type GeoRegionLevel = "province" | "regency" | "district" | "village";
 export type GeoMapResolution =
   | "POI"
   | "STREET"
@@ -171,8 +171,12 @@ export type GeoRegionItem = {
   parent_code: string | null;
   content_count: number;
   issue_count: number;
+  matched_count: number;
+  partial_match_count: number;
+  ambiguous_count: number;
   latitude: number | null;
   longitude: number | null;
+  boundary_geojson: string | null;
 };
 
 export type GeoIntelligenceSummary = {
@@ -180,6 +184,7 @@ export type GeoIntelligenceSummary = {
   total_geocoded_content: number;
   matched: number;
   partial_match: number;
+  ambiguous: number;
   top_province: GeoRegionItem | null;
   top_regency: GeoRegionItem | null;
 };

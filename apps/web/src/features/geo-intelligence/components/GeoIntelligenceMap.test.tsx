@@ -35,6 +35,9 @@ vi.mock("react-leaflet", () => ({
       {children}
     </div>
   ),
+  GeoJSON: ({ children }: { children: React.ReactNode }) => (
+    <div data-testid="geojson-boundary">{children}</div>
+  ),
   Popup: ({ children }: { children: React.ReactNode }) => <div data-testid="popup">{children}</div>,
   Tooltip: ({ children }: { children: React.ReactNode }) => <div data-testid="tooltip">{children}</div>,
   useMapEvents: (handlers: Record<string, () => void>) => {
@@ -50,8 +53,12 @@ const region: GeoRegionItem = {
   parent_code: null,
   content_count: 9,
   issue_count: 2,
+  matched_count: 7,
+  partial_match_count: 1,
+  ambiguous_count: 1,
   latitude: -6.9,
   longitude: 107.6,
+  boundary_geojson: '{"type":"Polygon","coordinates":[]}',
 };
 
 const point: GeoPointItem = {
@@ -98,7 +105,8 @@ describe("GeoIntelligenceMap", () => {
       );
     });
     await waitFor(() => expect(screen.getAllByTestId("circle-marker")).toHaveLength(2));
-    expect(screen.getByText("Jawa Barat")).toBeInTheDocument();
+    expect(screen.getByTestId("geojson-boundary")).toBeInTheDocument();
+    expect(screen.getAllByText("Jawa Barat").length).toBeGreaterThan(0);
     expect(screen.getByText("Monas")).toBeInTheDocument();
   });
 

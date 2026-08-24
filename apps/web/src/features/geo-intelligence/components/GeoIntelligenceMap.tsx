@@ -1,8 +1,9 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Card, Tag, Typography } from "antd";
-import { CircleMarker, MapContainer, Popup, TileLayer, Tooltip, useMapEvents } from "react-leaflet";
+import { CircleMarker, GeoJSON, MapContainer, Popup, TileLayer, Tooltip, useMapEvents } from "react-leaflet";
 import "leaflet/dist/leaflet.css";
 import type { Map as LeafletMap } from "leaflet";
+import type { GeoJsonObject } from "geojson";
 
 import { LEAFLET_TILE_ATTRIBUTION, LEAFLET_TILE_URL } from "../../../lib/map-config";
 import type { GeoPointItem, GeoRegionItem, GeoRegionLevel } from "../../../lib/api";
@@ -85,6 +86,24 @@ function pointRadius(point: GeoPointItem) {
   return 3;
 }
 
+function regionFillOpacity(contentCount: number, maxContentCount: number) {
+  if (maxContentCount <= 0) {
+    return 0.12;
+  }
+  return Math.max(0.16, Math.min(0.58, 0.12 + (contentCount / maxContentCount) * 0.46));
+}
+
+function regionBoundaryData(region: GeoRegionItem): GeoJsonObject | null {
+  if (!region.boundary_geojson) {
+    return null;
+  }
+  try {
+    return JSON.parse(region.boundary_geojson) as GeoJsonObject;
+  } catch {
+    return null;
+  }
+}
+
 export default function GeoIntelligenceMap({
   regions,
   points,
@@ -96,13 +115,21 @@ export default function GeoIntelligenceMap({
 }: GeoIntelligenceMapProps) {
   const [zoom, setZoom] = useState(5);
   const visibleRegions = regions.filter((region) => region.latitude !== null && region.longitude !== null);
+  const boundaryRegions = useMemo(
+    () =>
+      regions
+        .map((region) => ({ region, boundary: regionBoundaryData(region) }))
+        .filter((item): item is { region: GeoRegionItem; boundary: GeoJsonObject } => item.boundary !== null),
+    [regions],
+  );
+  const maxRegionContent = Math.max(1, ...regions.map((region) => region.content_count));
   const showDetailPoints = zoom >= DETAIL_ZOOM_THRESHOLD;
   const visiblePoints = showDetailPoints ? points : [];
   const mapStatus = pointsError
     ? pointsError
     : pointsLoading
       ? "Memuat titik detail..."
-      : visibleRegions.length === 0 && points.length === 0
+      : boundaryRegions.length === 0 && visibleRegions.length === 0 && points.length === 0
         ? "Belum ada koordinat geo yang bisa ditampilkan."
         : showDetailPoints && visiblePoints.length === 0
         ? "Tidak ada titik detail pada area ini."
@@ -128,6 +155,34 @@ export default function GeoIntelligenceMap({
       >
         <TileLayer attribution={LEAFLET_TILE_ATTRIBUTION} url={LEAFLET_TILE_URL} />
         <ViewportTracker onViewportChange={onViewportChange} onZoomChange={setZoom} />
+
+        {boundaryRegions.map(({ region, boundary }) => (
+          <GeoJSON
+            key={`boundary-${level}-${region.region_code}-${region.content_count}`}
+            data={boundary}
+            style={{
+              color: "#0f766e",
+              fillColor: "#14b8a6",
+              fillOpacity: regionFillOpacity(region.content_count, maxRegionContent),
+              opacity: 0.72,
+              weight: 1,
+            }}
+          >
+            <Tooltip sticky opacity={0.95}>
+              <strong>{region.region_name}</strong>
+              <br />
+              {region.content_count.toLocaleString("id-ID")} content
+              <br />
+              {region.issue_count.toLocaleString("id-ID")} issue
+              {region.ambiguous_count ? (
+                <>
+                  <br />
+                  {region.ambiguous_count.toLocaleString("id-ID")} ambiguous admin
+                </>
+              ) : null}
+            </Tooltip>
+          </GeoJSON>
+        ))}
 
         {visibleRegions.map((region) => (
           <CircleMarker

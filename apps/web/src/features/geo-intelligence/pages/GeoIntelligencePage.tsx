@@ -336,6 +336,14 @@ export default function GeoIntelligencePage({
         </Col>
         <Col xs={24} sm={12} lg={6}>
           <Card className="panel-card">
+            <Statistic title="Ambiguous Admin" value={summary?.ambiguous ?? 0} />
+          </Card>
+        </Col>
+      </Row>
+
+      <Row gutter={[16, 16]} style={{ marginTop: 16 }}>
+        <Col xs={24}>
+          <Card className="panel-card">
             <Statistic title="Top Region" value={topRegion?.content_count ?? 0} prefix={<GlobalOutlined />} />
             <Text type="secondary">{topRegion?.region_name || "-"}</Text>
           </Card>
@@ -349,6 +357,8 @@ export default function GeoIntelligencePage({
           options={[
             { label: "Province", value: "province" },
             { label: "Regency/City", value: "regency" },
+            { label: "District", value: "district" },
+            { label: "Village", value: "village" },
           ]}
         />
         <Space size={8} wrap>

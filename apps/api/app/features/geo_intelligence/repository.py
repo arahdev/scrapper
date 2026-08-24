@@ -4,7 +4,7 @@ from dataclasses import dataclass
 from datetime import date
 from typing import Any
 
-from app.db import db_connection
+from app.db import db_connection, geo_reference_connection
 
 
 @dataclass(frozen=True)
@@ -27,6 +27,16 @@ REGION_FIELDS = {
         "code": "regency_code",
         "name": "regency",
         "parent": "province_code",
+    },
+    "district": {
+        "code": "district_code",
+        "name": "district",
+        "parent": "regency_code",
+    },
+    "village": {
+        "code": "village_code",
+        "name": "village",
+        "parent": "district_code",
     },
 }
 
@@ -60,12 +70,13 @@ def get_summary(filters: GeoIntelligenceFilterParams) -> dict[str, Any]:
                 select
                     count(*)::integer,
                     count(*) filter (where status = 'MATCHED')::integer,
-                    count(*) filter (where status = 'PARTIAL_MATCH')::integer
+                    count(*) filter (where status = 'PARTIAL_MATCH')::integer,
+                    count(*) filter (where status = 'AMBIGUOUS')::integer
                 from filtered_geo
                 """,
                 params,
             )
-            row = cursor.fetchone() or (0, 0, 0)
+            row = cursor.fetchone() or (0, 0, 0, 0)
 
             top_province = _fetch_regions(cursor, filters, "province", limit=1)
             top_regency = _fetch_regions(cursor, filters, "regency", limit=1)
@@ -75,6 +86,7 @@ def get_summary(filters: GeoIntelligenceFilterParams) -> dict[str, Any]:
         "total_geocoded_content": int(row[0] or 0),
         "matched": int(row[1] or 0),
         "partial_match": int(row[2] or 0),
+        "ambiguous": int(row[3] or 0),
         "top_province": top_province[0] if top_province else None,
         "top_regency": top_regency[0] if top_regency else None,
     }
@@ -104,7 +116,10 @@ def list_points(
     clauses = [
         "latitude is not null",
         "longitude is not null",
-        "map_resolution in ('POI', 'STREET', 'VILLAGE', 'DISTRICT', 'REGENCY_CITY', 'PROVINCE')",
+        "status = 'MATCHED'",
+        "canonical_name is not null",
+        "coordinate_source = 'OSM'",
+        "map_resolution in ('POI', 'STREET')",
     ]
     if north is not None:
         clauses.append("latitude <= %s")
@@ -197,8 +212,9 @@ def _fetch_regions(
             {parent_field} as parent_code,
             count(*)::integer as content_count,
             count(distinct issue_id) filter (where issue_id is not null)::integer as issue_count,
-            avg(latitude) filter (where latitude is not null)::double precision as latitude,
-            avg(longitude) filter (where longitude is not null)::double precision as longitude
+            count(*) filter (where status = 'MATCHED')::integer as matched_count,
+            count(*) filter (where status = 'PARTIAL_MATCH')::integer as partial_match_count,
+            count(*) filter (where status = 'AMBIGUOUS')::integer as ambiguous_count
         from filtered_geo
         where {code_field} is not null
         group by {code_field}, {parent_field}
@@ -207,14 +223,22 @@ def _fetch_regions(
         """,
         params,
     )
-    return [_region_from_row(row) for row in cursor.fetchall()]
+    return _attach_boundary_payload([_region_from_row(row) for row in cursor.fetchall()])
 
 
 def _filtered_geo_cte(filters: GeoIntelligenceFilterParams) -> tuple[str, list[Any]]:
     clauses = [
-        "g.status in ('MATCHED', 'PARTIAL_MATCH')",
+        "g.status in ('MATCHED', 'PARTIAL_MATCH', 'AMBIGUOUS')",
         "coalesce(g.country, 'Indonesia') = 'Indonesia'",
-        "(g.province_code is not null or g.regency_code is not null or (g.latitude is not null and g.longitude is not null))",
+        """
+        (
+            g.province_code is not null
+            or g.regency_code is not null
+            or g.district_code is not null
+            or g.village_code is not null
+            or (g.latitude is not null and g.longitude is not null)
+        )
+        """,
     ]
     params: list[Any] = []
     if filters.start_date is not None:
@@ -292,8 +316,71 @@ def _region_from_row(row: tuple[Any, ...]) -> dict[str, Any]:
         "parent_code": str(row[2]) if row[2] is not None else None,
         "content_count": int(row[3] or 0),
         "issue_count": int(row[4] or 0),
-        "latitude": float(row[5]) if row[5] is not None else None,
-        "longitude": float(row[6]) if row[6] is not None else None,
+        "matched_count": int(row[5] or 0),
+        "partial_match_count": int(row[6] or 0),
+        "ambiguous_count": int(row[7] or 0),
+        "latitude": None,
+        "longitude": None,
+        "boundary_geojson": None,
+    }
+
+
+def _attach_boundary_payload(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    if not items:
+        return items
+
+    boundary_lookup = _fetch_boundary_payload([str(item["region_code"]) for item in items])
+    for item in items:
+        boundary = boundary_lookup.get(str(item["region_code"]))
+        if boundary is None:
+            continue
+        if item["region_name"] == item["region_code"] and boundary["region_name"]:
+            item["region_name"] = boundary["region_name"]
+        item["latitude"] = boundary["latitude"]
+        item["longitude"] = boundary["longitude"]
+        item["boundary_geojson"] = boundary["boundary_geojson"]
+    return items
+
+
+def _fetch_boundary_payload(region_codes: list[str]) -> dict[str, dict[str, Any]]:
+    if not region_codes:
+        return {}
+
+    with geo_reference_connection() as connection:
+        with connection.cursor() as cursor:
+            cursor.execute(
+                """
+                with requested(region_code, position) as (
+                    select region_code, position
+                    from unnest(%s::text[]) with ordinality as request(region_code, position)
+                )
+                select
+                    r.region_code,
+                    ar.name,
+                    ST_Y(ST_PointOnSurface(r.geometry)) as latitude,
+                    ST_X(ST_PointOnSurface(r.geometry)) as longitude,
+                    ST_AsGeoJSON(r.geometry, 5)::text as boundary_geojson
+                from requested req
+                join admin_region_boundaries r
+                  on r.region_code = req.region_code
+                left join admin_regions ar
+                  on ar.code = r.region_code
+                where r.geometry is not null
+                  and not ST_IsEmpty(r.geometry)
+                order by req.position
+                """,
+                (region_codes,),
+            )
+            rows = cursor.fetchall()
+
+    return {
+        str(row[0]): {
+            "region_name": str(row[1]) if row[1] is not None else None,
+            "latitude": float(row[2]) if row[2] is not None else None,
+            "longitude": float(row[3]) if row[3] is not None else None,
+            "boundary_geojson": row[4],
+        }
+        for row in rows
     }
 
 

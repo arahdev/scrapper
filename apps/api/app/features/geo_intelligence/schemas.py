@@ -6,7 +6,7 @@ from typing import Literal
 from pydantic import BaseModel, Field
 
 
-GeoRegionLevel = Literal["province", "regency"]
+GeoRegionLevel = Literal["province", "regency", "district", "village"]
 GeoMapResolution = Literal["POI", "STREET", "VILLAGE", "DISTRICT", "REGENCY_CITY", "PROVINCE", "COUNTRY"]
 GeoCoordinateAccuracy = Literal["EXACT", "REPRESENTATIVE", "APPROXIMATE"]
 GeoMapStatus = Literal["MATCHED", "PARTIAL_MATCH"]
@@ -27,8 +27,12 @@ class GeoRegionItem(BaseModel):
     parent_code: str | None = None
     content_count: int = 0
     issue_count: int = 0
+    matched_count: int = 0
+    partial_match_count: int = 0
+    ambiguous_count: int = 0
     latitude: float | None = None
     longitude: float | None = None
+    boundary_geojson: str | None = None
 
 
 class GeoIntelligenceSummary(BaseModel):
@@ -36,6 +40,7 @@ class GeoIntelligenceSummary(BaseModel):
     total_geocoded_content: int = 0
     matched: int = 0
     partial_match: int = 0
+    ambiguous: int = 0
     top_province: GeoRegionItem | None = None
     top_regency: GeoRegionItem | None = None
 
