@@ -5,6 +5,7 @@ import {
   ClusterOutlined,
   ExperimentOutlined,
   FileTextOutlined,
+  GlobalOutlined,
   LogoutOutlined,
   MessageOutlined,
   MenuFoldOutlined,
@@ -44,11 +45,12 @@ const NAV_ITEMS: Array<{ id: PageId; label: string; kicker: string; icon: ReactN
   { id: "content-management", label: "Content Management", kicker: "02", icon: <FileTextOutlined /> },
   { id: "content-enrichment", label: "Content Enrichment", kicker: "03", icon: <BulbOutlined /> },
   { id: "issue-detection", label: "Issue Detection", kicker: "04", icon: <ClusterOutlined /> },
-  { id: "comment-enrichment", label: "Comment Enrichment", kicker: "05", icon: <MessageOutlined /> },
-  { id: "user-management", label: "User Management", kicker: "06", icon: <TeamOutlined /> },
-  { id: "instagram-auth", label: "Auth", kicker: "07", icon: <LogoutOutlined /> },
-  { id: "instagram-lab", label: "Lab", kicker: "08", icon: <ExperimentOutlined /> },
-  { id: "instagram-targets", label: "Targets", kicker: "09", icon: <AimOutlined /> },
+  { id: "geo-intelligence", label: "Geo Intelligence", kicker: "05", icon: <GlobalOutlined /> },
+  { id: "comment-enrichment", label: "Comment Enrichment", kicker: "06", icon: <MessageOutlined /> },
+  { id: "user-management", label: "User Management", kicker: "07", icon: <TeamOutlined /> },
+  { id: "instagram-auth", label: "Auth", kicker: "08", icon: <LogoutOutlined /> },
+  { id: "instagram-lab", label: "Lab", kicker: "09", icon: <ExperimentOutlined /> },
+  { id: "instagram-targets", label: "Targets", kicker: "10", icon: <AimOutlined /> },
 ];
 
 export default function OperationalShell({
@@ -78,7 +80,8 @@ export default function OperationalShell({
       item.id === "content-management" ||
       item.id === "content-enrichment" ||
       item.id === "comment-enrichment" ||
-      item.id === "issue-detection"
+      item.id === "issue-detection" ||
+      item.id === "geo-intelligence"
         ? item.label
         : `${platformNameLabel} ${item.label}`;
 

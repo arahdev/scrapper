@@ -135,6 +135,114 @@ export type SocialTargetGeoContext = {
   country?: string | null;
 };
 
+export type GeoRegionLevel = "province" | "regency" | "district" | "village";
+export type GeoMapResolution =
+  | "POI"
+  | "STREET"
+  | "VILLAGE"
+  | "DISTRICT"
+  | "REGENCY_CITY"
+  | "PROVINCE"
+  | "COUNTRY";
+export type GeoCoordinateAccuracy = "EXACT" | "REPRESENTATIVE" | "APPROXIMATE";
+export type GeoMapStatus = "MATCHED" | "PARTIAL_MATCH";
+export type GeoRegionalStatus = "MATCHED" | "PARTIAL_MATCH" | "AMBIGUOUS";
+
+export type GeoIntelligenceQuery = {
+  start_date?: string | null;
+  end_date?: string | null;
+  platform?: PlatformName | null;
+  primary_topic?: string | null;
+  subtopic?: string | null;
+  issue_id?: number | null;
+};
+
+export type GeoIntelligenceFilters = {
+  start_date: string | null;
+  end_date: string | null;
+  platform: PlatformName | null;
+  primary_topic: string | null;
+  subtopic: string | null;
+  issue_id: number | null;
+};
+
+export type GeoRegionItem = {
+  region_code: string;
+  region_name: string;
+  parent_code: string | null;
+  content_count: number;
+  issue_count: number;
+  matched_count: number;
+  partial_match_count: number;
+  ambiguous_count: number;
+  latitude: number | null;
+  longitude: number | null;
+  boundary_geojson: string | null;
+};
+
+export type GeoIntelligenceSummary = {
+  filters: GeoIntelligenceFilters;
+  total_geocoded_content: number;
+  matched: number;
+  partial_match: number;
+  ambiguous: number;
+  region_count: number;
+  issue_count: number;
+  top_province: GeoRegionItem | null;
+  top_regency: GeoRegionItem | null;
+};
+
+export type GeoRegionsResponse = {
+  filters: GeoIntelligenceFilters;
+  level: GeoRegionLevel;
+  items: GeoRegionItem[];
+};
+
+export type GeoPointItem = {
+  social_content_id: number;
+  canonical_name: string | null;
+  latitude: number;
+  longitude: number;
+  map_resolution: GeoMapResolution | null;
+  coordinate_accuracy: GeoCoordinateAccuracy | null;
+  status: GeoMapStatus;
+  province: string | null;
+  regency: string | null;
+  primary_topic: string | null;
+  subtopic: string | null;
+};
+
+export type GeoPointsResponse = {
+  filters: GeoIntelligenceFilters;
+  items: GeoPointItem[];
+  limit: number;
+};
+
+export type GeoContentItem = SocialContentManagementItem & {
+  content_url: string;
+  content_type: string | null;
+  media_type: string | null;
+  media_url: string | null;
+  like_count: number | null;
+  comment_count: number | null;
+  share_count: number | null;
+  view_count: number | null;
+  repost_count: number | null;
+  geo_status: GeoRegionalStatus;
+};
+
+export type GeoContentsResponse = {
+  filters: GeoIntelligenceFilters;
+  level: GeoRegionLevel;
+  region_code: string;
+  items: GeoContentItem[];
+  total: number;
+  total_items: number;
+  page: number;
+  page_size: number;
+  total_pages: number;
+};
+
 export type WorkerSessionStatus = {
   worker_name?: string | null;
   has_browser: boolean;

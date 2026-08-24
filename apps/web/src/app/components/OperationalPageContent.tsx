@@ -19,6 +19,9 @@ import ContentManagementPage, {
 import IssueDetectionPage, {
   type IssueDetectionPageProps,
 } from "../../features/issue-detection/pages/IssueDetectionPage";
+import GeoIntelligencePage, {
+  type GeoIntelligencePageProps,
+} from "../../features/geo-intelligence/pages/GeoIntelligencePage";
 import UserManagementPage, {
   type UserManagementPageProps,
 } from "../../features/user-management/pages/UserManagementPage";
@@ -29,6 +32,7 @@ type OperationalPageContentProps = {
   commentEnrichmentPageProps: CommentEnrichmentPageProps;
   contentEnrichmentPageProps: ContentEnrichmentPageProps;
   contentManagementPageProps: ContentManagementPageProps;
+  geoIntelligencePageProps: GeoIntelligencePageProps;
   issueDetectionPageProps: IssueDetectionPageProps;
   labPageProps: PlatformLabPageProps;
   runningJobsPageProps: RunningJobsPageProps;
@@ -42,6 +46,7 @@ export default function OperationalPageContent({
   commentEnrichmentPageProps,
   contentEnrichmentPageProps,
   contentManagementPageProps,
+  geoIntelligencePageProps,
   issueDetectionPageProps,
   labPageProps,
   runningJobsPageProps,
@@ -66,6 +71,10 @@ export default function OperationalPageContent({
 
   if (activePage === "issue-detection") {
     return <IssueDetectionPage {...issueDetectionPageProps} />;
+  }
+
+  if (activePage === "geo-intelligence") {
+    return <GeoIntelligencePage {...geoIntelligencePageProps} />;
   }
 
   if (activePage === "content-management") {

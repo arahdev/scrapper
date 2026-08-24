@@ -4,6 +4,8 @@ declare global {
   interface Window {
     __APP_CONFIG__?: {
       VITE_API_BASE_URL?: string;
+      VITE_LEAFLET_TILE_URL?: string;
+      VITE_LEAFLET_TILE_ATTRIBUTION?: string;
     };
   }
 }

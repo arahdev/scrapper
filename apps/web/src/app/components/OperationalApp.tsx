@@ -134,6 +134,10 @@ export default function OperationalApp({ currentUser, onLogout }: OperationalApp
           activePlatform,
           platforms,
         }}
+        geoIntelligencePageProps={{
+          activePlatform,
+          platforms,
+        }}
         issueDetectionPageProps={{
           activePlatform,
           platforms,

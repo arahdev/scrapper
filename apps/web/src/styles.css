@@ -937,6 +937,72 @@ textarea {
   font-size: 0.85em;
 }
 
+.geo-intelligence-page .ant-statistic-title {
+  color: var(--muted);
+}
+
+.geo-map-card .ant-card-body {
+  padding: 0;
+  overflow: hidden;
+}
+
+.geo-intelligence-map {
+  width: 100%;
+  min-height: 560px;
+  height: clamp(460px, 62vh, 720px);
+  background: var(--bg-strong);
+}
+
+.geo-map-status-bar {
+  position: absolute;
+  left: 50%;
+  bottom: 18px;
+  z-index: 500;
+  max-width: min(520px, calc(100% - 32px));
+  transform: translateX(-50%);
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--card-bg) 92%, transparent);
+  box-shadow: var(--shadow-soft);
+  color: var(--text);
+  font-size: 13px;
+  line-height: 1.4;
+  padding: 8px 12px;
+  pointer-events: none;
+  text-align: center;
+}
+
+.geo-map-popup {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 180px;
+}
+
+.geo-region-table-row {
+  cursor: pointer;
+}
+
+.geo-content-list-item {
+  cursor: pointer;
+  border-radius: 12px;
+  padding-inline: 12px !important;
+  transition: background-color 160ms ease;
+}
+
+.geo-content-list-item:hover,
+.geo-content-list-item:focus-visible {
+  background: color-mix(in srgb, var(--accent-soft) 60%, transparent);
+}
+
+.geo-map-card .leaflet-container {
+  font-family: inherit;
+  color: #1f2937;
+}
+
+:root[data-theme="dark"] .geo-map-card .leaflet-container {
+  filter: brightness(0.84) contrast(1.08) saturate(0.78);
+}
+
 .ant-card .ant-card-head {
   border-bottom: 0;
 }
@@ -966,6 +1032,11 @@ textarea {
 
   .lab-config-row .ant-select {
     grid-column: 1 / -1;
+  }
+
+  .geo-intelligence-map {
+    min-height: 420px;
+    height: 64vh;
   }
 }
 
