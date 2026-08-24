@@ -1,6 +1,9 @@
 from __future__ import annotations
 
+import csv
 from dataclasses import replace
+from functools import lru_cache
+from importlib.resources import files
 from typing import Sequence
 
 from app.features.geo_normalizer.models import (
@@ -184,6 +187,30 @@ class OsmMatcher:
                 )
             return exact_outcome
 
+        alias_variants = self._alias_query_variants(feature_kind, normalized, variants)
+        if alias_variants:
+            alias_exact = self.repository.find_osm_by_normalized(
+                feature_kind,
+                alias_variants,
+                context_region_code=context_region_code,
+            )
+            if alias_exact:
+                alias_outcome = self._candidate_outcome(
+                    feature_kind,
+                    alias_exact,
+                    "OSM_ALIAS_WITH_ADMIN_CONTEXT" if context_region_code else "OSM_ALIAS",
+                    0.92 if context_region_code else 0.88,
+                    collapse_same_street=False,
+                )
+                if context_region_code is None and weak_context_match is not None:
+                    return self._apply_weak_context_to_exact(
+                        feature_kind,
+                        alias_variants,
+                        alias_outcome,
+                        weak_context_match,
+                    )
+                return alias_outcome
+
         fuzzy = [
             (feature, score)
             for feature, score in self.repository.find_osm_fuzzy(
@@ -205,6 +232,8 @@ class OsmMatcher:
             )
             for feature, score in fuzzy
         ]
+        if _can_group_street_segments(context_match):
+            matches = self._collapse_same_street_segments(feature_kind, matches)
         if context_region_code is None and weak_context_match is not None:
             return self._apply_weak_context_to_fuzzy(
                 feature_kind,
@@ -219,6 +248,23 @@ class OsmMatcher:
         if feature_kind == GeoType.STREET and normalized.startswith("jalan "):
             variants.append(normalized.removeprefix("jalan ").strip())
         return [variant for variant in variants if variant]
+
+    def _alias_query_variants(
+        self,
+        feature_kind: GeoType,
+        normalized: str,
+        exact_variants: list[str],
+    ) -> list[str]:
+        if feature_kind not in {GeoType.PLACE, GeoType.POI}:
+            return []
+
+        variants = _poi_alias_variants(normalized)
+        exact_set = set(exact_variants)
+        return [
+            variant
+            for variant in _dedupe_preserve_order(variants)
+            if variant and variant not in exact_set
+        ]
 
     def _candidate_outcome(
         self,
@@ -385,8 +431,13 @@ class GeoNormalizer:
         if parsed.geo_type == GeoType.STREET:
             return self._normalize_street(parsed, explicit_context_parts, weak_context_match)
         if parsed.geo_type in {GeoType.POI, GeoType.NATURAL}:
-            return self._normalize_osm(
-                parsed.geo_type,
+            feature_kinds = (
+                [GeoType.POI, GeoType.PLACE]
+                if parsed.geo_type == GeoType.POI
+                else [GeoType.NATURAL]
+            )
+            return self._normalize_osm_candidates(
+                feature_kinds,
                 parsed.entity,
                 [*parsed.context_parts, *explicit_context_parts],
                 parsed,
@@ -403,8 +454,8 @@ class GeoNormalizer:
             or parsed.geo_type == GeoType.ADMIN
         ):
             return admin_result
-        osm_result = self._normalize_osm(
-            GeoType.PLACE,
+        osm_result = self._normalize_osm_candidates(
+            [GeoType.PLACE, GeoType.POI],
             parsed.entity,
             [*parsed.context_parts, *explicit_context_parts],
             parsed,
@@ -448,19 +499,31 @@ class GeoNormalizer:
 
     def _match_admin_parts(self, parts: list[str]) -> AdminMatchOutcome:
         if len(parts) <= 1:
-            return self.admin_matcher.match(parts[0] if parts else "")
+            primary_text = parts[0] if parts else ""
+            return self.admin_matcher.match(
+                primary_text,
+                levels=_admin_levels_for_text(primary_text),
+            )
 
         context_outcome = self._resolve_context(parts[1:])
         primary_text = parts[0]
+        primary_levels = _admin_levels_for_text(primary_text)
 
         parent_code = context_outcome.match.region.code if context_outcome.match else None
-        entity_outcome = self.admin_matcher.match(primary_text, parent_code=parent_code)
+        entity_outcome = self.admin_matcher.match(
+            primary_text,
+            parent_code=parent_code,
+            levels=primary_levels,
+        )
         if entity_outcome.status == GeoStatus.MATCHED:
             return entity_outcome
         if entity_outcome.status == GeoStatus.AMBIGUOUS:
             return entity_outcome
 
-        primary_outcome = self.admin_matcher.match(primary_text)
+        primary_outcome = self.admin_matcher.match(
+            primary_text,
+            levels=primary_levels,
+        )
         primary_conflicts_with_context = False
         if context_outcome.match is not None and primary_outcome.status != GeoStatus.UNRESOLVED:
             constrained_outcome = _constrain_admin_outcome_to_context(
@@ -545,9 +608,9 @@ class GeoNormalizer:
             street=street,
         )
 
-    def _normalize_osm(
+    def _normalize_osm_candidates(
         self,
-        feature_kind: GeoType,
+        feature_kinds: list[GeoType],
         entity: str,
         context_parts: list[str],
         parsed: ParsedLocation,
@@ -560,37 +623,44 @@ class GeoNormalizer:
             if context_outcome and context_outcome.status == GeoStatus.MATCHED
             else None
         )
-        outcome, result_context_match = self._match_osm_with_context_fallback(
-            feature_kind,
-            entity,
-            context_match=context_match,
-            weak_context_match=weak_context_match,
-        )
-        if outcome.status == GeoStatus.AMBIGUOUS:
-            return replace(
-                self._result_from_context(parsed.raw, feature_kind, result_context_match),
-                status=GeoStatus.AMBIGUOUS,
-                ambiguity_count=len(outcome.candidates),
-                match_method=outcome.candidates[0].match_method if outcome.candidates else None,
-                confidence=outcome.candidates[0].confidence if outcome.candidates else 0.0,
+        ambiguous_result: NormalizedGeoResult | None = None
+
+        for feature_kind in feature_kinds:
+            outcome, result_context_match = self._match_osm_with_context_fallback(
+                feature_kind,
+                entity,
+                context_match=context_match,
+                weak_context_match=weak_context_match,
             )
-        if outcome.match is None:
-            if context_match is not None:
-                return self._partial_result_from_context(
+            if outcome.match is not None:
+                return self._result_from_osm_match(
                     parsed.raw,
                     feature_kind,
-                    context_match,
-                    match_method="ADMIN_CONTEXT_PARTIAL",
+                    outcome.match,
+                    context_match=result_context_match,
                 )
-            return replace(
-                self._result_from_context(parsed.raw, feature_kind, result_context_match),
-                status=GeoStatus.UNRESOLVED,
+            if outcome.status == GeoStatus.AMBIGUOUS and ambiguous_result is None:
+                ambiguous_result = replace(
+                    self._result_from_context(parsed.raw, feature_kind, result_context_match),
+                    status=GeoStatus.AMBIGUOUS,
+                    ambiguity_count=len(outcome.candidates),
+                    match_method=outcome.candidates[0].match_method if outcome.candidates else None,
+                    confidence=outcome.candidates[0].confidence if outcome.candidates else 0.0,
+                )
+
+        if ambiguous_result is not None:
+            return ambiguous_result
+        result_geo_type = feature_kinds[0] if feature_kinds else parsed.geo_type
+        if context_match is not None:
+            return self._partial_result_from_context(
+                parsed.raw,
+                result_geo_type,
+                context_match,
+                match_method="ADMIN_CONTEXT_PARTIAL",
             )
-        return self._result_from_osm_match(
-            parsed.raw,
-            feature_kind,
-            outcome.match,
-            context_match=result_context_match,
+        return replace(
+            self._result_from_context(parsed.raw, result_geo_type, None),
+            status=GeoStatus.UNRESOLVED,
         )
 
     def _match_osm_with_context_fallback(
@@ -643,6 +713,7 @@ class GeoNormalizer:
             outcome = self.admin_matcher.match(
                 part,
                 parent_code=context_match.region.code if context_match else None,
+                levels=_admin_levels_for_text(part),
             )
             if outcome.status == GeoStatus.AMBIGUOUS:
                 ambiguous = outcome
@@ -874,6 +945,53 @@ def _has_foreign_context(context_parts: list[str]) -> bool:
 
 def _can_group_street_segments(context_match: AdminMatch | None) -> bool:
     return context_match is not None and context_match.region.level >= 2
+
+
+@lru_cache(maxsize=1)
+def _poi_alias_lookup() -> dict[str, list[str]]:
+    path = files("app.features.geo_normalizer.data").joinpath("poi_aliases.csv")
+    lookup: dict[str, list[str]] = {}
+    with path.open(newline="", encoding="utf-8") as handle:
+        for row in csv.DictReader(handle):
+            canonical = normalize_name(row.get("canonical") or "")
+            alias = normalize_name(row.get("alias") or "")
+            group = _dedupe_preserve_order([canonical, alias])
+            for value in group:
+                lookup[value] = _dedupe_preserve_order([*lookup.get(value, []), *group])
+    return lookup
+
+
+def _poi_alias_variants(normalized: str) -> list[str]:
+    return _poi_alias_lookup().get(normalized, [])
+
+
+def _admin_levels_for_text(value: str) -> list[int] | None:
+    normalized = normalize_name(value)
+    if normalized.startswith("provinsi ") or normalized.startswith("propinsi "):
+        return [1]
+    if normalized.startswith("kabupaten ") or normalized.startswith("kab "):
+        return [2]
+    if (
+        normalized.startswith("kota ")
+        or normalized.startswith("kabupaten administrasi ")
+        or normalized.startswith("kota administrasi ")
+    ):
+        return [2]
+    if normalized.startswith("kecamatan ") or normalized.startswith("kec "):
+        return [3]
+    if normalized.startswith("kelurahan ") or normalized.startswith("kel ") or normalized.startswith("desa "):
+        return [4]
+    return None
+
+
+def _dedupe_preserve_order(values: list[str]) -> list[str]:
+    seen: set[str] = set()
+    result: list[str] = []
+    for value in values:
+        if value and value not in seen:
+            seen.add(value)
+            result.append(value)
+    return result
 
 
 def _constrain_admin_outcome_to_context(

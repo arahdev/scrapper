@@ -40,6 +40,9 @@ NATURAL_PREFIXES = (
 POI_PREFIXES = (
     "bandara",
     "bandar udara",
+    "bundaran",
+    "kompleks parlemen",
+    "monumen",
     "hotel",
     "stadion",
     "rs",
@@ -51,6 +54,7 @@ POI_PREFIXES = (
     "monas",
     "pasar",
     "pelabuhan",
+    "taman margasatwa",
     "masjid",
     "gereja",
 )

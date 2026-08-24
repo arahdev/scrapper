@@ -37,9 +37,11 @@ class FakeGeoReferenceRepository:
             self._region("32.01", "Kabupaten Bogor", 2, "REGENCY_CITY", "32"),
             self._region("32.01.06", "Kecamatan Cileungsi", 3, "DISTRICT", "32.01"),
             self._region("32.01.06.2001", "Desa Situsari", 4, "VILLAGE", "32.01.06"),
+            self._region("32.04", "Kabupaten Bandung", 2, "REGENCY_CITY", "32"),
             self._region("32.14", "Kabupaten Purwakarta", 2, "REGENCY_CITY", "32"),
             self._region("32.14.01", "Kecamatan Purwakarta", 3, "DISTRICT", "32.14"),
             self._region("32.14.01.2001", "Desa Situsari", 4, "VILLAGE", "32.14.01"),
+            self._region("32.73", "Kota Bandung", 2, "REGENCY_CITY", "32"),
             self._region("32.76", "Kota Depok", 2, "REGENCY_CITY", "32"),
             self._region("35", "Jawa Timur", 1, "PROVINCE", None),
             self._region("35.13", "Kabupaten Probolinggo", 2, "REGENCY_CITY", "35"),
@@ -69,9 +71,17 @@ class FakeGeoReferenceRepository:
             self._osm(GeoType.STREET, 1005, "Jalan Sudirman", "primary", "73.71", -5.141, 119.410),
             self._osm(GeoType.STREET, 1006, "Jalan Sudirman", "primary", "31.73", -6.185, 106.823),
             self._osm(GeoType.STREET, 1007, "Jalan Sudirman", "primary", "31.73", -6.191, 106.824),
-            self._osm(GeoType.POI, 2001, "Monas", "tourism", "31.71", -6.175, 106.827),
+            self._osm(GeoType.STREET, 1008, "Jalan Pandanaran", "primary", "34.71", -7.786, 110.372),
+            self._osm(GeoType.STREET, 1009, "Jalan Pandanaran", "primary", "34.71", -7.787, 110.374),
+            self._osm(GeoType.STREET, 1010, "Jalan Pandanaran", "primary", "33", -7.002, 110.417),
+            self._osm(GeoType.POI, 2001, "Monas", "tourism", "31.73", -6.175, 106.827),
             self._osm(GeoType.POI, 2002, "Bandara Soekarno Hatta", "aeroway", "36", -6.127, 106.653),
             self._osm(GeoType.POI, 2003, "Hotel The G", "tourism", "31.71.06.1005", -6.218, 106.830),
+            self._osm(GeoType.POI, 2004, "Sarinah", "retail", "31.73", -6.187, 106.823),
+            self._osm(GeoType.POI, 2005, "Taman Margasatwa Ragunan", "tourism", "31.71", -6.312, 106.820),
+            self._osm(GeoType.POI, 2006, "Kompleks Parlemen Senayan", "government", "31.73", -6.210, 106.802),
+            self._osm(GeoType.POI, 2007, "Sleman City Hall", "retail", "34.04", -7.716, 110.360),
+            self._osm(GeoType.POI, 2008, "Bundaran Hotel Indonesia", "landmark", "31.73", -6.194, 106.823),
             self._osm(GeoType.NATURAL, 3001, "Gunung Bromo", "natural", "35.13", -7.942, 112.953),
             self._osm(GeoType.NATURAL, 3002, "Waduk Jatiluhur", "water", "32.14", -6.526, 107.384),
             self._osm(GeoType.NATURAL, 3003, "Pantai Parangtritis", "natural", "34.02", -8.025, 110.329),
@@ -419,7 +429,7 @@ class GeoNormalizerTests(unittest.TestCase):
 
     def test_only_context_resolved_returns_partial_match(self) -> None:
         result = self.normalizer.normalize_location(
-            "Sarinah",
+            "Gedung Tidak Ada",
             location_context="Jakarta Pusat",
         )
 
@@ -427,6 +437,45 @@ class GeoNormalizerTests(unittest.TestCase):
         self.assertIsNone(result.matched_name)
         self.assertEqual(result.regency, "Kota Administrasi Jakarta Pusat")
         self.assertEqual(result.match_method, "ADMIN_CONTEXT_PARTIAL")
+
+    def test_poi_alias_monas_monumen_nasional_with_context(self) -> None:
+        result = self.normalizer.normalize_location(
+            "Monumen Nasional",
+            location_context="Jakarta",
+        )
+
+        self.assertEqual(result.status, GeoStatus.MATCHED)
+        self.assertEqual(result.geo_type, GeoType.POI)
+        self.assertEqual(result.matched_name, "Monas")
+        self.assertEqual(result.province, "Daerah Khusus Ibukota Jakarta")
+        self.assertEqual(result.match_method, "OSM_ALIAS_WITH_ADMIN_CONTEXT")
+
+    def test_poi_alias_bundaran_hi_with_context(self) -> None:
+        result = self.normalizer.normalize_location(
+            "Bundaran HI",
+            location_context="Jakarta Pusat",
+        )
+
+        self.assertEqual(result.status, GeoStatus.MATCHED)
+        self.assertEqual(result.matched_name, "Bundaran Hotel Indonesia")
+        self.assertEqual(result.regency, "Kota Administrasi Jakarta Pusat")
+        self.assertEqual(result.match_method, "OSM_ALIAS_WITH_ADMIN_CONTEXT")
+
+    def test_poi_landmarks_match_with_admin_context(self) -> None:
+        cases = [
+            ("Sarinah", "Jakarta", "Sarinah"),
+            ("Taman Margasatwa Ragunan", "Jakarta Selatan", "Taman Margasatwa Ragunan"),
+            ("Kompleks Parlemen Senayan", "Jakarta", "Kompleks Parlemen Senayan"),
+            ("Sleman City Hall", "Sleman, DI Yogyakarta", "Sleman City Hall"),
+        ]
+
+        for location, context, expected_name in cases:
+            with self.subTest(location=location):
+                result = self.normalizer.normalize_location(location, location_context=context)
+
+                self.assertEqual(result.status, GeoStatus.MATCHED)
+                self.assertEqual(result.geo_type, GeoType.POI)
+                self.assertEqual(result.matched_name, expected_name)
 
     def test_street_context_groups_same_road_segments_inside_admin_context(self) -> None:
         result = self.normalizer.normalize_location(
@@ -446,6 +495,17 @@ class GeoNormalizerTests(unittest.TestCase):
         self.assertEqual(result.status, GeoStatus.AMBIGUOUS)
         self.assertEqual(result.street, "Jalan Sudirman")
         self.assertEqual(result.match_method, "OSM_EXACT")
+
+    def test_street_context_narrows_candidate_group(self) -> None:
+        result = self.normalizer.normalize_location(
+            "Jalan Pandanaran",
+            location_context="Kota Yogyakarta, DI Yogyakarta",
+        )
+
+        self.assertEqual(result.status, GeoStatus.MATCHED)
+        self.assertEqual(result.street, "Jalan Pandanaran")
+        self.assertEqual(result.regency, "Kota Yogyakarta")
+        self.assertEqual(result.match_method, "OSM_EXACT_WITH_ADMIN_CONTEXT_SEGMENT_GROUP")
 
     def test_street_context_failure_falls_back_to_existing_matcher(self) -> None:
         result = self.normalizer.normalize_location(
@@ -491,6 +551,16 @@ class GeoNormalizerTests(unittest.TestCase):
         self.assertIsNone(result.matched_name)
         self.assertEqual(result.regency, "Kabupaten Sleman")
         self.assertEqual(result.match_method, "ADMIN_CONTEXT_PARTIAL")
+
+    def test_bandung_with_jawa_barat_remains_ambiguous(self) -> None:
+        result = self.normalizer.normalize_location(
+            "Bandung",
+            location_context="Jawa Barat",
+        )
+
+        self.assertEqual(result.status, GeoStatus.AMBIGUOUS)
+        self.assertEqual(result.geo_type, GeoType.ADMIN)
+        self.assertEqual(result.ambiguity_count, 2)
 
     def test_foreign_country_context_returns_foreign(self) -> None:
         cases = [
