@@ -20,6 +20,7 @@ from app.features.content_management.router import public_router as public_conte
 from app.features.content_enrichment.router import router as content_enrichment_router
 from app.features.comment_enrichment.router import router as comment_enrichment_router
 from app.features.extraction_configs.router import router as extraction_configs_router
+from app.features.geo_intelligence.router import router as geo_intelligence_router
 from app.features.issue_detection.router import router as issue_detection_router
 from app.features.jobs.router import router as jobs_router
 from app.features.lab.router import router as lab_router
@@ -51,6 +52,7 @@ app.include_router(content_management_router, dependencies=[Depends(get_current_
 app.include_router(content_enrichment_router, dependencies=[Depends(get_current_user)])
 app.include_router(comment_enrichment_router, dependencies=[Depends(get_current_user)])
 app.include_router(extraction_configs_router, dependencies=[Depends(get_current_user)])
+app.include_router(geo_intelligence_router, dependencies=[Depends(get_current_user)])
 app.include_router(issue_detection_router, dependencies=[Depends(get_current_user)])
 app.include_router(health_router)
 app.include_router(jobs_router, dependencies=[Depends(get_current_user)])
