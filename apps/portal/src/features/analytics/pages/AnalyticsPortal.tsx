@@ -2,6 +2,7 @@ import { useState } from "react";
 import { Button, Result, message } from "antd";
 
 import type { AnalyticsQuery } from "@/lib/api/analytics";
+import type { GeoRegionLevel } from "@/lib/api/types";
 import type { PortalUser } from "@/lib/api/types";
 
 import { AnalyticsContent } from "../components/AnalyticsContent";
@@ -10,6 +11,7 @@ import { DashboardSkeleton } from "../components/DashboardSkeleton";
 import { FilterBar } from "../components/FilterBar";
 import { defaultAnalyticsQuery } from "../constants";
 import { useAnalyticsOverview } from "../hooks/useAnalyticsOverview";
+import { usePortalIntelligence } from "../hooks/usePortalIntelligence";
 
 type AnalyticsPortalProps = {
   activePath: string;
@@ -20,8 +22,16 @@ type AnalyticsPortalProps = {
 
 export default function AnalyticsPortal({ activePath, currentUser, navigate, onLogout }: AnalyticsPortalProps) {
   const [query, setQuery] = useState<AnalyticsQuery>(defaultAnalyticsQuery);
+  const [geoIssueId, setGeoIssueId] = useState<number | null>(null);
+  const [regionLevel, setRegionLevel] = useState<GeoRegionLevel>("province");
   const [logoutLoading, setLogoutLoading] = useState(false);
   const { error, loading, overview } = useAnalyticsOverview(query);
+  const portalData = usePortalIntelligence({
+    geoIssueId,
+    optionsPlatforms: overview?.options.platforms,
+    query,
+    regionLevel,
+  });
 
   const updateQuery = (changes: Partial<AnalyticsQuery>) => {
     setQuery((current) => ({ ...current, ...changes }));
@@ -55,7 +65,7 @@ export default function AnalyticsPortal({ activePath, currentUser, navigate, onL
     >
       <FilterBar query={query} options={overview?.options} onChange={updateQuery} onReset={resetFilters} />
 
-      {loading && !overview ? <DashboardSkeleton /> : null}
+      {(loading && !overview) || (portalData.loading && !overview) ? <DashboardSkeleton /> : null}
       {error ? (
         <Result
           className="state-card"
@@ -69,7 +79,31 @@ export default function AnalyticsPortal({ activePath, currentUser, navigate, onL
           }
         />
       ) : null}
-      {overview ? <AnalyticsContent activePath={activePath} overview={overview} query={query} /> : null}
+      {portalData.error ? (
+        <Result
+          className="state-card compact-state"
+          status="warning"
+          title="Sebagian data portal belum bisa dimuat"
+          subTitle={portalData.error}
+          extra={
+            <Button type="primary" onClick={portalData.reload}>
+              Retry portal data
+            </Button>
+          }
+        />
+      ) : null}
+      {overview ? (
+        <AnalyticsContent
+          activePath={activePath}
+          geoIssueId={geoIssueId}
+          onGeoIssueChange={setGeoIssueId}
+          onRegionLevelChange={setRegionLevel}
+          overview={overview}
+          portalData={portalData}
+          query={query}
+          regionLevel={regionLevel}
+        />
+      ) : null}
     </AnalyticsShell>
   );
 }

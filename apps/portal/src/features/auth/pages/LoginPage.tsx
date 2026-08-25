@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
-import { Alert, Button, Card, Divider, Flex, Layout, Space, Spin, Typography } from "antd";
-import { ArrowLeftOutlined, GoogleOutlined, SafetyOutlined } from "@ant-design/icons";
+import { Alert, Button, Card, Flex, Layout, Space, Spin, Typography } from "antd";
+import { ArrowLeftOutlined, CheckCircleOutlined, GoogleOutlined, LineChartOutlined, SafetyOutlined } from "@ant-design/icons";
 
 import { GOOGLE_CLIENT_ID } from "@/lib/api/client";
 
@@ -74,66 +74,93 @@ export default function LoginPage({ error, navigate, onGoogleCredential }: Login
   }, [googleReady, navigate, onGoogleCredential]);
 
   return (
-    <Layout className="login-page">
-      <Layout.Content className="login-content">
-        <Card className="login-card">
-          <Space direction="vertical" size={20} className="full-width">
-            <Flex align="center" justify="space-between" gap={16} wrap>
-              <button className="brand-button" onClick={() => navigate("/")}>
-                <span className="brand-mark">m</span>
-                <span>Social Intelligence</span>
-              </button>
-              <Button type="text" icon={<ArrowLeftOutlined />} onClick={() => navigate("/")}>
-                Kembali
-              </Button>
-            </Flex>
-
-            <div className="login-heading">
-              <Typography.Text className="login-eyebrow">
-                <SafetyOutlined /> Protected Analytics
-              </Typography.Text>
-              <Typography.Title level={1}>Masuk ke Analytics Portal</Typography.Title>
-              <Typography.Paragraph>
-                Gunakan akun Google terverifikasi untuk melihat dashboard analytics.
-              </Typography.Paragraph>
+    <Layout className="login-page si-login-page">
+      <Layout.Content className="si-login-grid">
+        <section className="si-login-visual">
+          <button className="brand-button si-login-brand" onClick={() => navigate("/")}>
+            <span className="brand-mark">m</span>
+            <span>Social Intelligence</span>
+          </button>
+          <div>
+            <Typography.Title level={1}>Masuk untuk mengakses wawasan yang lebih dalam.</Typography.Title>
+            <Typography.Paragraph>
+              Monitor isu secara real-time, pahami percakapan publik, dan ambil keputusan dengan percaya diri.
+            </Typography.Paragraph>
+            <div className="si-login-points">
+              <span>
+                <SafetyOutlined /> Authorized access
+              </span>
+              <span>
+                <LineChartOutlined /> Real-time monitoring
+              </span>
+              <span>
+                <CheckCircleOutlined /> Evidence-led insights
+              </span>
             </div>
+          </div>
+          <div className="si-login-preview">
+            <div>
+              <span>Active Issues</span>
+              <strong>23</strong>
+            </div>
+            <div>
+              <span>Comments Analyzed</span>
+              <strong>48.7K</strong>
+            </div>
+            <div>
+              <span>Geo Hotspots</span>
+              <strong>34</strong>
+            </div>
+          </div>
+        </section>
 
-            <Card className="login-provider-card" size="small">
-              <Flex align="center" justify="space-between" gap={12}>
-                <Space>
-                  <GoogleOutlined />
-                  <Typography.Text strong>Google</Typography.Text>
-                </Space>
-                <Typography.Text type="secondary">OAuth 2.0</Typography.Text>
-              </Flex>
-              <div ref={googleButtonRef} className="google-login-slot" />
-              {GOOGLE_CLIENT_ID && !googleButtonRendered ? (
-                <Flex className="google-login-loading" align="center" gap={10}>
-                  <Spin size="small" />
-                  <Typography.Text type="secondary">Menyiapkan login Google...</Typography.Text>
+        <section className="login-content si-login-panel">
+          <Card className="login-card si-login-card">
+            <Space direction="vertical" size={20} className="full-width">
+              <div className="login-heading">
+                <Typography.Text className="login-eyebrow">
+                  <SafetyOutlined /> SOCIAL INTELLIGENCE
+                </Typography.Text>
+                <Typography.Title level={1}>Masuk untuk mengakses Social Intelligence Portal.</Typography.Title>
+                <Typography.Paragraph>Akses portal hanya tersedia untuk akun yang telah diotorisasi.</Typography.Paragraph>
+              </div>
+
+              <Card className="login-provider-card" size="small">
+                <Flex align="center" justify="space-between" gap={12}>
+                  <Space>
+                    <GoogleOutlined />
+                    <Typography.Text strong>Continue with Google</Typography.Text>
+                  </Space>
+                  <Typography.Text type="secondary">OAuth 2.0</Typography.Text>
                 </Flex>
+                <div ref={googleButtonRef} className="google-login-slot" />
+                {GOOGLE_CLIENT_ID && !googleButtonRendered ? (
+                  <Flex className="google-login-loading" align="center" gap={10}>
+                    <Spin size="small" />
+                    <Typography.Text type="secondary">Menyiapkan login Google...</Typography.Text>
+                  </Flex>
+                ) : null}
+              </Card>
+
+              {!GOOGLE_CLIENT_ID ? (
+                <Alert type="error" showIcon message="GOOGLE_OAUTH_CLIENT_ID belum tersedia di konfigurasi portal." />
               ) : null}
-            </Card>
+              {googleTimedOut ? (
+                <Alert
+                  type="warning"
+                  showIcon
+                  message="Google Identity Services belum siap. Muat ulang halaman jika tombol login belum muncul."
+                />
+              ) : null}
+              {isSubmitting ? <Alert type="info" showIcon message="Memverifikasi akun Google..." /> : null}
+              {error || googleError ? <Alert type="error" showIcon message={error || googleError} /> : null}
 
-            {!GOOGLE_CLIENT_ID ? (
-              <Alert type="error" showIcon message="GOOGLE_OAUTH_CLIENT_ID belum tersedia di konfigurasi portal." />
-            ) : null}
-            {googleTimedOut ? (
-              <Alert
-                type="warning"
-                showIcon
-                message="Google Identity Services belum siap. Muat ulang halaman jika tombol login belum muncul."
-              />
-            ) : null}
-            {isSubmitting ? <Alert type="info" showIcon message="Memverifikasi akun Google..." /> : null}
-            {error || googleError ? <Alert type="error" showIcon message={error || googleError} /> : null}
-
-            <Divider className="login-divider" />
-            <Typography.Text type="secondary">
-              Akses portal dilindungi dengan sesi aplikasi dan cookie HttpOnly.
-            </Typography.Text>
-          </Space>
-        </Card>
+              <Button type="link" icon={<ArrowLeftOutlined />} onClick={() => navigate("/")}>
+                Back to Home
+              </Button>
+            </Space>
+          </Card>
+        </section>
       </Layout.Content>
     </Layout>
   );

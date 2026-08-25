@@ -1,90 +1,1105 @@
-import { useState } from "react";
-import { Card, Col, Row } from "antd";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
+import {
+  Alert,
+  Button,
+  Card,
+  Col,
+  Descriptions,
+  Drawer,
+  Empty,
+  Flex,
+  List,
+  Row,
+  Segmented,
+  Select,
+  Skeleton,
+  Space,
+  Tag,
+  Tooltip,
+  Typography,
+} from "antd";
+import {
+  ArrowRightOutlined,
+  ClockCircleOutlined,
+  CommentOutlined,
+  EnvironmentOutlined,
+  EyeOutlined,
+  FileTextOutlined,
+  FireOutlined,
+  GlobalOutlined,
+  InfoCircleOutlined,
+  LineChartOutlined,
+  ThunderboltOutlined,
+} from "@ant-design/icons";
+import * as echarts from "echarts";
 import ReactECharts from "echarts-for-react";
 
 import type { AnalyticsQuery } from "@/lib/api/analytics";
-import type { AnalyticsOverview } from "@/lib/api/types";
+import { getManagedSocialContentDetail } from "@/lib/api/content-management";
+import { getSocialIssueDetail } from "@/lib/api/issue-detection";
+import type {
+  AnalyticsOverview,
+  GeoRegionItem,
+  GeoRegionLevel,
+  SocialContentManagementDetail,
+  SocialContentManagementItem,
+  SocialIssueContentItem,
+  SocialIssueDetail,
+  SocialIssueListItem,
+} from "@/lib/api/types";
 
-import { engagementOption, lineOption, topicTrendOption } from "../charts/options";
-import { type EngagementMetric, type VolumeMetric, volumeMetricColors } from "../constants";
-import { BarList } from "./BarList";
-import { CoverageCard } from "./CoverageCard";
-import { DimensionPage } from "./DimensionPage";
-import { EngagementToggles, VolumeSegmented } from "./MetricControls";
-import { KpiCard } from "./KpiCard";
-import { SourceTable } from "./SourceTable";
+import { lineOption } from "../charts/options";
+import { type VolumeMetric, volumeMetricColors } from "../constants";
+import type { usePortalIntelligence } from "../hooks/usePortalIntelligence";
+import {
+  buildIssueImportanceSummary,
+  filterIssues,
+  findKpi,
+  formatCompact,
+  formatDateTime,
+  formatNumber,
+  formatTimeOnly,
+  getIssueWarningSignal,
+  growthUnavailableLabel,
+  issueEntities,
+  issueLocation,
+  lifecycleLabel,
+  lifecycleTone,
+  matchIssuesForRegion,
+  newestIssueTimestamp,
+  sectionFromPath,
+  timeAgo,
+  type IssueFilter,
+} from "../portalModel";
+
+type PortalData = ReturnType<typeof usePortalIntelligence>;
 
 export function AnalyticsContent({
   activePath,
+  geoIssueId,
+  onGeoIssueChange,
+  onRegionLevelChange,
   overview,
+  portalData,
   query,
+  regionLevel,
 }: {
   activePath: string;
+  geoIssueId: number | null;
+  onGeoIssueChange: (issueId: number | null) => void;
+  onRegionLevelChange: (level: GeoRegionLevel) => void;
   overview: AnalyticsOverview;
+  portalData: PortalData;
   query: AnalyticsQuery;
+  regionLevel: GeoRegionLevel;
 }) {
-  const [volumeMetric, setVolumeMetric] = useState<VolumeMetric>("contents");
-  const [engagementMetrics, setEngagementMetrics] = useState<EngagementMetric[]>(["likes", "comments", "views"]);
+  const [selectedIssue, setSelectedIssue] = useState<SocialIssueListItem | null>(null);
+  const [issueTab, setIssueTab] = useState<"overview" | "conversation">("overview");
+  const [selectedContent, setSelectedContent] = useState<{ id: number; platform: string } | null>(null);
+  const [selectedRegion, setSelectedRegion] = useState<GeoRegionItem | null>(null);
 
-  if (activePath !== "/analytics") {
-    return <DimensionPage activePath={activePath} overview={overview} query={query} />;
-  }
+  const section = sectionFromPath(activePath);
+  const openIssue = (issue: SocialIssueListItem, tab: "overview" | "conversation" = "overview") => {
+    setIssueTab(tab);
+    setSelectedIssue(issue);
+  };
+  const openContent = (content: SocialContentManagementItem | SocialIssueContentItem) => {
+    const id = "content_id" in content ? content.content_id : content.id;
+    setSelectedContent({ id, platform: portalData.platform });
+  };
 
   return (
     <>
-      <Row gutter={[16, 16]} className="kpi-row">
-        {overview.kpis.map((kpi) => (
-          <Col key={kpi.key} flex="1 0 220px">
-            <KpiCard kpi={kpi} />
-          </Col>
-        ))}
+      {section === "overview" ? (
+        <OverviewPage
+          onOpenContent={openContent}
+          onOpenIssue={openIssue}
+          onOpenRegion={setSelectedRegion}
+          overview={overview}
+          portalData={portalData}
+        />
+      ) : null}
+
+      {section === "issues" ? (
+        <IssuesPage onOpenIssue={openIssue} portalData={portalData} search={query.search} />
+      ) : null}
+
+      {section === "geographic" ? (
+        <GeographicPage
+          geoIssueId={geoIssueId}
+          issues={portalData.issues}
+          onGeoIssueChange={onGeoIssueChange}
+          onOpenIssue={openIssue}
+          onOpenRegion={setSelectedRegion}
+          onRegionLevelChange={onRegionLevelChange}
+          portalData={portalData}
+          regionLevel={regionLevel}
+        />
+      ) : null}
+
+      <IssueDrawer
+        issue={selectedIssue}
+        onClose={() => setSelectedIssue(null)}
+        onOpenContent={openContent}
+        open={Boolean(selectedIssue)}
+        platform={portalData.platform}
+        tab={issueTab}
+        onTabChange={setIssueTab}
+      />
+      <ContentDrawer content={selectedContent} onClose={() => setSelectedContent(null)} />
+      <RegionInsightDrawer
+        issues={portalData.issues}
+        onClose={() => setSelectedRegion(null)}
+        onOpenIssue={openIssue}
+        open={Boolean(selectedRegion)}
+        region={selectedRegion}
+      />
+    </>
+  );
+}
+
+function OverviewPage({
+  onOpenContent,
+  onOpenIssue,
+  onOpenRegion,
+  overview,
+  portalData,
+}: {
+  onOpenContent: (content: SocialContentManagementItem) => void;
+  onOpenIssue: (issue: SocialIssueListItem, tab?: "overview" | "conversation") => void;
+  onOpenRegion: (region: GeoRegionItem) => void;
+  overview: AnalyticsOverview;
+  portalData: PortalData;
+}) {
+  const [activityMetric, setActivityMetric] = useState<Extract<VolumeMetric, "contents" | "engagement">>("contents");
+  const totalContent = findKpi(overview.kpis, "total_content");
+  const activeIssues = portalData.issues.filter((issue) => issue.status === "ACTIVE").length;
+  const freshness = newestIssueTimestamp(portalData.issues, overview.content_volume);
+  const trendingIssues = [...portalData.issues]
+    .sort((a, b) => {
+      const statusWeight = Number(b.status === "ACTIVE") - Number(a.status === "ACTIVE");
+      if (statusWeight !== 0) {
+        return statusWeight;
+      }
+      return new Date(b.last_seen_at).getTime() - new Date(a.last_seen_at).getTime();
+    })
+    .slice(0, 5);
+
+  return (
+    <div className="si-page-stack">
+      <Flex className="si-section-toolbar" justify="space-between" align="center" gap={16} wrap>
+        <FreshnessIndicator label="Last updated" value={freshness} />
+        <Typography.Text type="secondary">
+          Default window follows the selected global date range.
+        </Typography.Text>
+      </Flex>
+
+      <Row gutter={[14, 14]}>
+        <Col xs={24} sm={12} xl={6}>
+          <PortalKpiCard icon={<FileTextOutlined />} label="Contents Monitored" value={formatCompact(totalContent.value)} note={deltaText(totalContent)} />
+        </Col>
+        <Col xs={24} sm={12} xl={6}>
+          <PortalKpiCard icon={<FireOutlined />} label="Active Issues" value={formatNumber(activeIssues)} note={`${formatNumber(portalData.issues.length)} total detected issues`} />
+        </Col>
+        <Col xs={24} sm={12} xl={6}>
+          <PortalKpiCard
+            icon={<EyeOutlined />}
+            label="High Engagement Content"
+            value={formatCompact(portalData.contents.total_items)}
+            note="Content list is loaded from existing content endpoint."
+          />
+        </Col>
+        <Col xs={24} sm={12} xl={6}>
+          <PortalKpiCard
+            icon={<CommentOutlined />}
+            label="Comments Analyzed"
+            value={formatCompact(portalData.commentStats?.summary.processed ?? 0)}
+            note="Fetched and enriched comments only."
+          />
+        </Col>
       </Row>
 
-      <Row gutter={[16, 16]} className="dashboard-row">
+      <Row gutter={[16, 16]} className="si-dashboard-grid">
         <Col xs={24} xxl={14}>
-          <Card title="Content Volume Over Time" extra={<VolumeSegmented value={volumeMetric} onChange={setVolumeMetric} />}>
-            <ReactECharts
-              className="dashboard-chart"
-              option={lineOption(overview.content_volume, volumeMetric, volumeMetricColors[volumeMetric])}
+          <Card
+            className="si-panel si-trending-panel"
+            title="What's Trending Now"
+            extra={<Typography.Text type="secondary">Lifecycle, warning signal, and growth are separate fields.</Typography.Text>}
+          >
+            <List
+              className="si-issue-list"
+              dataSource={trendingIssues}
+              locale={{ emptyText: <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="No active issues found." /> }}
+              renderItem={(issue, index) => (
+                <TrendingIssueCard index={index + 1} issue={issue} onOpen={() => onOpenIssue(issue)} />
+              )}
             />
           </Card>
         </Col>
         <Col xs={24} xxl={10}>
-          <Card title="Topic Distribution">
-            <BarList items={overview.topic_distribution} />
+          <Card
+            className="si-panel"
+            title="Conversation Activity"
+            extra={
+              <Segmented
+                className="chart-segmented"
+                options={[
+                  { label: "Contents", value: "contents" },
+                  { label: "Engagement", value: "engagement" },
+                ]}
+                value={activityMetric}
+                onChange={(value) => setActivityMetric(value as Extract<VolumeMetric, "contents" | "engagement">)}
+              />
+            }
+          >
+            <ReactECharts
+              className="dashboard-chart"
+              option={lineOption(overview.content_volume, activityMetric, volumeMetricColors[activityMetric])}
+            />
+            <Typography.Text type="secondary">
+              {activityMetric === "contents" ? "Monitored contents over time." : "Engagement activity over time."}
+            </Typography.Text>
           </Card>
         </Col>
         <Col xs={24} xxl={14}>
-          <Card title="Topic Trend Over Time (Top 5)">
-            <ReactECharts className="dashboard-chart" option={topicTrendOption(overview.topic_trend)} />
+          <Card
+            className="si-panel"
+            title="Geographic Hotspots"
+            extra={<Typography.Text type="secondary">Overview preview</Typography.Text>}
+          >
+            <GeoBoundaryMap regions={portalData.geoRegions.slice(0, 12)} onRegionSelect={onOpenRegion} compact />
+            <ScopeNote />
           </Card>
         </Col>
         <Col xs={24} xxl={10}>
-          <Card title="Top Main Entities">
-            <BarList items={overview.top_entities} valueKey="value" />
+          <Card className="si-panel si-coverage-card" title="Comment Intelligence Coverage">
+            <div className="si-coverage-number">{formatCompact(portalData.commentStats?.summary.processed ?? 0)}</div>
+            <Typography.Text strong>comments analyzed</Typography.Text>
+            <Typography.Paragraph type="secondary">
+              Audience-response analysis is available within individual issues only when issue-scoped comment fields are exposed by the backend.
+            </Typography.Paragraph>
+            <Button type="primary" onClick={() => portalData.reload()}>
+              Refresh Coverage
+            </Button>
           </Card>
         </Col>
-        <Col xs={24} xxl={10}>
-          <Card title="Top Locations">
-            <BarList items={overview.top_locations} />
-          </Card>
-        </Col>
-        <Col xs={24} xxl={14}>
-          <Card title="Top Source Accounts">
-            <SourceTable items={overview.top_sources} />
-          </Card>
-        </Col>
-        <Col xs={24} xxl={10}>
-          <Card title="AI Enrichment Coverage">
-            <CoverageCard coverage={overview.enrichment_coverage} />
-          </Card>
-        </Col>
-        <Col xs={24} xxl={14}>
-          <Card title="Engagement Over Time" extra={<EngagementToggles value={engagementMetrics} onChange={setEngagementMetrics} />}>
-            <ReactECharts className="dashboard-chart" option={engagementOption(overview.engagement_over_time, engagementMetrics)} />
+        <Col xs={24}>
+          <Card className="si-panel" title="Content Driving Conversation">
+            <Row gutter={[12, 12]}>
+              {portalData.contents.items.length ? (
+                portalData.contents.items.map((content) => (
+                  <Col key={content.id} xs={24} md={12} xl={6}>
+                    <ContentEvidenceCard content={content} onOpen={() => onOpenContent(content)} />
+                  </Col>
+                ))
+              ) : (
+                <Col span={24}>
+                  <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="No content evidence available for this filter." />
+                </Col>
+              )}
+            </Row>
           </Card>
         </Col>
       </Row>
-    </>
+    </div>
   );
+}
+
+function IssuesPage({
+  onOpenIssue,
+  portalData,
+  search,
+}: {
+  onOpenIssue: (issue: SocialIssueListItem, tab?: "overview" | "conversation") => void;
+  portalData: PortalData;
+  search: string;
+}) {
+  const [filter, setFilter] = useState<IssueFilter>("all");
+  const issues = filterIssues(portalData.issues, filter, search);
+
+  return (
+    <div className="si-page-stack">
+      <Card className="si-panel">
+        <Flex justify="space-between" align="center" gap={16} wrap>
+          <div>
+            <Typography.Title level={3}>Issue mana yang perlu diperhatikan?</Typography.Title>
+            <Typography.Text type="secondary">Public issue list hides ML diagnostics and focuses on decision context.</Typography.Text>
+          </div>
+          <Segmented
+            value={filter}
+            onChange={(value) => setFilter(value as IssueFilter)}
+            options={[
+              { label: "All", value: "all" },
+              { label: "Rapid Growth", value: "rapid" },
+              { label: "Active", value: "active" },
+              { label: "Cooling Down", value: "cooling" },
+              { label: "Closed", value: "closed" },
+            ]}
+          />
+        </Flex>
+      </Card>
+
+      <List
+        className="si-issue-page-list"
+        dataSource={issues}
+        locale={{ emptyText: <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="No issues found for this filter." /> }}
+        renderItem={(issue) => (
+          <IssueListCard
+            issue={issue}
+            onOpen={() => onOpenIssue(issue)}
+            onOpenConversation={() => onOpenIssue(issue, "conversation")}
+          />
+        )}
+      />
+    </div>
+  );
+}
+
+function GeographicPage({
+  geoIssueId,
+  issues,
+  onGeoIssueChange,
+  onOpenIssue,
+  onOpenRegion,
+  onRegionLevelChange,
+  portalData,
+  regionLevel,
+}: {
+  geoIssueId: number | null;
+  issues: SocialIssueListItem[];
+  onGeoIssueChange: (issueId: number | null) => void;
+  onOpenIssue: (issue: SocialIssueListItem) => void;
+  onOpenRegion: (region: GeoRegionItem) => void;
+  onRegionLevelChange: (level: GeoRegionLevel) => void;
+  portalData: PortalData;
+  regionLevel: GeoRegionLevel;
+}) {
+  const topRegion = portalData.geoSummary?.top_province ?? portalData.geoRegions[0] ?? null;
+  const fastestRegion = portalData.geoRegions[0] ?? null;
+
+  return (
+    <div className="si-page-stack">
+      <Card className="si-panel">
+        <Flex justify="space-between" align="center" gap={16} wrap>
+          <div>
+            <Typography.Title level={3}>Geographic Intelligence</Typography.Title>
+            <Typography.Text type="secondary">
+              Data through {formatTimeOnly(new Date().toISOString())}. Default view is all issues unless an issue is selected.
+            </Typography.Text>
+          </div>
+          <Space wrap>
+            <Select
+              className="si-issue-filter"
+              value={geoIssueId ?? "all"}
+              onChange={(value) => onGeoIssueChange(value === "all" ? null : Number(value))}
+              options={[
+                { label: "All Issues", value: "all" },
+                ...issues.map((issue) => ({ label: issue.issue_name, value: issue.id })),
+              ]}
+              popupMatchSelectWidth={360}
+            />
+            <Select
+              value={regionLevel}
+              onChange={(value) => onRegionLevelChange(value as GeoRegionLevel)}
+              options={[
+                { label: "Province", value: "province" },
+                { label: "Regency / City", value: "regency" },
+                { label: "District", value: "district" },
+                { label: "Village", value: "village" },
+              ]}
+            />
+          </Space>
+        </Flex>
+      </Card>
+
+      <Row gutter={[14, 14]}>
+        <Col xs={24} sm={12} xl={6}>
+          <PortalKpiCard icon={<GlobalOutlined />} label="Regions Detected" value={formatNumber(portalData.geoSummary?.region_count ?? 0)} note={`${lifecycleRegionLabel(regionLevel)} hierarchy`} />
+        </Col>
+        <Col xs={24} sm={12} xl={6}>
+          <PortalKpiCard icon={<FileTextOutlined />} label="Geo-linked Contents" value={formatCompact(portalData.geoSummary?.total_geocoded_content ?? 0)} note="Matched or partial matched geography." />
+        </Col>
+        <Col xs={24} sm={12} xl={6}>
+          <PortalKpiCard icon={<EnvironmentOutlined />} label="Top Province" value={topRegion?.region_name ?? "-"} note={topRegion ? `${formatCompact(topRegion.content_count)} contents` : "No region data."} />
+        </Col>
+        <Col xs={24} sm={12} xl={6}>
+          <PortalKpiCard icon={<LineChartOutlined />} label="Fastest Growing Region" value={fastestRegion?.region_name ?? "-"} note={growthUnavailableLabel()} />
+        </Col>
+      </Row>
+
+      <Row gutter={[16, 16]}>
+        <Col xs={24} xxl={15}>
+          <Card className="si-panel" title="Indonesia Map">
+            <GeoBoundaryMap regions={portalData.geoRegions} onRegionSelect={onOpenRegion} />
+            <ScopeNote />
+          </Card>
+        </Col>
+        <Col xs={24} xxl={9}>
+          <Card className="si-panel" title="Top Regions">
+            <List
+              className="si-region-list"
+              dataSource={portalData.geoRegions.slice(0, 10)}
+              locale={{ emptyText: <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="No geographic data available for this filter." /> }}
+              renderItem={(region, index) => {
+                const relatedIssues = matchIssuesForRegion(issues, region);
+                return (
+                  <List.Item className="si-region-row" onClick={() => onOpenRegion(region)}>
+                    <span className="si-rank">{index + 1}</span>
+                    <div>
+                      <Typography.Text strong>{region.region_name}</Typography.Text>
+                      <Typography.Text type="secondary">
+                        {formatCompact(region.content_count)} contents · {formatNumber(region.issue_count)} active issues
+                      </Typography.Text>
+                    </div>
+                    <Button type="text" icon={<ArrowRightOutlined />} onClick={() => onOpenRegion(region)} />
+                    {relatedIssues[0] ? (
+                      <Button className="si-region-issue-link" type="link" onClick={(event) => {
+                        event.stopPropagation();
+                        onOpenIssue(relatedIssues[0]);
+                      }}>
+                        {relatedIssues[0].issue_name}
+                      </Button>
+                    ) : null}
+                  </List.Item>
+                );
+              }}
+            />
+          </Card>
+        </Col>
+      </Row>
+    </div>
+  );
+}
+
+function TrendingIssueCard({ index, issue, onOpen }: { index: number; issue: SocialIssueListItem; onOpen: () => void }) {
+  const warning = getIssueWarningSignal(issue);
+  return (
+    <List.Item className="si-trending-item" onClick={onOpen}>
+      <span className="si-issue-rank">{index}</span>
+      <div className="si-issue-main">
+        <Flex gap={8} wrap>
+          <LifecycleBadge status={issue.status} />
+          {warning ? <WarningBadge signal={warning} /> : null}
+        </Flex>
+        <Typography.Title level={4}>{issue.issue_name}</Typography.Title>
+        <Typography.Paragraph type="secondary">{issue.canonical_event_summary || buildIssueImportanceSummary(issue)}</Typography.Paragraph>
+        <Flex className="si-issue-meta" gap={14} wrap>
+          <span>{formatCompact(issue.content_count)} Contents</span>
+          <span>{growthUnavailableLabel()}</span>
+          <span>
+            <EnvironmentOutlined /> {issueLocation(issue)}
+          </span>
+          <span>
+            <ClockCircleOutlined /> {timeAgo(issue.last_seen_at)}
+          </span>
+        </Flex>
+      </div>
+      <Button type="text" icon={<ArrowRightOutlined />} />
+    </List.Item>
+  );
+}
+
+function IssueListCard({
+  issue,
+  onOpen,
+  onOpenConversation,
+}: {
+  issue: SocialIssueListItem;
+  onOpen: () => void;
+  onOpenConversation: () => void;
+}) {
+  const warning = getIssueWarningSignal(issue);
+  return (
+    <List.Item className="si-issue-card">
+      <Flex justify="space-between" gap={16} align="flex-start" wrap>
+        <Space direction="vertical" size={10}>
+          <Flex gap={8} wrap>
+            <LifecycleBadge status={issue.status} />
+            {warning ? <WarningBadge signal={warning} /> : null}
+            <Tag>{issue.primary_topic}</Tag>
+          </Flex>
+          <div>
+            <Typography.Title level={3}>{issue.issue_name}</Typography.Title>
+            <Typography.Paragraph type="secondary">{issue.canonical_event_summary || buildIssueImportanceSummary(issue)}</Typography.Paragraph>
+          </div>
+        </Space>
+        <Space>
+          <Button onClick={onOpenConversation}>Public Conversation</Button>
+          <Button type="primary" onClick={onOpen}>
+            Open Issue
+          </Button>
+        </Space>
+      </Flex>
+      <Row gutter={[10, 10]} className="si-card-metrics">
+        <Col xs={12} md={6}>
+          <MetricBlock label="Growth" value={growthUnavailableLabel()} />
+        </Col>
+        <Col xs={12} md={6}>
+          <MetricBlock label="Contents" value={formatCompact(issue.content_count)} />
+        </Col>
+        <Col xs={12} md={6}>
+          <MetricBlock label="Analyzed Comments" value="Unavailable" />
+        </Col>
+        <Col xs={12} md={6}>
+          <MetricBlock label="Updated" value={timeAgo(issue.last_seen_at)} />
+        </Col>
+      </Row>
+      <Flex className="si-issue-tags" gap={8} wrap>
+        <Tag icon={<EnvironmentOutlined />}>{issueLocation(issue)}</Tag>
+        {issueEntities(issue).slice(0, 3).map((entity) => (
+          <Tag key={entity}>{entity}</Tag>
+        ))}
+      </Flex>
+    </List.Item>
+  );
+}
+
+function IssueDrawer({
+  issue,
+  onClose,
+  onOpenContent,
+  onTabChange,
+  open,
+  platform,
+  tab,
+}: {
+  issue: SocialIssueListItem | null;
+  onClose: () => void;
+  onOpenContent: (content: SocialIssueContentItem) => void;
+  onTabChange: (tab: "overview" | "conversation") => void;
+  open: boolean;
+  platform: string;
+  tab: "overview" | "conversation";
+}) {
+  const [detail, setDetail] = useState<SocialIssueDetail | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [loading, setLoading] = useState(false);
+
+  useEffect(() => {
+    if (!issue || !open) {
+      setDetail(null);
+      setError(null);
+      return;
+    }
+    let cancelled = false;
+    setLoading(true);
+    setError(null);
+    getSocialIssueDetail(issue.id, platform)
+      .then((response) => {
+        if (!cancelled) {
+          setDetail(response);
+        }
+      })
+      .catch((detailError) => {
+        if (!cancelled) {
+          setError(detailError instanceof Error ? detailError.message : "Issue detail gagal dimuat.");
+        }
+      })
+      .finally(() => {
+        if (!cancelled) {
+          setLoading(false);
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [issue, open, platform]);
+
+  const data = detail ?? issue;
+
+  return (
+    <Drawer className="si-drawer" width={560} open={open} onClose={onClose} title="Issue Drawer" destroyOnClose>
+      {data ? (
+        <Space direction="vertical" size={16} className="full-width">
+          <div className="si-drawer-hero">
+            <Flex justify="space-between" gap={12} align="flex-start">
+              <Flex gap={8} wrap>
+                <LifecycleBadge status={data.status} />
+                {getIssueWarningSignal(data) ? <WarningBadge signal={getIssueWarningSignal(data) as string} /> : null}
+              </Flex>
+              <FreshnessIndicator compact label="Updated" value={data.last_seen_at} />
+            </Flex>
+            <Typography.Title level={2}>{data.issue_name}</Typography.Title>
+            <Typography.Paragraph>{data.canonical_event_summary || buildIssueImportanceSummary(data)}</Typography.Paragraph>
+            <Flex gap={8} wrap>
+              <Tag icon={<EnvironmentOutlined />}>{issueLocation(data)}</Tag>
+              {issueEntities(data).slice(0, 4).map((entity) => (
+                <Tag key={entity}>{entity}</Tag>
+              ))}
+            </Flex>
+          </div>
+
+          <Segmented
+            block
+            value={tab}
+            onChange={(value) => onTabChange(value as "overview" | "conversation")}
+            options={[
+              { label: "Overview", value: "overview" },
+              { label: "Public Conversation", value: "conversation" },
+            ]}
+          />
+
+          {loading ? <Skeleton active paragraph={{ rows: 8 }} /> : null}
+          {error ? <Alert type="warning" showIcon message={error} /> : null}
+          {!loading && tab === "overview" ? <IssueOverviewTab detail={detail} issue={data} onOpenContent={onOpenContent} /> : null}
+          {!loading && tab === "conversation" ? <IssueConversationTab detail={detail} /> : null}
+        </Space>
+      ) : null}
+    </Drawer>
+  );
+}
+
+function IssueOverviewTab({
+  detail,
+  issue,
+  onOpenContent,
+}: {
+  detail: SocialIssueDetail | null;
+  issue: SocialIssueListItem;
+  onOpenContent: (content: SocialIssueContentItem) => void;
+}) {
+  const contents = detail?.contents ?? [];
+  return (
+    <Space direction="vertical" size={16} className="full-width">
+      <Card className="si-subpanel" title="Why This Issue Matters">
+        <Typography.Paragraph>{buildIssueImportanceSummary(issue)}</Typography.Paragraph>
+        <Typography.Text type="secondary">This summary is deterministic from issue metrics and does not add free-form LLM narrative.</Typography.Text>
+      </Card>
+      <Row gutter={[10, 10]}>
+        <Col span={12}>
+          <MetricBlock label="Contents" value={formatCompact(issue.content_count)} />
+        </Col>
+        <Col span={12}>
+          <MetricBlock label="Growth" value={growthUnavailableLabel()} />
+        </Col>
+        <Col span={12}>
+          <MetricBlock label="Reported Comments" value="Unavailable" />
+        </Col>
+        <Col span={12}>
+          <MetricBlock label="Analyzed Comments" value="Unavailable" />
+        </Col>
+      </Row>
+      <Descriptions className="si-descriptions" size="small" column={1} bordered>
+        <Descriptions.Item label="First Detected">{formatDateTime(issue.first_seen_at)}</Descriptions.Item>
+        <Descriptions.Item label="Last Seen">{formatDateTime(issue.last_seen_at)}</Descriptions.Item>
+        <Descriptions.Item label="Main Location">{issueLocation(issue)}</Descriptions.Item>
+        <Descriptions.Item label="Entities">{issueEntities(issue).join(", ")}</Descriptions.Item>
+        <Descriptions.Item label="Scope">{issue.issue_scope}</Descriptions.Item>
+        <Descriptions.Item label="Event Type">{issue.event_type || "-"}</Descriptions.Item>
+      </Descriptions>
+      <Card className="si-subpanel" title="Content Evidence">
+        <List
+          dataSource={contents.slice(0, 4)}
+          locale={{ emptyText: <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="No content evidence available for this issue." /> }}
+          renderItem={(content) => (
+            <List.Item className="si-evidence-row" onClick={() => onOpenContent(content)}>
+              <div className="si-thumb" />
+              <div>
+                <Typography.Text className="platform">{content.author_username || "Source account unavailable"}</Typography.Text>
+                <Typography.Paragraph ellipsis={{ rows: 2 }}>{content.caption || "No caption available."}</Typography.Paragraph>
+                <Typography.Text type="secondary">{formatDateTime(content.published_at)} · {content.location || issueLocation(issue)}</Typography.Text>
+              </div>
+              <Button type="text" icon={<ArrowRightOutlined />} />
+            </List.Item>
+          )}
+        />
+      </Card>
+    </Space>
+  );
+}
+
+function IssueConversationTab({ detail }: { detail: SocialIssueDetail | null }) {
+  const eligibleContents = detail?.contents.length ?? 0;
+  return (
+    <Space direction="vertical" size={16} className="full-width">
+      <Alert
+        type="info"
+        showIcon
+        message="Conversation intelligence is issue-scoped."
+        description="The current backend issue detail does not expose issue-scoped sentiment, emotion, themes, representative comments, or analyzed comment counts yet. Global sentiment is intentionally not shown here."
+      />
+      <Row gutter={[10, 10]}>
+        <Col span={12}>
+          <MetricBlock label="Eligible Contents" value={formatNumber(eligibleContents)} />
+        </Col>
+        <Col span={12}>
+          <MetricBlock label="Analyzed Comments" value="Unavailable" />
+        </Col>
+      </Row>
+      <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="Conversation intelligence is not available for this issue yet." />
+      <Card className="si-subpanel" title="Top Contents Driving Conversation">
+        <List
+          dataSource={(detail?.contents ?? []).slice(0, 3)}
+          locale={{ emptyText: <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="No issue content available." /> }}
+          renderItem={(content) => (
+            <List.Item>
+              <Typography.Paragraph ellipsis={{ rows: 2 }}>{content.caption || "No caption available."}</Typography.Paragraph>
+            </List.Item>
+          )}
+        />
+      </Card>
+    </Space>
+  );
+}
+
+function ContentDrawer({
+  content,
+  onClose,
+}: {
+  content: { id: number; platform: string } | null;
+  onClose: () => void;
+}) {
+  const [detail, setDetail] = useState<SocialContentManagementDetail | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!content) {
+      setDetail(null);
+      setError(null);
+      return;
+    }
+    let cancelled = false;
+    setLoading(true);
+    setError(null);
+    getManagedSocialContentDetail(content.id, content.platform)
+      .then((response) => {
+        if (!cancelled) {
+          setDetail(response);
+        }
+      })
+      .catch((contentError) => {
+        if (!cancelled) {
+          setError(contentError instanceof Error ? contentError.message : "Content detail gagal dimuat.");
+        }
+      })
+      .finally(() => {
+        if (!cancelled) {
+          setLoading(false);
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [content]);
+
+  return (
+    <Drawer className="si-drawer" width={520} title="Content Drawer" open={Boolean(content)} onClose={onClose} destroyOnClose>
+      {loading ? <Skeleton active paragraph={{ rows: 8 }} /> : null}
+      {error ? <Alert type="warning" showIcon message={error} /> : null}
+      {detail ? (
+        <Space direction="vertical" size={16} className="full-width">
+          <div className="si-drawer-hero">
+            <Typography.Text className="platform">{detail.platform.toUpperCase()} · {detail.author_username || "Unknown account"}</Typography.Text>
+            <Typography.Title level={3}>{detail.caption || "No caption available."}</Typography.Title>
+            <Typography.Text type="secondary">{formatDateTime(detail.published_at)}</Typography.Text>
+          </div>
+          <Descriptions className="si-descriptions" size="small" column={1} bordered>
+            <Descriptions.Item label="Associated Issue">{detail.issue_name || "-"}</Descriptions.Item>
+            <Descriptions.Item label="Location">{detail.location || "-"}</Descriptions.Item>
+            <Descriptions.Item label="Entity">{detail.main_entity || "-"}</Descriptions.Item>
+            <Descriptions.Item label="Source URL">
+              <a href={detail.content_url} target="_blank" rel="noreferrer">
+                Open source
+              </a>
+            </Descriptions.Item>
+          </Descriptions>
+          <Row gutter={[10, 10]}>
+            <Col span={12}>
+              <MetricBlock label="Views" value={formatCompact(detail.view_count)} />
+            </Col>
+            <Col span={12}>
+              <MetricBlock label="Likes / Reactions" value={formatCompact(detail.like_count)} />
+            </Col>
+            <Col span={12}>
+              <MetricBlock label="Reported Comments" value={formatCompact(detail.comment_count)} />
+            </Col>
+            <Col span={12}>
+              <MetricBlock label="Analyzed Comments" value="Unavailable" />
+            </Col>
+          </Row>
+          <Alert
+            type="info"
+            showIcon
+            message="Reported comments are source-platform counts."
+            description="Analyzed comments require a content-level fetched/enriched comment endpoint, which is not exposed to the portal yet."
+          />
+        </Space>
+      ) : null}
+    </Drawer>
+  );
+}
+
+function RegionInsightDrawer({
+  issues,
+  onClose,
+  onOpenIssue,
+  open,
+  region,
+}: {
+  issues: SocialIssueListItem[];
+  onClose: () => void;
+  onOpenIssue: (issue: SocialIssueListItem) => void;
+  open: boolean;
+  region: GeoRegionItem | null;
+}) {
+  const relatedIssues = region ? matchIssuesForRegion(issues, region) : [];
+  return (
+    <Drawer className="si-drawer" width={500} title="Regional Insight" open={open} onClose={onClose} destroyOnClose>
+      {region ? (
+        <Space direction="vertical" size={16} className="full-width">
+          <div className="si-drawer-hero">
+            <Typography.Text className="eyebrow">Geographic Intelligence</Typography.Text>
+            <Typography.Title level={2}>{region.region_name}</Typography.Title>
+            <Typography.Paragraph type="secondary">Locations mentioned or associated with monitored content, not user residence.</Typography.Paragraph>
+          </div>
+          <Row gutter={[10, 10]}>
+            <Col span={12}>
+              <MetricBlock label="Geo-linked Contents" value={formatCompact(region.content_count)} />
+            </Col>
+            <Col span={12}>
+              <MetricBlock label="Active Issues" value={formatNumber(region.issue_count)} />
+            </Col>
+            <Col span={12}>
+              <MetricBlock label="Growth" value={growthUnavailableLabel()} />
+            </Col>
+            <Col span={12}>
+              <MetricBlock label="Matched" value={formatCompact(region.matched_count)} />
+            </Col>
+          </Row>
+          <Card className="si-subpanel" title="Top Issues in Region">
+            <List
+              dataSource={relatedIssues}
+              locale={{ emptyText: <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="No issue has an explicit location match for this region yet." /> }}
+              renderItem={(issue) => (
+                <List.Item onClick={() => onOpenIssue(issue)}>
+                  <Typography.Text strong>{issue.issue_name}</Typography.Text>
+                  <Button type="text" icon={<ArrowRightOutlined />} />
+                </List.Item>
+              )}
+            />
+          </Card>
+        </Space>
+      ) : null}
+    </Drawer>
+  );
+}
+
+function GeoBoundaryMap({
+  compact = false,
+  onRegionSelect,
+  regions,
+}: {
+  compact?: boolean;
+  onRegionSelect: (region: GeoRegionItem) => void;
+  regions: GeoRegionItem[];
+}) {
+  const mapName = useMemo(
+    () => `portal-geo-${regions.map((region) => `${region.region_code}-${region.content_count}`).join("-").slice(0, 80) || "empty"}`,
+    [regions],
+  );
+  const featureCollection = useMemo(() => buildFeatureCollection(regions), [regions]);
+  const hasBoundaries = featureCollection.features.length > 0;
+
+  const option = useMemo(() => {
+    if (hasBoundaries) {
+      echarts.registerMap(mapName, featureCollection as Parameters<typeof echarts.registerMap>[1]);
+      return {
+        tooltip: {
+          trigger: "item",
+          formatter: (params: { data?: { content_count?: number; issue_count?: number }; name?: string }) =>
+            `${params.name || "Region"}<br/>${formatCompact(params.data?.content_count ?? 0)} contents<br/>${formatNumber(params.data?.issue_count ?? 0)} issues`,
+        },
+        visualMap: {
+          bottom: 8,
+          left: 8,
+          max: Math.max(1, ...regions.map((region) => region.content_count)),
+          min: 0,
+          text: ["High", "Low"],
+          inRange: { color: ["#eef3ff", "#8da4ff", "#3157d5"] },
+          textStyle: { color: "#6d768c" },
+        },
+        series: [
+          {
+            type: "map",
+            map: mapName,
+            roam: true,
+            emphasis: { label: { show: true, color: "#141927" } },
+            itemStyle: { borderColor: "#ffffff", borderWidth: 1 },
+            data: regions.map((region) => ({
+              name: region.region_name,
+              value: region.content_count,
+              content_count: region.content_count,
+              issue_count: region.issue_count,
+              region_code: region.region_code,
+            })),
+          },
+        ],
+      };
+    }
+
+    return {
+      grid: { top: 12, right: 18, bottom: 24, left: 36 },
+      tooltip: {
+        trigger: "item",
+        formatter: (params: { data?: [number, number, number, string] }) => {
+          const data = params.data;
+          return data ? `${data[3]}<br/>${formatCompact(data[2])} contents` : "";
+        },
+      },
+      xAxis: { min: 94, max: 142, axisLabel: { color: "#8a93a8" }, splitLine: { lineStyle: { color: "#edf1f8" } } },
+      yAxis: { min: -12, max: 8, axisLabel: { color: "#8a93a8" }, splitLine: { lineStyle: { color: "#edf1f8" } } },
+      series: [
+        {
+          type: "scatter",
+          data: regions
+            .filter((region) => region.longitude !== null && region.latitude !== null)
+            .map((region) => [region.longitude, region.latitude, region.content_count, region.region_name, region.region_code]),
+          symbolSize: (value: [number, number, number]) => Math.max(10, Math.min(38, Math.sqrt(value[2] || 1) * 4)),
+          itemStyle: { color: "#3157d5", opacity: 0.72 },
+        },
+      ],
+    };
+  }, [featureCollection, hasBoundaries, mapName, regions]);
+
+  const onEvents = useMemo(
+    () => ({
+      click: (params: { data?: { region_code?: string } | [number, number, number, string, string]; name?: string }) => {
+        const regionCode = Array.isArray(params.data) ? params.data[4] : params.data?.region_code;
+        const region = regions.find((item) => item.region_code === regionCode || item.region_name === params.name);
+        if (region) {
+          onRegionSelect(region);
+        }
+      },
+    }),
+    [onRegionSelect, regions],
+  );
+
+  if (!regions.length) {
+    return <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="No geographic data available for this filter." />;
+  }
+
+  return <ReactECharts className={compact ? "si-geo-map compact" : "si-geo-map"} option={option} onEvents={onEvents} />;
+}
+
+function buildFeatureCollection(regions: GeoRegionItem[]) {
+  const features = regions.flatMap((region) => {
+    if (!region.boundary_geojson) {
+      return [];
+    }
+    try {
+      const parsed = JSON.parse(region.boundary_geojson) as { type?: string; properties?: Record<string, unknown>; geometry?: unknown };
+      if (parsed.type === "Feature") {
+        return [{ ...parsed, properties: { ...(parsed.properties ?? {}), name: region.region_name, region_code: region.region_code } }];
+      }
+      return [
+        {
+          geometry: parsed,
+          properties: { name: region.region_name, region_code: region.region_code },
+          type: "Feature",
+        },
+      ];
+    } catch {
+      return [];
+    }
+  });
+
+  return {
+    type: "FeatureCollection",
+    features,
+  };
+}
+
+function PortalKpiCard({ icon, label, note, value }: { icon: ReactNode; label: string; note: string; value: string }) {
+  return (
+    <Card className="si-kpi-card">
+      <Flex gap={12} align="center">
+        <span className="si-kpi-icon">{icon}</span>
+        <div>
+          <Typography.Text type="secondary">{label}</Typography.Text>
+          <strong>{value}</strong>
+        </div>
+      </Flex>
+      <Typography.Text className="si-kpi-note">{note}</Typography.Text>
+    </Card>
+  );
+}
+
+function ContentEvidenceCard({ content, onOpen }: { content: SocialContentManagementItem; onOpen: () => void }) {
+  return (
+    <button className="si-content-card" onClick={onOpen} type="button">
+      <span className="si-content-thumb" />
+      <span className="platform">{content.platform.toUpperCase()} · {content.author_username || "Unknown"}</span>
+      <strong>{content.caption || "No caption available."}</strong>
+      <span>{content.issue_name ? `Issue: ${content.issue_name}` : "Issue: Unassigned"}</span>
+      <span>{content.location || "Location unavailable"}</span>
+    </button>
+  );
+}
+
+function MetricBlock({ label, value }: { label: string; value: string }) {
+  return (
+    <div className="si-metric-block">
+      <span>{label}</span>
+      <strong>{value}</strong>
+    </div>
+  );
+}
+
+function LifecycleBadge({ status }: { status: string }) {
+  return <span className={`si-status-badge ${lifecycleTone(status)}`}>{lifecycleLabel(status)}</span>;
+}
+
+function WarningBadge({ signal }: { signal: string }) {
+  return (
+    <span className="si-warning-badge">
+      <ThunderboltOutlined /> {signal}
+    </span>
+  );
+}
+
+function FreshnessIndicator({
+  compact = false,
+  label,
+  value,
+}: {
+  compact?: boolean;
+  label: string;
+  value: string | null | undefined;
+}) {
+  return (
+    <Tooltip title={formatDateTime(value)}>
+      <span className={compact ? "si-freshness compact" : "si-freshness"}>
+        <ClockCircleOutlined /> {label}: {timeAgo(value)}
+      </span>
+    </Tooltip>
+  );
+}
+
+function ScopeNote() {
+  return (
+    <div className="si-scope-note">
+      <InfoCircleOutlined />
+      <span>Locations mentioned or associated with monitored content, not user residence.</span>
+    </div>
+  );
+}
+
+function deltaText(kpi: { delta_percent?: number | null; delta_points?: number | null }) {
+  const delta = kpi.delta_percent ?? kpi.delta_points ?? 0;
+  const positive = delta >= 0;
+  return `${positive ? "+" : ""}${formatNumber(delta)}${kpi.delta_points == null ? "%" : " pp"} vs previous period`;
+}
+
+function lifecycleRegionLabel(level: GeoRegionLevel) {
+  if (level === "province") {
+    return "Province";
+  }
+  if (level === "regency") {
+    return "Regency / City";
+  }
+  if (level === "district") {
+    return "District";
+  }
+  return "Village";
 }

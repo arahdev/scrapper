@@ -26,9 +26,10 @@ export function FilterBar({
             value={query.dateRange}
             onChange={(dateRange) => onChange({ dateRange })}
             options={[
-              { value: "7", label: "7 Hari Terakhir" },
-              { value: "14", label: "14 Hari Terakhir" },
-              { value: "30", label: "30 Hari Terakhir" },
+              { value: "1", label: "Today" },
+              { value: "7", label: "7 Days" },
+              { value: "30", label: "30 Days" },
+              { value: "custom", label: "Custom", disabled: true },
             ]}
           />
         </Col>
@@ -50,15 +51,7 @@ export function FilterBar({
         </Col>
         <Col xs={24} sm={12} md={8} xl={4}>
           <FilterSelect
-            label="Main Entity"
-            value={query.entity}
-            onChange={(entity) => onChange({ entity })}
-            options={[{ value: "", label: "Semua Entity" }, ...(options?.entities ?? []).map(toSelectOption)]}
-          />
-        </Col>
-        <Col xs={24} sm={12} md={8} xl={4}>
-          <FilterSelect
-            label="Location"
+            label="Region"
             value={query.location}
             onChange={(location) => onChange({ location })}
             options={[{ value: "", label: "Semua Lokasi" }, ...(options?.locations ?? []).map(toSelectOption)]}
@@ -82,7 +75,7 @@ function FilterSelect({
 }: {
   label: string;
   onChange: (value: string) => void;
-  options: Array<{ value: string; label: string }>;
+  options: Array<{ value: string; label: string; disabled?: boolean }>;
   value: string;
 }) {
   return (
@@ -92,4 +85,3 @@ function FilterSelect({
     </label>
   );
 }
-

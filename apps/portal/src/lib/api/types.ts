@@ -144,3 +144,261 @@ export type PublicLandingSummary = {
   source_count: number;
   topic_count: number;
 };
+
+export type PlatformName = string;
+
+export type IssueLifecycleStatus = "ACTIVE" | "COOLING_DOWN" | "CLOSED" | "MERGED" | "SPLIT" | "DELETED" | string;
+
+export type SocialIssueListItem = {
+  id: number;
+  issue_name: string;
+  issue_scope: string;
+  primary_topic: string;
+  subtopic: string | null;
+  status: IssueLifecycleStatus;
+  content_count: number;
+  first_seen_at: string;
+  last_seen_at: string;
+  prompt_version: string;
+  event_type: string | null;
+  main_entity: string | null;
+  related_entities?: string[];
+  location: string | null;
+  primary_location?: string | null;
+  locations?: string[];
+  event_date: string | null;
+  event_start_date?: string | null;
+  event_end_date?: string | null;
+  canonical_event_summary: string | null;
+  member_count?: number;
+  merged_into_issue_id?: number | null;
+};
+
+export type SocialIssueListResponse = {
+  items: SocialIssueListItem[];
+};
+
+export type SocialIssueContentItem = {
+  content_id: number;
+  author_username: string | null;
+  caption: string | null;
+  published_at: string | null;
+  content_url: string;
+  issue_assignment_status: string;
+  assigned_at: string | null;
+  similarity: number | null;
+  similarity_source: string | null;
+  event_consistency_status: string | null;
+  event_consistency_reasons: string[];
+  cluster_id: string | null;
+  primary_topic: string | null;
+  subtopic: string | null;
+  cluster_probability: number | null;
+  cluster_outlier_score: number | null;
+  main_entity: string | null;
+  main_event: string | null;
+  location: string | null;
+  event_date: string | null;
+};
+
+export type SocialIssueClusterDiagnostics = {
+  assigned_count: number;
+  low_confidence_count: number;
+  pending_count: number;
+  failed_count: number;
+  mean_similarity: number | null;
+  min_similarity: number | null;
+  p10_similarity: number | null;
+  max_similarity: number | null;
+  mean_cluster_probability: number | null;
+  max_cluster_outlier_score: number | null;
+  consistency_counts: Record<string, number>;
+  similarity_source_counts: Record<string, number>;
+};
+
+export type SocialIssueDetail = SocialIssueListItem & {
+  contents: SocialIssueContentItem[];
+  cluster_view: unknown | null;
+  cluster_diagnostics: SocialIssueClusterDiagnostics | null;
+};
+
+export type GeoRegionLevel = "province" | "regency" | "district" | "village";
+export type GeoMapResolution = "POI" | "STREET" | "VILLAGE" | "DISTRICT" | "REGENCY_CITY" | "PROVINCE" | "COUNTRY";
+export type GeoCoordinateAccuracy = "EXACT" | "REPRESENTATIVE" | "APPROXIMATE";
+export type GeoMapStatus = "MATCHED" | "PARTIAL_MATCH";
+export type GeoRegionalStatus = "MATCHED" | "PARTIAL_MATCH" | "AMBIGUOUS";
+
+export type GeoIntelligenceQuery = {
+  start_date?: string | null;
+  end_date?: string | null;
+  platform?: PlatformName | null;
+  primary_topic?: string | null;
+  subtopic?: string | null;
+  issue_id?: number | null;
+};
+
+export type GeoIntelligenceFilters = {
+  start_date: string | null;
+  end_date: string | null;
+  platform: PlatformName | null;
+  primary_topic: string | null;
+  subtopic: string | null;
+  issue_id: number | null;
+};
+
+export type GeoRegionItem = {
+  region_code: string;
+  region_name: string;
+  parent_code: string | null;
+  content_count: number;
+  issue_count: number;
+  matched_count: number;
+  partial_match_count: number;
+  ambiguous_count: number;
+  latitude: number | null;
+  longitude: number | null;
+  boundary_geojson: string | null;
+};
+
+export type GeoIntelligenceSummary = {
+  filters: GeoIntelligenceFilters;
+  total_geocoded_content: number;
+  matched: number;
+  partial_match: number;
+  ambiguous: number;
+  region_count: number;
+  issue_count: number;
+  top_province: GeoRegionItem | null;
+  top_regency: GeoRegionItem | null;
+};
+
+export type GeoRegionsResponse = {
+  filters: GeoIntelligenceFilters;
+  level: GeoRegionLevel;
+  items: GeoRegionItem[];
+};
+
+export type GeoPointItem = {
+  social_content_id: number;
+  canonical_name: string | null;
+  latitude: number;
+  longitude: number;
+  map_resolution: GeoMapResolution | null;
+  coordinate_accuracy: GeoCoordinateAccuracy | null;
+  status: GeoMapStatus;
+  province: string | null;
+  regency: string | null;
+  primary_topic: string | null;
+  subtopic: string | null;
+};
+
+export type GeoPointsResponse = {
+  filters: GeoIntelligenceFilters;
+  items: GeoPointItem[];
+  limit: number;
+};
+
+export type SocialContentEnrichmentStatus = "PENDING" | "PROCESSING" | "DONE" | "FAILED" | "SKIPPED";
+
+export type SocialContentManagementFilters = {
+  platform: PlatformName;
+  page?: number;
+  page_size?: number;
+  published_from?: string | null;
+  published_to?: string | null;
+  should_enrich?: boolean | null;
+  skip_reason?: string | null;
+  primary_topic?: string | null;
+  subtopic?: string | null;
+  keyword?: string | null;
+};
+
+export type SocialContentManagementItem = {
+  id: number;
+  platform: PlatformName;
+  author_username: string | null;
+  caption: string | null;
+  published_at: string | null;
+  should_enrich: boolean | null;
+  skip_reason: string | null;
+  primary_topic: string | null;
+  subtopic: string | null;
+  main_entity: string | null;
+  main_event: string | null;
+  location: string | null;
+  event_date: string | null;
+  enrichment_status: SocialContentEnrichmentStatus;
+  issue_id: number | null;
+  issue_name: string | null;
+  issue_scope: string | null;
+  issue_status: string | null;
+  issue_assignment_status: string | null;
+};
+
+export type SocialContentManagementList = {
+  items: SocialContentManagementItem[];
+  page: number;
+  page_size: number;
+  total_items: number;
+  total_pages: number;
+};
+
+export type SocialContentManagementDetail = SocialContentManagementItem & {
+  content_url: string;
+  content_type: string | null;
+  media_type: string | null;
+  media_url: string | null;
+  like_count: number | null;
+  comment_count: number | null;
+  share_count: number | null;
+  view_count: number | null;
+  repost_count: number | null;
+  model_provider: string | null;
+  model_name: string | null;
+  prompt_version: string | null;
+  raw_response: string | null;
+  error_message: string | null;
+  processed_at: string | null;
+  input_token_count: number | null;
+  output_token_count: number | null;
+  raw_data: unknown;
+};
+
+export type GeoContentItem = SocialContentManagementDetail & {
+  geo_status: GeoRegionalStatus;
+};
+
+export type GeoContentsResponse = {
+  filters: GeoIntelligenceFilters;
+  level: GeoRegionLevel;
+  region_code: string;
+  items: GeoContentItem[];
+  total: number;
+  total_items: number;
+  page: number;
+  page_size: number;
+  total_pages: number;
+};
+
+export type CommentEnrichmentStepStatus = "PENDING" | "PROCESSING" | "DONE" | "FAILED";
+
+export type CommentEnrichmentStepBreakdown = {
+  pending: number;
+  done: number;
+  failed: number;
+};
+
+export type CommentEnrichmentSummary = {
+  total_comments: number;
+  pending_enrichment: number;
+  processed: number;
+  failed: number;
+  sentiment: CommentEnrichmentStepBreakdown;
+  emotion: CommentEnrichmentStepBreakdown;
+  embedding: CommentEnrichmentStepBreakdown;
+};
+
+export type CommentEnrichmentStatisticsResponse = {
+  platform: PlatformName;
+  summary: CommentEnrichmentSummary;
+};
