@@ -133,7 +133,7 @@ def get_portal_issue_contents(issue_id: int, platform: PlatformName = "instagram
 def get_portal_issue_growth(issue_id: int, platform: PlatformName = "instagram"):
     return success_response(
         service.get_issue_growth(issue_id=issue_id, platform=platform),
-        message="Growth issue portal belum tersedia.",
+        message="Growth issue portal berhasil diambil.",
     )
 
 
@@ -141,7 +141,7 @@ def get_portal_issue_growth(issue_id: int, platform: PlatformName = "instagram")
 def get_portal_issue_conversation(issue_id: int, platform: PlatformName = "instagram"):
     return success_response(
         service.get_issue_conversation(issue_id=issue_id, platform=platform),
-        message="Conversation issue portal belum tersedia.",
+        message="Conversation issue portal berhasil diambil.",
     )
 
 
@@ -182,7 +182,7 @@ def get_portal_high_engagement_contents(
 ):
     return success_response(
         service.get_high_engagement_contents(platform=platform, page_size=page_size),
-        message="Konten high-engagement portal belum tersedia sebagai ranking final.",
+        message="Konten high-engagement portal berhasil diambil.",
     )
 
 
@@ -198,7 +198,7 @@ def get_portal_content(content_id: int, platform: PlatformName = "instagram"):
 def get_portal_content_comments(content_id: int, platform: PlatformName = "instagram"):
     return success_response(
         service.get_content_comments(content_id=content_id, platform=platform),
-        message="Komentar konten portal belum tersedia.",
+        message="Komentar konten portal berhasil diambil.",
     )
 
 
@@ -301,5 +301,5 @@ def list_portal_geo_points(
 def get_portal_geo_growth(query: PortalQuery = Depends(portal_query)):
     return success_response(
         service.get_geo_growth(query),
-        message="Growth wilayah portal belum tersedia.",
+        message="Growth wilayah portal berhasil diambil.",
     )

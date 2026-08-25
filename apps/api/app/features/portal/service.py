@@ -6,8 +6,14 @@ from typing import Any
 from fastapi import HTTPException
 
 from app.config import settings
-from app.features.analytics import service as analytics_service
-from app.features.analytics.schemas import AnalyticsQuery
+from app.features.analytics import (
+    comment_service as comment_analytics_service,
+    engagement_service as engagement_analytics_service,
+    geo_service as geo_analytics_service,
+    issue_service as issue_analytics_service,
+    service as analytics_service,
+)
+from app.features.analytics.schemas import AnalyticsQuery, CommentAnalyticsSummary, GeoGrowthMetric, IssueGrowthMetric
 from app.features.comment_enrichment import service as comment_enrichment_service
 from app.features.content_management import service as content_management_service
 from app.features.content_management.schemas import SocialContentManagementFilters
@@ -19,6 +25,7 @@ from app.features.portal.schemas import (
     PortalContentDetail,
     PortalContentItem,
     PortalContentListResponse,
+    PortalCountMetric,
     PortalGeoGrowthResponse,
     PortalGeoRegionDetailResponse,
     PortalGeoRegionIssuesResponse,
@@ -35,12 +42,10 @@ from app.features.portal.schemas import (
     PortalIssueListResponse,
     PortalOverviewResponse,
     PortalQuery,
-    PortalUnavailableMetric,
+    PortalRepresentativeComment,
 )
 
-MISSING_GROWTH_REASON = "Growth dan velocity membutuhkan agregasi time-series issue/region yang belum tersedia di shared repository."
-MISSING_CONVERSATION_REASON = "Komentar belum memiliki query terfilter per issue/content pada facade portal."
-MISSING_HIGH_ENGAGEMENT_REASON = "Ranking engagement belum tersedia sebagai kontrak shared service/repository; endpoint aktif tetapi belum mengklaim ranking."
+NO_GEO_GROWTH_REASON = "Belum ada data wilayah pada periode pembanding yang dipilih."
 
 
 def get_overview(query: PortalQuery) -> PortalOverviewResponse:
@@ -51,30 +56,35 @@ def get_overview(query: PortalQuery) -> PortalOverviewResponse:
         assignment_version=settings.issue_detection_assignment_version,
         limit=60,
     )
-    issues = [_issue_payload(row) for row in issue_rows]
+    issue_growth = issue_analytics_service.get_issue_growth_map(
+        issue_ids=[int(row["id"]) for row in issue_rows],
+        platform=platform,
+        date_from=query.date_from,
+        date_to=query.date_to,
+    )
+    issues = [_issue_payload(row, growth=issue_growth.get(int(row["id"]))) for row in issue_rows]
     geo_summary = get_geo_summary(query)
     geo_regions = list_geo_regions(query, level="province", limit=60).items
     comment_stats = comment_enrichment_service.get_comment_enrichment_statistics(platform)
-    high_engagement = PortalHighEngagementContentsResponse(
-        items=[],
-        available=False,
-        reason=MISSING_HIGH_ENGAGEMENT_REASON,
+    high_engagement = _high_engagement_payload(
+        engagement_analytics_service.get_high_engagement_contents(platform=platform, limit=8)
     )
-    unavailable = [
-        _unavailable(MISSING_GROWTH_REASON),
-        _unavailable(MISSING_CONVERSATION_REASON),
-        _unavailable(MISSING_HIGH_ENGAGEMENT_REASON),
-    ]
     return PortalOverviewResponse(
         **analytics,
         issues=issues,
-        emerging_issues=[_issue_payload(row) for row in issue_service.select_recent_issue_summaries(issue_rows, limit=8)],
-        top_issues=[_issue_payload(row) for row in issue_service.select_top_issue_summaries(issue_rows, limit=8)],
+        emerging_issues=[
+            _issue_payload(row, growth=issue_growth.get(int(row["id"])))
+            for row in issue_service.select_recent_issue_summaries(issue_rows, limit=8)
+        ],
+        top_issues=[
+            _issue_payload(row, growth=issue_growth.get(int(row["id"])))
+            for row in issue_service.select_top_issue_summaries(issue_rows, limit=8)
+        ],
         high_engagement_contents=high_engagement,
         comment_coverage=comment_stats.summary,
         geo_summary=geo_summary,
         geo_regions=geo_regions,
-        unavailable_metrics=unavailable,
+        unavailable_metrics=[],
     )
 
 
@@ -109,7 +119,11 @@ def list_issues(*, platform: str = "instagram", limit: int = 100) -> PortalIssue
         assignment_version=settings.issue_detection_assignment_version,
         limit=limit,
     )
-    return PortalIssueListResponse(items=[_issue_payload(row) for row in rows])
+    growth = issue_analytics_service.get_issue_growth_map(
+        issue_ids=[int(row["id"]) for row in rows],
+        platform=platform,
+    )
+    return PortalIssueListResponse(items=[_issue_payload(row, growth=growth.get(int(row["id"]))) for row in rows])
 
 
 def get_issue(*, issue_id: int, platform: str = "instagram") -> PortalIssueDetailResponse:
@@ -122,39 +136,43 @@ def get_issue(*, issue_id: int, platform: str = "instagram") -> PortalIssueDetai
     except issue_service.SocialIssueNotFoundError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
 
-    issue = _issue_payload(detail)
+    growth = issue_analytics_service.get_issue_growth(issue_id=issue_id, platform=platform)
+    conversation = comment_analytics_service.get_issue_comments(issue_id=issue_id, platform=platform)
+    issue = _issue_payload(detail, growth=growth)
     contents = [_issue_content_payload(item) for item in detail.get("contents", [])]
     return PortalIssueDetailResponse(
         **issue.model_dump(),
         contents=contents,
-        analyzed_comment_count=_unavailable(MISSING_CONVERSATION_REASON),
-        conversation=_unavailable(MISSING_CONVERSATION_REASON),
+        analyzed_comment_count=_count_metric(conversation.analyzed_comment_count),
+        conversation=_issue_conversation_payload(conversation),
     )
 
 
 def get_issue_contents(*, issue_id: int, platform: str = "instagram") -> PortalIssueContentsResponse:
-    detail = get_issue(issue_id=issue_id, platform=platform)
+    try:
+        detail = issue_service.get_issue_detail_with_cluster_view(
+            issue_id=issue_id,
+            platform=platform,
+            assignment_version=settings.issue_detection_assignment_version,
+        )
+    except issue_service.SocialIssueNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    contents = [_issue_content_payload(item) for item in detail.get("contents", [])]
     return PortalIssueContentsResponse(
         issue_id=issue_id,
-        items=detail.contents,
-        total_items=len(detail.contents),
+        items=contents,
+        total_items=len(contents),
     )
 
 
 def get_issue_growth(*, issue_id: int, platform: str = "instagram") -> PortalGrowthMetric:
     _ensure_issue_exists(issue_id=issue_id, platform=platform)
-    return PortalGrowthMetric(
-        issue_id=issue_id,
-        reason=MISSING_GROWTH_REASON,
-    )
+    return _growth_payload(issue_analytics_service.get_issue_growth(issue_id=issue_id, platform=platform))
 
 
 def get_issue_conversation(*, issue_id: int, platform: str = "instagram") -> PortalIssueConversationResponse:
     _ensure_issue_exists(issue_id=issue_id, platform=platform)
-    return PortalIssueConversationResponse(
-        issue_id=issue_id,
-        reason=MISSING_CONVERSATION_REASON,
-    )
+    return _issue_conversation_payload(comment_analytics_service.get_issue_comments(issue_id=issue_id, platform=platform))
 
 
 def list_contents(
@@ -206,7 +224,9 @@ def get_content(*, content_id: int, platform: str = "instagram") -> PortalConten
 
 def get_content_comments(*, content_id: int, platform: str = "instagram") -> PortalContentCommentResponse:
     get_content(content_id=content_id, platform=platform)
-    return PortalContentCommentResponse(content_id=content_id, reason=MISSING_CONVERSATION_REASON)
+    return _content_comments_payload(
+        comment_analytics_service.get_content_comments(content_id=content_id, platform=platform)
+    )
 
 
 def get_high_engagement_contents(
@@ -214,16 +234,28 @@ def get_high_engagement_contents(
     platform: str = "instagram",
     page_size: int = 8,
 ) -> PortalHighEngagementContentsResponse:
-    return PortalHighEngagementContentsResponse(
-        items=[],
-        available=False,
-        reason=MISSING_HIGH_ENGAGEMENT_REASON,
+    return _high_engagement_payload(
+        engagement_analytics_service.get_high_engagement_contents(platform=platform, limit=page_size)
     )
 
 
 def get_geo_summary(query: PortalQuery) -> PortalGeoSummary:
     filters = _geo_filters(query)
     summary = geo_service.get_summary(filters)
+    fastest_growth = geo_analytics_service.get_fastest_growing_region(
+        filters=_geo_analytics_filters(query),
+        level="province",
+    )
+    top_province = _geo_region_payloads(
+        query,
+        level="province",
+        rows=[summary["top_province"]] if summary.get("top_province") else [],
+    )
+    top_regency = _geo_region_payloads(
+        query,
+        level="regency",
+        rows=[summary["top_regency"]] if summary.get("top_regency") else [],
+    )
     return PortalGeoSummary(
         filters=summary["filters"],
         total_geocoded_content=summary.get("total_geocoded_content", 0),
@@ -232,9 +264,11 @@ def get_geo_summary(query: PortalQuery) -> PortalGeoSummary:
         ambiguous=summary.get("ambiguous", 0),
         region_count=summary.get("region_count", 0),
         issue_count=summary.get("issue_count", 0),
-        top_province=_geo_region_payload(summary["top_province"]) if summary.get("top_province") else None,
-        top_regency=_geo_region_payload(summary["top_regency"]) if summary.get("top_regency") else None,
-        fastest_growing_region=_unavailable(MISSING_GROWTH_REASON),
+        top_province=top_province[0] if top_province else None,
+        top_regency=top_regency[0] if top_regency else None,
+        fastest_growing_region=_growth_payload(fastest_growth)
+        if fastest_growth is not None
+        else PortalGrowthMetric(reason=NO_GEO_GROWTH_REASON),
     )
 
 
@@ -248,7 +282,7 @@ def list_geo_regions(
     return PortalGeoRegionsResponse(
         filters=payload["filters"],
         level=payload["level"],
-        items=[_geo_region_payload(item) for item in payload["items"]],
+        items=_geo_region_payloads(query, level=level, rows=payload["items"]),
     )
 
 
@@ -272,13 +306,19 @@ def get_geo_region_issues(
     region_code: str,
     page_size: int = 100,
 ) -> PortalGeoRegionIssuesResponse:
-    payload = geo_service.list_region_issues(
-        _geo_filters(query),
+    issue_rows = geo_analytics_service.list_region_issues(
+        filters=_geo_analytics_filters(query),
         level=level,
         region_code=region_code,
-        page_size=page_size,
+        limit=page_size,
     )
-    issues = [_issue_payload(item) for item in payload.get("items", [])]
+    growth = issue_analytics_service.get_issue_growth_map(
+        issue_ids=[int(item["id"]) for item in issue_rows],
+        platform=query.platform or "instagram",
+        date_from=query.date_from,
+        date_to=query.date_to,
+    )
+    issues = [_issue_payload(item, growth=growth.get(int(item["id"]))) for item in issue_rows]
     return PortalGeoRegionIssuesResponse(
         level=level,
         region_code=region_code,
@@ -288,8 +328,16 @@ def get_geo_region_issues(
 
 
 def get_geo_growth(query: PortalQuery) -> PortalGeoGrowthResponse:
-    _geo_filters(query)
-    return PortalGeoGrowthResponse(reason=MISSING_GROWTH_REASON)
+    items = geo_analytics_service.list_region_growth(
+        filters=_geo_analytics_filters(query),
+        level="province",
+        limit=50,
+    )
+    return PortalGeoGrowthResponse(
+        available=bool(items),
+        items=[_growth_payload(item) for item in items],
+        reason=None if items else NO_GEO_GROWTH_REASON,
+    )
 
 
 def get_comment_coverage(*, platform: str = "instagram"):
@@ -310,6 +358,17 @@ def _analytics_query(query: PortalQuery) -> AnalyticsQuery:
 
 def _geo_filters(query: PortalQuery):
     return geo_service.build_filters(
+        start_date=query.date_from,
+        end_date=query.date_to,
+        platform=query.platform,
+        primary_topic=query.topic,
+        subtopic=None,
+        issue_id=query.issue_id,
+    )
+
+
+def _geo_analytics_filters(query: PortalQuery):
+    return geo_analytics_service.build_filters(
         start_date=query.date_from,
         end_date=query.date_to,
         platform=query.platform,
@@ -367,7 +426,7 @@ def _filter_value(filters: Any, key: str) -> str | None:
     return str(value) if value else None
 
 
-def _issue_payload(row: dict[str, Any]) -> PortalIssueListItem:
+def _issue_payload(row: dict[str, Any], *, growth: IssueGrowthMetric | None = None) -> PortalIssueListItem:
     status = row.get("status") or "ACTIVE"
     first_seen = row.get("first_seen_at") or _now()
     last_seen = row.get("last_seen_at") or first_seen
@@ -393,8 +452,8 @@ def _issue_payload(row: dict[str, Any]) -> PortalIssueListItem:
         "canonical_event_summary": row.get("canonical_event_summary"),
         "member_count": row.get("member_count") or row.get("content_count") or 0,
         "merged_into_issue_id": row.get("merged_into_issue_id"),
-        "warning_signal": row.get("warning_signal"),
-        "growth": PortalGrowthMetric(issue_id=row["id"], reason=MISSING_GROWTH_REASON),
+        "warning_signal": row.get("warning_signal") or (growth.warning_signal if growth else None),
+        "growth": _growth_payload(growth) if growth else None,
     }
     return PortalIssueListItem(**payload)
 
@@ -441,6 +500,7 @@ def _content_item_payload(item: Any) -> dict[str, Any]:
             "issue_scope",
             "issue_status",
             "issue_assignment_status",
+            "engagement_score",
         )
     }
 
@@ -462,6 +522,7 @@ def _content_detail_payload_from_item(row: dict[str, Any]) -> dict[str, Any]:
         "share_count",
         "view_count",
         "repost_count",
+        "engagement_score",
         "processed_at",
     ):
         payload[key] = row.get(key)
@@ -469,7 +530,57 @@ def _content_detail_payload_from_item(row: dict[str, Any]) -> dict[str, Any]:
     return payload
 
 
-def _geo_region_payload(row: dict[str, Any]) -> PortalGeoRegionItem:
+def _geo_region_payloads(
+    query: PortalQuery,
+    *,
+    level: GeoRegionLevel,
+    rows: list[dict[str, Any]],
+) -> list[PortalGeoRegionItem]:
+    if not rows:
+        return []
+    analytics_filters = _geo_analytics_filters(query)
+    region_codes = [str(row["region_code"]) for row in rows]
+    growth = geo_analytics_service.get_region_growth_map(
+        filters=analytics_filters,
+        level=level,
+        region_codes=region_codes,
+    )
+    top_issues = geo_analytics_service.get_top_issue_by_region(
+        filters=analytics_filters,
+        level=level,
+        region_codes=region_codes,
+    )
+    top_issue_growth = issue_analytics_service.get_issue_growth_map(
+        issue_ids=[int(item["id"]) for item in top_issues.values()],
+        platform=query.platform or "instagram",
+        date_from=query.date_from,
+        date_to=query.date_to,
+    )
+    return [
+        _geo_region_payload(
+            row,
+            growth=growth.get(str(row["region_code"]))
+            or geo_analytics_service.empty_growth_metric(
+                region_code=str(row["region_code"]),
+                region_name=row.get("region_name"),
+                parent_code=row.get("parent_code"),
+                filters=analytics_filters,
+            ),
+            top_issue=top_issues.get(str(row["region_code"])),
+            top_issue_growth=top_issue_growth,
+        )
+        for row in rows
+    ]
+
+
+def _geo_region_payload(
+    row: dict[str, Any],
+    *,
+    growth: GeoGrowthMetric,
+    top_issue: dict[str, Any] | None = None,
+    top_issue_growth: dict[int, IssueGrowthMetric] | None = None,
+) -> PortalGeoRegionItem:
+    issue_growth = top_issue_growth or {}
     return PortalGeoRegionItem(
         region_code=row["region_code"],
         region_name=row["region_name"],
@@ -482,16 +593,72 @@ def _geo_region_payload(row: dict[str, Any]) -> PortalGeoRegionItem:
         latitude=row.get("latitude"),
         longitude=row.get("longitude"),
         boundary_geojson=row.get("boundary_geojson"),
-        growth=PortalGrowthMetric(region_code=row["region_code"], reason=MISSING_GROWTH_REASON),
+        growth=_growth_payload(growth),
+        top_issue=_issue_payload(top_issue, growth=issue_growth.get(int(top_issue["id"]))) if top_issue else None,
     )
 
 
-def _unavailable(reason: str) -> PortalUnavailableMetric:
-    return PortalUnavailableMetric(reason=reason)
+def _growth_payload(metric: IssueGrowthMetric | GeoGrowthMetric | None) -> PortalGrowthMetric:
+    if metric is None:
+        return PortalGrowthMetric(reason=NO_GEO_GROWTH_REASON)
+    return PortalGrowthMetric(**metric.model_dump())
+
+
+def _count_metric(value: int) -> PortalCountMetric:
+    return PortalCountMetric(available=True, status="available", value=value)
+
+
+def _issue_conversation_payload(summary: CommentAnalyticsSummary) -> PortalIssueConversationResponse:
+    return PortalIssueConversationResponse(
+        available=summary.available,
+        status=summary.status,
+        reason=summary.reason,
+        issue_id=int(summary.issue_id or 0),
+        total_comments=summary.total_comments,
+        analyzed_comment_count=summary.analyzed_comment_count,
+        sentiment_distribution=summary.sentiment_distribution,
+        emotion_distribution=summary.emotion_distribution,
+        representative_comments=[
+            PortalRepresentativeComment(**item.model_dump())
+            for item in summary.representative_comments
+        ],
+    )
+
+
+def _content_comments_payload(summary: CommentAnalyticsSummary) -> PortalContentCommentResponse:
+    return PortalContentCommentResponse(
+        available=summary.available,
+        status=summary.status,
+        reason=summary.reason,
+        content_id=int(summary.content_id or 0),
+        total_comments=summary.total_comments,
+        analyzed_comment_count=summary.analyzed_comment_count,
+        sentiment_distribution=summary.sentiment_distribution,
+        emotion_distribution=summary.emotion_distribution,
+        items=[
+            PortalRepresentativeComment(**item.model_dump())
+            for item in summary.representative_comments
+        ],
+    )
+
+
+def _high_engagement_payload(payload: Any) -> PortalHighEngagementContentsResponse:
+    return PortalHighEngagementContentsResponse(
+        available=payload.available,
+        reason=payload.reason,
+        items=[PortalContentDetail(**_content_detail_payload(item)) for item in payload.items],
+    )
 
 
 def _ensure_issue_exists(*, issue_id: int, platform: str) -> None:
-    get_issue(issue_id=issue_id, platform=platform)
+    try:
+        issue_service.get_issue_detail_with_cluster_view(
+            issue_id=issue_id,
+            platform=platform,
+            assignment_version=settings.issue_detection_assignment_version,
+        )
+    except issue_service.SocialIssueNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
 
 
 def _now() -> datetime:

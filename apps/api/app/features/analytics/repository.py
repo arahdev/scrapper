@@ -1,12 +1,35 @@
 from __future__ import annotations
 
-from datetime import date
+from datetime import date, datetime
 from typing import Any
 
 from app.db import db_connection
-from app.features.analytics.schemas import AnalyticsFilters
+from app.features.analytics.schemas import AnalyticsFilters, GeoAnalyticsFilters
 
 TOP_LIMIT = 5
+
+GEO_REGION_FIELDS = {
+    "province": {
+        "code": "province_code",
+        "name": "province",
+        "parent": "null::varchar",
+    },
+    "regency": {
+        "code": "regency_code",
+        "name": "regency",
+        "parent": "province_code",
+    },
+    "district": {
+        "code": "district_code",
+        "name": "district",
+        "parent": "regency_code",
+    },
+    "village": {
+        "code": "village_code",
+        "name": "village",
+        "parent": "district_code",
+    },
+}
 
 
 def _clean_filter(value: str | None) -> str | None:
@@ -528,3 +551,810 @@ def _kpi(key: str, label: str, current: dict[str, Any], previous: dict[str, Any]
             1,
         )
     return item
+
+
+def get_issue_growth_counts(
+    *,
+    issue_ids: list[int],
+    platform: str,
+    assignment_version: str,
+    current_start: datetime,
+    current_end: datetime,
+    previous_start: datetime,
+    previous_end: datetime,
+    now: datetime,
+) -> dict[int, dict[str, int]]:
+    if not issue_ids:
+        return {}
+
+    with db_connection() as connection:
+        with connection.cursor() as cursor:
+            cursor.execute(
+                """
+                with issue_content as (
+                    select
+                        ass.issue_id,
+                        coalesce(c.published_at::timestamptz, ass.assigned_at, ass.created_at) as observed_at
+                    from social_content_issue_assignments ass
+                    join social_contents c
+                      on c.id = ass.social_content_id
+                     and c.platform = %s
+                    join social_issues si
+                      on si.id = ass.issue_id
+                     and si.status <> 'DELETED'
+                    where ass.issue_id = any(%s::bigint[])
+                      and ass.assignment_version = %s
+                      and ass.assignment_status = 'ASSIGNED'
+                      and ass.issue_id is not null
+                )
+                select
+                    issue_id,
+                    count(*) filter (
+                        where observed_at >= %s::timestamptz
+                          and observed_at < %s::timestamptz
+                    )::integer as current_value,
+                    count(*) filter (
+                        where observed_at >= %s::timestamptz
+                          and observed_at < %s::timestamptz
+                    )::integer as previous_value,
+                    count(*) filter (
+                        where observed_at >= (%s::timestamptz - interval '1 hour')
+                          and observed_at < %s::timestamptz
+                    )::integer as velocity_1h,
+                    count(*) filter (
+                        where observed_at >= (%s::timestamptz - interval '6 hours')
+                          and observed_at < %s::timestamptz
+                    )::integer as velocity_6h,
+                    count(*) filter (
+                        where observed_at >= (%s::timestamptz - interval '24 hours')
+                          and observed_at < %s::timestamptz
+                    )::integer as velocity_24h
+                from issue_content
+                group by issue_id
+                """,
+                (
+                    platform,
+                    issue_ids,
+                    assignment_version,
+                    current_start,
+                    current_end,
+                    previous_start,
+                    previous_end,
+                    now,
+                    now,
+                    now,
+                    now,
+                    now,
+                    now,
+                ),
+            )
+            rows = cursor.fetchall()
+
+    return {
+        int(row[0]): {
+            "current_value": int(row[1] or 0),
+            "previous_value": int(row[2] or 0),
+            "velocity_1h": int(row[3] or 0),
+            "velocity_6h": int(row[4] or 0),
+            "velocity_24h": int(row[5] or 0),
+        }
+        for row in rows
+    }
+
+
+def get_issue_comment_analytics(
+    *,
+    issue_id: int,
+    platform: str,
+    assignment_version: str,
+    representative_limit: int,
+) -> dict[str, Any]:
+    cte = """
+        with scoped_comments as (
+            select
+                sc.id,
+                sc.content_id,
+                sc.username,
+                sc.comment_text,
+                sc.like_count,
+                sc.commented_at,
+                sce.sentiment,
+                sce.sentiment_status,
+                sce.emotion,
+                sce.emotion_status,
+                sce.processed_at
+            from social_content_issue_assignments ass
+            join social_contents c
+              on c.id = ass.social_content_id
+             and c.platform = %s
+            join social_comments sc
+              on sc.content_id = c.id
+             and sc.platform = c.platform
+            left join social_comment_enrichments sce
+              on sce.comment_id = sc.id
+            where ass.issue_id = %s
+              and ass.assignment_version = %s
+              and ass.assignment_status = 'ASSIGNED'
+              and sc.comment_text is not null
+              and btrim(sc.comment_text) <> ''
+        )
+    """
+    return _fetch_comment_analytics(
+        cte=cte,
+        params=(platform, issue_id, assignment_version),
+        representative_limit=representative_limit,
+    )
+
+
+def get_content_comment_analytics(
+    *,
+    content_id: int,
+    platform: str,
+    representative_limit: int,
+) -> dict[str, Any]:
+    cte = """
+        with scoped_comments as (
+            select
+                sc.id,
+                sc.content_id,
+                sc.username,
+                sc.comment_text,
+                sc.like_count,
+                sc.commented_at,
+                sce.sentiment,
+                sce.sentiment_status,
+                sce.emotion,
+                sce.emotion_status,
+                sce.processed_at
+            from social_comments sc
+            left join social_comment_enrichments sce
+              on sce.comment_id = sc.id
+            where sc.content_id = %s
+              and sc.platform = %s
+              and sc.comment_text is not null
+              and btrim(sc.comment_text) <> ''
+        )
+    """
+    return _fetch_comment_analytics(
+        cte=cte,
+        params=(content_id, platform),
+        representative_limit=representative_limit,
+    )
+
+
+def list_high_engagement_contents(
+    *,
+    platform: str,
+    assignment_version: str,
+    limit: int,
+) -> list[dict[str, Any]]:
+    with db_connection() as connection:
+        with connection.cursor() as cursor:
+            cursor.execute(
+                """
+                select
+                    c.id,
+                    c.platform,
+                    c.author_username,
+                    c.caption,
+                    c.published_at,
+                    e.should_enrich,
+                    e.skip_reason,
+                    e.primary_topic,
+                    e.subtopic,
+                    e.main_entity,
+                    e.main_event,
+                    e.location,
+                    e.event_date,
+                    coalesce(e.enrichment_status, 'PENDING') as enrichment_status,
+                    ass.issue_id,
+                    si.name as issue_name,
+                    si.issue_scope,
+                    si.status as issue_status,
+                    ass.assignment_status,
+                    c.content_url,
+                    c.content_type,
+                    c.media_type,
+                    c.media_url,
+                    c.like_count,
+                    c.comment_count,
+                    c.share_count,
+                    c.view_count,
+                    c.repost_count,
+                    (
+                        coalesce(c.like_count, 0)
+                        + coalesce(c.comment_count, 0)
+                        + coalesce(c.share_count, 0)
+                        + coalesce(c.view_count, 0)
+                        + coalesce(c.repost_count, 0)
+                    )::integer as engagement_score
+                from social_contents c
+                left join lateral (
+                    select
+                        sce.should_enrich,
+                        sce.skip_reason,
+                        sce.primary_topic,
+                        sce.subtopic,
+                        sce.main_entity,
+                        sce.main_event,
+                        sce.location,
+                        sce.event_date,
+                        sce.enrichment_status,
+                        sce.processed_at,
+                        sce.updated_at,
+                        sce.id
+                    from social_content_enrichments sce
+                    where sce.social_content_id = c.id
+                    order by sce.processed_at desc nulls last, sce.updated_at desc, sce.id desc
+                    limit 1
+                ) e on true
+                left join lateral (
+                    select
+                        a.issue_id,
+                        a.assignment_status,
+                        a.updated_at,
+                        a.id
+                    from social_content_issue_assignments a
+                    where a.social_content_id = c.id
+                      and a.assignment_version = %s
+                    order by a.updated_at desc, a.id desc
+                    limit 1
+                ) ass on true
+                left join social_issues si
+                  on si.id = ass.issue_id
+                 and si.status <> 'DELETED'
+                where c.platform = %s
+                order by engagement_score desc, c.published_at desc nulls last, c.id desc
+                limit %s
+                """,
+                (assignment_version, platform, limit),
+            )
+            rows = cursor.fetchall()
+
+    return [_engagement_content_from_row(row) for row in rows]
+
+
+def list_geo_region_growth_counts(
+    *,
+    filters: GeoAnalyticsFilters,
+    level: str,
+    current_start: datetime,
+    current_end: datetime,
+    previous_start: datetime,
+    previous_end: datetime,
+    region_codes: list[str] | None = None,
+    limit: int | None = None,
+) -> list[dict[str, Any]]:
+    fields = _geo_region_fields(level)
+    code_field = fields["code"]
+    name_field = fields["name"]
+    parent_field = fields["parent"]
+    cte, params = _geo_analytics_cte(
+        filters,
+        start_date=previous_start.date(),
+        end_date=current_end.date(),
+    )
+    clauses = [f"{code_field} is not null"]
+    select_params: list[Any] = [current_start, current_end, previous_start, previous_end]
+    where_params: list[Any] = []
+    limit_params: list[Any] = []
+    if region_codes:
+        clauses.append(f"{code_field} = any(%s::text[])")
+        where_params.append(region_codes)
+    limit_sql = ""
+    if limit is not None:
+        limit_sql = "limit %s"
+        limit_params.append(limit)
+
+    with db_connection() as connection:
+        with connection.cursor() as cursor:
+            cursor.execute(
+                cte
+                + f"""
+                select
+                    {code_field} as region_code,
+                    coalesce(min(nullif(btrim({name_field}), '')), {code_field}) as region_name,
+                    {parent_field} as parent_code,
+                    count(*) filter (
+                        where observed_at >= %s::timestamptz
+                          and observed_at < %s::timestamptz
+                    )::integer as current_value,
+                    count(*) filter (
+                        where observed_at >= %s::timestamptz
+                          and observed_at < %s::timestamptz
+                    )::integer as previous_value
+                from filtered_geo
+                where {" and ".join(clauses)}
+                group by {code_field}, {parent_field}
+                order by
+                    (
+                        count(*) filter (
+                            where observed_at >= %s::timestamptz
+                              and observed_at < %s::timestamptz
+                        )
+                        -
+                        count(*) filter (
+                            where observed_at >= %s::timestamptz
+                              and observed_at < %s::timestamptz
+                        )
+                    ) desc,
+                    current_value desc,
+                    region_name asc
+                {limit_sql}
+                """,
+                [
+                    *params,
+                    *select_params,
+                    *where_params,
+                    current_start,
+                    current_end,
+                    previous_start,
+                    previous_end,
+                    *limit_params,
+                ],
+            )
+            rows = cursor.fetchall()
+
+    return [
+        {
+            "region_code": str(row[0]),
+            "region_name": str(row[1]) if row[1] is not None else str(row[0]),
+            "parent_code": str(row[2]) if row[2] is not None else None,
+            "current_value": int(row[3] or 0),
+            "previous_value": int(row[4] or 0),
+        }
+        for row in rows
+    ]
+
+
+def get_geo_activity_trend(
+    *,
+    filters: GeoAnalyticsFilters,
+    level: str,
+    region_code: str,
+    date_from: date,
+    date_to: date,
+) -> list[dict[str, Any]]:
+    fields = _geo_region_fields(level)
+    code_field = fields["code"]
+    cte, params = _geo_analytics_cte(filters, start_date=date_from, end_date=date_to)
+
+    with db_connection() as connection:
+        with connection.cursor() as cursor:
+            cursor.execute(
+                cte
+                + f"""
+                select
+                    days.day::date,
+                    count(fg.social_content_id)::integer
+                from generate_series(%s::date, %s::date, interval '1 day') days(day)
+                left join filtered_geo fg
+                  on fg.observed_day = days.day::date
+                 and fg.{code_field} = %s
+                group by days.day
+                order by days.day
+                """,
+                [*params, date_from, date_to, region_code],
+            )
+            rows = cursor.fetchall()
+
+    return [{"date": row[0], "contents": int(row[1] or 0)} for row in rows]
+
+
+def get_geo_top_issue_by_region(
+    *,
+    filters: GeoAnalyticsFilters,
+    level: str,
+    region_codes: list[str],
+    assignment_version: str,
+) -> dict[str, dict[str, Any]]:
+    if not region_codes:
+        return {}
+
+    fields = _geo_region_fields(level)
+    code_field = fields["code"]
+    cte, params = _geo_analytics_cte(filters, require_geo_reference=True)
+    with db_connection() as connection:
+        with connection.cursor() as cursor:
+            cursor.execute(
+                cte
+                + f"""
+                , ranked as (
+                    select
+                        fg.{code_field} as region_code,
+                        si.id,
+                        si.name,
+                        si.issue_scope,
+                        si.primary_topic,
+                        si.subtopic,
+                        si.status,
+                        count(distinct fg.social_content_id)::integer as content_count,
+                        min(fg.observed_at) as first_seen_at,
+                        max(fg.observed_at) as last_seen_at,
+                        si.event_type,
+                        si.main_entity,
+                        si.related_entities,
+                        si.location,
+                        si.primary_location,
+                        si.locations,
+                        si.event_date,
+                        si.event_start_date,
+                        si.event_end_date,
+                        si.canonical_event_summary,
+                        si.member_count,
+                        si.merged_into_issue_id,
+                        row_number() over (
+                            partition by fg.{code_field}
+                            order by count(distinct fg.social_content_id) desc,
+                                     max(fg.observed_at) desc nulls last,
+                                     si.id desc
+                        ) as row_number
+                    from filtered_geo fg
+                    join social_content_issue_assignments ass
+                      on ass.social_content_id = fg.social_content_id
+                     and ass.assignment_version = %s
+                     and ass.assignment_status = 'ASSIGNED'
+                     and ass.issue_id is not null
+                    join social_issues si
+                      on si.id = ass.issue_id
+                     and si.status <> 'DELETED'
+                    where fg.{code_field} = any(%s::text[])
+                    group by
+                        fg.{code_field},
+                        si.id,
+                        si.name,
+                        si.issue_scope,
+                        si.primary_topic,
+                        si.subtopic,
+                        si.status,
+                        si.event_type,
+                        si.main_entity,
+                        si.related_entities,
+                        si.location,
+                        si.primary_location,
+                        si.locations,
+                        si.event_date,
+                        si.event_start_date,
+                        si.event_end_date,
+                        si.canonical_event_summary,
+                        si.member_count,
+                        si.merged_into_issue_id
+                )
+                select *
+                from ranked
+                where row_number = 1
+                """,
+                [*params, assignment_version, region_codes],
+            )
+            rows = cursor.fetchall()
+
+    return {str(row[0]): _issue_from_geo_row(row) for row in rows}
+
+
+def list_geo_region_issues(
+    *,
+    filters: GeoAnalyticsFilters,
+    level: str,
+    region_code: str,
+    assignment_version: str,
+    limit: int,
+) -> list[dict[str, Any]]:
+    fields = _geo_region_fields(level)
+    code_field = fields["code"]
+    cte, params = _geo_analytics_cte(filters, require_geo_reference=True)
+
+    with db_connection() as connection:
+        with connection.cursor() as cursor:
+            cursor.execute(
+                cte
+                + f"""
+                select
+                    fg.{code_field} as region_code,
+                    si.id,
+                    si.name,
+                    si.issue_scope,
+                    si.primary_topic,
+                    si.subtopic,
+                    si.status,
+                    count(distinct fg.social_content_id)::integer as content_count,
+                    min(fg.observed_at) as first_seen_at,
+                    max(fg.observed_at) as last_seen_at,
+                    si.event_type,
+                    si.main_entity,
+                    si.related_entities,
+                    si.location,
+                    si.primary_location,
+                    si.locations,
+                    si.event_date,
+                    si.event_start_date,
+                    si.event_end_date,
+                    si.canonical_event_summary,
+                    si.member_count,
+                    si.merged_into_issue_id
+                from filtered_geo fg
+                join social_content_issue_assignments ass
+                  on ass.social_content_id = fg.social_content_id
+                 and ass.assignment_version = %s
+                 and ass.assignment_status = 'ASSIGNED'
+                 and ass.issue_id is not null
+                join social_issues si
+                  on si.id = ass.issue_id
+                 and si.status <> 'DELETED'
+                where fg.{code_field} = %s
+                group by
+                    fg.{code_field},
+                    si.id,
+                    si.name,
+                    si.issue_scope,
+                    si.primary_topic,
+                    si.subtopic,
+                    si.status,
+                    si.event_type,
+                    si.main_entity,
+                    si.related_entities,
+                    si.location,
+                    si.primary_location,
+                    si.locations,
+                    si.event_date,
+                    si.event_start_date,
+                    si.event_end_date,
+                    si.canonical_event_summary,
+                    si.member_count,
+                    si.merged_into_issue_id
+                order by content_count desc, last_seen_at desc nulls last, si.id desc
+                limit %s
+                """,
+                [*params, assignment_version, region_code, limit],
+            )
+            rows = cursor.fetchall()
+
+    return [_issue_from_geo_row(row) for row in rows]
+
+
+def _fetch_comment_analytics(
+    *,
+    cte: str,
+    params: tuple[Any, ...],
+    representative_limit: int,
+) -> dict[str, Any]:
+    with db_connection() as connection:
+        with connection.cursor() as cursor:
+            cursor.execute(
+                cte
+                + """
+                select
+                    count(*)::integer as total_comments,
+                    count(*) filter (
+                        where sentiment_status = 'DONE'
+                           or emotion_status = 'DONE'
+                    )::integer as analyzed_comment_count
+                from scoped_comments
+                """,
+                params,
+            )
+            summary_row = cursor.fetchone() or (0, 0)
+
+            cursor.execute(
+                cte
+                + """
+                select sentiment, count(*)::integer
+                from scoped_comments
+                where sentiment_status = 'DONE'
+                  and sentiment is not null
+                group by sentiment
+                order by count(*) desc, sentiment asc
+                """,
+                params,
+            )
+            sentiment_distribution = {str(row[0]): int(row[1] or 0) for row in cursor.fetchall()}
+
+            cursor.execute(
+                cte
+                + """
+                select emotion, count(*)::integer
+                from scoped_comments
+                where emotion_status = 'DONE'
+                  and emotion is not null
+                group by emotion
+                order by count(*) desc, emotion asc
+                """,
+                params,
+            )
+            emotion_distribution = {str(row[0]): int(row[1] or 0) for row in cursor.fetchall()}
+
+            cursor.execute(
+                cte
+                + """
+                select
+                    id,
+                    content_id,
+                    username,
+                    comment_text,
+                    sentiment,
+                    emotion
+                from scoped_comments
+                order by
+                    case
+                        when sentiment_status = 'DONE' or emotion_status = 'DONE' then 0
+                        else 1
+                    end,
+                    coalesce(like_count, 0) desc,
+                    processed_at desc nulls last,
+                    commented_at desc nulls last,
+                    id desc
+                limit %s
+                """,
+                (*params, representative_limit),
+            )
+            representatives = [
+                {
+                    "comment_id": int(row[0]),
+                    "content_id": int(row[1]),
+                    "username": row[2],
+                    "text": row[3],
+                    "sentiment": row[4],
+                    "emotion": row[5],
+                }
+                for row in cursor.fetchall()
+            ]
+
+    return {
+        "total_comments": int(summary_row[0] or 0),
+        "analyzed_comment_count": int(summary_row[1] or 0),
+        "sentiment_distribution": sentiment_distribution,
+        "emotion_distribution": emotion_distribution,
+        "representative_comments": representatives,
+    }
+
+
+def _engagement_content_from_row(row: tuple[Any, ...]) -> dict[str, Any]:
+    return {
+        "id": int(row[0]),
+        "platform": row[1],
+        "author_username": row[2],
+        "caption": row[3],
+        "published_at": row[4],
+        "should_enrich": row[5],
+        "skip_reason": row[6],
+        "primary_topic": row[7],
+        "subtopic": row[8],
+        "main_entity": row[9],
+        "main_event": row[10],
+        "location": row[11],
+        "event_date": row[12],
+        "enrichment_status": row[13],
+        "issue_id": row[14],
+        "issue_name": row[15],
+        "issue_scope": row[16],
+        "issue_status": row[17],
+        "issue_assignment_status": row[18],
+        "content_url": row[19] or "",
+        "content_type": row[20],
+        "media_type": row[21],
+        "media_url": row[22],
+        "like_count": row[23],
+        "comment_count": row[24],
+        "share_count": row[25],
+        "view_count": row[26],
+        "repost_count": row[27],
+        "engagement_score": int(row[28] or 0),
+    }
+
+
+def _geo_analytics_cte(
+    filters: GeoAnalyticsFilters,
+    *,
+    start_date: date | None = None,
+    end_date: date | None = None,
+    require_geo_reference: bool = False,
+) -> tuple[str, list[Any]]:
+    clauses = [
+        "g.status in ('MATCHED', 'PARTIAL_MATCH', 'AMBIGUOUS')",
+        "coalesce(g.country, 'Indonesia') = 'Indonesia'",
+        """
+        (
+            g.province_code is not null
+            or g.regency_code is not null
+            or g.district_code is not null
+            or g.village_code is not null
+        )
+        """,
+    ]
+    params: list[Any] = []
+    effective_start = start_date if start_date is not None else filters.start_date
+    effective_end = end_date if end_date is not None else filters.end_date
+    if effective_start is not None:
+        clauses.append("coalesce(c.published_at::timestamptz, g.processed_at) >= %s::date")
+        params.append(effective_start)
+    if effective_end is not None:
+        clauses.append("coalesce(c.published_at::timestamptz, g.processed_at) < (%s::date + interval '1 day')")
+        params.append(effective_end)
+    if filters.platform:
+        clauses.append("c.platform = %s")
+        params.append(filters.platform)
+    if filters.primary_topic:
+        clauses.append("e.primary_topic = %s")
+        params.append(filters.primary_topic)
+    if filters.subtopic:
+        clauses.append("e.subtopic = %s")
+        params.append(filters.subtopic)
+    if filters.issue_id is not None:
+        clauses.append(
+            """
+            exists (
+                select 1
+                from social_content_issue_assignments filter_ass
+                where filter_ass.social_content_id = g.social_content_id
+                  and filter_ass.assignment_status = 'ASSIGNED'
+                  and filter_ass.issue_id = %s
+            )
+            """
+        )
+        params.append(filters.issue_id)
+    if require_geo_reference:
+        clauses.append("g.geo_reference_id is not null")
+
+    return (
+        f"""
+        with filtered_geo as (
+            select
+                g.social_content_id,
+                g.geo_reference_id,
+                g.status,
+                g.canonical_name,
+                g.country,
+                g.province_code,
+                g.province,
+                g.regency_code,
+                g.regency,
+                g.district_code,
+                g.district,
+                g.village_code,
+                g.village,
+                coalesce(c.published_at::timestamptz, g.processed_at) as observed_at,
+                coalesce(c.published_at::timestamptz, g.processed_at)::date as observed_day,
+                c.platform,
+                e.primary_topic,
+                e.subtopic
+            from social_content_geo_normalizations g
+            join social_contents c
+              on c.id = g.social_content_id
+            join social_content_enrichments e
+              on e.id = g.content_enrichment_id
+            where {" and ".join(clauses)}
+        )
+        """,
+        params,
+    )
+
+
+def _geo_region_fields(level: str) -> dict[str, str]:
+    if level not in GEO_REGION_FIELDS:
+        raise ValueError("Unsupported geo region level.")
+    return GEO_REGION_FIELDS[level]
+
+
+def _issue_from_geo_row(row: tuple[Any, ...]) -> dict[str, Any]:
+    return {
+        "id": int(row[1]),
+        "issue_name": row[2],
+        "issue_scope": row[3],
+        "primary_topic": row[4],
+        "subtopic": row[5],
+        "status": row[6],
+        "content_count": int(row[7] or 0),
+        "first_seen_at": row[8],
+        "last_seen_at": row[9],
+        "event_type": row[10],
+        "main_entity": row[11],
+        "related_entities": row[12] or [],
+        "location": row[13],
+        "primary_location": row[14],
+        "locations": row[15] or [],
+        "event_date": row[16],
+        "event_start_date": row[17],
+        "event_end_date": row[18],
+        "canonical_event_summary": row[19],
+        "member_count": int(row[20] or row[7] or 0),
+        "merged_into_issue_id": row[21],
+    }

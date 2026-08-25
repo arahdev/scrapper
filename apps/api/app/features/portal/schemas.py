@@ -38,7 +38,7 @@ class PortalQuery(BaseModel):
 class PortalUnavailableMetric(BaseModel):
     available: bool = False
     status: PortalMetricStatus = "unavailable"
-    reason: str
+    reason: str | None = None
 
 
 class PortalGrowthMetric(PortalUnavailableMetric):
@@ -46,9 +46,21 @@ class PortalGrowthMetric(PortalUnavailableMetric):
     region_code: str | None = None
     current_value: int | float | None = None
     previous_value: int | float | None = None
+    absolute_growth: int | float | None = None
     growth_percent: float | None = None
     velocity: float | None = None
+    velocity_1h: float | None = None
+    velocity_6h: float | None = None
+    velocity_24h: float | None = None
     warning_signal: str | None = None
+    current_period_start: datetime | None = None
+    current_period_end: datetime | None = None
+    previous_period_start: datetime | None = None
+    previous_period_end: datetime | None = None
+
+
+class PortalCountMetric(PortalUnavailableMetric):
+    value: int = 0
 
 
 class PortalIssueListItem(BaseModel):
@@ -97,12 +109,6 @@ class PortalIssueContentItem(BaseModel):
     event_date: date | None = None
 
 
-class PortalIssueDetailResponse(PortalIssueListItem):
-    contents: list[PortalIssueContentItem]
-    analyzed_comment_count: PortalUnavailableMetric
-    conversation: PortalUnavailableMetric
-
-
 class PortalIssueContentsResponse(BaseModel):
     issue_id: int
     items: list[PortalIssueContentItem]
@@ -118,13 +124,19 @@ class PortalRepresentativeComment(BaseModel):
     emotion: str | None = None
 
 
-class PortalIssueConversationResponse(BaseModel):
+class PortalIssueConversationResponse(PortalUnavailableMetric):
     issue_id: int
-    available: bool = False
+    total_comments: int = 0
+    analyzed_comment_count: int = 0
     sentiment_distribution: dict[str, int] = Field(default_factory=dict)
     emotion_distribution: dict[str, int] = Field(default_factory=dict)
     representative_comments: list[PortalRepresentativeComment] = Field(default_factory=list)
-    reason: str
+
+
+class PortalIssueDetailResponse(PortalIssueListItem):
+    contents: list[PortalIssueContentItem]
+    analyzed_comment_count: PortalCountMetric
+    conversation: PortalIssueConversationResponse
 
 
 class PortalContentItem(BaseModel):
@@ -167,16 +179,17 @@ class PortalContentDetail(PortalContentItem):
     share_count: int | None = None
     view_count: int | None = None
     repost_count: int | None = None
+    engagement_score: int | None = None
     processed_at: datetime | None = None
 
 
-class PortalContentCommentResponse(BaseModel):
+class PortalContentCommentResponse(PortalUnavailableMetric):
     content_id: int
-    available: bool = False
+    total_comments: int = 0
+    analyzed_comment_count: int = 0
     items: list[PortalRepresentativeComment] = Field(default_factory=list)
     sentiment_distribution: dict[str, int] = Field(default_factory=dict)
     emotion_distribution: dict[str, int] = Field(default_factory=dict)
-    reason: str
 
 
 class PortalHighEngagementContentsResponse(BaseModel):
@@ -211,7 +224,7 @@ class PortalGeoSummary(BaseModel):
     issue_count: int = 0
     top_province: PortalGeoRegionItem | None = None
     top_regency: PortalGeoRegionItem | None = None
-    fastest_growing_region: PortalUnavailableMetric
+    fastest_growing_region: PortalGrowthMetric
 
 
 class PortalGeoRegionsResponse(BaseModel):
@@ -234,7 +247,7 @@ class PortalGeoRegionIssuesResponse(BaseModel):
 class PortalGeoGrowthResponse(BaseModel):
     available: bool = False
     items: list[PortalGrowthMetric] = Field(default_factory=list)
-    reason: str
+    reason: str | None = None
 
 
 class PortalOverviewResponse(BaseModel):

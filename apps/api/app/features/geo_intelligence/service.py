@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from datetime import UTC, date, datetime
+from datetime import date
 from typing import Any
 
 from fastapi import HTTPException, status
@@ -110,30 +110,6 @@ def list_contents(
     }
 
 
-def list_region_issues(
-    filters: repository.GeoIntelligenceFilterParams,
-    *,
-    level: str,
-    region_code: str,
-    page_size: int,
-) -> dict[str, Any]:
-    payload = list_contents(
-        filters,
-        level=level,
-        region_code=region_code,
-        page=1,
-        page_size=page_size,
-    )
-    items = _aggregate_region_issues(payload.get("items", []))
-    return {
-        "filters": payload["filters"],
-        "level": payload["level"],
-        "region_code": payload["region_code"],
-        "items": items,
-        "total_items": len(items),
-    }
-
-
 def _filters_payload(filters: repository.GeoIntelligenceFilterParams) -> dict[str, object]:
     return {
         "start_date": filters.start_date,
@@ -143,52 +119,6 @@ def _filters_payload(filters: repository.GeoIntelligenceFilterParams) -> dict[st
         "subtopic": filters.subtopic,
         "issue_id": filters.issue_id,
     }
-
-
-def _aggregate_region_issues(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    aggregated: dict[int, dict[str, Any]] = {}
-    for item in items:
-        issue_id = item.get("issue_id")
-        if issue_id is None:
-            continue
-        published_at = item.get("published_at") or _now()
-        current = aggregated.setdefault(
-            int(issue_id),
-            {
-                "id": int(issue_id),
-                "issue_name": item.get("issue_name") or f"Issue #{issue_id}",
-                "issue_scope": item.get("issue_scope") or "REGIONAL",
-                "primary_topic": item.get("primary_topic") or "Uncategorized",
-                "subtopic": item.get("subtopic"),
-                "status": item.get("issue_status") or "ACTIVE",
-                "content_count": 0,
-                "first_seen_at": published_at,
-                "last_seen_at": published_at,
-                "event_type": None,
-                "main_entity": item.get("main_entity"),
-                "related_entities": [],
-                "location": item.get("location"),
-                "primary_location": item.get("location"),
-                "locations": [item["location"]] if item.get("location") else [],
-                "event_date": item.get("event_date"),
-                "event_start_date": None,
-                "event_end_date": None,
-                "canonical_event_summary": item.get("main_event"),
-                "member_count": 0,
-                "merged_into_issue_id": None,
-            },
-        )
-        current["content_count"] += 1
-        current["member_count"] += 1
-        if published_at < current["first_seen_at"]:
-            current["first_seen_at"] = published_at
-        if published_at > current["last_seen_at"]:
-            current["last_seen_at"] = published_at
-    return sorted(aggregated.values(), key=lambda issue: issue["content_count"], reverse=True)
-
-
-def _now() -> datetime:
-    return datetime.now(UTC)
 
 
 def _validate_bbox(
