@@ -1,0 +1,259 @@
+from __future__ import annotations
+
+from datetime import date, datetime
+from typing import Literal
+
+from pydantic import BaseModel, Field
+
+from app.features.analytics.schemas import (
+    AnalyticsBreakdownItem,
+    AnalyticsFilters,
+    AnalyticsKpi,
+    AnalyticsOptions,
+    AnalyticsPoint,
+    EnrichmentCoverage,
+    SourceAccountItem,
+    TopicTrendSeries,
+)
+from app.features.comment_enrichment.schemas import CommentEnrichmentSummary
+from app.features.content_enrichment.schemas import ContentEnrichmentStatus
+from app.features.geo_intelligence.schemas import GeoIntelligenceFilters, GeoRegionLevel
+from app.features.shared.platforms import PlatformName
+
+
+PortalMetricStatus = Literal["available", "unavailable"]
+
+
+class PortalQuery(BaseModel):
+    date_from: date | None = None
+    date_to: date | None = None
+    issue_id: int | None = Field(default=None, ge=1)
+    platform: str | None = Field(default=None, max_length=50)
+    topic: str | None = Field(default=None, max_length=60)
+    entity: str | None = Field(default=None, max_length=180)
+    location: str | None = Field(default=None, max_length=180)
+    search: str | None = Field(default=None, max_length=120)
+
+
+class PortalUnavailableMetric(BaseModel):
+    available: bool = False
+    status: PortalMetricStatus = "unavailable"
+    reason: str
+
+
+class PortalGrowthMetric(PortalUnavailableMetric):
+    issue_id: int | None = None
+    region_code: str | None = None
+    current_value: int | float | None = None
+    previous_value: int | float | None = None
+    growth_percent: float | None = None
+    velocity: float | None = None
+    warning_signal: str | None = None
+
+
+class PortalIssueListItem(BaseModel):
+    id: int
+    issue_name: str
+    issue_scope: str
+    primary_topic: str
+    subtopic: str | None = None
+    status: str
+    content_count: int
+    first_seen_at: datetime
+    last_seen_at: datetime
+    event_type: str | None = None
+    main_entity: str | None = None
+    related_entities: list[str] = Field(default_factory=list)
+    location: str | None = None
+    primary_location: str | None = None
+    locations: list[str] = Field(default_factory=list)
+    event_date: date | None = None
+    event_start_date: date | None = None
+    event_end_date: date | None = None
+    canonical_event_summary: str | None = None
+    member_count: int = 0
+    merged_into_issue_id: int | None = None
+    warning_signal: str | None = None
+    growth: PortalGrowthMetric | None = None
+
+
+class PortalIssueListResponse(BaseModel):
+    items: list[PortalIssueListItem]
+
+
+class PortalIssueContentItem(BaseModel):
+    content_id: int
+    author_username: str | None = None
+    caption: str | None = None
+    published_at: datetime | None = None
+    content_url: str
+    issue_assignment_status: str
+    assigned_at: datetime | None = None
+    primary_topic: str | None = None
+    subtopic: str | None = None
+    main_entity: str | None = None
+    main_event: str | None = None
+    location: str | None = None
+    event_date: date | None = None
+
+
+class PortalIssueDetailResponse(PortalIssueListItem):
+    contents: list[PortalIssueContentItem]
+    analyzed_comment_count: PortalUnavailableMetric
+    conversation: PortalUnavailableMetric
+
+
+class PortalIssueContentsResponse(BaseModel):
+    issue_id: int
+    items: list[PortalIssueContentItem]
+    total_items: int
+
+
+class PortalRepresentativeComment(BaseModel):
+    comment_id: int | None = None
+    content_id: int | None = None
+    username: str | None = None
+    text: str | None = None
+    sentiment: str | None = None
+    emotion: str | None = None
+
+
+class PortalIssueConversationResponse(BaseModel):
+    issue_id: int
+    available: bool = False
+    sentiment_distribution: dict[str, int] = Field(default_factory=dict)
+    emotion_distribution: dict[str, int] = Field(default_factory=dict)
+    representative_comments: list[PortalRepresentativeComment] = Field(default_factory=list)
+    reason: str
+
+
+class PortalContentItem(BaseModel):
+    id: int
+    platform: PlatformName
+    author_username: str | None = None
+    caption: str | None = None
+    published_at: datetime | None = None
+    should_enrich: bool | None = None
+    skip_reason: str | None = None
+    primary_topic: str | None = None
+    subtopic: str | None = None
+    main_entity: str | None = None
+    main_event: str | None = None
+    location: str | None = None
+    event_date: date | None = None
+    enrichment_status: ContentEnrichmentStatus
+    issue_id: int | None = None
+    issue_name: str | None = None
+    issue_scope: str | None = None
+    issue_status: str | None = None
+    issue_assignment_status: str | None = None
+
+
+class PortalContentListResponse(BaseModel):
+    items: list[PortalContentItem]
+    page: int
+    page_size: int
+    total_items: int
+    total_pages: int
+
+
+class PortalContentDetail(PortalContentItem):
+    content_url: str
+    content_type: str | None = None
+    media_type: str | None = None
+    media_url: str | None = None
+    like_count: int | None = None
+    comment_count: int | None = None
+    share_count: int | None = None
+    view_count: int | None = None
+    repost_count: int | None = None
+    processed_at: datetime | None = None
+
+
+class PortalContentCommentResponse(BaseModel):
+    content_id: int
+    available: bool = False
+    items: list[PortalRepresentativeComment] = Field(default_factory=list)
+    sentiment_distribution: dict[str, int] = Field(default_factory=dict)
+    emotion_distribution: dict[str, int] = Field(default_factory=dict)
+    reason: str
+
+
+class PortalHighEngagementContentsResponse(BaseModel):
+    items: list[PortalContentDetail]
+    available: bool
+    reason: str | None = None
+
+
+class PortalGeoRegionItem(BaseModel):
+    region_code: str
+    region_name: str
+    parent_code: str | None = None
+    content_count: int = 0
+    issue_count: int = 0
+    matched_count: int = 0
+    partial_match_count: int = 0
+    ambiguous_count: int = 0
+    latitude: float | None = None
+    longitude: float | None = None
+    boundary_geojson: str | None = None
+    growth: PortalGrowthMetric | None = None
+    top_issue: PortalIssueListItem | None = None
+
+
+class PortalGeoSummary(BaseModel):
+    filters: GeoIntelligenceFilters
+    total_geocoded_content: int = 0
+    matched: int = 0
+    partial_match: int = 0
+    ambiguous: int = 0
+    region_count: int = 0
+    issue_count: int = 0
+    top_province: PortalGeoRegionItem | None = None
+    top_regency: PortalGeoRegionItem | None = None
+    fastest_growing_region: PortalUnavailableMetric
+
+
+class PortalGeoRegionsResponse(BaseModel):
+    filters: GeoIntelligenceFilters
+    level: GeoRegionLevel
+    items: list[PortalGeoRegionItem]
+
+
+class PortalGeoRegionDetailResponse(PortalGeoRegionItem):
+    level: GeoRegionLevel
+
+
+class PortalGeoRegionIssuesResponse(BaseModel):
+    level: GeoRegionLevel
+    region_code: str
+    items: list[PortalIssueListItem]
+    total_items: int
+
+
+class PortalGeoGrowthResponse(BaseModel):
+    available: bool = False
+    items: list[PortalGrowthMetric] = Field(default_factory=list)
+    reason: str
+
+
+class PortalOverviewResponse(BaseModel):
+    filters: AnalyticsFilters
+    options: AnalyticsOptions
+    kpis: list[AnalyticsKpi]
+    content_volume: list[AnalyticsPoint]
+    topic_distribution: list[AnalyticsBreakdownItem]
+    topic_trend: list[TopicTrendSeries]
+    top_entities: list[AnalyticsBreakdownItem]
+    top_locations: list[AnalyticsBreakdownItem]
+    top_sources: list[SourceAccountItem]
+    enrichment_coverage: EnrichmentCoverage
+    engagement_over_time: list[AnalyticsPoint]
+    issues: list[PortalIssueListItem]
+    emerging_issues: list[PortalIssueListItem]
+    top_issues: list[PortalIssueListItem]
+    high_engagement_contents: PortalHighEngagementContentsResponse
+    comment_coverage: CommentEnrichmentSummary
+    geo_summary: PortalGeoSummary
+    geo_regions: list[PortalGeoRegionItem]
+    unavailable_metrics: list[PortalUnavailableMetric] = Field(default_factory=list)

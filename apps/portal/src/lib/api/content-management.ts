@@ -26,11 +26,11 @@ export function listManagedSocialContents(filters: SocialContentManagementFilter
   appendQueryParam(params, "subtopic", filters.subtopic);
   appendQueryParam(params, "keyword", filters.keyword?.trim());
 
-  return request<SocialContentManagementList>(`/content-management/contents?${params.toString()}`);
+  return request<SocialContentManagementList>(`/portal/contents?${params.toString()}`);
 }
 
 export function getManagedSocialContentDetail(contentId: number, platform: PlatformName) {
   return request<SocialContentManagementDetail>(
-    `/content-management/contents/${contentId}?platform=${encodeURIComponent(platform)}`,
+    `/portal/contents/${contentId}?platform=${encodeURIComponent(platform)}`,
   );
 }

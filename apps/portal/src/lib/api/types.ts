@@ -111,6 +111,18 @@ export type AnalyticsOverview = {
   top_sources: SourceAccountItem[];
   enrichment_coverage: EnrichmentCoverage;
   engagement_over_time: AnalyticsPoint[];
+  issues?: SocialIssueListItem[];
+  emerging_issues?: SocialIssueListItem[];
+  top_issues?: SocialIssueListItem[];
+  high_engagement_contents?: {
+    items: SocialContentManagementDetail[];
+    available: boolean;
+    reason?: string | null;
+  };
+  comment_coverage?: CommentEnrichmentSummary;
+  geo_summary?: GeoIntelligenceSummary;
+  geo_regions?: GeoRegionItem[];
+  unavailable_metrics?: Array<{ available: boolean; status: string; reason: string }>;
 };
 
 export type AnalyticsBreakdownResponse = {

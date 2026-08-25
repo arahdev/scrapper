@@ -29,22 +29,24 @@ export type GeoContentsQuery = GeoIntelligenceQuery & {
 };
 
 export function getGeoIntelligenceSummary(query: GeoIntelligenceQuery = {}) {
-  return request<GeoIntelligenceSummary>(`/geo-intelligence/summary${toQueryString(query)}`);
+  return request<GeoIntelligenceSummary>(`/portal/geo/summary${toPortalQueryString(query)}`);
 }
 
 export function getGeoIntelligenceRegions(query: GeoRegionsQuery = {}) {
   const { level = "province", limit = 50, ...filters } = query;
-  return request<GeoRegionsResponse>(`/geo-intelligence/regions${toQueryString({ ...filters, level, limit })}`);
+  return request<GeoRegionsResponse>(`/portal/geo/regions${toPortalQueryString({ ...filters, level, limit })}`);
 }
 
 export function getGeoIntelligencePoints(query: GeoPointsQuery = {}) {
   const { limit = 500, ...filters } = query;
-  return request<GeoPointsResponse>(`/geo-intelligence/points${toQueryString({ ...filters, limit })}`);
+  return request<GeoPointsResponse>(`/portal/geo/points${toPortalQueryString({ ...filters, limit })}`);
 }
 
 export function getGeoIntelligenceContents(query: GeoContentsQuery) {
-  const { page = 1, page_size = 20, ...filters } = query;
-  return request<GeoContentsResponse>(`/geo-intelligence/contents${toQueryString({ ...filters, page, page_size })}`);
+  const { page = 1, page_size = 20, region_code, ...filters } = query;
+  return request<GeoContentsResponse>(
+    `/portal/geo/regions/${encodeURIComponent(region_code)}/contents${toPortalQueryString({ ...filters, page, page_size })}`,
+  );
 }
 
 function toQueryString(query: Record<string, string | number | null | undefined>) {
@@ -57,4 +59,13 @@ function toQueryString(query: Record<string, string | number | null | undefined>
   });
   const serialized = params.toString();
   return serialized ? `?${serialized}` : "";
+}
+
+function toPortalQueryString(query: Record<string, string | number | null | undefined>) {
+  const { start_date, end_date, ...rest } = query;
+  return toQueryString({
+    ...rest,
+    date_from: start_date,
+    date_to: end_date,
+  });
 }

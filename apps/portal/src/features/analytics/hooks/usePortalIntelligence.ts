@@ -1,11 +1,9 @@
 import { useCallback, useEffect, useState } from "react";
 
 import type { AnalyticsQuery } from "@/lib/api/analytics";
-import { getCommentEnrichmentStatistics } from "@/lib/api/comment-enrichment";
-import { listManagedSocialContents } from "@/lib/api/content-management";
 import { getGeoIntelligenceRegions, getGeoIntelligenceSummary } from "@/lib/api/geo-intelligence";
-import { listSocialIssues } from "@/lib/api/issue-detection";
 import type {
+  AnalyticsOverview,
   CommentEnrichmentStatisticsResponse,
   GeoIntelligenceSummary,
   GeoRegionItem,
@@ -37,11 +35,13 @@ const emptyContents: SocialContentManagementList = {
 export function usePortalIntelligence({
   geoIssueId,
   optionsPlatforms,
+  overview,
   query,
   regionLevel,
 }: {
   geoIssueId: number | null;
   optionsPlatforms?: string[];
+  overview: AnalyticsOverview | null;
   query: AnalyticsQuery;
   regionLevel: GeoRegionLevel;
 }) {
@@ -57,11 +57,30 @@ export function usePortalIntelligence({
 
   const load = useCallback(async () => {
     const platform = getDefaultPlatform(query, optionsPlatforms);
-    const { dateFrom, dateTo } = buildDateWindow(query);
-    setState((current) => ({ ...current, error: null, loading: true }));
+    if (!overview) {
+      setState({
+        commentStats: null,
+        contents: emptyContents,
+        error: null,
+        geoRegions: [],
+        geoSummary: null,
+        issues: [],
+        loading: false,
+      });
+      return;
+    }
 
-    const [issuesResult, geoSummaryResult, geoRegionsResult, commentResult, contentsResult] = await Promise.allSettled([
-      listSocialIssues(platform),
+    const baseState = buildStateFromOverview(overview, platform);
+    const needsGeoRefresh = geoIssueId !== null || regionLevel !== "province";
+    if (!needsGeoRefresh) {
+      setState(baseState);
+      return;
+    }
+
+    const { dateFrom, dateTo } = buildDateWindow(query);
+    setState({ ...baseState, error: null, loading: true });
+
+    const [geoSummaryResult, geoRegionsResult] = await Promise.allSettled([
       getGeoIntelligenceSummary({
         end_date: dateTo,
         issue_id: geoIssueId,
@@ -78,33 +97,20 @@ export function usePortalIntelligence({
         primary_topic: query.topic || null,
         start_date: dateFrom,
       }),
-      getCommentEnrichmentStatistics(platform),
-      listManagedSocialContents({
-        keyword: query.search || null,
-        page: 1,
-        page_size: 8,
-        platform,
-        primary_topic: query.topic || null,
-        published_from: dateFrom,
-        published_to: dateTo,
-        should_enrich: true,
-      }),
     ]);
 
-    const errors = [issuesResult, geoSummaryResult, geoRegionsResult, commentResult, contentsResult]
+    const errors = [geoSummaryResult, geoRegionsResult]
       .filter((result): result is PromiseRejectedResult => result.status === "rejected")
       .map((result) => (result.reason instanceof Error ? result.reason.message : "Data portal gagal dimuat."));
 
     setState({
-      commentStats: commentResult.status === "fulfilled" ? commentResult.value : null,
-      contents: contentsResult.status === "fulfilled" ? contentsResult.value : emptyContents,
+      ...baseState,
       error: errors.length ? errors[0] : null,
       geoRegions: geoRegionsResult.status === "fulfilled" ? geoRegionsResult.value.items : [],
       geoSummary: geoSummaryResult.status === "fulfilled" ? geoSummaryResult.value : null,
-      issues: issuesResult.status === "fulfilled" ? issuesResult.value.items : [],
       loading: false,
     });
-  }, [geoIssueId, optionsPlatforms, query, regionLevel]);
+  }, [geoIssueId, optionsPlatforms, overview, query, regionLevel]);
 
   useEffect(() => {
     void load();
@@ -114,5 +120,24 @@ export function usePortalIntelligence({
     ...state,
     platform: getDefaultPlatform(query, optionsPlatforms),
     reload: load,
+  };
+}
+
+function buildStateFromOverview(overview: AnalyticsOverview, platform: string): PortalIntelligenceState {
+  const contents = overview.high_engagement_contents?.items ?? [];
+  return {
+    commentStats: overview.comment_coverage ? { platform, summary: overview.comment_coverage } : null,
+    contents: {
+      items: contents,
+      page: 1,
+      page_size: Math.max(contents.length, 8),
+      total_items: contents.length,
+      total_pages: contents.length ? 1 : 0,
+    },
+    error: null,
+    geoRegions: overview.geo_regions ?? [],
+    geoSummary: overview.geo_summary ?? null,
+    issues: overview.issues ?? overview.emerging_issues ?? overview.top_issues ?? [],
+    loading: false,
   };
 }

@@ -1,0 +1,305 @@
+from __future__ import annotations
+
+from datetime import date
+
+from fastapi import APIRouter, Depends, Query
+
+from app.features.analytics.schemas import (
+    AnalyticsBreakdownResponse,
+    AnalyticsEngagementResponse,
+    AnalyticsSourcesResponse,
+)
+from app.features.comment_enrichment.schemas import CommentEnrichmentStatisticsResponse
+from app.features.geo_intelligence.schemas import GeoContentsResponse, GeoPointsResponse, GeoRegionLevel
+from app.features.portal import service
+from app.features.portal.dependencies import require_portal_user
+from app.features.portal.schemas import (
+    PortalContentCommentResponse,
+    PortalContentDetail,
+    PortalContentListResponse,
+    PortalGeoGrowthResponse,
+    PortalGeoRegionDetailResponse,
+    PortalGeoRegionIssuesResponse,
+    PortalGeoRegionsResponse,
+    PortalGeoSummary,
+    PortalGrowthMetric,
+    PortalHighEngagementContentsResponse,
+    PortalIssueContentsResponse,
+    PortalIssueConversationResponse,
+    PortalIssueDetailResponse,
+    PortalIssueListResponse,
+    PortalOverviewResponse,
+    PortalQuery,
+)
+from app.features.shared.platforms import PlatformName
+from app.features.shared.response import ApiSuccessResponse, STANDARD_ERROR_RESPONSES
+from app.response import success_response
+
+router = APIRouter(
+    prefix="/portal",
+    tags=["portal"],
+    dependencies=[Depends(require_portal_user)],
+    responses=STANDARD_ERROR_RESPONSES,
+)
+
+
+def portal_query(
+    date_from: date | None = Query(default=None),
+    date_to: date | None = Query(default=None),
+    start_date: date | None = Query(default=None),
+    end_date: date | None = Query(default=None),
+    issue_id: int | None = Query(default=None, ge=1),
+    platform: str | None = Query(default=None, max_length=50),
+    topic: str | None = Query(default=None, max_length=60),
+    entity: str | None = Query(default=None, max_length=180),
+    location: str | None = Query(default=None, max_length=180),
+    search: str | None = Query(default=None, max_length=120),
+) -> PortalQuery:
+    return PortalQuery(
+        date_from=date_from or start_date,
+        date_to=date_to or end_date,
+        issue_id=issue_id,
+        platform=platform,
+        topic=topic,
+        entity=entity,
+        location=location,
+        search=search,
+    )
+
+
+@router.get("/overview", response_model=ApiSuccessResponse[PortalOverviewResponse])
+def get_portal_overview(query: PortalQuery = Depends(portal_query)):
+    return success_response(service.get_overview(query), message="Overview portal berhasil diambil.")
+
+
+@router.get("/analytics/sources", response_model=ApiSuccessResponse[AnalyticsSourcesResponse])
+def get_portal_analytics_sources(
+    page: int = Query(default=1, ge=1),
+    page_size: int = Query(default=20, ge=1, le=100),
+    query: PortalQuery = Depends(portal_query),
+):
+    return success_response(
+        service.get_analytics_sources(query, page=page, page_size=page_size),
+        message="Source analytics portal berhasil diambil.",
+    )
+
+
+@router.get("/analytics/engagement", response_model=ApiSuccessResponse[AnalyticsEngagementResponse])
+def get_portal_analytics_engagement(query: PortalQuery = Depends(portal_query)):
+    return success_response(
+        service.get_analytics_engagement(query),
+        message="Engagement analytics portal berhasil diambil.",
+    )
+
+
+@router.get("/analytics/{dimension}", response_model=ApiSuccessResponse[AnalyticsBreakdownResponse])
+def get_portal_analytics_breakdown(
+    dimension: str,
+    page: int = Query(default=1, ge=1),
+    page_size: int = Query(default=20, ge=1, le=100),
+    query: PortalQuery = Depends(portal_query),
+):
+    return success_response(
+        service.get_analytics_breakdown(query, dimension=dimension, page=page, page_size=page_size),
+        message="Breakdown analytics portal berhasil diambil.",
+    )
+
+
+@router.get("/issues", response_model=ApiSuccessResponse[PortalIssueListResponse])
+def list_portal_issues(platform: PlatformName = "instagram", limit: int = Query(default=100, ge=1, le=500)):
+    return success_response(
+        service.list_issues(platform=platform, limit=limit),
+        message="Daftar issue portal berhasil diambil.",
+    )
+
+
+@router.get("/issues/{issue_id}", response_model=ApiSuccessResponse[PortalIssueDetailResponse])
+def get_portal_issue(issue_id: int, platform: PlatformName = "instagram"):
+    return success_response(
+        service.get_issue(issue_id=issue_id, platform=platform),
+        message="Detail issue portal berhasil diambil.",
+    )
+
+
+@router.get("/issues/{issue_id}/contents", response_model=ApiSuccessResponse[PortalIssueContentsResponse])
+def get_portal_issue_contents(issue_id: int, platform: PlatformName = "instagram"):
+    return success_response(
+        service.get_issue_contents(issue_id=issue_id, platform=platform),
+        message="Konten issue portal berhasil diambil.",
+    )
+
+
+@router.get("/issues/{issue_id}/growth", response_model=ApiSuccessResponse[PortalGrowthMetric])
+def get_portal_issue_growth(issue_id: int, platform: PlatformName = "instagram"):
+    return success_response(
+        service.get_issue_growth(issue_id=issue_id, platform=platform),
+        message="Growth issue portal belum tersedia.",
+    )
+
+
+@router.get("/issues/{issue_id}/conversation", response_model=ApiSuccessResponse[PortalIssueConversationResponse])
+def get_portal_issue_conversation(issue_id: int, platform: PlatformName = "instagram"):
+    return success_response(
+        service.get_issue_conversation(issue_id=issue_id, platform=platform),
+        message="Conversation issue portal belum tersedia.",
+    )
+
+
+@router.get("/contents", response_model=ApiSuccessResponse[PortalContentListResponse])
+def list_portal_contents(
+    platform: PlatformName = "instagram",
+    page: int = Query(default=1, ge=1),
+    page_size: int = Query(default=20, ge=1, le=100),
+    published_from: date | None = None,
+    published_to: date | None = None,
+    should_enrich: bool | None = None,
+    skip_reason: str | None = Query(default=None, max_length=60),
+    primary_topic: str | None = Query(default=None, max_length=60),
+    subtopic: str | None = Query(default=None, max_length=60),
+    keyword: str | None = Query(default=None, max_length=200),
+):
+    return success_response(
+        service.list_contents(
+            platform=platform,
+            page=page,
+            page_size=page_size,
+            published_from=published_from,
+            published_to=published_to,
+            should_enrich=should_enrich,
+            skip_reason=skip_reason,
+            primary_topic=primary_topic,
+            subtopic=subtopic,
+            keyword=keyword,
+        ),
+        message="Daftar konten portal berhasil diambil.",
+    )
+
+
+@router.get("/contents/high-engagement", response_model=ApiSuccessResponse[PortalHighEngagementContentsResponse])
+def get_portal_high_engagement_contents(
+    platform: PlatformName = "instagram",
+    page_size: int = Query(default=8, ge=1, le=50),
+):
+    return success_response(
+        service.get_high_engagement_contents(platform=platform, page_size=page_size),
+        message="Konten high-engagement portal belum tersedia sebagai ranking final.",
+    )
+
+
+@router.get("/contents/{content_id}", response_model=ApiSuccessResponse[PortalContentDetail])
+def get_portal_content(content_id: int, platform: PlatformName = "instagram"):
+    return success_response(
+        service.get_content(content_id=content_id, platform=platform),
+        message="Detail konten portal berhasil diambil.",
+    )
+
+
+@router.get("/contents/{content_id}/comments", response_model=ApiSuccessResponse[PortalContentCommentResponse])
+def get_portal_content_comments(content_id: int, platform: PlatformName = "instagram"):
+    return success_response(
+        service.get_content_comments(content_id=content_id, platform=platform),
+        message="Komentar konten portal belum tersedia.",
+    )
+
+
+@router.get("/comment-coverage", response_model=ApiSuccessResponse[CommentEnrichmentStatisticsResponse])
+def get_portal_comment_coverage(platform: PlatformName = "instagram"):
+    return success_response(
+        service.get_comment_coverage(platform=platform),
+        message="Coverage comment enrichment portal berhasil diambil.",
+    )
+
+
+@router.get("/geo/summary", response_model=ApiSuccessResponse[PortalGeoSummary])
+def get_portal_geo_summary(query: PortalQuery = Depends(portal_query)):
+    return success_response(
+        service.get_geo_summary(query),
+        message="Ringkasan geo portal berhasil diambil.",
+    )
+
+
+@router.get("/geo/regions", response_model=ApiSuccessResponse[PortalGeoRegionsResponse])
+def list_portal_geo_regions(
+    level: GeoRegionLevel = Query(default="province"),
+    limit: int = Query(default=50, ge=1, le=100),
+    query: PortalQuery = Depends(portal_query),
+):
+    return success_response(
+        service.list_geo_regions(query, level=level, limit=limit),
+        message="Daftar wilayah portal berhasil diambil.",
+    )
+
+
+@router.get("/geo/regions/{region_code}", response_model=ApiSuccessResponse[PortalGeoRegionDetailResponse])
+def get_portal_geo_region(
+    region_code: str,
+    level: GeoRegionLevel = Query(default="province"),
+    query: PortalQuery = Depends(portal_query),
+):
+    return success_response(
+        service.get_geo_region(query, level=level, region_code=region_code),
+        message="Detail wilayah portal berhasil diambil.",
+    )
+
+
+@router.get("/geo/regions/{region_code}/contents", response_model=ApiSuccessResponse[GeoContentsResponse])
+def list_portal_geo_region_contents(
+    region_code: str,
+    level: GeoRegionLevel = Query(default="province"),
+    page: int = Query(default=1, ge=1),
+    page_size: int = Query(default=20, ge=1, le=100),
+    query: PortalQuery = Depends(portal_query),
+):
+    return success_response(
+        service.list_geo_region_contents(
+            query,
+            level=level,
+            region_code=region_code,
+            page=page,
+            page_size=page_size,
+        ),
+        message="Konten wilayah portal berhasil diambil.",
+    )
+
+
+@router.get("/geo/regions/{region_code}/issues", response_model=ApiSuccessResponse[PortalGeoRegionIssuesResponse])
+def get_portal_geo_region_issues(
+    region_code: str,
+    level: GeoRegionLevel = Query(default="province"),
+    page_size: int = Query(default=100, ge=1, le=100),
+    query: PortalQuery = Depends(portal_query),
+):
+    return success_response(
+        service.get_geo_region_issues(query, level=level, region_code=region_code, page_size=page_size),
+        message="Issue wilayah portal berhasil diambil.",
+    )
+
+
+@router.get("/geo/points", response_model=ApiSuccessResponse[GeoPointsResponse])
+def list_portal_geo_points(
+    limit: int = Query(default=500, ge=1, le=2000),
+    north: float | None = Query(default=None, ge=-90, le=90),
+    south: float | None = Query(default=None, ge=-90, le=90),
+    east: float | None = Query(default=None, ge=-180, le=180),
+    west: float | None = Query(default=None, ge=-180, le=180),
+    query: PortalQuery = Depends(portal_query),
+):
+    return success_response(
+        service.list_geo_points(
+            query,
+            limit=limit,
+            north=north,
+            south=south,
+            east=east,
+            west=west,
+        ),
+        message="Titik geo portal berhasil diambil.",
+    )
+
+
+@router.get("/geo/growth", response_model=ApiSuccessResponse[PortalGeoGrowthResponse])
+def get_portal_geo_growth(query: PortalQuery = Depends(portal_query)):
+    return success_response(
+        service.get_geo_growth(query),
+        message="Growth wilayah portal belum tersedia.",
+    )

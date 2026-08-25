@@ -29,6 +29,7 @@ export default function AnalyticsPortal({ activePath, currentUser, navigate, onL
   const portalData = usePortalIntelligence({
     geoIssueId,
     optionsPlatforms: overview?.options.platforms,
+    overview,
     query,
     regionLevel,
   });

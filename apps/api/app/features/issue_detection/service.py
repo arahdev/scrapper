@@ -40,6 +40,7 @@ from app.repositories.issue_detection_repository import (
     has_do_not_merge_history,
     get_issue_detection_candidate_diagnostics,
     list_active_issues,
+    list_social_issues,
     list_assignment_candidates,
     list_cluster_candidates,
     list_cluster_member_fingerprint_statuses,
@@ -130,6 +131,31 @@ _MERGE_CONFLICT_PENALTIES = {
     "identifying_detail_mismatch": 0.22,
     "subtopic_mismatch_penalty": 0.02,
 }
+
+
+def list_issue_summaries(*, platform: str, assignment_version: str, limit: int) -> list[dict[str, Any]]:
+    safe_limit = max(1, min(limit, 500))
+    return list_social_issues(
+        platform=platform,
+        assignment_version=assignment_version,
+        limit=safe_limit,
+    )
+
+
+def select_recent_issue_summaries(items: list[dict[str, Any]], *, limit: int) -> list[dict[str, Any]]:
+    safe_limit = max(1, min(limit, 500))
+    return sorted(
+        items,
+        key=lambda item: item.get("last_seen_at") or datetime.min.replace(tzinfo=UTC),
+        reverse=True,
+    )[:safe_limit]
+
+
+def select_top_issue_summaries(items: list[dict[str, Any]], *, limit: int) -> list[dict[str, Any]]:
+    safe_limit = max(1, min(limit, 500))
+    return sorted(items, key=lambda item: int(item.get("content_count") or 0), reverse=True)[:safe_limit]
+
+
 _REOPEN_HARD_CONFLICTS = {
     "main_entity_mismatch",
     "location_mismatch",
