@@ -194,7 +194,7 @@ button {
   top: 0;
   z-index: 20;
   height: auto;
-  min-height: 62px;
+  min-height: 72px;
   padding: 0;
   line-height: normal;
   border-bottom: 1px solid var(--line);
@@ -204,19 +204,20 @@ button {
 
 .public-topbar-inner {
   width: min(var(--page-max), calc(100% - 40px));
-  min-height: 62px;
+  min-height: 72px;
   margin: 0 auto;
+  flex-wrap: nowrap !important;
 }
 
 .public-nav {
   display: inline-flex;
   align-items: center;
-  gap: 54px;
+  gap: 24px;
   margin: 0 auto;
 }
 
-.public-topbar a {
-  height: 62px;
+.public-nav a {
+  height: 72px;
   display: inline-flex;
   align-items: center;
   color: #1f2a46;
@@ -225,13 +226,32 @@ button {
   border-bottom: 3px solid transparent;
 }
 
-.public-topbar a.active {
+.public-nav a.active {
   color: var(--blue);
   border-bottom-color: var(--blue);
 }
 
-.public-login-button {
+.public-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
   margin-left: auto;
+}
+
+.public-preview-button,
+.public-login-button {
+  min-height: 44px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 12px;
+  font-weight: 800;
+}
+
+.public-preview-button {
+  color: var(--blue);
+  border-color: #dfe5ff;
+  background: var(--blue-soft);
 }
 
 .hero-section {
@@ -568,12 +588,63 @@ button {
 }
 
 .public-footer {
-  display: flex;
-  justify-content: space-between;
-  gap: 24px;
-  padding: 18px 0 24px;
+  display: grid;
+  justify-items: center;
+  gap: 18px;
+  text-align: center;
+  padding: 28px 0 24px;
   border-top: 1px solid var(--line);
   background: transparent;
+}
+
+.footer-brand,
+.footer-links {
+  min-width: 0;
+}
+
+.footer-brand p.ant-typography {
+  max-width: 560px;
+}
+
+.footer-links {
+  display: flex;
+  justify-content: center;
+  gap: 18px;
+  flex-wrap: wrap;
+}
+
+.footer-links strong {
+  color: var(--text);
+  font-size: 0.82rem;
+}
+
+.footer-links a {
+  color: var(--muted);
+  font-weight: 750;
+  text-decoration: none;
+}
+
+.footer-links a:hover {
+  color: var(--blue);
+}
+
+.footer-bottom {
+  width: 100%;
+  padding-top: 18px;
+  color: var(--muted);
+  font-size: 0.78rem;
+  text-align: center;
+  border-top: 1px solid var(--line-soft);
+}
+
+.footer-bottom a {
+  color: inherit;
+  font-weight: 800;
+  text-decoration: none;
+}
+
+.footer-bottom a:hover {
+  color: var(--blue);
 }
 
 .analytics-app {
@@ -995,19 +1066,16 @@ button {
 
 @media (max-width: 900px) {
   .public-topbar-inner {
-    min-height: auto;
-    padding: 12px 0;
+    min-height: 72px;
+    padding: 0;
   }
 
   .public-nav {
-    order: 3;
-    width: 100%;
-    justify-content: flex-start;
-    gap: 24px;
+    display: none;
   }
 
   .public-login-button {
-    margin-left: auto;
+    margin-left: 0;
   }
 
   .updated-label {
@@ -1026,10 +1094,6 @@ button {
 
   .hero-copy h1.ant-typography {
     font-size: 2.35rem;
-  }
-
-  .public-footer {
-    flex-direction: column;
   }
 
   .analytics-sidebar {
@@ -1099,14 +1163,12 @@ button {
     font-size: 0.92rem;
   }
 
-  .public-login-button {
-    width: 100%;
-    margin-left: 0;
+  .public-actions {
+    margin-left: auto;
   }
 
-  .public-nav {
-    justify-content: space-between;
-    gap: 12px;
+  .public-preview-button {
+    display: none;
   }
 
   .hero-section {
@@ -1132,6 +1194,7 @@ button {
 
 /* Social Intelligence public portal redesign */
 .si-landing {
+  --page-max: 1180px;
   background:
     radial-gradient(circle at 86% 0%, rgba(52, 87, 213, 0.13), transparent 28%),
     linear-gradient(180deg, #fbfcff 0%, #f7f8fb 100%);
@@ -1695,6 +1758,25 @@ button {
   min-height: 210px;
 }
 
+.features {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 16px;
+  margin-top: 30px;
+}
+
+.features > div,
+.process > div {
+  min-width: 0;
+}
+
+.process {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 16px;
+  margin-top: 30px;
+}
+
 .si-feature-card .kpi-icon {
   width: 42px;
   height: 42px;
@@ -1727,8 +1809,10 @@ button {
 }
 
 .si-workspace-card {
+  width: 100%;
   min-width: 0;
   padding: 22px;
+  overflow: hidden;
   border: 1px solid var(--line);
   border-radius: 14px;
   background: #fff;
@@ -1743,12 +1827,13 @@ button {
 
 .si-overview-kpis {
   display: grid;
-  grid-template-columns: repeat(4, 1fr);
+  grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 12px;
   margin: 18px 0;
 }
 
 .si-overview-kpis div {
+  min-width: 0;
   min-height: 104px;
   display: grid;
   align-content: center;
@@ -1771,8 +1856,10 @@ button {
 }
 
 .si-chart-panel {
+  min-width: 0;
   min-height: 230px;
   padding: 16px;
+  overflow: hidden;
   border: 1px solid var(--line);
   border-radius: 13px;
   background: #fff;
@@ -1786,6 +1873,7 @@ button {
   display: grid;
   align-content: start;
   gap: 14px;
+  min-width: 0;
 }
 
 .si-conversation-preview h3.ant-typography {
@@ -1797,6 +1885,7 @@ button {
   margin: 0;
   color: var(--muted);
   line-height: 1.6;
+  overflow-wrap: anywhere;
 }
 
 .si-sentiment-bars {
@@ -1869,17 +1958,19 @@ button {
   background: linear-gradient(135deg, #233f9f, #526ee0);
 }
 
-.si-landing-cta h2.ant-typography,
-.si-landing-cta p.ant-typography {
-  color: #fff;
+.si-landing-cta .ant-typography {
+  color: #fff !important;
 }
 
 .si-landing-cta .eyebrow {
   color: #fff;
 }
 
-.si-landing-cta p.ant-typography {
+.si-landing-cta .ant-typography {
   margin-bottom: 0;
+}
+
+.si-landing-cta .ant-typography:not(h2) {
   opacity: 0.82;
 }
 
@@ -2462,6 +2553,19 @@ button {
 }
 
 @media (max-width: 1080px) {
+  .features,
+  .process {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .si-preview-workspace {
+    grid-template-columns: 1fr;
+  }
+
+  .si-overview-kpis {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
   .si-topbar-inner {
     flex-wrap: wrap;
     padding: 10px 0;
@@ -2569,6 +2673,28 @@ button {
 }
 
 @media (max-width: 620px) {
+  .features,
+  .process {
+    grid-template-columns: 1fr;
+  }
+
+  .si-product-section {
+    padding-right: 14px;
+    padding-left: 14px;
+  }
+
+  .si-workspace-card {
+    padding: 16px;
+  }
+
+  .si-overview-kpis {
+    grid-template-columns: 1fr;
+  }
+
+  .si-sentiment-row {
+    grid-template-columns: 70px minmax(76px, 1fr) 36px;
+  }
+
   .mini-kpis,
   .mini-grid {
     grid-template-columns: 1fr;

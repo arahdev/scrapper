@@ -125,18 +125,20 @@ export default function LandingPage({ isAuthenticated, navigate }: LandingPagePr
             <a href="#process">Cara Kerja</a>
             <a href="#about">Tentang</a>
           </nav>
-          <Button className="public-preview-button" href="#preview">
-            Lihat Platform
-          </Button>
-          <Button className="public-login-button" type="primary" onClick={() => navigate(loginTarget)}>
-            {isAuthenticated ? "Open Portal" : "Masuk dengan Google"}
-          </Button>
+          <div className="public-actions">
+            <Button className="public-preview-button" href="#preview">
+              Lihat Platform
+            </Button>
+            <Button className="public-login-button" type="primary" onClick={() => navigate(loginTarget)}>
+              {isAuthenticated ? "Open Portal" : "Masuk"}
+            </Button>
+          </div>
         </Flex>
       </Layout.Header>
 
       <Layout.Content>
         <section className="hero-section si-hero" id="home">
-          <Row className="hero-row" gutter={[52, 32]} align="middle">
+          <Row className="hero-row" gutter={[{ xs: 0, sm: 0, md: 0, xl: 52 }, 32]} align="middle">
             <Col xs={24} xl={12}>
               <div className="hero-copy">
                 <span className="eyebrow">Social Intelligence</span>
@@ -176,13 +178,13 @@ export default function LandingPage({ isAuthenticated, navigate }: LandingPagePr
           title="Satu portal untuk memahami apa yang sedang terjadi."
           subtitle="Fokus pada insight yang berguna, bukan kompleksitas teknis pipeline di belakangnya."
         >
-          <Row gutter={[16, 16]}>
+          <div className="features">
             {capabilities.map((item) => (
-              <Col key={item.title} xs={24} md={12} xl={6}>
+              <div key={item.title}>
                 <FeatureCard {...item} />
-              </Col>
+              </div>
             ))}
-          </Row>
+          </div>
         </LandingSection>
 
         <LandingSection
@@ -196,7 +198,7 @@ export default function LandingPage({ isAuthenticated, navigate }: LandingPagePr
             <div className="si-workspace-card si-overview-preview">
               <Flex justify="space-between" align="center" gap={12} wrap>
                 <div>
-                  <Typography.Text strong>Intelligence Overview</Typography.Text>
+                  <Typography.Text strong>Intelligence Overview</Typography.Text><br></br>
                   <small>Last 7 Days</small>
                 </div>
                 <Tag>Updated 3 min ago</Tag>
@@ -249,17 +251,17 @@ export default function LandingPage({ isAuthenticated, navigate }: LandingPagePr
           title="Dari percakapan sosial menjadi intelligence."
           subtitle="Pipeline kompleks di belakang layar, pengalaman sederhana di depan pengguna."
         >
-          <Row gutter={[16, 16]}>
+          <div className="process">
             {processSteps.map(([step, title, copy], index) => (
-              <Col key={title} xs={24} md={12} xl={6}>
+              <div key={title}>
                 <Card className="si-process-card">
                   <span>{String(index + 1).padStart(2, "0")} · {step}</span>
                   <Typography.Title level={3}>{title}</Typography.Title>
                   <Typography.Paragraph>{copy}</Typography.Paragraph>
                 </Card>
-              </Col>
+              </div>
             ))}
-          </Row>
+          </div>
         </LandingSection>
 
         <section className="si-landing-cta" id="about">
@@ -275,16 +277,31 @@ export default function LandingPage({ isAuthenticated, navigate }: LandingPagePr
       </Layout.Content>
 
       <Layout.Footer className="public-footer">
-        <div>
+        <div className="footer-brand">
           <button className="brand-button" onClick={() => navigate("/")}>
             <span className="brand-mark">
               <SocialIntelligenceIcon aria-hidden="true" focusable="false" />
             </span>
             <span>Social Intelligence</span>
           </button>
-          <Typography.Paragraph>Early detection, understanding, evidence, and decision support.</Typography.Paragraph>
+          <Typography.Paragraph>
+            Early detection, conversation understanding, geographic context, evidence tracing, and decision support for public
+            social intelligence workflows.
+          </Typography.Paragraph>
         </div>
-        <Typography.Paragraph>Public portal for authorized users.</Typography.Paragraph>
+        <div className="footer-links">
+          <a href="#about">About</a>
+          <a href="mailto:contact@arahdev.com">Contact</a>
+          <a href="#disclaimer">Disclaimer</a>
+          <a href="#privacy-policy">Privacy Policy</a>
+        </div>
+        <div className="footer-bottom">
+          © 2026{" "}
+          <a href="https://arahdev.com/" target="_blank" rel="noreferrer">
+            Arahdev
+          </a>{" "}
+          - All rights reserved.
+        </div>
       </Layout.Footer>
     </Layout>
   );
