@@ -23,7 +23,7 @@ ALL_COMMENT_ENRICHMENT_STEPS: tuple[CommentEnrichmentStep, ...] = (
 
 class CommentEnrichmentRunRequest(BaseModel):
     platform: PlatformName = "instagram"
-    max_items: int = Field(default=300, ge=1, le=5000)
+    max_items: int = Field(default=300, ge=1, le=10000)
     steps: list[CommentEnrichmentStep] = Field(
         default_factory=lambda: list(ALL_COMMENT_ENRICHMENT_STEPS)
     )
