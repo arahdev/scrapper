@@ -6,6 +6,7 @@ from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
 os.environ.setdefault("AUTH_JWT_SECRET", "test-suite-secret-0123456789abcdef")
+os.environ.setdefault("TOTP_ENCRYPTION_KEY", "test-suite-totp-encryption-key-0123456789abcdef")
 os.environ.setdefault("API_CORS_ALLOWED_ORIGINS", "http://localhost:5173")
 
 from app.repositories.target_account_repository import create_social_target_account

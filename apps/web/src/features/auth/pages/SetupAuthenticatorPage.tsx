@@ -1,5 +1,5 @@
 import { FormEvent, useEffect, useState } from "react";
-import { Alert, Button, Card, Flex, Form, Input, QRCode, Spin, Typography } from "antd";
+import { Alert, Button, Card, Flex, Form, Input, Spin, Typography } from "antd";
 
 import type { AuthTotpSetupResponse } from "../../../lib/api";
 
@@ -96,16 +96,18 @@ export default function SetupAuthenticatorPage({
           ) : setup ? (
             <Flex vertical gap={20}>
               <Flex justify="center">
-                <QRCode value={setup.provisioning_uri} size={220} bordered />
+                <img
+                  src={setup.qr_code_data_url}
+                  alt="Authenticator QR code"
+                  width={220}
+                  height={220}
+                  style={{ border: "1px solid #d9d9d9", borderRadius: 8, padding: 12, background: "#fff" }}
+                />
               </Flex>
 
               <Form layout="vertical" onSubmitCapture={(event) => void handleSubmit(event as FormEvent<HTMLFormElement>)}>
                 <Form.Item label="Account">
                   <Input value={setup.account_name || userEmail || ""} readOnly />
-                </Form.Item>
-
-                <Form.Item label="Manual setup key">
-                  <Input value={setup.manual_setup_key} readOnly />
                 </Form.Item>
 
                 <Form.Item label="Kode OTP" htmlFor="totp-setup-code">

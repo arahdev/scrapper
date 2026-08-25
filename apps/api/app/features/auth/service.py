@@ -27,7 +27,9 @@ from app.features.auth.schemas import (
     GoogleLoginRequest,
 )
 from app.features.auth.security import (
+    TotpQrCodeError,
     TotpSecretError,
+    build_totp_qr_code_data_url,
     build_totp_provisioning_uri,
     create_access_token,
     create_two_factor_token,
@@ -249,6 +251,16 @@ def _decrypt_totp_secret_or_error(encrypted_secret: str) -> str:
         ) from exc
 
 
+def _build_totp_qr_code_or_error(provisioning_uri: str) -> str:
+    try:
+        return build_totp_qr_code_data_url(provisioning_uri)
+    except TotpQrCodeError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="QR Authenticator tidak dapat dibuat.",
+        ) from exc
+
+
 def _record_invalid_totp(user: AuthUserResponse, client_ip: str | None) -> None:
     locked_until = record_totp_failure(user.id, client_ip)
     if locked_until:
@@ -267,26 +279,18 @@ def start_totp_setup(user: AuthUserResponse) -> AuthTotpSetupResponse:
             detail="Authenticator sudah aktif untuk user ini.",
         )
 
-    encrypted_secret = state.get("totp_secret")
-    if isinstance(encrypted_secret, str) and encrypted_secret.strip():
-        try:
-            secret = decrypt_totp_secret(encrypted_secret)
-        except TotpSecretError:
-            secret = generate_totp_secret()
-            user_repository.save_user_totp_secret(user.id, encrypt_totp_secret(secret))
-    else:
-        secret = generate_totp_secret()
-        user_repository.save_user_totp_secret(user.id, encrypt_totp_secret(secret))
+    secret = generate_totp_secret()
+    user_repository.save_user_totp_secret(user.id, encrypt_totp_secret(secret))
 
     issuer = settings.auth_totp_issuer.strip()
     account_name = user.email
+    provisioning_uri = build_totp_provisioning_uri(
+        secret=secret,
+        account_name=account_name,
+        issuer=issuer,
+    )
     return AuthTotpSetupResponse(
-        provisioning_uri=build_totp_provisioning_uri(
-            secret=secret,
-            account_name=account_name,
-            issuer=issuer,
-        ),
-        manual_setup_key=secret,
+        qr_code_data_url=_build_totp_qr_code_or_error(provisioning_uri),
         issuer=issuer,
         account_name=account_name,
     )

@@ -32,6 +32,7 @@ class Settings(BaseSettings):
     auth_totp_max_failures: int = 5
     auth_totp_window_minutes: int = 5
     auth_totp_lockout_minutes: int = 10
+    totp_encryption_key: str = ""
     auth_totp_secret_encryption_key: str = ""
     api_cors_allowed_origins: str = ""
     google_oauth_client_id: str = ""
@@ -196,12 +197,18 @@ class Settings(BaseSettings):
         ]
         return urls or [self.instagram_worker_url]
 
+    @property
+    def effective_totp_encryption_key(self) -> str:
+        return self.totp_encryption_key.strip() or self.auth_totp_secret_encryption_key.strip()
+
     @model_validator(mode="after")
     def validate_security_settings(self) -> "Settings":
         invalid_secrets = {
             "",
             "change-me-in-production",
             "replace-with-a-long-random-secret",
+            "replace-with-a-separate-long-random-secret",
+            "set-this-to-a-stable-random-secret-before-starting",
             "set-me",
         }
         if self.auth_jwt_secret.strip() in invalid_secrets:
@@ -240,8 +247,12 @@ class Settings(BaseSettings):
             raise ValueError("AUTH_TOTP_WINDOW_MINUTES minimal 1.")
         if self.auth_totp_lockout_minutes < 1:
             raise ValueError("AUTH_TOTP_LOCKOUT_MINUTES minimal 1.")
-        if self.auth_totp_secret_encryption_key and len(self.auth_totp_secret_encryption_key.strip()) < 16:
-            raise ValueError("AUTH_TOTP_SECRET_ENCRYPTION_KEY minimal 16 karakter jika diisi.")
+        if self.effective_totp_encryption_key in invalid_secrets:
+            raise ValueError(
+                "TOTP_ENCRYPTION_KEY wajib di-set ke secret acak yang stabil sebelum API dijalankan."
+            )
+        if len(self.effective_totp_encryption_key) < 32:
+            raise ValueError("TOTP_ENCRYPTION_KEY minimal 32 karakter jika diisi.")
         if self.google_tokeninfo_timeout_seconds <= 0:
             raise ValueError("GOOGLE_TOKENINFO_TIMEOUT_SECONDS harus lebih besar dari 0.")
         if self.pipeline_auto_interval_hours < 1:

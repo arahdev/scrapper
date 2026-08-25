@@ -53,8 +53,7 @@ export type AuthTwoFactorRequiredResponse = {
 export type AuthLoginResponse = AuthTokenResponse | AuthTwoFactorRequiredResponse;
 
 export type AuthTotpSetupResponse = {
-  provisioning_uri: string;
-  manual_setup_key: string;
+  qr_code_data_url: string;
   issuer: string;
   account_name: string;
 };

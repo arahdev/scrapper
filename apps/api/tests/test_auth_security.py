@@ -3,6 +3,7 @@ from datetime import UTC, datetime, timedelta
 import unittest
 
 os.environ.setdefault("AUTH_JWT_SECRET", "test-suite-secret-0123456789abcdef")
+os.environ.setdefault("TOTP_ENCRYPTION_KEY", "test-suite-totp-encryption-key-0123456789abcdef")
 os.environ.setdefault("API_CORS_ALLOWED_ORIGINS", "http://localhost:5173")
 
 from app.features.auth import security
@@ -55,6 +56,24 @@ class AuthSecurityTests(unittest.TestCase):
         expires_at = security.refresh_token_expires_at()
 
         self.assertGreater(expires_at, datetime.now(UTC) + timedelta(days=1))
+
+    def test_totp_secret_aes_gcm_encrypt_decrypt_round_trip(self) -> None:
+        secret = "JBSWY3DPEHPK3PXP"
+
+        encrypted_secret = security.encrypt_totp_secret(secret)
+
+        self.assertTrue(encrypted_secret.startswith("totp-v2:"))
+        self.assertNotIn(secret, encrypted_secret)
+        self.assertEqual(security.decrypt_totp_secret(encrypted_secret), secret)
+
+    def test_totp_secret_tampering_is_rejected(self) -> None:
+        encrypted_secret = security.encrypt_totp_secret("JBSWY3DPEHPK3PXP")
+        version, nonce, ciphertext = encrypted_secret.split(":", 2)
+        next_first_ciphertext_char = "A" if ciphertext[0] != "A" else "B"
+        tampered_secret = f"{version}:{nonce}:{next_first_ciphertext_char}{ciphertext[1:]}"
+
+        with self.assertRaises(security.TotpSecretError):
+            security.decrypt_totp_secret(tampered_secret)
 
 
 if __name__ == "__main__":
