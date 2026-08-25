@@ -85,9 +85,9 @@ export default function LoginPage({ error, navigate, onGoogleCredential }: Login
             <span>Social Intelligence</span>
           </button>
           <div>
-            <Typography.Title level={1}>Masuk untuk mengakses wawasan yang lebih dalam.</Typography.Title>
+            <Typography.Title level={1}>Understand what matters.</Typography.Title>
             <Typography.Paragraph>
-              Monitor isu secara real-time, pahami percakapan publik, dan ambil keputusan dengan percaya diri.
+              Pantau isu, lokasi, percakapan publik, engagement, dan evidence content dari satu portal yang terhubung langsung dengan pipeline scraper Anda.
             </Typography.Paragraph>
             <div className="si-login-points">
               <span>
@@ -124,8 +124,8 @@ export default function LoginPage({ error, navigate, onGoogleCredential }: Login
                 <Typography.Text className="login-eyebrow">
                   <SafetyOutlined /> SOCIAL INTELLIGENCE
                 </Typography.Text>
-                <Typography.Title level={1}>Masuk untuk mengakses Social Intelligence Portal.</Typography.Title>
-                <Typography.Paragraph>Akses portal hanya tersedia untuk akun yang telah diotorisasi.</Typography.Paragraph>
+                <Typography.Title level={1}>Selamat datang kembali.</Typography.Title>
+                <Typography.Paragraph>Masuk untuk mengakses Social Intelligence Portal dan melanjutkan eksplorasi issue, geographic insight, dan conversation intelligence di dalam tiap issue.</Typography.Paragraph>
               </div>
 
               <Card className="login-provider-card" size="small">

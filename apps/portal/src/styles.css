@@ -1998,7 +1998,10 @@ button {
   justify-content: space-between;
   padding: 52px;
   color: #fff;
-  background: linear-gradient(145deg, #1f3f9d 0%, #3157d5 100%);
+  background:
+    linear-gradient(rgba(0, 0, 0, 0.5), rgba(0, 0, 0, 0.5)),
+    url("./assets/background-login.png") center bottom / cover no-repeat,
+    linear-gradient(145deg, #1f3f9d 0%, #3157d5 100%);
 }
 
 .si-login-brand {
@@ -2012,9 +2015,9 @@ button {
   line-height: 1.1;
 }
 
-.si-login-visual p.ant-typography {
+.si-login-visual .ant-typography:not(h1) {
   max-width: 560px;
-  color: rgba(255, 255, 255, 0.82);
+  color: #fff !important;
   line-height: 1.7;
 }
 
