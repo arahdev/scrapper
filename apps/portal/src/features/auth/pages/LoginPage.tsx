@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { Alert, Button, Card, Flex, Layout, Space, Spin, Typography } from "antd";
 import { ArrowLeftOutlined, CheckCircleOutlined, GoogleOutlined, LineChartOutlined, SafetyOutlined } from "@ant-design/icons";
 
+import SocialIntelligenceIcon from "@/app/SocialIntelligenceIcon";
 import { GOOGLE_CLIENT_ID } from "@/lib/api/client";
 
 type LoginPageProps = {
@@ -78,7 +79,9 @@ export default function LoginPage({ error, navigate, onGoogleCredential }: Login
       <Layout.Content className="si-login-grid">
         <section className="si-login-visual">
           <button className="brand-button si-login-brand" onClick={() => navigate("/")}>
-            <span className="brand-mark">m</span>
+            <span className="brand-mark">
+              <SocialIntelligenceIcon aria-hidden="true" focusable="false" />
+            </span>
             <span>Social Intelligence</span>
           </button>
           <div>

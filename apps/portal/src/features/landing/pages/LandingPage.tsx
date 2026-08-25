@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { Alert, Button, Card, Col, Empty, Flex, Layout, List, Progress, Row, Skeleton, Space, Tag, Typography } from "antd";
+import { Button, Card, Col, Empty, Flex, Layout, List, Progress, Row, Space, Tag, Typography } from "antd";
 import type { ReactNode } from "react";
 import {
   AlertOutlined,
@@ -12,6 +12,7 @@ import {
 } from "@ant-design/icons";
 import ReactECharts from "echarts-for-react";
 
+import SocialIntelligenceIcon from "@/app/SocialIntelligenceIcon";
 import { getPublicLandingSummary } from "@/lib/api/public";
 import type { AnalyticsKpi, AnalyticsPoint, BreakdownItem, EnrichmentCoverage, PublicLandingSummary } from "@/lib/api/types";
 
@@ -44,46 +45,32 @@ const emptySummary: PublicLandingSummary = {
 
 const capabilities = [
   {
-    copy: "Detect emerging issues early with real-time monitoring and trend analysis.",
+    copy: "Temukan issue aktif, issue yang meningkat cepat, timeline kejadian, serta konten yang membentuk percakapan.",
     icon: <AlertOutlined />,
-    title: "Issue Detection",
+    title: "Trending Issues",
   },
   {
-    copy: "See where conversations happen with location insights across Indonesia.",
+    copy: "Lihat wilayah yang paling banyak disebut dan telusuri konteks dari provinsi hingga area yang lebih spesifik.",
     icon: <EnvironmentOutlined />,
-    title: "Geographic Intelligence",
+    title: "Geographic Insight",
   },
   {
-    copy: "Understand public response within each issue through sentiment, themes, and emotion context.",
+    copy: "Pahami sentiment, emotion, discussion themes, dan komentar representatif dalam konteks issue yang sama.",
     icon: <CommentOutlined />,
-    title: "Conversation Intelligence",
+    title: "Issue Conversation Intelligence",
   },
   {
-    copy: "Access top content and source evidence behind every insight.",
+    copy: "Drill down dari angka agregat menuju content sumber dan komentar aktual yang mendukung insight.",
     icon: <FileSearchOutlined />,
-    title: "Content Evidence",
+    title: "Content Intelligence",
   },
-];
-
-const businessValue = [
-  ["Detect Earlier", "Temukan issue sebelum berkembang menjadi krisis."],
-  ["Reduce Manual Monitoring", "Kurangi waktu analis membaca ribuan content secara manual."],
-  ["Understand Public Response", "Ketahui bagaimana audience merespons issue tertentu."],
-  ["Act With Evidence", "Telusuri insight sampai ke content sumber."],
-];
-
-const useCases = [
-  ["Government", "Public issue & policy monitoring"],
-  ["Corporate / Brand", "Reputation & crisis intelligence"],
-  ["PR & Communication", "Media and audience monitoring"],
-  ["Media", "Emerging issue discovery"],
 ];
 
 const processSteps = [
-  ["Collect", "Monitor public content from configured social sources."],
-  ["Understand", "Enrich content with topic, entity, event, and location context."],
-  ["Detect", "Surface issues that are active, emerging, or cooling down."],
-  ["Decide", "Trace insights back to content evidence before taking action."],
+  ["Collect", "Data Collection", "Konten dan komentar dikumpulkan dari target platform berdasarkan konfigurasi crawler."],
+  ["Understand", "AI Enrichment", "Konten diperkaya dengan topic, entity, event, location, sentiment, emotion, dan embedding."],
+  ["Detect", "Issue Intelligence", "Sistem membentuk issue, lifecycle, timeline, serta keterkaitan antar content dan event."],
+  ["Explore", "Insight Portal", "Pengguna mengeksplorasi issue, wilayah, percakapan publik, content, dan comments."],
 ];
 
 export default function LandingPage({ isAuthenticated, navigate }: LandingPageProps) {
@@ -120,7 +107,6 @@ export default function LandingPage({ isAuthenticated, navigate }: LandingPagePr
   }, []);
 
   const data = summary ?? emptySummary;
-  const totalContentKpi = findKpi(data.kpis, "total_content");
   const previewStats = useMemo(() => buildPreviewStats(data), [data]);
 
   return (
@@ -128,16 +114,21 @@ export default function LandingPage({ isAuthenticated, navigate }: LandingPagePr
       <Layout.Header className="public-topbar">
         <Flex className="public-topbar-inner" align="center" gap={24} wrap>
           <button className="brand-button" onClick={() => navigate("/")}>
-            <span className="brand-mark">m</span>
+            <span className="brand-mark">
+              <SocialIntelligenceIcon aria-hidden="true" focusable="false" />
+            </span>
             <span>Social Intelligence</span>
           </button>
           <nav className="public-nav">
-            <a href="#capabilities">Capabilities</a>
-            <a href="#value">Business Value</a>
-            <a href="#use-cases">Use Cases</a>
-            <a href="#process">How It Works</a>
+            <a href="#capabilities">Fitur</a>
+            <a href="#preview">Preview</a>
+            <a href="#process">Cara Kerja</a>
+            <a href="#about">Tentang</a>
           </nav>
-          <Button className="public-login-button" type="primary" icon={<GoogleOutlined />} onClick={() => navigate(loginTarget)}>
+          <Button className="public-preview-button" href="#preview">
+            Lihat Platform
+          </Button>
+          <Button className="public-login-button" type="primary" onClick={() => navigate(loginTarget)}>
             {isAuthenticated ? "Open Portal" : "Masuk dengan Google"}
           </Button>
         </Flex>
@@ -148,76 +139,43 @@ export default function LandingPage({ isAuthenticated, navigate }: LandingPagePr
           <Row className="hero-row" gutter={[52, 32]} align="middle">
             <Col xs={24} xl={12}>
               <div className="hero-copy">
-                <span className="hero-pill">Social media intelligence for faster decisions</span>
-                <Typography.Title>Understand what matters before it becomes bigger.</Typography.Title>
+                <span className="eyebrow">Social Intelligence</span>
+                <Typography.Title>Memahami percakapan publik, dari data menjadi insight.</Typography.Title>
                 <Typography.Paragraph>
-                  Detect emerging issues earlier, understand where conversations are developing, and trace every insight back to the
-                  evidence that supports it.
+                  Pantau isu yang sedang berkembang, lokasi percakapan, respons publik, serta konten yang mendorong engagement dari
+                  berbagai platform sosial.
                 </Typography.Paragraph>
                 <Space size={12} wrap>
                   <Button type="primary" size="large" icon={<GoogleOutlined />} onClick={() => navigate(loginTarget)}>
                     Masuk dengan Google
                   </Button>
-                  <Button size="large" icon={<ArrowRightOutlined />} href="#capabilities">
-                    See Platform
+                  <Button size="large" icon={<ArrowRightOutlined />} href="#preview">
+                    Lihat Preview Portal
                   </Button>
                 </Space>
                 <Typography.Text className="security-note">
-                  <CheckCircleOutlined /> Authorized Google accounts only.
+                  Akses portal memerlukan autentikasi. Login Google sudah terhubung dengan sistem existing.
                 </Typography.Text>
               </div>
             </Col>
             <Col xs={24} xl={12}>
-              <Card className="hero-preview si-product-preview" title="Social Intelligence Portal" extra={<Tag color="blue">Last 7 Days</Tag>}>
-                <Skeleton loading={loading && !summary} active paragraph={{ rows: 8 }}>
-                  {error ? <Alert className="landing-alert" type="warning" showIcon message={error} /> : null}
-                  <Row gutter={[10, 10]}>
-                    {previewStats.map((stat) => (
-                      <Col key={stat.title} xs={24} sm={8}>
-                        <div className="si-preview-kpi">
-                          <span>{stat.title}</span>
-                          <strong>{stat.value}</strong>
-                          <small>{stat.note}</small>
-                        </div>
-                      </Col>
-                    ))}
-                  </Row>
-                  <Row className="preview-grid" gutter={[12, 12]}>
-                    <Col xs={24} md={14}>
-                      <div className="preview-subpanel">
-                        <Flex justify="space-between" align="center">
-                          <Typography.Text strong>Conversation Activity</Typography.Text>
-                          <Tag>Contents</Tag>
-                        </Flex>
-                        <ReactECharts className="mini-chart" option={lineOption(data.content_volume)} />
-                      </div>
-                    </Col>
-                    <Col xs={24} md={10}>
-                      <div className="preview-subpanel">
-                        <Typography.Text strong>Geographic Hotspots</Typography.Text>
-                        <div className="si-mini-map">
-                          <span className="hotspot h1" />
-                          <span className="hotspot h2" />
-                          <span className="hotspot h3" />
-                          <span className="si-map-label l1">Jakarta</span>
-                          <span className="si-map-label l2">NTT</span>
-                        </div>
-                      </div>
-                    </Col>
-                    <Col span={24}>
-                      <div className="preview-subpanel">
-                        <Typography.Text strong>What's Trending Now</Typography.Text>
-                        <TopicBars items={data.topic_distribution.slice(0, 3)} />
-                      </div>
-                    </Col>
-                  </Row>
-                </Skeleton>
-              </Card>
+              <HeroPortalPreview />
             </Col>
           </Row>
         </section>
 
-        <LandingSection id="capabilities" eyebrow="Capabilities" title="A portal built for early detection." subtitle="Issue, geography, conversation, and evidence stay connected in one workflow.">
+        <div className="si-trust-strip">
+          {["Social Media", "AI Enrichment", "Issue Detection", "Geo Intelligence"].map((label) => (
+            <span key={label}>{label}</span>
+          ))}
+        </div>
+
+        <LandingSection
+          id="capabilities"
+          eyebrow="What You Can Discover"
+          title="Satu portal untuk memahami apa yang sedang terjadi."
+          subtitle="Fokus pada insight yang berguna, bukan kompleksitas teknis pipeline di belakangnya."
+        >
           <Row gutter={[16, 16]}>
             {capabilities.map((item) => (
               <Col key={item.title} xs={24} md={12} xl={6}>
@@ -227,38 +185,75 @@ export default function LandingPage({ isAuthenticated, navigate }: LandingPagePr
           </Row>
         </LandingSection>
 
-        <LandingSection id="value" eyebrow="Business Value" title="From monitoring to faster decisions" subtitle="The product value is speed, clarity, and evidence, not just charts.">
-          <Row gutter={[16, 16]}>
-            {businessValue.map(([title, copy]) => (
-              <Col key={title} xs={24} md={12} xl={6}>
-                <Card className="si-value-card">
-                  <Typography.Title level={3}>{title}</Typography.Title>
-                  <Typography.Paragraph>{copy}</Typography.Paragraph>
-                </Card>
-              </Col>
-            ))}
-          </Row>
+        <LandingSection
+          id="preview"
+          className="si-product-section"
+          eyebrow="Product Preview"
+          title="Bukan hanya dashboard. Sebuah intelligence workspace."
+          subtitle="Setiap insight dapat ditelusuri sampai ke issue, content, dan komentar sumber."
+        >
+          <div className="si-preview-workspace">
+            <div className="si-workspace-card si-overview-preview">
+              <Flex justify="space-between" align="center" gap={12} wrap>
+                <div>
+                  <Typography.Text strong>Intelligence Overview</Typography.Text>
+                  <small>Last 7 Days</small>
+                </div>
+                <Tag>Updated 3 min ago</Tag>
+              </Flex>
+              <div className="si-overview-kpis">
+                {previewStats.map((stat) => (
+                  <div key={stat.title}>
+                    <span>{stat.title}</span>
+                    <strong>{stat.value}</strong>
+                    <small>{stat.note}</small>
+                  </div>
+                ))}
+                <div>
+                  <span>Comments Analyzed</span>
+                  <strong>{formatCompact(data.enrichment_coverage.total || 428000)}</strong>
+                  <small>+24%</small>
+                </div>
+              </div>
+              <div className="si-chart-panel">
+                <Flex justify="space-between" align="center">
+                  <Typography.Text strong>Conversation Trend</Typography.Text>
+                  <small>Mentions · Comments · Engagement</small>
+                </Flex>
+                <ReactECharts className="si-preview-chart" option={lineOption(data.content_volume)} />
+              </div>
+            </div>
+
+            <div className="si-workspace-card si-conversation-preview">
+              <Tag>Issue Conversation Intelligence</Tag>
+              <Typography.Title level={3}>Understand public reaction</Typography.Title>
+              <Typography.Paragraph>
+                Tidak hanya mengetahui apa yang sedang ramai, tetapi bagaimana publik meresponsnya.
+              </Typography.Paragraph>
+              <SentimentBars />
+              <div className="si-emotion-tags">
+                <span>Concern 34%</span>
+                <span>Anger 27%</span>
+                <span>Surprise 18%</span>
+              </div>
+              <Button className="full-width" type="primary" ghost onClick={() => navigate(loginTarget)}>
+                Masuk untuk melihat seluruh insight
+              </Button>
+            </div>
+          </div>
         </LandingSection>
 
-        <LandingSection id="use-cases" eyebrow="Use Cases" title="Built for teams that need to know early." subtitle="Use the same evidence-led workflow across public, corporate, and media contexts.">
+        <LandingSection
+          id="process"
+          eyebrow="How It Works"
+          title="Dari percakapan sosial menjadi intelligence."
+          subtitle="Pipeline kompleks di belakang layar, pengalaman sederhana di depan pengguna."
+        >
           <Row gutter={[16, 16]}>
-            {useCases.map(([title, copy]) => (
-              <Col key={title} xs={24} md={12} xl={6}>
-                <Card className="si-use-card">
-                  <Typography.Title level={3}>{title}</Typography.Title>
-                  <Typography.Paragraph>{copy}</Typography.Paragraph>
-                </Card>
-              </Col>
-            ))}
-          </Row>
-        </LandingSection>
-
-        <LandingSection id="process" eyebrow="How It Works" title="Collect. Understand. Detect. Decide." subtitle="A simple operating model for turning public conversation into action.">
-          <Row gutter={[16, 16]}>
-            {processSteps.map(([title, copy], index) => (
+            {processSteps.map(([step, title, copy], index) => (
               <Col key={title} xs={24} md={12} xl={6}>
                 <Card className="si-process-card">
-                  <span>{String(index + 1).padStart(2, "0")}</span>
+                  <span>{String(index + 1).padStart(2, "0")} · {step}</span>
                   <Typography.Title level={3}>{title}</Typography.Title>
                   <Typography.Paragraph>{copy}</Typography.Paragraph>
                 </Card>
@@ -267,12 +262,13 @@ export default function LandingPage({ isAuthenticated, navigate }: LandingPagePr
           </Row>
         </LandingSection>
 
-        <section className="si-landing-cta">
+        <section className="si-landing-cta" id="about">
           <div>
-            <Typography.Title level={2}>Start with the issues that need attention now.</Typography.Title>
-            <Typography.Paragraph>Access is protected by Google OAuth and authorized accounts.</Typography.Paragraph>
+            <span className="eyebrow">Social Intelligence</span>
+            <Typography.Title level={2}>Temukan insight dari percakapan publik.</Typography.Title>
+            <Typography.Paragraph>Masuk dengan akun Google untuk mengakses portal intelligence.</Typography.Paragraph>
           </div>
-          <Button type="primary" size="large" icon={<GoogleOutlined />} onClick={() => navigate(loginTarget)}>
+          <Button size="large" icon={<GoogleOutlined />} onClick={() => navigate(loginTarget)}>
             Masuk dengan Google
           </Button>
         </section>
@@ -281,7 +277,9 @@ export default function LandingPage({ isAuthenticated, navigate }: LandingPagePr
       <Layout.Footer className="public-footer">
         <div>
           <button className="brand-button" onClick={() => navigate("/")}>
-            <span className="brand-mark">m</span>
+            <span className="brand-mark">
+              <SocialIntelligenceIcon aria-hidden="true" focusable="false" />
+            </span>
             <span>Social Intelligence</span>
           </button>
           <Typography.Paragraph>Early detection, understanding, evidence, and decision support.</Typography.Paragraph>
@@ -294,19 +292,21 @@ export default function LandingPage({ isAuthenticated, navigate }: LandingPagePr
 
 function LandingSection({
   children,
+  className,
   eyebrow,
   id,
   subtitle,
   title,
 }: {
   children: ReactNode;
+  className?: string;
   eyebrow: string;
   id: string;
   subtitle: string;
   title: string;
 }) {
   return (
-    <section className="si-landing-section" id={id}>
+    <section className={className ? `si-landing-section ${className}` : "si-landing-section"} id={id}>
       <div className="si-section-heading">
         <span className="eyebrow">{eyebrow}</span>
         <Typography.Title level={2}>{title}</Typography.Title>
@@ -317,6 +317,26 @@ function LandingSection({
   );
 }
 
+function SentimentBars() {
+  return (
+    <div className="si-sentiment-bars">
+      {[
+        ["Positive", "24%", "positive"],
+        ["Neutral", "51%", "neutral"],
+        ["Negative", "25%", "negative"],
+      ].map(([label, value, tone]) => (
+        <div className="si-sentiment-row" key={label}>
+          <span>{label}</span>
+          <div>
+            <i className={tone} style={{ width: value }} />
+          </div>
+          <strong>{value}</strong>
+        </div>
+      ))}
+    </div>
+  );
+}
+
 function FeatureCard({ copy, icon, title }: { copy: string; icon: ReactNode; title: string }) {
   return (
     <Card className="stat-card si-feature-card">
@@ -324,6 +344,86 @@ function FeatureCard({ copy, icon, title }: { copy: string; icon: ReactNode; tit
       <Typography.Title level={3}>{title}</Typography.Title>
       <Typography.Paragraph>{copy}</Typography.Paragraph>
     </Card>
+  );
+}
+
+function HeroPortalPreview() {
+  return (
+    <div className="hero-preview preview-shell">
+      <div className="preview-window">
+        <div className="preview-top" aria-hidden="true">
+          <span />
+          <span />
+          <span />
+        </div>
+        <div className="preview-content">
+          <div className="preview-heading">
+            <div>
+              <div>Overview</div>
+              <strong>Apa yang sedang ramai?</strong>
+            </div>
+            <div className="badge">Last 7 Days</div>
+          </div>
+
+          <div className="mini-kpis">
+            {[
+              ["Active Issues", "37", "+5 new"],
+              ["Contents Monitored", "18.4K", "+18%"],
+              ["Comments Analyzed", "428K", "+24%"],
+            ].map(([label, value, note]) => (
+              <div className="mini-kpi" key={label}>
+                <small>{label}</small>
+                <strong>{value}</strong>
+                <span>{note}</span>
+              </div>
+            ))}
+          </div>
+
+          <div className="mini-grid">
+            <div className="mini-panel">
+              <div className="mini-panel-label">Conversation Trend</div>
+              <svg className="spark" viewBox="0 0 300 90" preserveAspectRatio="none" aria-hidden="true">
+                <defs>
+                  <linearGradient id="landingHeroFillA" x1="0" y1="0" x2="0" y2="1">
+                    <stop offset="0%" stopColor="#3457d5" stopOpacity=".25" />
+                    <stop offset="100%" stopColor="#3457d5" stopOpacity="0" />
+                  </linearGradient>
+                </defs>
+                <path
+                  d="M0 75 C35 62,45 48,75 54 S120 28,145 38 S185 20,210 28 S255 12,300 18 L300 90 L0 90 Z"
+                  fill="url(#landingHeroFillA)"
+                />
+                <path d="M0 75 C35 62,45 48,75 54 S120 28,145 38 S185 20,210 28 S255 12,300 18" fill="none" stroke="#3457d5" strokeWidth="3" />
+              </svg>
+            </div>
+            <div className="mini-panel">
+              <div className="mini-panel-label trending">Trending Issues</div>
+              <div className="issue-row">
+                <span className="issue-bullet" />
+                <div>
+                  <strong>Gempa M7,7 NTT</strong>
+                  <div className="muted">2.8K content · ↑248%</div>
+                </div>
+              </div>
+              <div className="issue-row">
+                <span className="issue-bullet warning" />
+                <div>
+                  <strong>Kebakaran Makassar</strong>
+                  <div className="muted">921 content · ↑84%</div>
+                </div>
+              </div>
+              <div className="issue-row">
+                <span className="issue-bullet success" />
+                <div>
+                  <strong>Paskibraka 2026</strong>
+                  <div className="muted">517 content</div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
   );
 }
 

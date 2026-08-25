@@ -10,6 +10,7 @@ import {
   UnorderedListOutlined,
 } from "@ant-design/icons";
 
+import SocialIntelligenceIcon from "@/app/SocialIntelligenceIcon";
 import type { PortalUser } from "@/lib/api/types";
 
 import { pathFromSection, sectionFromPath, type PortalSection } from "../portalModel";
@@ -59,7 +60,9 @@ export function AnalyticsShell({
       <Layout.Header className="si-topbar">
         <Flex className="si-topbar-inner" align="center" justify="space-between" gap={18}>
           <button className="brand-button si-brand-button" onClick={() => navigate("/")}>
-            <span className="brand-mark">m</span>
+            <span className="brand-mark">
+              <SocialIntelligenceIcon aria-hidden="true" focusable="false" />
+            </span>
             <span>Social Intelligence</span>
           </button>
 

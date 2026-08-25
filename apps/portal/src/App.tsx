@@ -4,6 +4,7 @@ import { Spin } from "antd";
 import AnalyticsPortal from "./features/analytics/pages/AnalyticsPortal";
 import LoginPage from "./features/auth/pages/LoginPage";
 import LandingPage from "./features/landing/pages/LandingPage";
+import SocialIntelligenceIcon from "./app/SocialIntelligenceIcon";
 import { usePortalSession } from "./features/auth/hooks/usePortalSession";
 
 function currentPath() {
@@ -56,7 +57,9 @@ export default function App() {
   if (session.status === "loading") {
     return (
       <main className="portal-loading">
-        <span className="brand-mark">m</span>
+        <span className="brand-mark">
+          <SocialIntelligenceIcon title="Memuat Social Intelligence Portal" />
+        </span>
         <Spin />
       </main>
     );
