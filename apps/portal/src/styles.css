@@ -180,6 +180,25 @@ button {
   padding: 14px !important;
 }
 
+.email-login-section {
+  display: grid;
+  gap: 14px;
+}
+
+.email-login-section > .ant-btn {
+  min-height: 42px;
+  font-weight: 800;
+}
+
+.email-login-form .ant-form-item {
+  margin-bottom: 14px;
+}
+
+.email-login-form .ant-input-affix-wrapper,
+.email-login-form .ant-input {
+  min-height: 42px;
+}
+
 .google-login-slot {
   min-height: 44px;
   display: flex;
@@ -196,6 +215,23 @@ button {
 
 .login-divider {
   margin: 0;
+}
+
+.totp-loading {
+  min-height: 180px;
+  align-items: center;
+}
+
+.totp-qr-code {
+  display: block;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: #fff;
+}
+
+.auth-alert {
+  margin-bottom: 16px;
 }
 
 .public-page {

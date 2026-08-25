@@ -1,6 +1,14 @@
-import { useEffect, useRef, useState } from "react";
-import { Alert, Button, Card, Col, Flex, Layout, Row, Space, Spin, Typography } from "antd";
-import { ArrowLeftOutlined, CheckCircleOutlined, GoogleOutlined, LineChartOutlined, SafetyOutlined } from "@ant-design/icons";
+import { FormEvent, useEffect, useRef, useState } from "react";
+import { Alert, Button, Card, Col, Divider, Flex, Form, Input, Layout, Row, Space, Spin, Typography } from "antd";
+import {
+  ArrowLeftOutlined,
+  CheckCircleOutlined,
+  GoogleOutlined,
+  LineChartOutlined,
+  LockOutlined,
+  MailOutlined,
+  SafetyOutlined,
+} from "@ant-design/icons";
 
 import SocialIntelligenceIcon from "@/app/SocialIntelligenceIcon";
 import { GOOGLE_CLIENT_ID } from "@/lib/api/client";
@@ -8,16 +16,21 @@ import { GOOGLE_CLIENT_ID } from "@/lib/api/client";
 type LoginPageProps = {
   error: string | null;
   navigate: (path: string, options?: { replace?: boolean }) => void;
+  onEmailPassword: (email: string, password: string) => Promise<unknown>;
   onGoogleCredential: (credential: string) => Promise<unknown>;
 };
 
-export default function LoginPage({ error, navigate, onGoogleCredential }: LoginPageProps) {
+export default function LoginPage({ error, navigate, onEmailPassword, onGoogleCredential }: LoginPageProps) {
   const googleButtonRef = useRef<HTMLDivElement | null>(null);
   const googleButtonRenderedRef = useRef(false);
+  const [email, setEmail] = useState("");
+  const [emailLoginVisible, setEmailLoginVisible] = useState(false);
+  const [password, setPassword] = useState("");
   const [googleError, setGoogleError] = useState<string | null>(null);
   const [googleButtonRendered, setGoogleButtonRendered] = useState(false);
   const [googleReady, setGoogleReady] = useState(Boolean(window.google?.accounts?.id));
   const [googleTimedOut, setGoogleTimedOut] = useState(false);
+  const [passwordError, setPasswordError] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
 
   useEffect(() => {
@@ -73,6 +86,22 @@ export default function LoginPage({ error, navigate, onGoogleCredential }: Login
     googleButtonRenderedRef.current = true;
     setGoogleButtonRendered(true);
   }, [googleReady, navigate, onGoogleCredential]);
+
+  async function handleEmailPasswordSubmit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setIsSubmitting(true);
+    setPasswordError(null);
+    setGoogleError(null);
+    try {
+      await onEmailPassword(email, password);
+    } catch (loginError) {
+      setPasswordError(loginError instanceof Error ? loginError.message : "Login email/password gagal.");
+    } finally {
+      setIsSubmitting(false);
+    }
+  }
+
+  const visibleError = passwordError || googleError || error;
 
   return (
     <Layout className="login-page si-login-page">
@@ -137,26 +166,72 @@ export default function LoginPage({ error, navigate, onGoogleCredential }: Login
                     </Typography.Paragraph>
                   </div>
 
-                  <Card className="login-provider-card" size="small">
-                    <Flex align="center" justify="space-between" gap={12}>
-                      <Space>
-                        <GoogleOutlined />
-                        <Typography.Text strong>Continue with Google</Typography.Text>
-                      </Space>
-                      <Typography.Text type="secondary">OAuth 2.0</Typography.Text>
-                    </Flex>
-                    <div ref={googleButtonRef} className="google-login-slot" />
-                    {GOOGLE_CLIENT_ID && !googleButtonRendered ? (
-                      <Flex className="google-login-loading" align="center" gap={10}>
-                        <Spin size="small" />
-                        <Typography.Text type="secondary">Menyiapkan login Google...</Typography.Text>
+                  {GOOGLE_CLIENT_ID ? (
+                    <Card className="login-provider-card" size="small">
+                      <Flex align="center" justify="space-between" gap={12}>
+                        <Space>
+                          <GoogleOutlined />
+                          <Typography.Text strong>Continue with Google</Typography.Text>
+                        </Space>
+                        <Typography.Text type="secondary">OAuth 2.0</Typography.Text>
                       </Flex>
-                    ) : null}
-                  </Card>
-
-                  {!GOOGLE_CLIENT_ID ? (
-                    <Alert type="error" showIcon message="GOOGLE_OAUTH_CLIENT_ID belum tersedia di konfigurasi portal." />
+                      <div ref={googleButtonRef} className="google-login-slot" />
+                      {!googleButtonRendered ? (
+                        <Flex className="google-login-loading" align="center" gap={10}>
+                          <Spin size="small" />
+                          <Typography.Text type="secondary">Menyiapkan login Google...</Typography.Text>
+                        </Flex>
+                      ) : null}
+                    </Card>
                   ) : null}
+
+                  <Divider className="login-divider">atau</Divider>
+
+                  <div className="email-login-section">
+                    {!emailLoginVisible ? (
+                      <Button icon={<MailOutlined />} onClick={() => setEmailLoginVisible(true)} block>
+                        Masuk dengan email
+                      </Button>
+                    ) : (
+                      <Form
+                        className="email-login-form"
+                        layout="vertical"
+                        onSubmitCapture={(event) => void handleEmailPasswordSubmit(event as FormEvent<HTMLFormElement>)}
+                      >
+                        <Form.Item label="Email" htmlFor="portal-login-email">
+                          <Input
+                            id="portal-login-email"
+                            autoComplete="email"
+                            autoFocus
+                            inputMode="email"
+                            placeholder="Masukkan email"
+                            prefix={<MailOutlined />}
+                            type="email"
+                            value={email}
+                            onChange={(event) => setEmail(event.target.value)}
+                            required
+                          />
+                        </Form.Item>
+
+                        <Form.Item label="Password" htmlFor="portal-login-password">
+                          <Input.Password
+                            id="portal-login-password"
+                            autoComplete="current-password"
+                            placeholder="Masukkan password"
+                            prefix={<LockOutlined />}
+                            value={password}
+                            onChange={(event) => setPassword(event.target.value)}
+                            required
+                          />
+                        </Form.Item>
+
+                        <Button type="primary" htmlType="submit" loading={isSubmitting} block>
+                          Login
+                        </Button>
+                      </Form>
+                    )}
+                  </div>
+
                   {googleTimedOut ? (
                     <Alert
                       type="warning"
@@ -164,8 +239,8 @@ export default function LoginPage({ error, navigate, onGoogleCredential }: Login
                       message="Google Identity Services belum siap. Muat ulang halaman jika tombol login belum muncul."
                     />
                   ) : null}
-                  {isSubmitting ? <Alert type="info" showIcon message="Memverifikasi akun Google..." /> : null}
-                  {error || googleError ? <Alert type="error" showIcon message={error || googleError} /> : null}
+                  {isSubmitting ? <Alert type="info" showIcon message="Memverifikasi kredensial..." /> : null}
+                  {visibleError ? <Alert type="error" showIcon message={visibleError} /> : null}
 
                   <Button type="link" icon={<ArrowLeftOutlined />} onClick={() => navigate("/")}>
                     Back to Home
