@@ -31,9 +31,14 @@ class FakeGeoReferenceRepository:
             self._region("34.04.09.2004", "Desa Girikerto", 4, "VILLAGE", "34.04.09"),
             self._region("34.71", "Kota Yogyakarta", 2, "REGENCY_CITY", "34"),
             self._region("18", "Lampung", 1, "PROVINCE", None),
+            self._region("18.10", "Kabupaten Pringsewu", 2, "REGENCY_CITY", "18"),
+            self._region("18.10.07", "Kecamatan Gading Rejo", 3, "DISTRICT", "18.10"),
+            self._region("18.10.07.2001", "Desa Yogyakarta", 4, "VILLAGE", "18.10.07"),
             self._region("18.72", "Kota Metro", 2, "REGENCY_CITY", "18"),
             self._region("18.72.03", "Kecamatan Metro Timur", 3, "DISTRICT", "18.72"),
             self._region("18.72.03.1001", "Kelurahan Yosodadi", 4, "VILLAGE", "18.72.03"),
+            self._region("33", "Jawa Tengah", 1, "PROVINCE", None),
+            self._region("33.23", "Kabupaten Temanggung", 2, "REGENCY_CITY", "33"),
             self._region("32", "Jawa Barat", 1, "PROVINCE", None),
             self._region("32.01", "Kabupaten Bogor", 2, "REGENCY_CITY", "32"),
             self._region("32.01.06", "Kecamatan Cileungsi", 3, "DISTRICT", "32.01"),
@@ -50,6 +55,9 @@ class FakeGeoReferenceRepository:
             self._region("64.02", "Kabupaten Kutai Kartanegara", 2, "REGENCY_CITY", "64"),
             self._region("73", "Sulawesi Selatan", 1, "PROVINCE", None),
             self._region("73.71", "Kota Makassar", 2, "REGENCY_CITY", "73"),
+            self._region("75", "Gorontalo", 1, "PROVINCE", None),
+            self._region("75.02", "Kabupaten Pohuwato", 2, "REGENCY_CITY", "75"),
+            self._region("91", "Papua", 1, "PROVINCE", None),
             self._region("34.04.01", "Kecamatan Depok", 3, "DISTRICT", "34.04"),
         ]
         self.region_by_code = {region.code: region for region in self.regions}
@@ -86,9 +94,14 @@ class FakeGeoReferenceRepository:
             self._osm(GeoType.NATURAL, 3001, "Gunung Bromo", "natural", "35.13", -7.942, 112.953),
             self._osm(GeoType.NATURAL, 3002, "Waduk Jatiluhur", "water", "32.14", -6.526, 107.384),
             self._osm(GeoType.NATURAL, 3003, "Pantai Parangtritis", "natural", "34.02", -8.025, 110.329),
+            self._osm(GeoType.NATURAL, 3004, "Gunung Sumbing", "natural", "33.23", -7.384, 110.070),
+            self._osm(GeoType.NATURAL, 3005, "Gunung Sumbing", "natural", "34.04", -7.628, 110.426),
             self._osm(GeoType.PLACE, 4001, "Kampung Tegal Lempuyangan", "neighbourhood", "34.71", -7.789, 110.375),
             self._osm(GeoType.PLACE, 4002, "Kampung Tegal Lempuyangan", "neighbourhood", "73.71", -5.149, 119.432),
             self._osm(GeoType.PLACE, 4003, "Bundaran Hotel Indonesia", "landmark", "31.73", -6.194, 106.823),
+            self._osm(GeoType.PLACE, 4004, "Perempatan Ketandan", "junction", "18.10.07.2001", -5.365, 104.975),
+            self._osm(GeoType.PLACE, 4005, "Puncak Jaya", "village", "75.02", 0.575, 121.805),
+            self._osm(GeoType.PLACE, 4006, "Bromo", "village", "75.02", 0.595, 121.823),
         ]
         self.osm_region_codes = {feature.osm_id: region_code for feature, region_code in self.osm_features}
 
@@ -551,6 +564,67 @@ class GeoNormalizerTests(unittest.TestCase):
         self.assertEqual(result.status, GeoStatus.PARTIAL_MATCH)
         self.assertIsNone(result.matched_name)
         self.assertEqual(result.regency, "Kabupaten Sleman")
+        self.assertEqual(result.match_method, "ADMIN_CONTEXT_PARTIAL")
+
+    def test_location_context_rejects_osm_exact_outside_yogyakarta(self) -> None:
+        result = self.normalizer.normalize_location(
+            "Perempatan Ketandan",
+            location_context="Yogyakarta",
+            account_geo_context={
+                "city": "Kota Yogyakarta",
+                "province": "DI Yogyakarta",
+                "country": "Indonesia",
+            },
+        )
+
+        self.assertEqual(result.status, GeoStatus.PARTIAL_MATCH)
+        self.assertIsNone(result.matched_name)
+        self.assertEqual(result.province, "Daerah Istimewa Yogyakarta")
+        self.assertEqual(result.regency, "Kota Yogyakarta")
+        self.assertNotEqual(result.province, "Lampung")
+        self.assertEqual(result.match_method, "ADMIN_CONTEXT_PARTIAL")
+
+    def test_location_context_rejects_osm_exact_outside_papua(self) -> None:
+        result = self.normalizer.normalize_location(
+            "Puncak Jaya",
+            location_context="Papua",
+        )
+
+        self.assertEqual(result.status, GeoStatus.PARTIAL_MATCH)
+        self.assertIsNone(result.matched_name)
+        self.assertEqual(result.province, "Papua")
+        self.assertNotEqual(result.province, "Gorontalo")
+        self.assertEqual(result.match_method, "ADMIN_CONTEXT_PARTIAL")
+
+    def test_location_context_beats_account_geo_context_for_natural_feature(self) -> None:
+        result = self.normalizer.normalize_location(
+            "Gunung Sumbing",
+            location_context="Kabupaten Temanggung, Jawa Tengah",
+            account_geo_context={
+                "city": "Kota Yogyakarta",
+                "province": "DI Yogyakarta",
+                "country": "Indonesia",
+            },
+        )
+
+        self.assertEqual(result.status, GeoStatus.MATCHED)
+        self.assertEqual(result.geo_type, GeoType.NATURAL)
+        self.assertEqual(result.matched_name, "Gunung Sumbing")
+        self.assertEqual(result.province, "Jawa Tengah")
+        self.assertEqual(result.regency, "Kabupaten Temanggung")
+        self.assertEqual(result.osm_id, 3004)
+        self.assertNotIn("ACCOUNT_CONTEXT", result.match_method or "")
+
+    def test_location_context_rejects_bromo_osm_candidate_in_other_province(self) -> None:
+        result = self.normalizer.normalize_location(
+            "Bromo",
+            location_context="Jawa Timur",
+        )
+
+        self.assertEqual(result.status, GeoStatus.PARTIAL_MATCH)
+        self.assertIsNone(result.matched_name)
+        self.assertEqual(result.province, "Jawa Timur")
+        self.assertNotEqual(result.province, "Gorontalo")
         self.assertEqual(result.match_method, "ADMIN_CONTEXT_PARTIAL")
 
     def test_bandung_with_jawa_barat_remains_ambiguous(self) -> None:
