@@ -2,6 +2,7 @@ import { FormEvent, useEffect, useState } from "react";
 import { Alert, Button, Card, Flex, Form, Input, Spin, Typography } from "antd";
 
 import type { AuthTotpSetupResponse } from "../../../lib/api";
+import OtpCodeInput from "../components/OtpCodeInput";
 
 const { Paragraph, Text, Title } = Typography;
 
@@ -110,16 +111,12 @@ export default function SetupAuthenticatorPage({
                   <Input value={setup.account_name || userEmail || ""} readOnly />
                 </Form.Item>
 
-                <Form.Item label="Kode OTP" htmlFor="totp-setup-code">
-                  <Input
-                    id="totp-setup-code"
-                    autoComplete="one-time-code"
-                    inputMode="numeric"
-                    maxLength={6}
-                    placeholder="123456"
+                <Form.Item label="Kode OTP" htmlFor="totp-setup-code-1">
+                  <OtpCodeInput
+                    autoFocus
+                    idPrefix="totp-setup-code"
                     value={code}
-                    onChange={(event) => setCode(event.target.value.replace(/\D/g, "").slice(0, 6))}
-                    required
+                    onChange={setCode}
                   />
                 </Form.Item>
 

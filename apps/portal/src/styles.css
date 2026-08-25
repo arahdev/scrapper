@@ -230,6 +230,49 @@ button {
   background: #fff;
 }
 
+.otp-code-input {
+  display: grid;
+  grid-template-columns: repeat(6, 40px);
+  gap: 10px;
+  width: max-content;
+  max-width: 100%;
+  margin: 0 auto;
+}
+
+.otp-code-digit {
+  width: 40px;
+  height: 40px;
+  color: var(--text);
+  font-size: 1rem;
+  font-weight: 700;
+  text-align: center;
+  border: 1px solid #d9e0ec;
+  border-radius: 6px;
+  background: #fff;
+  outline: none;
+  transition:
+    border-color 0.16s ease,
+    box-shadow 0.16s ease;
+}
+
+.otp-code-digit:focus {
+  border-color: var(--blue);
+  box-shadow: 0 0 0 3px rgba(49, 87, 213, 0.14);
+}
+
+@media (max-width: 380px) {
+  .otp-code-input {
+    width: 100%;
+    grid-template-columns: repeat(6, minmax(0, 1fr));
+    gap: 8px;
+  }
+
+  .otp-code-digit {
+    width: 100%;
+    min-width: 0;
+  }
+}
+
 .auth-alert {
   margin-bottom: 16px;
 }
