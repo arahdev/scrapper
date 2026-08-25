@@ -152,6 +152,22 @@ button {
   font-weight: 850;
 }
 
+.login-eyebrow-logo {
+  width: 18px;
+  height: 18px;
+  display: inline-grid;
+  place-items: center;
+  flex: 0 0 auto;
+  color: #2563eb;
+  --si-accent: #06b6d4;
+}
+
+.login-eyebrow-logo svg {
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+
 .login-provider-card {
   border-color: var(--line-soft);
   background: #fbfdff;
@@ -1759,21 +1775,16 @@ button {
 }
 
 .features {
-  display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 16px;
   margin-top: 30px;
 }
 
 .features > div,
 .process > div {
   min-width: 0;
+  display: flex;
 }
 
 .process {
-  display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 16px;
   margin-top: 30px;
 }
 
@@ -1802,10 +1813,12 @@ button {
 }
 
 .si-preview-workspace {
-  display: grid;
-  grid-template-columns: 1.15fr 0.85fr;
-  gap: 20px;
+  align-items: stretch;
   margin-top: 30px;
+}
+
+.si-preview-workspace > div {
+  display: flex;
 }
 
 .si-workspace-card {
@@ -1826,13 +1839,10 @@ button {
 }
 
 .si-overview-kpis {
-  display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 12px;
   margin: 18px 0;
 }
 
-.si-overview-kpis div {
+.si-overview-kpi {
   min-width: 0;
   min-height: 104px;
   display: grid;
@@ -1844,13 +1854,13 @@ button {
   background: var(--surface-soft);
 }
 
-.si-overview-kpis strong {
+.si-overview-kpi strong {
   color: var(--text);
   font-size: 1.45rem;
   line-height: 1.1;
 }
 
-.si-overview-kpis small {
+.si-overview-kpi small {
   color: var(--green);
   font-weight: 750;
 }
@@ -1987,11 +1997,16 @@ button {
 
 .si-login-grid {
   min-height: 100vh;
-  display: grid;
-  grid-template-columns: 1.08fr 0.92fr;
+  margin: 0 !important;
+}
+
+.si-login-visual-col,
+.si-login-panel-col {
+  min-height: 100vh;
 }
 
 .si-login-visual {
+  height: 100%;
   min-height: 100vh;
   display: flex;
   flex-direction: column;
@@ -2556,19 +2571,6 @@ button {
 }
 
 @media (max-width: 1080px) {
-  .features,
-  .process {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-
-  .si-preview-workspace {
-    grid-template-columns: 1fr;
-  }
-
-  .si-overview-kpis {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-
   .si-topbar-inner {
     flex-wrap: wrap;
     padding: 10px 0;
@@ -2584,12 +2586,14 @@ button {
     width: 240px;
   }
 
-  .si-login-grid {
-    grid-template-columns: 1fr;
+  .si-login-panel {
+    min-height: 100vh;
+    padding: 24px;
+    background: #fff;
   }
 
-  .si-login-visual {
-    min-height: 520px;
+  .si-login-card {
+    width: min(100%, 460px);
   }
 }
 
@@ -2676,11 +2680,6 @@ button {
 }
 
 @media (max-width: 620px) {
-  .features,
-  .process {
-    grid-template-columns: 1fr;
-  }
-
   .si-product-section {
     padding-right: 14px;
     padding-left: 14px;
@@ -2688,10 +2687,6 @@ button {
 
   .si-workspace-card {
     padding: 16px;
-  }
-
-  .si-overview-kpis {
-    grid-template-columns: 1fr;
   }
 
   .si-sentiment-row {

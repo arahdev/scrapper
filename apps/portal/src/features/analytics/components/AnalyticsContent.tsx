@@ -666,16 +666,16 @@ function IssueOverviewTab({
         <Typography.Text type="secondary">This summary is deterministic from issue metrics and does not add free-form LLM narrative.</Typography.Text>
       </Card>
       <Row gutter={[10, 10]}>
-        <Col span={12}>
+        <Col xs={24} sm={12}>
           <MetricBlock label="Contents" value={formatCompact(issue.content_count)} />
         </Col>
-        <Col span={12}>
+        <Col xs={24} sm={12}>
           <MetricBlock label="Growth" value={growthUnavailableLabel()} />
         </Col>
-        <Col span={12}>
+        <Col xs={24} sm={12}>
           <MetricBlock label="Reported Comments" value="Unavailable" />
         </Col>
-        <Col span={12}>
+        <Col xs={24} sm={12}>
           <MetricBlock label="Analyzed Comments" value="Unavailable" />
         </Col>
       </Row>
@@ -719,10 +719,10 @@ function IssueConversationTab({ detail }: { detail: SocialIssueDetail | null }) 
         description="The current backend issue detail does not expose issue-scoped sentiment, emotion, themes, representative comments, or analyzed comment counts yet. Global sentiment is intentionally not shown here."
       />
       <Row gutter={[10, 10]}>
-        <Col span={12}>
+        <Col xs={24} sm={12}>
           <MetricBlock label="Eligible Contents" value={formatNumber(eligibleContents)} />
         </Col>
-        <Col span={12}>
+        <Col xs={24} sm={12}>
           <MetricBlock label="Analyzed Comments" value="Unavailable" />
         </Col>
       </Row>
@@ -805,16 +805,16 @@ function ContentDrawer({
             </Descriptions.Item>
           </Descriptions>
           <Row gutter={[10, 10]}>
-            <Col span={12}>
+            <Col xs={24} sm={12}>
               <MetricBlock label="Views" value={formatCompact(detail.view_count)} />
             </Col>
-            <Col span={12}>
+            <Col xs={24} sm={12}>
               <MetricBlock label="Likes / Reactions" value={formatCompact(detail.like_count)} />
             </Col>
-            <Col span={12}>
+            <Col xs={24} sm={12}>
               <MetricBlock label="Reported Comments" value={formatCompact(detail.comment_count)} />
             </Col>
-            <Col span={12}>
+            <Col xs={24} sm={12}>
               <MetricBlock label="Analyzed Comments" value="Unavailable" />
             </Col>
           </Row>
@@ -854,16 +854,16 @@ function RegionInsightDrawer({
             <Typography.Paragraph type="secondary">Locations mentioned or associated with monitored content, not user residence.</Typography.Paragraph>
           </div>
           <Row gutter={[10, 10]}>
-            <Col span={12}>
+            <Col xs={24} sm={12}>
               <MetricBlock label="Geo-linked Contents" value={formatCompact(region.content_count)} />
             </Col>
-            <Col span={12}>
+            <Col xs={24} sm={12}>
               <MetricBlock label="Active Issues" value={formatNumber(region.issue_count)} />
             </Col>
-            <Col span={12}>
+            <Col xs={24} sm={12}>
               <MetricBlock label="Growth" value={growthUnavailableLabel()} />
             </Col>
-            <Col span={12}>
+            <Col xs={24} sm={12}>
               <MetricBlock label="Matched" value={formatCompact(region.matched_count)} />
             </Col>
           </Row>

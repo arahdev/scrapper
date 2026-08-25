@@ -5,7 +5,7 @@ export function DashboardSkeleton() {
     <>
       <Row gutter={[16, 16]} className="kpi-row">
         {Array.from({ length: 5 }).map((_, index) => (
-          <Col key={index} flex="1 1 190px">
+          <Col key={index} xs={24} sm={12} md={8} lg={6} xxl={4}>
             <Card>
               <Skeleton active paragraph={{ rows: 2 }} />
             </Card>

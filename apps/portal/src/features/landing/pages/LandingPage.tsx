@@ -178,13 +178,13 @@ export default function LandingPage({ isAuthenticated, navigate }: LandingPagePr
           title="Satu portal untuk memahami apa yang sedang terjadi."
           subtitle="Fokus pada insight yang berguna, bukan kompleksitas teknis pipeline di belakangnya."
         >
-          <div className="features">
+          <Row className="features" gutter={[16, 16]}>
             {capabilities.map((item) => (
-              <div key={item.title}>
+              <Col key={item.title} xs={24} md={12} lg={6}>
                 <FeatureCard {...item} />
-              </div>
+              </Col>
             ))}
-          </div>
+          </Row>
         </LandingSection>
 
         <LandingSection
@@ -194,8 +194,9 @@ export default function LandingPage({ isAuthenticated, navigate }: LandingPagePr
           title="Bukan hanya dashboard. Sebuah intelligence workspace."
           subtitle="Setiap insight dapat ditelusuri sampai ke issue, content, dan komentar sumber."
         >
-          <div className="si-preview-workspace">
-            <div className="si-workspace-card si-overview-preview">
+          <Row className="si-preview-workspace" gutter={[20, 20]}>
+            <Col xs={24} lg={14}>
+              <div className="si-workspace-card si-overview-preview">
               <Flex justify="space-between" align="center" gap={12} wrap>
                 <div>
                   <Typography.Text strong>Intelligence Overview</Typography.Text><br></br>
@@ -203,20 +204,24 @@ export default function LandingPage({ isAuthenticated, navigate }: LandingPagePr
                 </div>
                 <Tag>Updated 3 min ago</Tag>
               </Flex>
-              <div className="si-overview-kpis">
+              <Row className="si-overview-kpis" gutter={[12, 12]}>
                 {previewStats.map((stat) => (
-                  <div key={stat.title}>
-                    <span>{stat.title}</span>
-                    <strong>{stat.value}</strong>
-                    <small>{stat.note}</small>
-                  </div>
+                  <Col key={stat.title} xs={24} sm={12} xl={6}>
+                    <div className="si-overview-kpi">
+                      <span>{stat.title}</span>
+                      <strong>{stat.value}</strong>
+                      <small>{stat.note}</small>
+                    </div>
+                  </Col>
                 ))}
-                <div>
-                  <span>Comments Analyzed</span>
-                  <strong>{formatCompact(data.enrichment_coverage.total || 428000)}</strong>
-                  <small>+24%</small>
-                </div>
-              </div>
+                <Col xs={24} sm={12} xl={6}>
+                  <div className="si-overview-kpi">
+                    <span>Comments Analyzed</span>
+                    <strong>{formatCompact(data.enrichment_coverage.total || 428000)}</strong>
+                    <small>+24%</small>
+                  </div>
+                </Col>
+              </Row>
               <div className="si-chart-panel">
                 <Flex justify="space-between" align="center">
                   <Typography.Text strong>Conversation Trend</Typography.Text>
@@ -224,9 +229,11 @@ export default function LandingPage({ isAuthenticated, navigate }: LandingPagePr
                 </Flex>
                 <ReactECharts className="si-preview-chart" option={lineOption(data.content_volume)} />
               </div>
-            </div>
+              </div>
+            </Col>
 
-            <div className="si-workspace-card si-conversation-preview">
+            <Col xs={24} lg={10}>
+              <div className="si-workspace-card si-conversation-preview">
               <Tag>Issue Conversation Intelligence</Tag>
               <Typography.Title level={3}>Understand public reaction</Typography.Title>
               <Typography.Paragraph>
@@ -241,8 +248,9 @@ export default function LandingPage({ isAuthenticated, navigate }: LandingPagePr
               <Button className="full-width" type="primary" ghost onClick={() => navigate(loginTarget)}>
                 Masuk untuk melihat seluruh insight
               </Button>
-            </div>
-          </div>
+              </div>
+            </Col>
+          </Row>
         </LandingSection>
 
         <LandingSection
@@ -251,17 +259,17 @@ export default function LandingPage({ isAuthenticated, navigate }: LandingPagePr
           title="Dari percakapan sosial menjadi intelligence."
           subtitle="Pipeline kompleks di belakang layar, pengalaman sederhana di depan pengguna."
         >
-          <div className="process">
+          <Row className="process" gutter={[16, 16]}>
             {processSteps.map(([step, title, copy], index) => (
-              <div key={title}>
+              <Col key={title} xs={24} md={12} lg={6}>
                 <Card className="si-process-card">
                   <span>{String(index + 1).padStart(2, "0")} · {step}</span>
                   <Typography.Title level={3}>{title}</Typography.Title>
                   <Typography.Paragraph>{copy}</Typography.Paragraph>
                 </Card>
-              </div>
+              </Col>
             ))}
-          </div>
+          </Row>
         </LandingSection>
 
         <section className="si-landing-cta" id="about">

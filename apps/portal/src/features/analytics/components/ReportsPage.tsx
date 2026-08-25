@@ -53,7 +53,7 @@ export function ReportsPage({ overview }: { overview: AnalyticsOverview }) {
         }
       >
         <Row gutter={[16, 16]}>
-          <Col xs={24} lg={12}>
+          <Col xs={24} md={12}>
             <Descriptions column={1} size="small" bordered>
               <Descriptions.Item label="Periode">
                 {formatShortDate(overview.filters.date_from)} - {formatShortDate(overview.filters.date_to)}
@@ -64,7 +64,7 @@ export function ReportsPage({ overview }: { overview: AnalyticsOverview }) {
               <Descriptions.Item label="Total Engagement">{formatNumber(kpis.total_engagement ?? 0)}</Descriptions.Item>
             </Descriptions>
           </Col>
-          <Col xs={24} lg={12}>
+          <Col xs={24} md={12}>
             <Typography.Paragraph className="report-summary">
               Topik terbesar pada filter ini adalah{" "}
               <strong>{formatLabel(overview.topic_distribution[0]?.label ?? "Tidak diketahui")}</strong> dengan distribusi{" "}
@@ -77,7 +77,7 @@ export function ReportsPage({ overview }: { overview: AnalyticsOverview }) {
       </Card>
 
       <Row gutter={[16, 16]}>
-        <Col xs={24} lg={12}>
+        <Col xs={24} md={12}>
           <Card title="Distribusi Topik" className="page-card">
             <Table
               rowKey="label"
@@ -92,7 +92,7 @@ export function ReportsPage({ overview }: { overview: AnalyticsOverview }) {
             />
           </Card>
         </Col>
-        <Col xs={24} lg={12}>
+        <Col xs={24} md={12}>
           <Card title="Top Entities" className="page-card">
             <Table
               rowKey="label"

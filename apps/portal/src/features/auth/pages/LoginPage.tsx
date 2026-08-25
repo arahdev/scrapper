@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { Alert, Button, Card, Flex, Layout, Space, Spin, Typography } from "antd";
+import { Alert, Button, Card, Col, Flex, Layout, Row, Space, Spin, Typography } from "antd";
 import { ArrowLeftOutlined, CheckCircleOutlined, GoogleOutlined, LineChartOutlined, SafetyOutlined } from "@ant-design/icons";
 
 import SocialIntelligenceIcon from "@/app/SocialIntelligenceIcon";
@@ -76,94 +76,105 @@ export default function LoginPage({ error, navigate, onGoogleCredential }: Login
 
   return (
     <Layout className="login-page si-login-page">
-      <Layout.Content className="si-login-grid">
-        <section className="si-login-visual">
-          <button className="brand-button si-login-brand" onClick={() => navigate("/")}>
-            <span className="brand-mark">
-              <SocialIntelligenceIcon aria-hidden="true" focusable="false" />
-            </span>
-            <span>Social Intelligence</span>
-          </button>
-          <div>
-            <Typography.Title level={1}>Understand what matters.</Typography.Title>
-            <Typography.Paragraph>
-              Pantau isu, lokasi, percakapan publik, engagement, dan evidence content dari satu portal yang terhubung langsung dengan pipeline scraper Anda.
-            </Typography.Paragraph>
-            <div className="si-login-points">
-              <span>
-                <SafetyOutlined /> Authorized access
-              </span>
-              <span>
-                <LineChartOutlined /> Real-time monitoring
-              </span>
-              <span>
-                <CheckCircleOutlined /> Evidence-led insights
-              </span>
-            </div>
-          </div>
-          <div className="si-login-preview">
-            <div>
-              <span>Active Issues</span>
-              <strong>23</strong>
-            </div>
-            <div>
-              <span>Comments Analyzed</span>
-              <strong>48.7K</strong>
-            </div>
-            <div>
-              <span>Geo Hotspots</span>
-              <strong>34</strong>
-            </div>
-          </div>
-        </section>
-
-        <section className="login-content si-login-panel">
-          <Card className="login-card si-login-card">
-            <Space direction="vertical" size={20} className="full-width">
-              <div className="login-heading">
-                <Typography.Text className="login-eyebrow">
-                  <SafetyOutlined /> SOCIAL INTELLIGENCE
-                </Typography.Text>
-                <Typography.Title level={1}>Selamat datang kembali.</Typography.Title>
-                <Typography.Paragraph>Masuk untuk mengakses Social Intelligence Portal dan melanjutkan eksplorasi issue, geographic insight, dan conversation intelligence di dalam tiap issue.</Typography.Paragraph>
+      <Layout.Content>
+        <Row className="si-login-grid">
+          <Col xs={0} lg={13} className="si-login-visual-col">
+            <section className="si-login-visual">
+              <button className="brand-button si-login-brand" onClick={() => navigate("/")}>
+                <span className="brand-mark">
+                  <SocialIntelligenceIcon aria-hidden="true" focusable="false" />
+                </span>
+                <span>Social Intelligence</span>
+              </button>
+              <div>
+                <Typography.Title level={1}>Understand what matters.</Typography.Title>
+                <Typography.Paragraph>
+                  Pantau isu, lokasi, percakapan publik, engagement, dan evidence content dari satu portal yang terhubung langsung dengan pipeline scraper Anda.
+                </Typography.Paragraph>
+                <div className="si-login-points">
+                  <span>
+                    <SafetyOutlined /> Authorized access
+                  </span>
+                  <span>
+                    <LineChartOutlined /> Real-time monitoring
+                  </span>
+                  <span>
+                    <CheckCircleOutlined /> Evidence-led insights
+                  </span>
+                </div>
               </div>
+              <div className="si-login-preview">
+                <div>
+                  <span>Active Issues</span>
+                  <strong>23</strong>
+                </div>
+                <div>
+                  <span>Comments Analyzed</span>
+                  <strong>48.7K</strong>
+                </div>
+                <div>
+                  <span>Geo Hotspots</span>
+                  <strong>34</strong>
+                </div>
+              </div>
+            </section>
+          </Col>
 
-              <Card className="login-provider-card" size="small">
-                <Flex align="center" justify="space-between" gap={12}>
-                  <Space>
-                    <GoogleOutlined />
-                    <Typography.Text strong>Continue with Google</Typography.Text>
-                  </Space>
-                  <Typography.Text type="secondary">OAuth 2.0</Typography.Text>
-                </Flex>
-                <div ref={googleButtonRef} className="google-login-slot" />
-                {GOOGLE_CLIENT_ID && !googleButtonRendered ? (
-                  <Flex className="google-login-loading" align="center" gap={10}>
-                    <Spin size="small" />
-                    <Typography.Text type="secondary">Menyiapkan login Google...</Typography.Text>
-                  </Flex>
-                ) : null}
+          <Col xs={24} lg={11} className="si-login-panel-col">
+            <section className="login-content si-login-panel">
+              <Card className="login-card si-login-card">
+                <Space direction="vertical" size={20} className="full-width">
+                  <div className="login-heading">
+                    <Typography.Text className="login-eyebrow">
+                      <span className="login-eyebrow-logo">
+                        <SocialIntelligenceIcon aria-hidden="true" focusable="false" />
+                      </span>
+                      SOCIAL INTELLIGENCE
+                    </Typography.Text>
+                    <Typography.Title level={1}>Selamat datang kembali.</Typography.Title>
+                    <Typography.Paragraph>
+                      Masuk untuk mengakses Social Intelligence Portal dan melanjutkan eksplorasi issue, geographic insight, dan conversation intelligence di dalam tiap issue.
+                    </Typography.Paragraph>
+                  </div>
+
+                  <Card className="login-provider-card" size="small">
+                    <Flex align="center" justify="space-between" gap={12}>
+                      <Space>
+                        <GoogleOutlined />
+                        <Typography.Text strong>Continue with Google</Typography.Text>
+                      </Space>
+                      <Typography.Text type="secondary">OAuth 2.0</Typography.Text>
+                    </Flex>
+                    <div ref={googleButtonRef} className="google-login-slot" />
+                    {GOOGLE_CLIENT_ID && !googleButtonRendered ? (
+                      <Flex className="google-login-loading" align="center" gap={10}>
+                        <Spin size="small" />
+                        <Typography.Text type="secondary">Menyiapkan login Google...</Typography.Text>
+                      </Flex>
+                    ) : null}
+                  </Card>
+
+                  {!GOOGLE_CLIENT_ID ? (
+                    <Alert type="error" showIcon message="GOOGLE_OAUTH_CLIENT_ID belum tersedia di konfigurasi portal." />
+                  ) : null}
+                  {googleTimedOut ? (
+                    <Alert
+                      type="warning"
+                      showIcon
+                      message="Google Identity Services belum siap. Muat ulang halaman jika tombol login belum muncul."
+                    />
+                  ) : null}
+                  {isSubmitting ? <Alert type="info" showIcon message="Memverifikasi akun Google..." /> : null}
+                  {error || googleError ? <Alert type="error" showIcon message={error || googleError} /> : null}
+
+                  <Button type="link" icon={<ArrowLeftOutlined />} onClick={() => navigate("/")}>
+                    Back to Home
+                  </Button>
+                </Space>
               </Card>
-
-              {!GOOGLE_CLIENT_ID ? (
-                <Alert type="error" showIcon message="GOOGLE_OAUTH_CLIENT_ID belum tersedia di konfigurasi portal." />
-              ) : null}
-              {googleTimedOut ? (
-                <Alert
-                  type="warning"
-                  showIcon
-                  message="Google Identity Services belum siap. Muat ulang halaman jika tombol login belum muncul."
-                />
-              ) : null}
-              {isSubmitting ? <Alert type="info" showIcon message="Memverifikasi akun Google..." /> : null}
-              {error || googleError ? <Alert type="error" showIcon message={error || googleError} /> : null}
-
-              <Button type="link" icon={<ArrowLeftOutlined />} onClick={() => navigate("/")}>
-                Back to Home
-              </Button>
-            </Space>
-          </Card>
-        </section>
+            </section>
+          </Col>
+        </Row>
       </Layout.Content>
     </Layout>
   );
