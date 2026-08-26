@@ -1,4 +1,4 @@
-import { request } from "./client";
+import { getStoredRefreshToken, request } from "./client";
 import type { AuthLoginResponse, AuthTokenResponse, AuthTotpSetupResponse, PortalUser } from "./types";
 
 type EmailPasswordLoginPayload = {
@@ -11,8 +11,13 @@ export function getCurrentUser() {
 }
 
 export function refreshSession() {
+  const refreshToken = getStoredRefreshToken();
   return request<AuthTokenResponse>("/auth/refresh", {
     method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify({ refresh_token: refreshToken }),
   });
 }
 
@@ -44,30 +49,47 @@ function twoFactorHeaders(twoFactorToken: string) {
 }
 
 export function startTotpSetup(twoFactorToken: string) {
-  return request<AuthTotpSetupResponse>("/auth/totp/setup", {
-    method: "POST",
-    headers: twoFactorHeaders(twoFactorToken),
-  });
+  return request<AuthTotpSetupResponse>(
+    "/auth/totp/setup",
+    {
+      method: "POST",
+      headers: twoFactorHeaders(twoFactorToken),
+    },
+    { retryOnAuthError: false },
+  );
 }
 
 export function verifyTotpSetup(twoFactorToken: string, code: string) {
-  return request<AuthTokenResponse>("/auth/totp/setup/verify", {
-    method: "POST",
-    headers: twoFactorHeaders(twoFactorToken),
-    body: JSON.stringify({ code }),
-  });
+  return request<AuthTokenResponse>(
+    "/auth/totp/setup/verify",
+    {
+      method: "POST",
+      headers: twoFactorHeaders(twoFactorToken),
+      body: JSON.stringify({ code }),
+    },
+    { retryOnAuthError: false },
+  );
 }
 
 export function verifyTotpLogin(twoFactorToken: string, code: string) {
-  return request<AuthTokenResponse>("/auth/totp/verify", {
-    method: "POST",
-    headers: twoFactorHeaders(twoFactorToken),
-    body: JSON.stringify({ code }),
-  });
+  return request<AuthTokenResponse>(
+    "/auth/totp/verify",
+    {
+      method: "POST",
+      headers: twoFactorHeaders(twoFactorToken),
+      body: JSON.stringify({ code }),
+    },
+    { retryOnAuthError: false },
+  );
 }
 
 export function logout() {
+  const refreshToken = getStoredRefreshToken();
   return request<{ logged_out: boolean }>("/auth/logout", {
     method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify({ refresh_token: refreshToken }),
   });
 }

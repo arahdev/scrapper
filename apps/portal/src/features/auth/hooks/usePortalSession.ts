@@ -9,6 +9,7 @@ import {
   verifyTotpLogin,
   verifyTotpSetup,
 } from "@/lib/api/auth";
+import { clearStoredAuthTokens, persistAuthSession } from "@/lib/api/client";
 import type {
   AuthLoginResponse,
   AuthTotpSetupResponse,
@@ -91,6 +92,7 @@ export function usePortalSession() {
     } catch {
       try {
         const refreshed = await refreshSession();
+        persistAuthSession(refreshed);
         clearStoredTwoFactorChallenge();
         setTwoFactorChallenge(null);
         setUser(refreshed.user);
@@ -104,6 +106,7 @@ export function usePortalSession() {
           setStatus(statusForChallenge(storedChallenge.challenge));
           return storedChallenge.user;
         }
+        clearStoredAuthTokens();
         setUser(null);
         setStatus("unauthenticated");
         return null;
@@ -115,9 +118,10 @@ export function usePortalSession() {
     void loadSession();
   }, [loadSession]);
 
-  const completeAuthSession = useCallback((response: { access_token: string; user: PortalUser }) => {
+  const completeAuthSession = useCallback((response: { access_token: string; refresh_token?: string | null; user: PortalUser }) => {
     clearStoredTwoFactorChallenge();
     setTwoFactorChallenge(null);
+    persistAuthSession(response);
     setUser(response.user);
     setStatus("authenticated");
     setError(null);
@@ -132,6 +136,7 @@ export function usePortalSession() {
       return completeAuthSession(response);
     } catch (sessionError) {
       const message = sessionError instanceof Error ? sessionError.message : "Login Google gagal.";
+      clearStoredAuthTokens();
       setError(message);
       setUser(null);
       setStatus("unauthenticated");
@@ -144,6 +149,7 @@ export function usePortalSession() {
     try {
       const response = await loginWithEmailPassword({ email, password });
       if (isTwoFactorRequiredResponse(response)) {
+        clearStoredAuthTokens();
         persistTwoFactorChallenge(response);
         setTwoFactorChallenge(response);
         setUser(response.user);
@@ -153,6 +159,7 @@ export function usePortalSession() {
       return completeAuthSession(response);
     } catch (sessionError) {
       const message = sessionError instanceof Error ? sessionError.message : "Login email/password gagal.";
+      clearStoredAuthTokens();
       clearStoredTwoFactorChallenge();
       setTwoFactorChallenge(null);
       setError(message);
@@ -191,6 +198,7 @@ export function usePortalSession() {
     try {
       await logout();
     } finally {
+      clearStoredAuthTokens();
       clearStoredTwoFactorChallenge();
       setTwoFactorChallenge(null);
       setUser(null);
