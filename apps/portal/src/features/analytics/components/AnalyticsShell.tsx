@@ -1,12 +1,11 @@
 import { useState, type ReactNode } from "react";
-import { Avatar, Button, Descriptions, Drawer, Dropdown, Flex, Input, Layout, Modal, Typography } from "antd";
+import { Avatar, Button, Descriptions, Drawer, Dropdown, Flex, Layout, Modal, Typography } from "antd";
 import {
   EnvironmentOutlined,
   HomeOutlined,
   LogoutOutlined,
   MenuOutlined,
   ReloadOutlined,
-  SearchOutlined,
   SettingOutlined,
   UnorderedListOutlined,
 } from "@ant-design/icons";
@@ -36,9 +35,7 @@ export function AnalyticsShell({
   logoutLoading,
   navigate,
   onLogout,
-  onSearchChange,
   pageTitle,
-  search,
 }: {
   activePath: string;
   children: ReactNode;
@@ -46,9 +43,7 @@ export function AnalyticsShell({
   logoutLoading: boolean;
   navigate: Navigate;
   onLogout: () => void;
-  onSearchChange: (value: string) => void;
   pageTitle: string;
-  search: string;
 }) {
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
@@ -160,15 +155,6 @@ export function AnalyticsShell({
               Early detection, geographic context, audience response, and evidence in one public portal.
             </Typography.Text>
           </div>
-          <Input
-            className="analytics-search si-mobile-search"
-            prefix={<SearchOutlined />}
-            placeholder="Search issues, entities, locations..."
-            value={search}
-            onChange={(event) => onSearchChange(event.target.value)}
-            onPressEnter={(event) => onSearchChange(event.currentTarget.value)}
-            allowClear
-          />
         </Flex>
 
         {children}

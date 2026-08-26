@@ -932,12 +932,6 @@ button {
   line-height: 1.2;
 }
 
-.analytics-search {
-  width: min(420px, 100%);
-  min-width: 280px;
-  flex: 1 1 320px;
-}
-
 .updated-label {
   margin-left: auto;
   display: inline-flex;
@@ -946,30 +940,6 @@ button {
   color: var(--muted);
   font-weight: 750;
   white-space: nowrap;
-}
-
-.filter-card {
-  margin: 18px 0 20px;
-  box-shadow: none !important;
-}
-
-.filter-card .ant-card-body {
-  padding: 15px 16px !important;
-}
-
-.filter-select {
-  display: grid;
-  gap: 6px;
-}
-
-.filter-select > span {
-  color: var(--muted);
-  font-size: 0.76rem;
-  font-weight: 850;
-}
-
-.filter-select .ant-select {
-  width: 100%;
 }
 
 .kpi-row {
@@ -1281,11 +1251,6 @@ button {
 
   .analytics-content {
     padding: 18px 14px 30px;
-  }
-
-  .analytics-search {
-    width: 100%;
-    min-width: 100%;
   }
 
   .updated-label {
@@ -2313,10 +2278,6 @@ button {
   width: 300px;
 }
 
-.si-mobile-search {
-  display: none;
-}
-
 .si-mobile-tabs {
   display: none;
 }
@@ -2679,10 +2640,6 @@ button {
   font-weight: 900;
 }
 
-.si-issue-filter {
-  min-width: 260px;
-}
-
 .si-drawer .ant-drawer-header {
   border-bottom-color: var(--line);
 }
@@ -2821,11 +2778,6 @@ button {
     display: inline-grid;
   }
 
-  .si-mobile-search {
-    display: block;
-    width: 100%;
-  }
-
   .si-mobile-tabs {
     position: sticky;
     top: 68px;
@@ -2928,10 +2880,6 @@ button {
 
   .si-login-panel {
     padding: 22px;
-  }
-
-  .si-issue-filter {
-    min-width: 100%;
   }
 
   .si-evidence-row {

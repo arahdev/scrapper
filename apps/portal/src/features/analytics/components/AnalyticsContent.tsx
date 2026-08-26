@@ -11,7 +11,6 @@ import {
   List,
   Row,
   Segmented,
-  Select,
   Skeleton,
   Space,
   Tag,
@@ -34,13 +33,11 @@ import {
 import * as echarts from "echarts";
 import ReactECharts from "echarts-for-react";
 
-import type { AnalyticsQuery } from "@/lib/api/analytics";
 import { getManagedSocialContentDetail } from "@/lib/api/content-management";
 import { getSocialIssueDetail } from "@/lib/api/issue-detection";
 import type {
   AnalyticsOverview,
   GeoRegionItem,
-  GeoRegionLevel,
   SocialContentManagementDetail,
   SocialContentManagementItem,
   SocialIssueContentItem,
@@ -53,7 +50,6 @@ import { type VolumeMetric, volumeMetricColors } from "../constants";
 import type { usePortalIntelligence } from "../hooks/usePortalIntelligence";
 import {
   buildIssueImportanceSummary,
-  filterIssues,
   findKpi,
   formatCompact,
   formatDateTime,
@@ -69,29 +65,18 @@ import {
   newestIssueTimestamp,
   sectionFromPath,
   timeAgo,
-  type IssueFilter,
 } from "../portalModel";
 
 type PortalData = ReturnType<typeof usePortalIntelligence>;
 
 export function AnalyticsContent({
   activePath,
-  geoIssueId,
-  onGeoIssueChange,
-  onRegionLevelChange,
   overview,
   portalData,
-  query,
-  regionLevel,
 }: {
   activePath: string;
-  geoIssueId: number | null;
-  onGeoIssueChange: (issueId: number | null) => void;
-  onRegionLevelChange: (level: GeoRegionLevel) => void;
   overview: AnalyticsOverview;
   portalData: PortalData;
-  query: AnalyticsQuery;
-  regionLevel: GeoRegionLevel;
 }) {
   const [selectedIssue, setSelectedIssue] = useState<SocialIssueListItem | null>(null);
   const [issueTab, setIssueTab] = useState<"overview" | "conversation">("overview");
@@ -120,20 +105,14 @@ export function AnalyticsContent({
         />
       ) : null}
 
-      {section === "issues" ? (
-        <IssuesPage onOpenIssue={openIssue} portalData={portalData} search={query.search} />
-      ) : null}
+      {section === "issues" ? <IssuesPage onOpenIssue={openIssue} portalData={portalData} /> : null}
 
       {section === "geographic" ? (
         <GeographicPage
-          geoIssueId={geoIssueId}
           issues={portalData.issues}
-          onGeoIssueChange={onGeoIssueChange}
           onOpenIssue={openIssue}
           onOpenRegion={setSelectedRegion}
-          onRegionLevelChange={onRegionLevelChange}
           portalData={portalData}
-          regionLevel={regionLevel}
         />
       ) : null}
 
@@ -294,7 +273,7 @@ function OverviewPage({
                 ))
               ) : (
                 <Col span={24}>
-                  <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="No content evidence available for this filter." />
+                  <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="No content evidence available." />
                 </Col>
               )}
             </Row>
@@ -308,15 +287,10 @@ function OverviewPage({
 function IssuesPage({
   onOpenIssue,
   portalData,
-  search,
 }: {
   onOpenIssue: (issue: SocialIssueListItem, tab?: "overview" | "conversation") => void;
   portalData: PortalData;
-  search: string;
 }) {
-  const [filter, setFilter] = useState<IssueFilter>("all");
-  const issues = filterIssues(portalData.issues, filter, search);
-
   return (
     <div className="si-page-stack">
       <Card className="si-panel">
@@ -325,24 +299,13 @@ function IssuesPage({
             <Typography.Title level={3}>Issue mana yang perlu diperhatikan?</Typography.Title>
             <Typography.Text type="secondary">Public issue list hides ML diagnostics and focuses on decision context.</Typography.Text>
           </div>
-          <Segmented
-            value={filter}
-            onChange={(value) => setFilter(value as IssueFilter)}
-            options={[
-              { label: "All", value: "all" },
-              { label: "Rapid Growth", value: "rapid" },
-              { label: "Active", value: "active" },
-              { label: "Cooling Down", value: "cooling" },
-              { label: "Closed", value: "closed" },
-            ]}
-          />
         </Flex>
       </Card>
 
       <List
         className="si-issue-page-list"
-        dataSource={issues}
-        locale={{ emptyText: <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="No issues found for this filter." /> }}
+        dataSource={portalData.issues}
+        locale={{ emptyText: <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="No issues found." /> }}
         renderItem={(issue) => (
           <IssueListCard
             issue={issue}
@@ -355,23 +318,15 @@ function IssuesPage({
 }
 
 function GeographicPage({
-  geoIssueId,
   issues,
-  onGeoIssueChange,
   onOpenIssue,
   onOpenRegion,
-  onRegionLevelChange,
   portalData,
-  regionLevel,
 }: {
-  geoIssueId: number | null;
   issues: SocialIssueListItem[];
-  onGeoIssueChange: (issueId: number | null) => void;
   onOpenIssue: (issue: SocialIssueListItem) => void;
   onOpenRegion: (region: GeoRegionItem) => void;
-  onRegionLevelChange: (level: GeoRegionLevel) => void;
   portalData: PortalData;
-  regionLevel: GeoRegionLevel;
 }) {
   const topRegion = portalData.geoSummary?.top_province ?? portalData.geoRegions[0] ?? null;
   const fastestRegion = portalData.geoRegions[0] ?? null;
@@ -386,34 +341,12 @@ function GeographicPage({
               Data through {formatTimeOnly(new Date().toISOString())}. Default view is all issues unless an issue is selected.
             </Typography.Text>
           </div>
-          <Space wrap>
-            <Select
-              className="si-issue-filter"
-              value={geoIssueId ?? "all"}
-              onChange={(value) => onGeoIssueChange(value === "all" ? null : Number(value))}
-              options={[
-                { label: "All Issues", value: "all" },
-                ...issues.map((issue) => ({ label: issue.issue_name, value: issue.id })),
-              ]}
-              popupMatchSelectWidth={360}
-            />
-            <Select
-              value={regionLevel}
-              onChange={(value) => onRegionLevelChange(value as GeoRegionLevel)}
-              options={[
-                { label: "Province", value: "province" },
-                { label: "Regency / City", value: "regency" },
-                { label: "District", value: "district" },
-                { label: "Village", value: "village" },
-              ]}
-            />
-          </Space>
         </Flex>
       </Card>
 
       <Row gutter={[14, 14]}>
         <Col xs={24} sm={12} xl={6}>
-          <PortalKpiCard icon={<GlobalOutlined />} label="Regions Detected" value={formatNumber(portalData.geoSummary?.region_count ?? 0)} note={`${lifecycleRegionLabel(regionLevel)} hierarchy`} />
+          <PortalKpiCard icon={<GlobalOutlined />} label="Regions Detected" value={formatNumber(portalData.geoSummary?.region_count ?? 0)} note="Province hierarchy" />
         </Col>
         <Col xs={24} sm={12} xl={6}>
           <PortalKpiCard icon={<FileTextOutlined />} label="Geo-linked Contents" value={formatCompact(portalData.geoSummary?.total_geocoded_content ?? 0)} note="Matched or partial matched geography." />
@@ -438,7 +371,7 @@ function GeographicPage({
             <List
               className="si-region-list"
               dataSource={portalData.geoRegions.slice(0, 10)}
-              locale={{ emptyText: <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="No geographic data available for this filter." /> }}
+              locale={{ emptyText: <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="No geographic data available." /> }}
               renderItem={(region, index) => {
                 const relatedIssues = matchIssuesForRegion(issues, region);
                 return (
@@ -974,7 +907,7 @@ function GeoBoundaryMap({
   );
 
   if (!regions.length) {
-    return <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="No geographic data available for this filter." />;
+    return <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="No geographic data available." />;
   }
 
   return <ReactECharts className={compact ? "si-geo-map compact" : "si-geo-map"} option={option} onEvents={onEvents} />;
@@ -1087,17 +1020,4 @@ function deltaText(kpi: { delta_percent?: number | null; delta_points?: number |
   const delta = kpi.delta_percent ?? kpi.delta_points ?? 0;
   const positive = delta >= 0;
   return `${positive ? "+" : ""}${formatNumber(delta)}${kpi.delta_points == null ? "%" : " pp"} vs previous period`;
-}
-
-function lifecycleRegionLabel(level: GeoRegionLevel) {
-  if (level === "province") {
-    return "Province";
-  }
-  if (level === "regency") {
-    return "Regency / City";
-  }
-  if (level === "district") {
-    return "District";
-  }
-  return "Village";
 }

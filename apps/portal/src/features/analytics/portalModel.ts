@@ -3,7 +3,6 @@ import type { AnalyticsKpi, AnalyticsPoint, GeoRegionItem, SocialIssueListItem }
 import type { AnalyticsQuery } from "@/lib/api/analytics";
 
 export type PortalSection = "overview" | "issues" | "geographic";
-export type IssueFilter = "all" | "rapid" | "active" | "cooling" | "closed";
 
 export function sectionFromPath(path: string): PortalSection {
   if (path === "/analytics/issues") {
@@ -164,46 +163,6 @@ export function buildIssueImportanceSummary(issue: SocialIssueListItem) {
     parts.push(`main location is ${location}`);
   }
   return `${parts.join(", ")}.`;
-}
-
-export function filterIssues(issues: SocialIssueListItem[], filter: IssueFilter, search: string) {
-  const normalizedSearch = search.trim().toLowerCase();
-  return issues.filter((issue) => {
-    const matchesSearch =
-      !normalizedSearch ||
-      [
-        issue.issue_name,
-        issue.canonical_event_summary,
-        issue.primary_topic,
-        issue.subtopic,
-        issue.main_entity,
-        issue.location,
-        issue.primary_location,
-        ...(issue.related_entities ?? []),
-        ...(issue.locations ?? []),
-      ]
-        .filter(Boolean)
-        .join(" ")
-        .toLowerCase()
-        .includes(normalizedSearch);
-
-    if (!matchesSearch) {
-      return false;
-    }
-    if (filter === "rapid") {
-      return getIssueWarningSignal(issue) !== null;
-    }
-    if (filter === "active") {
-      return issue.status === "ACTIVE";
-    }
-    if (filter === "cooling") {
-      return issue.status === "COOLING_DOWN";
-    }
-    if (filter === "closed") {
-      return issue.status === "CLOSED";
-    }
-    return true;
-  });
 }
 
 export function newestIssueTimestamp(issues: SocialIssueListItem[], points: AnalyticsPoint[]) {
