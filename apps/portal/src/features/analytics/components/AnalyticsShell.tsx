@@ -103,18 +103,6 @@ export function AnalyticsShell({
           </nav>
 
           <Flex className="si-topbar-actions" align="center" gap={12}>
-            <Input
-              className="analytics-search si-search"
-              prefix={<SearchOutlined />}
-              placeholder="Search issues, entities, locations..."
-              value={search}
-              onChange={(event) => onSearchChange(event.target.value)}
-              onPressEnter={(event) => onSearchChange(event.currentTarget.value)}
-              allowClear
-            />
-            <span className="updated-label si-refresh-label">
-              <ReloadOutlined /> Live
-            </span>
             <Button
               className="si-menu-button"
               icon={<MenuOutlined />}
@@ -202,26 +190,9 @@ export function AnalyticsShell({
           </div>
         </div>
         <nav className="mobile-drawer-nav" aria-label="Mobile portal actions">
-          <button type="button" onClick={() => navigateLandingSectionFromMobileMenu("#preview")}>
-            <UnorderedListOutlined />
-            <span>Public Conversation</span>
-          </button>
-          <button type="button" onClick={() => navigateLandingSectionFromMobileMenu("#capabilities")}>
-            <EnvironmentOutlined />
-            <span>High Engagement / Comments</span>
-          </button>
-          <button type="button" onClick={() => navigateLandingSectionFromMobileMenu("#about")}>
-            <HomeOutlined />
-            <span>About / Methodology</span>
-          </button>
-          <div className="mobile-drawer-divider" aria-hidden="true" />
           <button type="button" onClick={navigateHomeFromMobileMenu}>
             <HomeOutlined />
             <span>Landing Page</span>
-          </button>
-          <button type="button" disabled>
-            <ReloadOutlined />
-            <span>Live</span>
           </button>
           <button type="button" onClick={openSettings}>
             <SettingOutlined />

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useState, type KeyboardEvent, type ReactNode } from "react";
 import {
   Alert,
   Button,
@@ -347,7 +347,6 @@ function IssuesPage({
           <IssueListCard
             issue={issue}
             onOpen={() => onOpenIssue(issue)}
-            onOpenConversation={() => onOpenIssue(issue, "conversation")}
           />
         )}
       />
@@ -502,15 +501,20 @@ function TrendingIssueCard({ index, issue, onOpen }: { index: number; issue: Soc
 function IssueListCard({
   issue,
   onOpen,
-  onOpenConversation,
 }: {
   issue: SocialIssueListItem;
   onOpen: () => void;
-  onOpenConversation: () => void;
 }) {
   const warning = getIssueWarningSignal(issue);
+  const openFromKeyboard = (event: KeyboardEvent<HTMLElement>) => {
+    if (event.key === "Enter" || event.key === " ") {
+      event.preventDefault();
+      onOpen();
+    }
+  };
+
   return (
-    <List.Item className="si-issue-card">
+    <List.Item className="si-issue-card" onClick={onOpen} onKeyDown={openFromKeyboard} role="button" tabIndex={0}>
       <Flex justify="space-between" gap={16} align="flex-start" wrap>
         <Space direction="vertical" size={10}>
           <Flex gap={8} wrap>
@@ -522,12 +526,6 @@ function IssueListCard({
             <Typography.Title level={3}>{issue.issue_name}</Typography.Title>
             <Typography.Paragraph type="secondary">{issue.canonical_event_summary || buildIssueImportanceSummary(issue)}</Typography.Paragraph>
           </div>
-        </Space>
-        <Space>
-          <Button onClick={onOpenConversation}>Public Conversation</Button>
-          <Button type="primary" onClick={onOpen}>
-            Open Issue
-          </Button>
         </Space>
       </Flex>
       <Row gutter={[10, 10]} className="si-card-metrics">
