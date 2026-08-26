@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { Button, Card, Col, Empty, Flex, Layout, List, Progress, Row, Space, Tag, Typography } from "antd";
+import { Button, Card, Col, Drawer, Empty, Flex, Layout, List, Progress, Row, Space, Tag, Typography } from "antd";
 import type { ReactNode } from "react";
 import {
   AlertOutlined,
@@ -9,6 +9,7 @@ import {
   EnvironmentOutlined,
   FileSearchOutlined,
   GoogleOutlined,
+  MenuOutlined,
 } from "@ant-design/icons";
 import ReactECharts from "echarts-for-react";
 
@@ -75,6 +76,7 @@ const processSteps = [
 
 export default function LandingPage({ isAuthenticated, navigate }: LandingPageProps) {
   const loginTarget = isAuthenticated ? "/analytics" : "/login";
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [summary, setSummary] = useState<PublicLandingSummary | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -108,6 +110,11 @@ export default function LandingPage({ isAuthenticated, navigate }: LandingPagePr
 
   const data = summary ?? emptySummary;
   const previewStats = useMemo(() => buildPreviewStats(data), [data]);
+  const closeMobileMenu = () => setMobileMenuOpen(false);
+  const navigateFromMobileMenu = (path: string) => {
+    closeMobileMenu();
+    navigate(path);
+  };
 
   return (
     <Layout className="public-page si-landing">
@@ -132,9 +139,39 @@ export default function LandingPage({ isAuthenticated, navigate }: LandingPagePr
             <Button className="public-login-button" type="primary" onClick={() => navigate(loginTarget)}>
               {isAuthenticated ? "Open Portal" : "Masuk"}
             </Button>
+            <Button
+              className="public-menu-button"
+              icon={<MenuOutlined />}
+              aria-label="Buka menu"
+              onClick={() => setMobileMenuOpen(true)}
+            />
           </div>
         </Flex>
       </Layout.Header>
+
+      <Drawer
+        className="public-mobile-drawer"
+        title="Social Intelligence"
+        placement="right"
+        width={300}
+        open={mobileMenuOpen}
+        onClose={closeMobileMenu}
+      >
+        <nav className="mobile-drawer-nav" aria-label="Mobile landing navigation">
+          <a href="#capabilities" onClick={closeMobileMenu}>Fitur</a>
+          <a href="#preview" onClick={closeMobileMenu}>Preview</a>
+          <a href="#process" onClick={closeMobileMenu}>Cara Kerja</a>
+          <a href="#about" onClick={closeMobileMenu}>Tentang</a>
+        </nav>
+        <div className="mobile-drawer-actions">
+          <Button href="#preview" onClick={closeMobileMenu} block>
+            Lihat Platform
+          </Button>
+          <Button type="primary" onClick={() => navigateFromMobileMenu(loginTarget)} block>
+            {isAuthenticated ? "Open Portal" : "Masuk"}
+          </Button>
+        </div>
+      </Drawer>
 
       <Layout.Content>
         <section className="hero-section si-hero" id="home">

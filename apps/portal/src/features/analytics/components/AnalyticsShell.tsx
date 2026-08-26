@@ -1,9 +1,10 @@
 import { useState, type ReactNode } from "react";
-import { Avatar, Button, Descriptions, Dropdown, Flex, Input, Layout, Modal, Typography } from "antd";
+import { Avatar, Button, Descriptions, Drawer, Dropdown, Flex, Input, Layout, Modal, Typography } from "antd";
 import {
   EnvironmentOutlined,
   HomeOutlined,
   LogoutOutlined,
+  MenuOutlined,
   ReloadOutlined,
   SearchOutlined,
   SettingOutlined,
@@ -50,10 +51,28 @@ export function AnalyticsShell({
   search: string;
 }) {
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const activeSection = sectionFromPath(activePath);
   const displayName = currentUser.name || currentUser.display_name || currentUser.email;
 
   const goToSection = (section: PortalSection) => navigate(pathFromSection(section));
+  const openSettings = () => {
+    setMobileMenuOpen(false);
+    setSettingsOpen(true);
+  };
+  const logoutFromMobileMenu = () => {
+    setMobileMenuOpen(false);
+    onLogout();
+  };
+  const navigateHomeFromMobileMenu = () => {
+    setMobileMenuOpen(false);
+    navigate("/");
+  };
+  const navigateLandingSectionFromMobileMenu = (hash: string) => {
+    setMobileMenuOpen(false);
+    navigate(`/${hash}`);
+    window.setTimeout(() => document.querySelector(hash)?.scrollIntoView({ block: "start" }), 80);
+  };
 
   return (
     <Layout className="si-app">
@@ -96,6 +115,12 @@ export function AnalyticsShell({
             <span className="updated-label si-refresh-label">
               <ReloadOutlined /> Live
             </span>
+            <Button
+              className="si-menu-button"
+              icon={<MenuOutlined />}
+              aria-label="Buka menu portal"
+              onClick={() => setMobileMenuOpen(true)}
+            />
             <Dropdown
               menu={{
                 items: [
@@ -121,6 +146,24 @@ export function AnalyticsShell({
         </Flex>
       </Layout.Header>
 
+      <nav className="si-mobile-tabs" aria-label="Mobile portal navigation">
+        {navItems.map(([path, label]) => {
+          const section = sectionFromPath(path);
+          const mobileLabel = label === "Geographic" ? "Geo" : label;
+
+          return (
+            <button
+              key={path}
+              className={activeSection === section ? "si-mobile-tab active" : "si-mobile-tab"}
+              onClick={() => goToSection(section)}
+              type="button"
+            >
+              {mobileLabel}
+            </button>
+          );
+        })}
+      </nav>
+
       <Layout.Content className="analytics-content si-content">
         <Flex className="analytics-header si-page-header" gap={16} align="flex-start" justify="space-between" wrap>
           <div>
@@ -143,20 +186,53 @@ export function AnalyticsShell({
         {children}
       </Layout.Content>
 
-      <nav className="si-mobile-bottom" aria-label="Mobile portal navigation">
-        <button className={activeSection === "overview" ? "active" : ""} onClick={() => goToSection("overview")} type="button">
-          <HomeOutlined />
-          <span>Overview</span>
-        </button>
-        <button className={activeSection === "issues" ? "active" : ""} onClick={() => goToSection("issues")} type="button">
-          <UnorderedListOutlined />
-          <span>Issues</span>
-        </button>
-        <button className={activeSection === "geographic" ? "active" : ""} onClick={() => goToSection("geographic")} type="button">
-          <EnvironmentOutlined />
-          <span>Geo</span>
-        </button>
-      </nav>
+      <Drawer
+        className="si-mobile-drawer"
+        title="Menu Portal"
+        placement="right"
+        width={300}
+        open={mobileMenuOpen}
+        onClose={() => setMobileMenuOpen(false)}
+      >
+        <div className="mobile-drawer-user">
+          <Avatar src={currentUser.picture_url}>{displayName.slice(0, 1).toUpperCase()}</Avatar>
+          <div>
+            <strong>{displayName}</strong>
+            <span>{currentUser.email}</span>
+          </div>
+        </div>
+        <nav className="mobile-drawer-nav" aria-label="Mobile portal actions">
+          <button type="button" onClick={() => navigateLandingSectionFromMobileMenu("#preview")}>
+            <UnorderedListOutlined />
+            <span>Public Conversation</span>
+          </button>
+          <button type="button" onClick={() => navigateLandingSectionFromMobileMenu("#capabilities")}>
+            <EnvironmentOutlined />
+            <span>High Engagement / Comments</span>
+          </button>
+          <button type="button" onClick={() => navigateLandingSectionFromMobileMenu("#about")}>
+            <HomeOutlined />
+            <span>About / Methodology</span>
+          </button>
+          <div className="mobile-drawer-divider" aria-hidden="true" />
+          <button type="button" onClick={navigateHomeFromMobileMenu}>
+            <HomeOutlined />
+            <span>Landing Page</span>
+          </button>
+          <button type="button" disabled>
+            <ReloadOutlined />
+            <span>Live</span>
+          </button>
+          <button type="button" onClick={openSettings}>
+            <SettingOutlined />
+            <span>Profile</span>
+          </button>
+          <button className="danger" type="button" onClick={logoutFromMobileMenu} disabled={logoutLoading}>
+            <LogoutOutlined />
+            <span>Keluar</span>
+          </button>
+        </nav>
+      </Drawer>
 
       <Modal
         title="Pengaturan Portal"
