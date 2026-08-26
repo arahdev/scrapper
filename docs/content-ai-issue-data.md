@@ -30,6 +30,9 @@ social_contents
                   |
                   v
             social_issues
+                  |
+                  v
+         social_issue_metrics
 ```
 
 Tabel audit dan cluster preview berada di samping flow utama:
@@ -61,7 +64,8 @@ Satu akun media Instagram dicrawl. Worker menemukan post tentang putusan kasus t
 4. issue detection membuat embedding di `social_content_embeddings`
 5. content diassign ke issue di `social_content_issue_assignments`
 6. issue operasional tersimpan di `social_issues`
-7. komentar yang punya teks dianalisis untuk sentiment, emotion, dan embedding komentar di `social_comment_enrichments`
+7. issue metrics refresh menghitung ranking issue ke `social_issue_metrics`
+8. komentar yang punya teks dianalisis untuk sentiment, emotion, dan embedding komentar di `social_comment_enrichments`
 
 ## 1. Hasil Crawling Content
 
@@ -579,6 +583,40 @@ Cara membaca data:
 - Kandidat ambigu: `assignment_status = 'LOW_CONFIDENCE'`.
 - Assignment bersifat versioned. Satu content hanya punya satu row per `assignment_version`.
 
+### `social_issue_metrics`
+
+Fungsi:
+
+- Menyimpan hasil precomputed growth dan priority issue.
+- Dipakai untuk sorting issue list tanpa menghitung agregasi berat saat page dibuka.
+- Di-refresh oleh Job 7 `issue_metrics_refresh` setelah Job 5 Global Issue Detection sukses.
+
+Contoh row:
+
+| Kolom | Contoh nilai | Arti |
+| --- | --- | --- |
+| `issue_id` | `301` | Link ke `social_issues.id` |
+| `platform` | `instagram` | Platform issue |
+| `current_window_count` | `18` | Content assigned dalam current window |
+| `previous_window_count` | `7` | Content assigned dalam previous window |
+| `absolute_growth` | `11` | Selisih current terhadap previous |
+| `growth_rate` | `1.5714` | Growth ratio dengan baseline floor |
+| `growth_level` | `RISING` | Label growth issue |
+| `growth_score` | `0.72` | Komponen skor growth |
+| `volume_score` | `0.18` | Komponen skor volume |
+| `engagement_score` | `0.41` | Komponen skor engagement |
+| `recency_score` | `0.93` | Komponen skor recency |
+| `current_window_engagement` | `4280` | Engagement content current window |
+| `priority_score` | `0.61` | Skor final untuk ranking recommended |
+| `calculated_at` | `2026-08-18 12:15:00+07` | Waktu metric dihitung |
+
+Cara membaca data:
+
+- Current dan previous window memakai durasi `ISSUE_GROWTH_WINDOW_HOURS`, default 6 jam.
+- Timestamp utama content adalah `published_at`; jika kosong aplikasi memakai `created_at`.
+- `growth_level` dapat bernilai `RAPID`, `RISING`, `STABLE`, atau `DECLINING`.
+- `priority_score` dipakai untuk sort recommended bersama status issue dan `last_seen_at`.
+
 ## 5. Cluster Preview
 
 Cluster preview dipakai saat issue detection menemukan calon issue, tetapi operator/LLM perlu memvalidasi sebelum issue dibuat.
@@ -902,6 +940,45 @@ join social_issues si
 where ass.assignment_version = 'issue-assignment-v1'
   and ass.assignment_status = 'ASSIGNED'
 order by si.last_seen_at desc, c.published_at desc nulls last;
+```
+
+### Melihat ranking issue precomputed
+
+```sql
+select
+    si.id,
+    si.name,
+    si.status,
+    si.last_seen_at,
+    m.growth_level,
+    m.current_window_count,
+    m.previous_window_count,
+    m.absolute_growth,
+    m.growth_rate,
+    m.priority_score,
+    m.calculated_at as metrics_calculated_at
+from social_issues si
+left join social_issue_metrics m
+    on m.issue_id = si.id
+   and m.platform = 'instagram'
+where si.status in ('ACTIVE', 'COOLING_DOWN', 'CLOSED')
+order by
+    case si.status
+        when 'ACTIVE' then 0
+        when 'COOLING_DOWN' then 1
+        when 'CLOSED' then 2
+        else 3
+    end,
+    case m.growth_level
+        when 'RAPID' then 0
+        when 'RISING' then 1
+        when 'STABLE' then 2
+        when 'DECLINING' then 3
+        else 4
+    end,
+    m.priority_score desc nulls last,
+    si.last_seen_at desc nulls last
+limit 50;
 ```
 
 ### Melihat kandidat issue detection yang belum assigned

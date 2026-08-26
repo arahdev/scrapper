@@ -132,6 +132,17 @@ class Settings(BaseSettings):
     issue_detection_max_retries: int = 2
     issue_detection_cooling_down_after_hours: int = 24
     issue_detection_close_after_hours: int = 72
+    issue_growth_window_hours: int = 6
+    issue_growth_baseline_floor: int = 5
+    issue_rapid_min_current_count: int = 30
+    issue_rapid_min_absolute_growth: int = 20
+    issue_rapid_min_growth_rate: float = 1.0
+    issue_rising_min_current_count: int = 15
+    issue_rising_min_growth_rate: float = 0.30
+    issue_declining_max_growth_rate: float = -0.30
+    issue_priority_volume_soft_cap: int = 100
+    issue_priority_engagement_soft_cap: int = 10_000
+    issue_priority_recency_half_life_hours: float = 24.0
     issue_merge_backfill_lookback_days: int = 14
     issue_merge_backfill_include_recent_closed: bool = False
     issue_merge_backfill_top_k: int = 10
@@ -436,6 +447,28 @@ class Settings(BaseSettings):
             raise ValueError("ISSUE_DETECTION_COOLING_DOWN_AFTER_HOURS minimal 1.")
         if self.issue_detection_close_after_hours <= self.issue_detection_cooling_down_after_hours:
             raise ValueError("ISSUE_DETECTION_CLOSE_AFTER_HOURS harus lebih besar dari ISSUE_DETECTION_COOLING_DOWN_AFTER_HOURS.")
+        if self.issue_growth_window_hours < 1:
+            raise ValueError("ISSUE_GROWTH_WINDOW_HOURS minimal 1.")
+        if self.issue_growth_baseline_floor < 1:
+            raise ValueError("ISSUE_GROWTH_BASELINE_FLOOR minimal 1.")
+        if self.issue_rapid_min_current_count < 0:
+            raise ValueError("ISSUE_RAPID_MIN_CURRENT_COUNT minimal 0.")
+        if self.issue_rapid_min_absolute_growth < 0:
+            raise ValueError("ISSUE_RAPID_MIN_ABSOLUTE_GROWTH minimal 0.")
+        if self.issue_rapid_min_growth_rate < 0:
+            raise ValueError("ISSUE_RAPID_MIN_GROWTH_RATE minimal 0.")
+        if self.issue_rising_min_current_count < 0:
+            raise ValueError("ISSUE_RISING_MIN_CURRENT_COUNT minimal 0.")
+        if self.issue_rising_min_growth_rate < 0:
+            raise ValueError("ISSUE_RISING_MIN_GROWTH_RATE minimal 0.")
+        if self.issue_declining_max_growth_rate > 0:
+            raise ValueError("ISSUE_DECLINING_MAX_GROWTH_RATE harus <= 0.")
+        if self.issue_priority_volume_soft_cap < 1:
+            raise ValueError("ISSUE_PRIORITY_VOLUME_SOFT_CAP minimal 1.")
+        if self.issue_priority_engagement_soft_cap < 1:
+            raise ValueError("ISSUE_PRIORITY_ENGAGEMENT_SOFT_CAP minimal 1.")
+        if self.issue_priority_recency_half_life_hours <= 0:
+            raise ValueError("ISSUE_PRIORITY_RECENCY_HALF_LIFE_HOURS harus lebih besar dari 0.")
         if self.issue_merge_backfill_lookback_days < 1:
             raise ValueError("ISSUE_MERGE_BACKFILL_LOOKBACK_DAYS minimal 1.")
         if self.issue_merge_backfill_top_k < 1:

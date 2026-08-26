@@ -178,6 +178,8 @@ export type PublicLandingSummary = {
 export type PlatformName = string;
 
 export type IssueLifecycleStatus = "ACTIVE" | "COOLING_DOWN" | "CLOSED" | "MERGED" | "SPLIT" | "DELETED" | string;
+export type IssueGrowthLevel = "RAPID" | "RISING" | "STABLE" | "DECLINING";
+export type IssueSort = "recommended" | "fastest_growth" | "most_discussed" | "most_engaged" | "newest";
 
 export type SocialIssueListItem = {
   id: number;
@@ -189,7 +191,7 @@ export type SocialIssueListItem = {
   content_count: number;
   first_seen_at: string;
   last_seen_at: string;
-  prompt_version: string;
+  prompt_version?: string;
   event_type: string | null;
   main_entity: string | null;
   related_entities?: string[];
@@ -202,6 +204,13 @@ export type SocialIssueListItem = {
   canonical_event_summary: string | null;
   member_count?: number;
   merged_into_issue_id?: number | null;
+  growth_level?: IssueGrowthLevel;
+  growth_rate?: number;
+  absolute_growth?: number;
+  current_window_count?: number;
+  previous_window_count?: number;
+  priority_score?: number;
+  metrics_calculated_at?: string | null;
 };
 
 export type SocialIssueListResponse = {

@@ -154,15 +154,7 @@ function OverviewPage({
   const totalContent = findKpi(overview.kpis, "total_content");
   const activeIssues = portalData.issues.filter((issue) => issue.status === "ACTIVE").length;
   const freshness = newestIssueTimestamp(portalData.issues, overview.content_volume);
-  const trendingIssues = [...portalData.issues]
-    .sort((a, b) => {
-      const statusWeight = Number(b.status === "ACTIVE") - Number(a.status === "ACTIVE");
-      if (statusWeight !== 0) {
-        return statusWeight;
-      }
-      return new Date(b.last_seen_at).getTime() - new Date(a.last_seen_at).getTime();
-    })
-    .slice(0, 5);
+  const trendingIssues = portalData.issues.slice(0, 5);
 
   return (
     <div className="si-page-stack">

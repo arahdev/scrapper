@@ -1,6 +1,7 @@
 import os
 import json
 import unittest
+from datetime import UTC, datetime
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
@@ -42,11 +43,13 @@ from app.features.issue_detection.service import (
     _issue_merge_decision,
     _issue_detection_provider_options,
     _issue_metadata_error_kind,
+    _classify_issue_growth,
     _evaluate_issue_merge_pair,
     _merge_llm_issue_payload,
     _is_closed_issue_reopen_match,
     _is_existing_issue_match_assignable,
     _refine_candidate_clusters,
+    _score_issue_summary,
     _score_cluster_members_against_issue,
     _score_issue_candidate,
     _split_cluster_with_agglomerative,
@@ -57,6 +60,7 @@ from app.features.issue_detection.service import (
     generate_issues,
     get_pending_cluster_preview,
     merge_issue_backfill,
+    refresh_issue_metrics,
     run_cluster_preview_pipeline,
     run_issue_detection_pipeline,
 )
@@ -241,6 +245,90 @@ def _candidate_facts(
 
 
 class IssueDetectionMathTests(unittest.TestCase):
+    def test_issue_growth_classification_keeps_momentum_separate_from_lifecycle(self) -> None:
+        self.assertEqual(
+            _classify_issue_growth(current_count=30, absolute_growth=20, growth_rate=1.0),
+            "RAPID",
+        )
+        self.assertEqual(
+            _classify_issue_growth(current_count=15, absolute_growth=3, growth_rate=0.4),
+            "RISING",
+        )
+        self.assertEqual(
+            _classify_issue_growth(current_count=8, absolute_growth=-1, growth_rate=-0.2),
+            "STABLE",
+        )
+        self.assertEqual(
+            _classify_issue_growth(current_count=3, absolute_growth=-4, growth_rate=-0.8),
+            "DECLINING",
+        )
+
+    def test_issue_priority_score_is_bounded_and_explainable(self) -> None:
+        now = datetime(2026, 8, 25, 4, 0, tzinfo=UTC)
+        row = {
+            "id": 10,
+            "status": "ACTIVE",
+            "content_count": 250,
+            "last_seen_at": now,
+        }
+        scored = _score_issue_summary(
+            row,
+            metrics={
+                "current_window_count": 40,
+                "previous_window_count": 10,
+                "current_window_engagement": 1_000_000,
+                "latest_observed_at": now,
+                "metrics_calculated_at": now,
+            },
+            now=now,
+        )
+
+        self.assertEqual(scored["growth_level"], "RAPID")
+        self.assertEqual(scored["absolute_growth"], 30)
+        self.assertGreaterEqual(scored["priority_score"], 0)
+        self.assertLessEqual(scored["priority_score"], 100)
+        self.assertLessEqual(scored["engagement_score"], 1)
+
+    def test_refresh_issue_metrics_scores_and_persists_snapshot(self) -> None:
+        class FakeLock:
+            def acquire(self, blocking: bool = False) -> bool:
+                return True
+
+            def release(self) -> None:
+                return None
+
+        class FakeRedis:
+            def lock(self, *args, **kwargs):
+                return FakeLock()
+
+        now = datetime.now(UTC)
+        with patch("app.features.issue_detection.service._issue_metrics_redis", return_value=FakeRedis()), patch(
+            "app.features.issue_detection.service.list_issue_metric_source_rows"
+        ) as source_rows_mock, patch(
+            "app.features.issue_detection.service.upsert_issue_metrics"
+        ) as upsert_mock:
+            source_rows_mock.return_value = [
+                {
+                    "id": 10,
+                    "status": "ACTIVE",
+                    "content_count": 40,
+                    "last_seen_at": now,
+                    "current_window_count": 30,
+                    "previous_window_count": 10,
+                    "current_window_engagement": 500,
+                    "latest_observed_at": now,
+                    "metrics_calculated_at": now,
+                }
+            ]
+
+            result = refresh_issue_metrics(IssueDetectionRunRequest(platform="instagram"))
+
+        self.assertEqual(result.step, "issue_metrics_refresh")
+        self.assertEqual(result.processed_issues, 1)
+        persisted = upsert_mock.call_args.kwargs["metrics"][0]
+        self.assertEqual(persisted["issue_id"], 10)
+        self.assertEqual(persisted["growth_level"], "RAPID")
+
     def test_issue_detection_model_uses_task_override(self) -> None:
         with patch("app.features.issue_detection.service.settings.llm_model", "gpt-4o-mini"), patch(
             "app.features.issue_detection.service.settings.issue_detection_llm_model", "MiniMax-M2.7-highspeed"

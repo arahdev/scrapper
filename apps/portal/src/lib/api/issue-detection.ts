@@ -1,9 +1,18 @@
 import { request } from "./client";
-import type { PlatformName, SocialIssueDetail, SocialIssueListResponse } from "./types";
+import type { IssueSort, PlatformName, SocialIssueDetail, SocialIssueListResponse } from "./types";
 
-export function listSocialIssues(platform: PlatformName, limit = 60) {
+export function listSocialIssues(
+  platform: PlatformName,
+  limit = 60,
+  sort: IssueSort = "recommended",
+) {
+  const params = new URLSearchParams({
+    platform,
+    limit: String(limit),
+    sort,
+  });
   return request<SocialIssueListResponse>(
-    `/portal/issues?platform=${encodeURIComponent(platform)}&limit=${limit}`,
+    `/portal/issues?${params.toString()}`,
   );
 }
 

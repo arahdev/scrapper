@@ -14,7 +14,7 @@ Source of truth teknis tetap berada di Alembic migration `apps/api/alembic/versi
 | Konten sosial | `social_contents`, `social_comments`, `social_user` | Post/content, komentar, dan identitas user sosial dari komentar |
 | Content enrichment | `content_enrichment_configs`, `social_content_enrichments` | Metadata analitik hasil LLM per content |
 | Comment enrichment | `social_comment_enrichments`, `comment_enrichment_jobs` | Sentiment, emotion, embedding komentar, dan audit Job 6 |
-| Issue detection | `social_content_embeddings`, `social_content_issue_assignments`, `social_issues`, `social_issue_cluster_runs`, `social_issue_cluster_snapshots`, `social_issue_cluster_snapshot_members`, `social_issue_merge_history`, `issue_detection_jobs` | Embedding, assignment content ke issue, issue operasional, cluster preview, audit merge, dan audit job issue detection |
+| Issue detection | `social_content_embeddings`, `social_content_issue_assignments`, `social_issues`, `social_issue_metrics`, `social_issue_cluster_runs`, `social_issue_cluster_snapshots`, `social_issue_cluster_snapshot_members`, `social_issue_merge_history`, `issue_detection_jobs` | Embedding, assignment content ke issue, issue operasional, metrik ranking issue, cluster preview, audit merge, dan audit job issue detection |
 
 ## Alur Data Utama
 
@@ -27,7 +27,8 @@ Source of truth teknis tetap berada di Alembic migration `apps/api/alembic/versi
 7. Content enrichment membaca `social_contents.caption_clean` lalu menyimpan hasil analitik di `social_content_enrichments`.
 8. Issue detection membuat embedding di `social_content_embeddings`, assignment di `social_content_issue_assignments`, lalu membentuk issue di `social_issues`.
 9. Comment enrichment membaca `social_comments.comment_text` lalu menyimpan sentiment, emotion, dan embedding komentar di `social_comment_enrichments`.
-10. Portal analytics membaca agregasi dari `social_contents` dan `social_content_enrichments`. Tidak ada tabel analytics materialized khusus saat ini.
+10. Issue metrics refresh menghitung growth, momentum, dan priority score issue ke `social_issue_metrics`.
+11. Portal analytics membaca agregasi dari `social_contents`, `social_content_enrichments`, dan metric issue precomputed dari `social_issue_metrics`.
 
 ## Auth dan User Aplikasi
 
@@ -630,6 +631,40 @@ Catatan database manager:
 - Issue source merge tidak dihapus, tetapi status menjadi `MERGED` dan `merged_into_issue_id` menunjuk survivor.
 - Assignment normal dan merge kandidat terutama memakai issue `ACTIVE`.
 - Embedding issue juga bisa besar karena disimpan sebagai array numerik.
+
+### `social_issue_metrics`
+
+Fungsi:
+
+- Menyimpan hasil precomputed growth, momentum, dan priority score issue.
+- Menjadi source of truth sorting issue untuk API list public dan admin.
+- Menghindari agregasi berat saat user membuka halaman issue.
+
+Data utama:
+
+- `issue_id`: issue yang dihitung.
+- `platform`: platform issue.
+- `current_window_count`: jumlah content assigned dalam current growth window.
+- `previous_window_count`: jumlah content assigned dalam previous growth window.
+- `absolute_growth`: selisih current window terhadap previous window.
+- `growth_rate`: rasio growth dengan baseline floor.
+- `growth_level`: `RAPID`, `RISING`, `STABLE`, atau `DECLINING`.
+- `growth_score`, `volume_score`, `engagement_score`, `recency_score`: komponen ranking.
+- `current_window_engagement`: engagement content dalam current growth window.
+- `priority_score`: skor final untuk ranking recommended.
+- `calculated_at`, `created_at`, `updated_at`.
+
+Relasi:
+
+- `issue_id` mengarah ke `social_issues(id)` dengan `on delete cascade`.
+
+Catatan database manager:
+
+- Primary key gabungan ada pada `(issue_id, platform)`.
+- Tabel ini di-refresh oleh Job 7 `issue_metrics_refresh`, bukan oleh query halaman.
+- Timestamp content yang dipakai adalah `published_at`, dengan fallback eksplisit ke `created_at`.
+- Default window metric adalah `ISSUE_GROWTH_WINDOW_HOURS=6`.
+- Jika metric belum tersedia untuk issue baru, issue masih tersimpan di `social_issues`; ranking terbaik akan lengkap setelah refresh berikutnya sukses.
 
 ### `social_issue_cluster_runs`
 

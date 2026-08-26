@@ -11,6 +11,8 @@ Issue detection punya dua mode operasional:
 - mode manual dari halaman `Issue Detection`, yang bisa berhenti di Cluster Preview untuk review operator
 - mode otomatis sebagai `Job 5` pipeline, yang menjalankan `run_issue_detection_pipeline` end to end setelah `Job 4` content enrichment sukses
 
+Setelah `Job 5` sukses, pipeline juga membuat `Job 7` bernama `issue_metrics_refresh`. Job ini menghitung ulang growth, momentum, dan priority score issue ke tabel precomputed sehingga halaman public dan admin tidak perlu menghitung ranking berat saat dibuka.
+
 Tujuan utamanya:
 
 - mencoba memasukkan content baru ke issue existing lebih dulu
@@ -152,6 +154,42 @@ Catatan merge:
 - `merged_into_issue_id` pada source menunjuk ke survivor
 - assignment content dari source dipindah ke survivor
 
+### `social_issue_metrics`
+
+Menyimpan metrik ranking issue yang dihitung oleh `Job 7`:
+
+- `issue_id`
+- `platform`
+- `current_window_count`
+- `previous_window_count`
+- `absolute_growth`
+- `growth_rate`
+- `growth_level`
+- `growth_score`
+- `volume_score`
+- `engagement_score`
+- `recency_score`
+- `current_window_engagement`
+- `priority_score`
+- `calculated_at`
+
+Tabel ini menjadi source of truth untuk sorting issue di API list. Perhitungan metric memakai content yang sudah `ASSIGNED` ke issue, timestamp utama `social_contents.published_at`, dan fallback eksplisit ke `social_contents.created_at` jika `published_at` kosong.
+
+`growth_level` yang dipakai UI:
+
+- `RAPID`
+- `RISING`
+- `STABLE`
+- `DECLINING`
+
+Catatan operasional:
+
+- refresh dilakukan oleh `issue_metrics_refresh`, bukan saat user membuka halaman issue
+- window default adalah `ISSUE_GROWTH_WINDOW_HOURS=6`
+- previous window memakai durasi yang sama tepat sebelum current window
+- `growth_rate` memakai baseline floor agar issue kecil tidak melonjak ekstrem karena pembagi terlalu kecil
+- jika metric belum tersedia, list issue tetap dapat menampilkan issue dari `social_issues`, tetapi ranking terbaik baru akurat setelah Job 7 sukses
+
 ### `social_issue_cluster_runs`
 
 Menyimpan satu run cluster preview:
@@ -248,7 +286,7 @@ Untuk job yang sukses, `result_json` berisi ringkasan step. Jika cluster ditolak
 
 `error_message` hanya terisi jika job gagal exception. Penolakan cluster oleh LLM bukan job error, jadi ditampilkan sebagai rejected cluster, bukan error.
 
-### `pipeline_runs` untuk Job 5
+### `pipeline_runs` untuk Job 5 dan Job 7
 
 Saat berjalan otomatis dari pipeline, backend juga membuat satu row global:
 
@@ -261,6 +299,18 @@ status = queued/running/succeeded/failed
 ```
 
 Row ini hanya wrapper operational agar tampil di `Running Jobs`. Audit detail tetap disimpan di `issue_detection_jobs`.
+
+Setelah row Job 5 berstatus `succeeded`, backend membuat row tambahan:
+
+```text
+job_type = issue_metrics_refresh
+target_account_id = null
+target_account = Issue Metrics Refresh
+cycle_id = cycle yang sama dengan Job 5
+status = queued/running/succeeded/failed
+```
+
+Job 7 tidak menunggu Job 6 comment enrichment, dan Job 6 tidak menunggu Job 7. Keduanya dipicu terpisah setelah Job 5 sukses. Jika Job 7 gagal dispatch atau gagal running, Job 5 tetap dianggap sukses; kegagalan metric dicatat di row Job 7.
 
 ### Parameter otomatis Job 5
 
@@ -396,6 +446,31 @@ Output:
   - tetap `PENDING`
 - cluster yang ditolak LLM masuk `rejected_clusters` di job result
 - jika berasal dari preview, `social_issue_cluster_snapshots.rejection_reason` terisi
+
+### Output step `issue_metrics_refresh`
+
+Input:
+
+- issue dari `social_issues`
+- assignment `ASSIGNED` di `social_content_issue_assignments`
+- content terkait di `social_contents`
+- window `ISSUE_GROWTH_WINDOW_HOURS`
+
+Output:
+
+- upsert row `social_issue_metrics` per `(issue_id, platform)`
+- `metrics_calculated_at` pada response issue list/detail
+- progress Job 7 di `pipeline_runs.result_json`
+
+Step ini memakai Redis lock per platform. Jika refresh lain masih berjalan, request berikutnya diskip tanpa membuat proses utama gagal.
+
+Sort mode issue list membaca metric precomputed:
+
+- `recommended`: status issue, growth level, `priority_score`, lalu `last_seen_at`
+- `fastest_growth`: `growth_score`, `growth_rate`, lalu `current_window_count`
+- `most_discussed`: `current_window_count`, lalu `priority_score`
+- `most_engaged`: `engagement_score`, lalu `current_window_engagement`
+- `newest`: `last_seen_at`
 
 ## Representasi Vektor dan Similarity
 
@@ -1433,6 +1508,7 @@ Di tab `Pipeline` tersedia:
 - `Force reprocess`
 - `Backfill mode`
 - tombol `Run Until Cluster Preview`
+- kartu `Issue Metrics` dengan last refresh, status, duration, issues scored, dan tombol `Refresh Issue Metrics`
 - advanced manual steps
 - `Recent Jobs`
 
@@ -1509,6 +1585,17 @@ ISSUE_DETECTION_MAX_CLUSTERS_PER_RUN=40
 ISSUE_DETECTION_MAX_RETRIES=2
 ISSUE_DETECTION_COOLING_DOWN_AFTER_HOURS=24
 ISSUE_DETECTION_CLOSE_AFTER_HOURS=72
+ISSUE_GROWTH_WINDOW_HOURS=6
+ISSUE_GROWTH_BASELINE_FLOOR=5
+ISSUE_RAPID_MIN_CURRENT_COUNT=30
+ISSUE_RAPID_MIN_ABSOLUTE_GROWTH=20
+ISSUE_RAPID_MIN_GROWTH_RATE=1.0
+ISSUE_RISING_MIN_CURRENT_COUNT=15
+ISSUE_RISING_MIN_GROWTH_RATE=0.3
+ISSUE_DECLINING_MAX_GROWTH_RATE=-0.3
+ISSUE_PRIORITY_VOLUME_SOFT_CAP=100
+ISSUE_PRIORITY_ENGAGEMENT_SOFT_CAP=10000
+ISSUE_PRIORITY_RECENCY_HALF_LIFE_HOURS=24
 ```
 
 ## Operasional

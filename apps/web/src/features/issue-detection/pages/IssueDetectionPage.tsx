@@ -42,7 +42,7 @@ import {
   type SocialIssueListItem,
   type SocialPlatform,
 } from "../../../lib/api";
-import { formatDateOnly, platformLabel } from "../../../lib/app-helpers";
+import { formatDate, formatDateOnly, formatDurationFromDates, platformLabel } from "../../../lib/app-helpers";
 
 const { Paragraph, Text, Title } = Typography;
 
@@ -91,6 +91,9 @@ function stepLabel(step: IssueDetectionStep) {
   }
   if (step === "merge_issue_backfill") {
     return "Merge Issue Backfill";
+  }
+  if (step === "issue_metrics_refresh") {
+    return "Refresh Issue Metrics";
   }
   if (step === "generate_cluster_preview_issues") {
     return "Generate Preview Cluster Issues";
@@ -272,6 +275,15 @@ export default function IssueDetectionPage({
     runningStep === "merge_issue_backfill" ||
       (trackedTaskId && lastResponse?.step === "merge_issue_backfill") ||
       jobs.some((job) => job.step === "merge_issue_backfill" && (job.status === "RUNNING" || job.status === "RETRYING")),
+  );
+  const latestIssueMetricsJob = useMemo(
+    () => jobs.find((job) => job.step === "issue_metrics_refresh") ?? null,
+    [jobs],
+  );
+  const issueMetricsRunning = Boolean(
+    runningStep === "issue_metrics_refresh" ||
+      (trackedTaskId && lastResponse?.step === "issue_metrics_refresh") ||
+      jobs.some((job) => job.step === "issue_metrics_refresh" && (job.status === "RUNNING" || job.status === "RETRYING")),
   );
 
   const jobColumns = useMemo<ColumnsType<IssueDetectionJob>>(
@@ -1167,6 +1179,8 @@ export default function IssueDetectionPage({
           setActiveTab("issues");
         } else if (trackedJob.step === "merge_issue_backfill") {
           setActiveTab("issues");
+        } else if (trackedJob.step === "issue_metrics_refresh") {
+          setActiveTab("issues");
         }
       } catch {
         // Keep polling lightweight and silent; manual refresh remains available.
@@ -1306,6 +1320,54 @@ export default function IssueDetectionPage({
                         </Button>
                       </Form.Item>
                     </Form>
+
+                    <Card size="small" title="Issue Metrics">
+                      <Flex justify="space-between" align="center" gap={16} wrap>
+                        <Descriptions size="small" column={{ xs: 1, sm: 2, xl: 4 }}>
+                          <Descriptions.Item label="Last refresh">
+                            {formatDate(latestIssueMetricsJob?.finished_at || latestIssueMetricsJob?.updated_at || null)}
+                          </Descriptions.Item>
+                          <Descriptions.Item label="Status">
+                            {latestIssueMetricsJob ? (
+                              <Tag
+                                color={
+                                  latestIssueMetricsJob.status === "SUCCEEDED"
+                                    ? "success"
+                                    : latestIssueMetricsJob.status === "FAILED"
+                                      ? "error"
+                                      : "processing"
+                                }
+                              >
+                                {latestIssueMetricsJob.status}
+                              </Tag>
+                            ) : (
+                              "-"
+                            )}
+                          </Descriptions.Item>
+                          <Descriptions.Item label="Duration">
+                            {formatDurationFromDates(
+                              latestIssueMetricsJob?.started_at || null,
+                              latestIssueMetricsJob?.finished_at || null,
+                            )}
+                          </Descriptions.Item>
+                          <Descriptions.Item label="Issues scored">
+                            {Number(
+                              latestIssueMetricsJob?.result?.processed_issues ||
+                                latestIssueMetricsJob?.result?.issues_updated ||
+                                0,
+                            )}
+                          </Descriptions.Item>
+                        </Descriptions>
+                        <Button
+                          icon={<ReloadOutlined />}
+                          loading={issueMetricsRunning}
+                          disabled={issueMetricsRunning || (runningStep !== null && runningStep !== "issue_metrics_refresh")}
+                          onClick={() => void handleRun("issue_metrics_refresh")}
+                        >
+                          Refresh Issue Metrics
+                        </Button>
+                      </Flex>
+                    </Card>
 
                     {lastResponse ? (
                       <Alert

@@ -22,6 +22,8 @@ from app.features.shared.platforms import PlatformName
 
 
 PortalMetricStatus = Literal["available", "unavailable"]
+IssueGrowthLevel = Literal["RAPID", "RISING", "STABLE", "DECLINING"]
+IssueSort = Literal["recommended", "fastest_growth", "most_discussed", "most_engaged", "newest"]
 
 
 class PortalQuery(BaseModel):
@@ -85,6 +87,13 @@ class PortalIssueListItem(BaseModel):
     canonical_event_summary: str | None = None
     member_count: int = 0
     merged_into_issue_id: int | None = None
+    growth_level: IssueGrowthLevel = "STABLE"
+    growth_rate: float = 0.0
+    absolute_growth: int = 0
+    current_window_count: int = 0
+    previous_window_count: int = 0
+    priority_score: float = 0.0
+    metrics_calculated_at: datetime | None = None
     warning_signal: str | None = None
     growth: PortalGrowthMetric | None = None
 

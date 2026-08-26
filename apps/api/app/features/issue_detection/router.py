@@ -13,6 +13,7 @@ from app.features.issue_detection.schemas import (
     IssueDetectionRunRequest,
     IssueDetectionStatusResponse,
     IssueDetectionSummary,
+    IssueSort,
     IssuePipelineStep,
     SocialIssueDeleteResponse,
     SocialIssueDetailResponse,
@@ -23,6 +24,7 @@ from app.features.issue_detection.service import (
     get_issue_detail_with_cluster_view,
     get_pending_cluster_preview,
     get_pending_cluster_preview_detail,
+    list_issue_summaries,
 )
 from app.features.shared.platforms import PlatformName
 from app.features.shared.response import ApiSuccessResponse, STANDARD_ERROR_RESPONSES
@@ -31,7 +33,6 @@ from app.repositories.issue_detection_repository import (
     get_issue_detection_status_summary,
     list_issue_detection_jobs,
     list_issue_merge_history,
-    list_social_issues,
     SocialIssueNotFoundError,
 )
 from app.response import success_response
@@ -125,16 +126,24 @@ def get_issue_detection_status(platform: PlatformName = "instagram"):
 
 
 @router.get("/issues", response_model=ApiSuccessResponse[SocialIssueListResponse])
-def get_issue_detection_issues(platform: PlatformName = "instagram", limit: int = 100):
+def get_issue_detection_issues(
+    platform: PlatformName = "instagram",
+    limit: int = 100,
+    sort: IssueSort = "recommended",
+    include_history: bool = True,
+):
     safe_limit = max(1, min(limit, 500))
     return success_response(
         SocialIssueListResponse(
             items=[
                 SocialIssueListItem(**item)
-                for item in list_social_issues(
+                for item in list_issue_summaries(
                     platform=platform,
                     assignment_version=settings.issue_detection_assignment_version,
                     limit=safe_limit,
+                    sort=sort,
+                    include_history=include_history,
+                    include_debug_scores=True,
                 )
             ]
         )
