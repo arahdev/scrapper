@@ -2,7 +2,7 @@ import { useState } from "react";
 import { Button, Result, message } from "antd";
 
 import type { AnalyticsQuery } from "@/lib/api/analytics";
-import type { PortalUser } from "@/lib/api/types";
+import type { GeoRegionLevel, PortalUser } from "@/lib/api/types";
 
 import { AnalyticsContent } from "../components/AnalyticsContent";
 import { AnalyticsShell, getAnalyticsPageTitle } from "../components/AnalyticsShell";
@@ -20,14 +20,16 @@ type AnalyticsPortalProps = {
 
 export default function AnalyticsPortal({ activePath, currentUser, navigate, onLogout }: AnalyticsPortalProps) {
   const [query, setQuery] = useState<AnalyticsQuery>(defaultAnalyticsQuery);
+  const [geoRegionLevel, setGeoRegionLevel] = useState<GeoRegionLevel>("province");
   const [logoutLoading, setLogoutLoading] = useState(false);
+  const effectiveGeoRegionLevel = activePath === "/analytics/geographic" ? geoRegionLevel : "province";
   const { error, loading, overview } = useAnalyticsOverview(query);
   const portalData = usePortalIntelligence({
     geoIssueId: null,
     optionsPlatforms: overview?.options.platforms,
     overview,
     query,
-    regionLevel: "province",
+    regionLevel: effectiveGeoRegionLevel,
   });
 
   const retry = () => setQuery((current) => ({ ...current }));
@@ -86,6 +88,8 @@ export default function AnalyticsPortal({ activePath, currentUser, navigate, onL
           overview={overview}
           portalData={portalData}
           query={query}
+          geoRegionLevel={geoRegionLevel}
+          onGeoRegionLevelChange={setGeoRegionLevel}
         />
       ) : null}
     </AnalyticsShell>

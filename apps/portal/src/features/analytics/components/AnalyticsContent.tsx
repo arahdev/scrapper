@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type KeyboardEvent, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useState, type KeyboardEvent, type ReactNode } from "react";
 import {
   Alert,
   Button,
@@ -36,10 +36,13 @@ import ReactECharts from "echarts-for-react";
 
 import { getManagedSocialContentDetail } from "@/lib/api/content-management";
 import type { AnalyticsQuery } from "@/lib/api/analytics";
+import { getGeoIntelligencePoints } from "@/lib/api/geo-intelligence";
 import { getSocialIssueDetail, listSocialIssues } from "@/lib/api/issue-detection";
 import type {
   AnalyticsOverview,
+  GeoPointItem,
   GeoRegionItem,
+  GeoRegionLevel,
   IssueQuickFilter,
   SocialContentManagementDetail,
   SocialContentManagementItem,
@@ -51,6 +54,10 @@ import type {
 import { lineOption } from "../charts/options";
 import { type VolumeMetric, volumeMetricColors } from "../constants";
 import type { usePortalIntelligence } from "../hooks/usePortalIntelligence";
+import PortalGeoIntelligenceMap, {
+  DETAIL_ZOOM_THRESHOLD,
+  type GeoMapViewport,
+} from "./PortalGeoIntelligenceMap";
 import {
   buildIssueImportanceSummary,
   buildDateWindow,
@@ -75,11 +82,15 @@ type PortalData = ReturnType<typeof usePortalIntelligence>;
 
 export function AnalyticsContent({
   activePath,
+  geoRegionLevel,
+  onGeoRegionLevelChange,
   overview,
   portalData,
   query,
 }: {
   activePath: string;
+  geoRegionLevel: GeoRegionLevel;
+  onGeoRegionLevelChange: (level: GeoRegionLevel) => void;
   overview: AnalyticsOverview;
   portalData: PortalData;
   query: AnalyticsQuery;
@@ -90,6 +101,10 @@ export function AnalyticsContent({
   const [selectedRegion, setSelectedRegion] = useState<GeoRegionItem | null>(null);
 
   const section = sectionFromPath(activePath);
+  const handleGeoRegionLevelChange = (level: GeoRegionLevel) => {
+    setSelectedRegion(null);
+    onGeoRegionLevelChange(level);
+  };
   const openIssue = (issue: SocialIssueListItem, tab: "overview" | "conversation" = "overview") => {
     setIssueTab(tab);
     setSelectedIssue(issue);
@@ -116,9 +131,13 @@ export function AnalyticsContent({
       {section === "geographic" ? (
         <GeographicPage
           issues={portalData.issues}
+          geoRegionLevel={geoRegionLevel}
           onOpenIssue={openIssue}
           onOpenRegion={setSelectedRegion}
+          onRegionLevelChange={handleGeoRegionLevelChange}
           portalData={portalData}
+          query={query}
+          selectedRegion={selectedRegion}
         />
       ) : null}
 
@@ -428,19 +447,106 @@ function quickFilterStatus(filter: IssueQuickFilter): "ACTIVE" | "COOLING_DOWN" 
   return undefined;
 }
 
+function roundCoordinate(value: number) {
+  return Math.round(value * 10000) / 10000;
+}
+
+function normalizeViewport(viewport: GeoMapViewport): GeoMapViewport {
+  return {
+    north: roundCoordinate(viewport.north),
+    south: roundCoordinate(viewport.south),
+    east: roundCoordinate(viewport.east),
+    west: roundCoordinate(viewport.west),
+    zoom: viewport.zoom,
+    canShowDetails: viewport.canShowDetails,
+  };
+}
+
+function isSameViewport(current: GeoMapViewport | null, next: GeoMapViewport) {
+  return (
+    current?.north === next.north &&
+    current.south === next.south &&
+    current.east === next.east &&
+    current.west === next.west &&
+    current.zoom === next.zoom
+  );
+}
+
 function GeographicPage({
+  geoRegionLevel,
   issues,
   onOpenIssue,
   onOpenRegion,
+  onRegionLevelChange,
   portalData,
+  query,
+  selectedRegion,
 }: {
+  geoRegionLevel: GeoRegionLevel;
   issues: SocialIssueListItem[];
   onOpenIssue: (issue: SocialIssueListItem) => void;
   onOpenRegion: (region: GeoRegionItem) => void;
+  onRegionLevelChange: (level: GeoRegionLevel) => void;
   portalData: PortalData;
+  query: AnalyticsQuery;
+  selectedRegion: GeoRegionItem | null;
 }) {
+  const [points, setPoints] = useState<GeoPointItem[]>([]);
+  const [mapViewport, setMapViewport] = useState<GeoMapViewport | null>(null);
+  const [isPointsLoading, setIsPointsLoading] = useState(false);
+  const [pointsError, setPointsError] = useState<string | null>(null);
   const topRegion = portalData.geoSummary?.top_province ?? portalData.geoRegions[0] ?? null;
   const fastestRegion = portalData.geoRegions[0] ?? null;
+  const dateWindow = useMemo(() => buildDateWindow(query), [query.dateRange]);
+  const handleViewportChange = useCallback((viewport: GeoMapViewport) => {
+    const nextViewport = normalizeViewport(viewport);
+    setMapViewport((current) => (isSameViewport(current, nextViewport) ? current : nextViewport));
+  }, []);
+
+  useEffect(() => {
+    if (!mapViewport || mapViewport.zoom < DETAIL_ZOOM_THRESHOLD) {
+      setPoints([]);
+      setPointsError(null);
+      setIsPointsLoading(false);
+      return;
+    }
+
+    let cancelled = false;
+    setIsPointsLoading(true);
+    setPointsError(null);
+
+    void getGeoIntelligencePoints({
+      east: mapViewport.east,
+      end_date: dateWindow.dateTo,
+      limit: 500,
+      north: mapViewport.north,
+      platform: portalData.platform,
+      primary_topic: query.topic || null,
+      south: mapViewport.south,
+      start_date: dateWindow.dateFrom,
+      west: mapViewport.west,
+    })
+      .then((pointResponse) => {
+        if (!cancelled) {
+          setPoints(pointResponse.items);
+        }
+      })
+      .catch((pointError) => {
+        if (!cancelled) {
+          setPoints([]);
+          setPointsError(pointError instanceof Error ? pointError.message : "Titik geo portal gagal dimuat.");
+        }
+      })
+      .finally(() => {
+        if (!cancelled) {
+          setIsPointsLoading(false);
+        }
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [dateWindow.dateFrom, dateWindow.dateTo, mapViewport, portalData.platform, query.topic]);
 
   return (
     <div className="si-page-stack">
@@ -472,8 +578,37 @@ function GeographicPage({
 
       <Row gutter={[16, 16]}>
         <Col xs={24} xxl={15}>
-          <Card className="si-panel" title="Indonesia Map">
-            <GeoBoundaryMap regions={portalData.geoRegions} onRegionSelect={onOpenRegion} />
+          <Card
+            className="si-panel portal-geo-map-card"
+            title="Indonesia Map"
+            extra={
+              <Flex className="portal-geo-map-controls" align="center" gap={8} wrap>
+                <Segmented
+                  size="small"
+                  value={geoRegionLevel}
+                  onChange={(value) => onRegionLevelChange(value as GeoRegionLevel)}
+                  options={[
+                    { label: "Province", value: "province" },
+                    { label: "Regency", value: "regency" },
+                    { label: "District", value: "district" },
+                    { label: "Village", value: "village" },
+                  ]}
+                />
+                <Tag>{isPointsLoading ? "loading detail points" : `${formatNumber(points.length)} viewport points`}</Tag>
+              </Flex>
+            }
+          >
+            <PortalGeoIntelligenceMap
+              level={geoRegionLevel}
+              loading={portalData.loading}
+              onRegionSelect={onOpenRegion}
+              onViewportChange={handleViewportChange}
+              points={points}
+              pointsError={pointsError}
+              pointsLoading={isPointsLoading}
+              regions={portalData.geoRegions}
+              selectedRegionCode={selectedRegion?.region_code ?? null}
+            />
             <ScopeNote />
           </Card>
         </Col>

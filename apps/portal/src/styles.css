@@ -2605,6 +2605,83 @@ button {
   height: 295px !important;
 }
 
+.portal-geo-map-card > .ant-card-body {
+  padding: 0;
+  overflow: hidden;
+}
+
+.portal-geo-map-card .si-scope-note {
+  margin: 12px 16px 16px;
+}
+
+.portal-geo-map-controls {
+  max-width: 100%;
+}
+
+.portal-geo-map-shell {
+  position: relative;
+  width: 100%;
+  overflow: hidden;
+  background: #eef3f7;
+}
+
+.portal-geo-map-caption {
+  position: absolute;
+  top: 12px;
+  left: 12px;
+  z-index: 500;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 10px;
+  color: #253044;
+  font-size: 0.78rem;
+  font-weight: 800;
+  border: 1px solid rgba(126, 145, 178, 0.28);
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.92);
+  box-shadow: 0 10px 24px rgba(33, 44, 72, 0.12);
+  pointer-events: none;
+}
+
+.portal-geo-leaflet-map {
+  width: 100%;
+  height: clamp(460px, 58vh, 680px);
+  min-height: 500px;
+  background: #eef3f7;
+}
+
+.portal-geo-map-status-bar {
+  position: absolute;
+  left: 50%;
+  bottom: 18px;
+  z-index: 500;
+  max-width: min(520px, calc(100% - 32px));
+  transform: translateX(-50%);
+  padding: 8px 12px;
+  color: var(--text);
+  font-size: 0.78rem;
+  line-height: 1.45;
+  text-align: center;
+  border: 1px solid rgba(126, 145, 178, 0.24);
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.94);
+  box-shadow: 0 10px 24px rgba(33, 44, 72, 0.12);
+  pointer-events: none;
+}
+
+.portal-geo-map-popup {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 180px;
+}
+
+.portal-geo-map-card .leaflet-container {
+  font-family: inherit;
+  color: #1f2937;
+}
+
 .si-scope-note {
   display: flex;
   align-items: flex-start;
@@ -2858,6 +2935,32 @@ button {
   .si-geo-map.compact {
     height: 320px !important;
     min-height: 0;
+  }
+
+  .portal-geo-map-card .ant-card-head {
+    align-items: flex-start;
+  }
+
+  .portal-geo-map-card .ant-card-extra {
+    width: 100%;
+    margin-left: 0;
+    padding-top: 0;
+  }
+
+  .portal-geo-map-controls .ant-segmented {
+    max-width: 100%;
+    overflow-x: auto;
+  }
+
+  .portal-geo-leaflet-map {
+    height: 64svh;
+    min-height: 420px;
+  }
+
+  .portal-geo-map-caption {
+    top: 10px;
+    left: 10px;
+    font-size: 0.72rem;
   }
 }
 
