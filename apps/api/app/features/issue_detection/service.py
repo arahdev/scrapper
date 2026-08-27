@@ -7,7 +7,7 @@ import re
 import time
 import warnings
 from dataclasses import dataclass, replace
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from hashlib import sha1
 from pathlib import Path
 from typing import Any
@@ -33,6 +33,7 @@ from app.repositories.issue_detection_repository import (
     apply_issue_assignment_results,
     assign_content_to_issue,
     claim_embedding_candidates,
+    count_social_issues as count_social_issue_rows,
     create_cluster_preview_run,
     create_issue,
     find_reusable_cluster_preview_run,
@@ -63,6 +64,7 @@ from app.repositories.issue_detection_repository import (
     reopen_closed_issue,
     save_content_embeddings,
     SocialIssueNotFoundError,
+    social_issue_total_pages,
     update_cluster_preview_snapshot_status,
     update_cluster_preview_run_status,
     update_issue_lifecycle_statuses,
@@ -142,17 +144,30 @@ def list_issue_summaries(
     platform: str,
     assignment_version: str,
     limit: int,
+    page: int = 1,
+    page_size: int | None = None,
     sort: str = "recommended",
     include_history: bool = False,
     include_debug_scores: bool = False,
+    status: str | None = None,
+    rapid_growth: bool | None = None,
+    date_from: date | None = None,
+    date_to: date | None = None,
 ) -> list[dict[str, Any]]:
-    safe_limit = max(1, min(limit, 500))
+    safe_page = max(1, page)
+    safe_limit = max(1, min(page_size if page_size is not None else limit, 500))
+    offset = (safe_page - 1) * safe_limit if page_size is not None or safe_page > 1 else 0
     rows = list_social_issue_rows(
         platform=platform,
         assignment_version=assignment_version,
         limit=safe_limit,
+        offset=offset,
         include_history=include_history,
         sort=sort,
+        status=status,
+        rapid_growth=rapid_growth,
+        date_from=date_from,
+        date_to=date_to,
     )
     if include_debug_scores:
         return rows
@@ -163,6 +178,32 @@ def list_issue_summaries(
         item.pop("recency_score", None)
         item.pop("current_window_engagement", None)
     return rows
+
+
+def count_issue_summaries(
+    *,
+    platform: str,
+    assignment_version: str,
+    page_size: int,
+    include_history: bool = False,
+    status: str | None = None,
+    rapid_growth: bool | None = None,
+    date_from: date | None = None,
+    date_to: date | None = None,
+) -> dict[str, int]:
+    total_items = count_social_issue_rows(
+        platform=platform,
+        assignment_version=assignment_version,
+        include_history=include_history,
+        status=status,
+        rapid_growth=rapid_growth,
+        date_from=date_from,
+        date_to=date_to,
+    )
+    return {
+        "total_items": total_items,
+        "total_pages": social_issue_total_pages(total_items, page_size),
+    }
 
 
 def select_recent_issue_summaries(items: list[dict[str, Any]], *, limit: int) -> list[dict[str, Any]]:

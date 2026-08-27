@@ -2533,6 +2533,21 @@ button {
   gap: 14px;
 }
 
+.si-quick-filter-bar {
+  max-width: 100%;
+}
+
+.si-quick-filter-bar .ant-btn {
+  height: 28px;
+  padding-inline: 12px;
+  border-radius: 8px;
+  font-weight: 800;
+}
+
+.si-issue-pagination {
+  padding-top: 2px;
+}
+
 .si-issue-card {
   display: block !important;
   padding: 18px !important;

@@ -110,19 +110,64 @@ def get_analytics_engagement(query: PortalQuery) -> dict[str, Any]:
 
 def list_issues(
     *,
+    query: PortalQuery | None = None,
     platform: str = "instagram",
     limit: int = 100,
+    page: int = 1,
+    page_size: int | None = None,
+    status: str | None = None,
+    rapid_growth: bool | None = None,
     sort: str = "recommended",
     include_history: bool = False,
 ) -> PortalIssueListResponse:
+    resolved_platform = platform
+    date_from = None
+    date_to = None
+    if query is not None:
+        filters = analytics_service.resolve_filters(_analytics_query(query))
+        resolved_platform = _selected_platform(query.platform, filters.platform)
+        date_from = filters.date_from
+        date_to = filters.date_to
+
     rows = issue_service.list_issue_summaries(
-        platform=platform,
+        platform=resolved_platform,
         assignment_version=settings.issue_detection_assignment_version,
         limit=limit,
+        page=page,
+        page_size=page_size,
         sort=sort,
         include_history=include_history,
+        status=status,
+        rapid_growth=rapid_growth,
+        date_from=date_from,
+        date_to=date_to,
     )
-    return PortalIssueListResponse(items=[_issue_payload(row) for row in rows])
+    normalized_page_size = max(1, min(page_size if page_size is not None else limit, 500))
+    should_count_total = page_size is not None or page > 1
+    totals = (
+        issue_service.count_issue_summaries(
+            platform=resolved_platform,
+            assignment_version=settings.issue_detection_assignment_version,
+            page_size=normalized_page_size,
+            include_history=include_history,
+            status=status,
+            rapid_growth=rapid_growth,
+            date_from=date_from,
+            date_to=date_to,
+        )
+        if should_count_total
+        else {
+            "total_items": len(rows),
+            "total_pages": 1 if rows else 0,
+        }
+    )
+    return PortalIssueListResponse(
+        items=[_issue_payload(row) for row in rows],
+        page=max(1, page),
+        page_size=normalized_page_size,
+        total_items=totals["total_items"],
+        total_pages=totals["total_pages"],
+    )
 
 
 def get_issue(*, issue_id: int, platform: str = "instagram") -> PortalIssueDetailResponse:

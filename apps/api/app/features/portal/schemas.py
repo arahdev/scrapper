@@ -24,6 +24,7 @@ from app.features.shared.platforms import PlatformName
 PortalMetricStatus = Literal["available", "unavailable"]
 IssueGrowthLevel = Literal["RAPID", "RISING", "STABLE", "DECLINING"]
 IssueSort = Literal["recommended", "fastest_growth", "most_discussed", "most_engaged", "newest"]
+IssueLifecycleFilter = Literal["ACTIVE", "COOLING_DOWN", "CLOSED"]
 
 
 class PortalQuery(BaseModel):
@@ -100,6 +101,10 @@ class PortalIssueListItem(BaseModel):
 
 class PortalIssueListResponse(BaseModel):
     items: list[PortalIssueListItem]
+    page: int = 1
+    page_size: int = 100
+    total_items: int = 0
+    total_pages: int = 0
 
 
 class PortalIssueContentItem(BaseModel):

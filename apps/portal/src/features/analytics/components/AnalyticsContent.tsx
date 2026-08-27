@@ -9,6 +9,7 @@ import {
   Empty,
   Flex,
   List,
+  Pagination,
   Row,
   Segmented,
   Skeleton,
@@ -34,10 +35,12 @@ import * as echarts from "echarts";
 import ReactECharts from "echarts-for-react";
 
 import { getManagedSocialContentDetail } from "@/lib/api/content-management";
-import { getSocialIssueDetail } from "@/lib/api/issue-detection";
+import type { AnalyticsQuery } from "@/lib/api/analytics";
+import { getSocialIssueDetail, listSocialIssues } from "@/lib/api/issue-detection";
 import type {
   AnalyticsOverview,
   GeoRegionItem,
+  IssueQuickFilter,
   SocialContentManagementDetail,
   SocialContentManagementItem,
   SocialIssueContentItem,
@@ -50,6 +53,7 @@ import { type VolumeMetric, volumeMetricColors } from "../constants";
 import type { usePortalIntelligence } from "../hooks/usePortalIntelligence";
 import {
   buildIssueImportanceSummary,
+  buildDateWindow,
   findKpi,
   formatCompact,
   formatDateTime,
@@ -73,10 +77,12 @@ export function AnalyticsContent({
   activePath,
   overview,
   portalData,
+  query,
 }: {
   activePath: string;
   overview: AnalyticsOverview;
   portalData: PortalData;
+  query: AnalyticsQuery;
 }) {
   const [selectedIssue, setSelectedIssue] = useState<SocialIssueListItem | null>(null);
   const [issueTab, setIssueTab] = useState<"overview" | "conversation">("overview");
@@ -105,7 +111,7 @@ export function AnalyticsContent({
         />
       ) : null}
 
-      {section === "issues" ? <IssuesPage onOpenIssue={openIssue} portalData={portalData} /> : null}
+      {section === "issues" ? <IssuesPage onOpenIssue={openIssue} portalData={portalData} query={query} /> : null}
 
       {section === "geographic" ? (
         <GeographicPage
@@ -279,10 +285,73 @@ function OverviewPage({
 function IssuesPage({
   onOpenIssue,
   portalData,
+  query,
 }: {
   onOpenIssue: (issue: SocialIssueListItem, tab?: "overview" | "conversation") => void;
   portalData: PortalData;
+  query: AnalyticsQuery;
 }) {
+  const [quickFilter, setQuickFilter] = useState<IssueQuickFilter>("all");
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(20);
+  const [issues, setIssues] = useState<SocialIssueListItem[]>([]);
+  const [totalItems, setTotalItems] = useState(0);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const dateWindow = useMemo(() => buildDateWindow(query), [query.dateRange]);
+  const issueScopeKey = `${portalData.platform}|${dateWindow.dateFrom}|${dateWindow.dateTo}`;
+  const [appliedScopeKey, setAppliedScopeKey] = useState(issueScopeKey);
+
+  useEffect(() => {
+    setPage(1);
+    setAppliedScopeKey(issueScopeKey);
+  }, [issueScopeKey]);
+
+  useEffect(() => {
+    if (appliedScopeKey !== issueScopeKey) {
+      return;
+    }
+    let cancelled = false;
+    setLoading(true);
+    setError(null);
+    listSocialIssues({
+      date_from: dateWindow.dateFrom,
+      date_to: dateWindow.dateTo,
+      page,
+      page_size: pageSize,
+      platform: portalData.platform,
+      rapid_growth: quickFilter === "rapid_growth" ? true : undefined,
+      sort: "recommended",
+      status: quickFilterStatus(quickFilter),
+    })
+      .then((response) => {
+        if (!cancelled) {
+          setIssues(response.items);
+          setTotalItems(response.total_items);
+        }
+      })
+      .catch((issueError) => {
+        if (!cancelled) {
+          setError(issueError instanceof Error ? issueError.message : "Issue list gagal dimuat.");
+          setIssues([]);
+          setTotalItems(0);
+        }
+      })
+      .finally(() => {
+        if (!cancelled) {
+          setLoading(false);
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [appliedScopeKey, dateWindow.dateFrom, dateWindow.dateTo, issueScopeKey, page, pageSize, portalData.platform, quickFilter]);
+
+  const onPageChange = (nextPage: number, nextPageSize: number) => {
+    setPageSize(nextPageSize);
+    setPage(nextPageSize === pageSize ? nextPage : 1);
+  };
+
   return (
     <div className="si-page-stack">
       <Card className="si-panel">
@@ -291,12 +360,29 @@ function IssuesPage({
             <Typography.Title level={3}>Issue mana yang perlu diperhatikan?</Typography.Title>
             <Typography.Text type="secondary">Public issue list hides ML diagnostics and focuses on decision context.</Typography.Text>
           </div>
+          <Flex className="si-quick-filter-bar" gap={8} wrap>
+            {quickFilters.map((filter) => (
+              <Button
+                key={filter.value}
+                size="small"
+                type={quickFilter === filter.value ? "primary" : "default"}
+                onClick={() => {
+                  setQuickFilter(filter.value);
+                  setPage(1);
+                }}
+              >
+                {filter.label}
+              </Button>
+            ))}
+          </Flex>
         </Flex>
       </Card>
 
+      {error ? <Alert type="warning" showIcon message={error} /> : null}
       <List
         className="si-issue-page-list"
-        dataSource={portalData.issues}
+        dataSource={issues}
+        loading={loading}
         locale={{ emptyText: <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="No issues found." /> }}
         renderItem={(issue) => (
           <IssueListCard
@@ -305,8 +391,41 @@ function IssuesPage({
           />
         )}
       />
+      <Flex className="si-issue-pagination" justify="flex-end">
+        <Pagination
+          current={page}
+          disabled={loading}
+          onChange={onPageChange}
+          pageSize={pageSize}
+          pageSizeOptions={[10, 20, 50]}
+          showSizeChanger
+          size="small"
+          total={totalItems}
+        />
+      </Flex>
     </div>
   );
+}
+
+const quickFilters: Array<{ label: string; value: IssueQuickFilter }> = [
+  { label: "All", value: "all" },
+  { label: "Rapid Growth", value: "rapid_growth" },
+  { label: "Active", value: "active" },
+  { label: "Cooling Down", value: "cooling_down" },
+  { label: "Closed", value: "closed" },
+];
+
+function quickFilterStatus(filter: IssueQuickFilter): "ACTIVE" | "COOLING_DOWN" | "CLOSED" | undefined {
+  if (filter === "active") {
+    return "ACTIVE";
+  }
+  if (filter === "cooling_down") {
+    return "COOLING_DOWN";
+  }
+  if (filter === "closed") {
+    return "CLOSED";
+  }
+  return undefined;
 }
 
 function GeographicPage({

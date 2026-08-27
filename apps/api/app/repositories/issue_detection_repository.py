@@ -1,8 +1,9 @@
 from __future__ import annotations
 
 import json
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from hashlib import sha1
+from math import ceil
 from typing import Any
 from uuid import UUID, uuid4
 
@@ -441,11 +442,25 @@ def list_social_issues(
     platform: str,
     assignment_version: str,
     limit: int = 100,
+    offset: int = 0,
     include_history: bool = False,
     sort: str = "recommended",
+    status: str | None = None,
+    rapid_growth: bool | None = None,
+    date_from: date | None = None,
+    date_to: date | None = None,
 ) -> list[dict[str, Any]]:
     safe_limit = max(1, min(limit, 500))
-    status_filter = "si.status <> 'DELETED'" if include_history else "si.status not in ('MERGED', 'SPLIT', 'DELETED')"
+    safe_offset = max(0, offset)
+    where_sql, where_params = _social_issue_list_where(
+        platform=platform,
+        assignment_version=assignment_version,
+        include_history=include_history,
+        status=status,
+        rapid_growth=rapid_growth,
+        date_from=date_from,
+        date_to=date_to,
+    )
     order_by = _issue_metrics_order_by(sort)
     with db_connection() as connection:
         with connection.cursor() as cursor:
@@ -491,24 +506,11 @@ def list_social_issues(
                 left join social_issue_metrics m
                   on m.issue_id = si.id
                  and m.platform = %s
-                where {status_filter}
-                  and (
-                      m.issue_id is not null
-                      or exists (
-                          select 1
-                          from social_content_issue_assignments ass
-                          join social_contents c
-                            on c.id = ass.social_content_id
-                           and c.platform = %s
-                          where ass.issue_id = si.id
-                            and ass.assignment_version = %s
-                            and ass.assignment_status = 'ASSIGNED'
-                      )
-                  )
+                where {where_sql}
                 order by {order_by}
-                limit %s
+                limit %s offset %s
                 """,
-                (platform, platform, assignment_version, safe_limit),
+                [platform, *where_params, safe_limit, safe_offset],
             )
             rows = cursor.fetchall()
     return [
@@ -551,6 +553,119 @@ def list_social_issues(
         }
         for row in rows
     ]
+
+
+def count_social_issues(
+    *,
+    platform: str,
+    assignment_version: str,
+    include_history: bool = False,
+    status: str | None = None,
+    rapid_growth: bool | None = None,
+    date_from: date | None = None,
+    date_to: date | None = None,
+) -> int:
+    where_sql, where_params = _social_issue_list_where(
+        platform=platform,
+        assignment_version=assignment_version,
+        include_history=include_history,
+        status=status,
+        rapid_growth=rapid_growth,
+        date_from=date_from,
+        date_to=date_to,
+    )
+    with db_connection() as connection:
+        with connection.cursor() as cursor:
+            cursor.execute(
+                f"""
+                select count(*)
+                from social_issues si
+                left join social_issue_metrics m
+                  on m.issue_id = si.id
+                 and m.platform = %s
+                where {where_sql}
+                """,
+                [platform, *where_params],
+            )
+            row = cursor.fetchone()
+    return int((row or (0,))[0] or 0)
+
+
+def social_issue_total_pages(total_items: int, page_size: int) -> int:
+    safe_page_size = max(1, min(page_size, 500))
+    return ceil(total_items / safe_page_size) if total_items else 0
+
+
+def _social_issue_list_where(
+    *,
+    platform: str,
+    assignment_version: str,
+    include_history: bool,
+    status: str | None,
+    rapid_growth: bool | None,
+    date_from: date | None,
+    date_to: date | None,
+) -> tuple[str, list[Any]]:
+    clauses: list[str] = []
+    params: list[Any] = []
+    normalized_status = str(status or "").strip().upper()
+    if normalized_status:
+        clauses.append("si.status = %s")
+        params.append(normalized_status)
+    elif include_history:
+        clauses.append("si.status <> 'DELETED'")
+    else:
+        clauses.append("si.status not in ('MERGED', 'SPLIT', 'DELETED')")
+
+    if rapid_growth is True:
+        clauses.append("coalesce(m.growth_level, 'STABLE') = 'RAPID'")
+
+    clauses.append(
+        """
+        (
+            m.issue_id is not null
+            or exists (
+                select 1
+                from social_content_issue_assignments ass
+                join social_contents c
+                  on c.id = ass.social_content_id
+                 and c.platform = %s
+                where ass.issue_id = si.id
+                  and ass.assignment_version = %s
+                  and ass.assignment_status = 'ASSIGNED'
+            )
+        )
+        """
+    )
+    params.extend([platform, assignment_version])
+
+    date_clauses = []
+    date_params: list[Any] = []
+    if date_from is not None:
+        date_clauses.append("coalesce(c.published_at, c.created_at)::date >= %s")
+        date_params.append(date_from)
+    if date_to is not None:
+        date_clauses.append("coalesce(c.published_at, c.created_at)::date <= %s")
+        date_params.append(date_to)
+    if date_clauses:
+        clauses.append(
+            f"""
+            exists (
+                select 1
+                from social_content_issue_assignments ass
+                join social_contents c
+                  on c.id = ass.social_content_id
+                 and c.platform = %s
+                where ass.issue_id = si.id
+                  and ass.assignment_version = %s
+                  and ass.assignment_status = 'ASSIGNED'
+                  and {" and ".join(date_clauses)}
+            )
+            """
+        )
+        params.extend([platform, assignment_version, *date_params])
+
+    return " and ".join(f"({clause})" for clause in clauses), params
 
 
 def _issue_metrics_order_by(sort: str) -> str:

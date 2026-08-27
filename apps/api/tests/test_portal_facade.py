@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import os
 import unittest
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from unittest.mock import patch
 
 os.environ.setdefault("AUTH_JWT_SECRET", "test-suite-secret-0123456789abcdef")
@@ -11,6 +11,7 @@ os.environ.setdefault("API_CORS_ALLOWED_ORIGINS", "http://localhost:5173")
 
 from app.features.portal import service
 from app.features.portal.dependencies import require_portal_user
+from app.features.portal.schemas import PortalQuery
 from app.main import app
 
 
@@ -72,6 +73,55 @@ class PortalServiceContractTests(unittest.TestCase):
         self.assertNotIn("prompt_version", payload)
         self.assertIsNone(payload["warning_signal"])
         self.assertFalse(payload["growth"]["available"])
+
+    @patch("app.features.portal.service.issue_service.count_issue_summaries")
+    @patch("app.features.portal.service.issue_service.list_issue_summaries")
+    def test_issue_list_passes_quick_filter_and_pagination_to_shared_service(
+        self,
+        list_issue_summaries_mock,
+        count_issue_summaries_mock,
+    ) -> None:
+        list_issue_summaries_mock.return_value = []
+        count_issue_summaries_mock.return_value = {"total_items": 42, "total_pages": 3}
+
+        response = service.list_issues(
+            query=PortalQuery(
+                date_from=date(2026, 8, 20),
+                date_to=date(2026, 8, 26),
+                platform="instagram",
+            ),
+            page=2,
+            page_size=20,
+            rapid_growth=True,
+        )
+
+        list_issue_summaries_mock.assert_called_once_with(
+            platform="instagram",
+            assignment_version=service.settings.issue_detection_assignment_version,
+            limit=100,
+            page=2,
+            page_size=20,
+            sort="recommended",
+            include_history=False,
+            status=None,
+            rapid_growth=True,
+            date_from=date(2026, 8, 20),
+            date_to=date(2026, 8, 26),
+        )
+        count_issue_summaries_mock.assert_called_once_with(
+            platform="instagram",
+            assignment_version=service.settings.issue_detection_assignment_version,
+            page_size=20,
+            include_history=False,
+            status=None,
+            rapid_growth=True,
+            date_from=date(2026, 8, 20),
+            date_to=date(2026, 8, 26),
+        )
+        self.assertEqual(response.page, 2)
+        self.assertEqual(response.page_size, 20)
+        self.assertEqual(response.total_items, 42)
+        self.assertEqual(response.total_pages, 3)
 
     @patch("app.features.portal.service.issue_service.get_issue_detail_with_cluster_view")
     def test_issue_detail_hides_similarity_diagnostics(self, issue_detail_mock) -> None:

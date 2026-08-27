@@ -85,6 +85,7 @@ export default function AnalyticsPortal({ activePath, currentUser, navigate, onL
           activePath={activePath}
           overview={overview}
           portalData={portalData}
+          query={query}
         />
       ) : null}
     </AnalyticsShell>

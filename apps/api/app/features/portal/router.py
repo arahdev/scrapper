@@ -23,6 +23,7 @@ from app.features.portal.schemas import (
     PortalGeoRegionsResponse,
     PortalGeoSummary,
     PortalGrowthMetric,
+    IssueLifecycleFilter,
     IssueSort,
     PortalHighEngagementContentsResponse,
     PortalIssueContentsResponse,
@@ -108,13 +109,26 @@ def get_portal_analytics_breakdown(
 
 @router.get("/issues", response_model=ApiSuccessResponse[PortalIssueListResponse])
 def list_portal_issues(
-    platform: PlatformName = "instagram",
+    page: int = Query(default=1, ge=1),
+    page_size: int | None = Query(default=None, ge=1, le=500),
+    status: IssueLifecycleFilter | None = Query(default=None),
+    rapid_growth: bool | None = Query(default=None),
     limit: int = Query(default=100, ge=1, le=500),
     sort: IssueSort = "recommended",
     include_history: bool = False,
+    query: PortalQuery = Depends(portal_query),
 ):
     return success_response(
-        service.list_issues(platform=platform, limit=limit, sort=sort, include_history=include_history),
+        service.list_issues(
+            query=query,
+            page=page,
+            page_size=page_size,
+            limit=limit,
+            status=status,
+            rapid_growth=rapid_growth,
+            sort=sort,
+            include_history=include_history,
+        ),
         message="Daftar issue portal berhasil diambil.",
     )
 

@@ -177,9 +177,11 @@ export type PublicLandingSummary = {
 
 export type PlatformName = string;
 
+export type IssueLifecycleFilter = "ACTIVE" | "COOLING_DOWN" | "CLOSED";
 export type IssueLifecycleStatus = "ACTIVE" | "COOLING_DOWN" | "CLOSED" | "MERGED" | "SPLIT" | "DELETED" | string;
 export type IssueGrowthLevel = "RAPID" | "RISING" | "STABLE" | "DECLINING";
 export type IssueSort = "recommended" | "fastest_growth" | "most_discussed" | "most_engaged" | "newest";
+export type IssueQuickFilter = "all" | "rapid_growth" | "active" | "cooling_down" | "closed";
 
 export type SocialIssueListItem = {
   id: number;
@@ -215,6 +217,10 @@ export type SocialIssueListItem = {
 
 export type SocialIssueListResponse = {
   items: SocialIssueListItem[];
+  page: number;
+  page_size: number;
+  total_items: number;
+  total_pages: number;
 };
 
 export type SocialIssueContentItem = {
