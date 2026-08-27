@@ -3,7 +3,7 @@ import react from "@vitejs/plugin-react";
 import fs from "fs";
 import path from "path";
 
-const apiProxyTarget = process.env.PORTAL_DEV_API_PROXY_TARGET || "https://socialintelligence.my.id";
+const apiProxyTarget = process.env.PORTAL_DEV_API_PROXY_TARGET || "https://api.socialintelligence.my.id";
 const envConfigPath = path.resolve(__dirname, "env-config.js");
 
 export default defineConfig({
@@ -27,12 +27,13 @@ export default defineConfig({
   },
   server: {
     host: "0.0.0.0",
-    port: 4173,
+    port: 3000,
     proxy: {
       "/api": {
         target: apiProxyTarget,
         changeOrigin: true,
         secure: true,
+        rewrite: (requestPath) => requestPath.replace(/^\/api/, ""),
       },
     },
   },

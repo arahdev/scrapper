@@ -154,15 +154,17 @@ window.__PORTAL_CONFIG__ = {
 Dengan `API_BASE_URL: "/api"`, request browser memang terlihat menuju URL dev server, misalnya:
 
 ```text
-http://127.0.0.1:4173/api/auth/login
+http://127.0.0.1:3000/api/auth/login
 ```
 
 Itu normal. Vite akan meneruskan request `/api/*` ke target backend melalui `server.proxy`.
 Default target proxy portal adalah:
 
 ```text
-https://socialintelligence.my.id
+https://api.socialintelligence.my.id
 ```
+
+Vite proxy menghapus prefix `/api`, jadi `/api/auth/login` diteruskan ke `/auth/login` di target backend.
 
 Jika ingin memakai backend lokal, jalankan dev server dengan target eksplisit:
 
@@ -470,7 +472,7 @@ Cek:
 - `GET /api/auth/me` mengembalikan user
 - backend `GOOGLE_OAUTH_CLIENT_ID` sama dengan portal
 
-### Dev server memanggil `127.0.0.1:4173/api/*`
+### Dev server memanggil `127.0.0.1:3000/api/*`
 
 Ini normal jika `apps/portal/env-config.js` berisi:
 
