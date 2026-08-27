@@ -127,6 +127,19 @@ function consistencyColor(status: string | null | undefined) {
   return "default";
 }
 
+function growthLevelColor(level: string | null | undefined) {
+  if (level === "RAPID") {
+    return "error";
+  }
+  if (level === "RISING") {
+    return "success";
+  }
+  if (level === "DECLINING") {
+    return "default";
+  }
+  return "processing";
+}
+
 function clusterStatusColor(status: string) {
   if (status === "GENERATED") {
     return "success";
@@ -449,6 +462,36 @@ export default function IssueDetectionPage({
         title: "Contents",
         dataIndex: "content_count",
         width: 100,
+      },
+      {
+        title: "Growth",
+        key: "growth",
+        width: 180,
+        render: (_value, issue) => (
+          <Flex vertical gap={2}>
+            <Space size={4} wrap>
+              <Tag color={growthLevelColor(issue.growth_level)}>{issue.growth_level}</Tag>
+              <Text>{formatMetric(issue.growth_rate, 2)}x</Text>
+            </Space>
+            <Text type="secondary" style={{ fontSize: 12 }}>
+              {issue.current_window_count} now / {issue.previous_window_count} prev · {issue.absolute_growth >= 0 ? "+" : ""}
+              {issue.absolute_growth}
+            </Text>
+          </Flex>
+        ),
+      },
+      {
+        title: "Priority",
+        dataIndex: "priority_score",
+        width: 110,
+        render: (value: number) => formatMetric(value, 3),
+        sorter: (a, b) => a.priority_score - b.priority_score,
+      },
+      {
+        title: "Metrics At",
+        dataIndex: "metrics_calculated_at",
+        width: 170,
+        render: (value: string | null) => (value ? formatDate(value) : "-"),
       },
       {
         title: "First Seen",
@@ -1604,7 +1647,7 @@ export default function IssueDetectionPage({
                   dataSource={issues}
                   columns={issueColumns}
                   pagination={{ pageSize: 10 }}
-                  scroll={{ x: 980 }}
+                  scroll={{ x: 1320 }}
                 />
               </Card>
             ),
@@ -1743,6 +1786,31 @@ export default function IssueDetectionPage({
                 {formatDateOnly(selectedIssue.event_date)}
               </Descriptions.Item>
               <Descriptions.Item label="Content Count">{selectedIssue.content_count}</Descriptions.Item>
+              <Descriptions.Item label="Growth">
+                <Space size={6} wrap>
+                  <Tag color={growthLevelColor(selectedIssue.growth_level)}>{selectedIssue.growth_level}</Tag>
+                  <Text>{formatMetric(selectedIssue.growth_rate, 2)}x</Text>
+                  <Text type="secondary">
+                    {selectedIssue.current_window_count} now / {selectedIssue.previous_window_count} prev
+                  </Text>
+                  <Text type="secondary">
+                    {selectedIssue.absolute_growth >= 0 ? "+" : ""}
+                    {selectedIssue.absolute_growth}
+                  </Text>
+                </Space>
+              </Descriptions.Item>
+              <Descriptions.Item label="Priority Score">{formatMetric(selectedIssue.priority_score, 3)}</Descriptions.Item>
+              <Descriptions.Item label="Metric Scores">
+                <Space size={[6, 6]} wrap>
+                  <Tag>Growth {formatMetric(selectedIssue.growth_score, 3)}</Tag>
+                  <Tag>Volume {formatMetric(selectedIssue.volume_score, 3)}</Tag>
+                  <Tag>Engagement {formatMetric(selectedIssue.engagement_score, 3)}</Tag>
+                  <Tag>Recency {formatMetric(selectedIssue.recency_score, 3)}</Tag>
+                </Space>
+              </Descriptions.Item>
+              <Descriptions.Item label="Metrics Calculated At">
+                {selectedIssue.metrics_calculated_at ? formatDate(selectedIssue.metrics_calculated_at) : "-"}
+              </Descriptions.Item>
               <Descriptions.Item label="First Seen">{new Date(selectedIssue.first_seen_at).toLocaleString()}</Descriptions.Item>
               <Descriptions.Item label="Last Seen">{new Date(selectedIssue.last_seen_at).toLocaleString()}</Descriptions.Item>
               <Descriptions.Item label="Prompt Version">{selectedIssue.prompt_version}</Descriptions.Item>
