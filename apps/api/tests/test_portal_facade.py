@@ -9,6 +9,7 @@ os.environ.setdefault("AUTH_JWT_SECRET", "test-suite-secret-0123456789abcdef")
 os.environ.setdefault("TOTP_ENCRYPTION_KEY", "test-suite-totp-encryption-key-0123456789abcdef")
 os.environ.setdefault("API_CORS_ALLOWED_ORIGINS", "http://localhost:5173")
 
+from app.features.analytics import repository as analytics_repository
 from app.features.portal import service
 from app.features.portal.dependencies import require_portal_user
 from app.features.portal.schemas import PortalQuery
@@ -155,6 +156,24 @@ class PortalServiceContractTests(unittest.TestCase):
         self.assertNotIn("cluster_diagnostics", payload)
         self.assertNotIn("similarity", payload["contents"][0])
         self.assertFalse(payload["conversation"]["available"])
+
+
+class PortalAnalyticsRepositoryContractTests(unittest.TestCase):
+    @patch("app.features.analytics.repository.db_connection")
+    def test_high_engagement_contents_use_done_detail_status_only(self, db_connection) -> None:
+        connection = db_connection.return_value.__enter__.return_value
+        cursor = connection.cursor.return_value.__enter__.return_value
+        cursor.fetchall.return_value = []
+
+        analytics_repository.list_high_engagement_contents(
+            platform="instagram",
+            assignment_version="default-v1",
+            limit=8,
+        )
+
+        sql, params = cursor.execute.call_args.args
+        self.assertIn("c.detail_status = 'DONE'", sql)
+        self.assertEqual(params, ("default-v1", "instagram", 8))
 
 
 if __name__ == "__main__":

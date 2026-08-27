@@ -8,15 +8,20 @@ import type {
   GeoIntelligenceSummary,
   GeoRegionItem,
   GeoRegionLevel,
+  SocialContentManagementDetail,
   SocialContentManagementList,
   SocialIssueListItem,
 } from "@/lib/api/types";
 
 import { buildDateWindow, getDefaultPlatform } from "../portalModel";
 
+type HighEngagementContentList = Omit<SocialContentManagementList, "items"> & {
+  items: SocialContentManagementDetail[];
+};
+
 type PortalIntelligenceState = {
   commentStats: CommentEnrichmentStatisticsResponse | null;
-  contents: SocialContentManagementList;
+  contents: HighEngagementContentList;
   error: string | null;
   geoRegions: GeoRegionItem[];
   geoSummary: GeoIntelligenceSummary | null;

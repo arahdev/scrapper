@@ -804,6 +804,7 @@ def list_high_engagement_contents(
                   on si.id = ass.issue_id
                  and si.status <> 'DELETED'
                 where c.platform = %s
+                  and c.detail_status = 'DONE'
                 order by engagement_score desc, c.published_at desc nulls last, c.id desc
                 limit %s
                 """,

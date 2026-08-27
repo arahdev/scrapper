@@ -2544,19 +2544,6 @@ button {
   background: color-mix(in srgb, var(--orange) 13%, var(--surface));
 }
 
-.si-coverage-card .ant-card-body {
-  display: grid;
-  gap: 10px;
-  align-content: start;
-}
-
-.si-coverage-number {
-  color: var(--blue);
-  font-size: 2.2rem;
-  font-weight: 900;
-  line-height: 1;
-}
-
 .si-content-card {
   width: 100%;
   min-height: 214px;
@@ -2584,6 +2571,19 @@ button {
 
 .si-content-thumb {
   height: 78px;
+  overflow: hidden;
+}
+
+.si-content-thumb.has-media {
+  background: #eef2ff;
+}
+
+.si-content-thumb img,
+.si-content-thumb video {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
 }
 
 .si-content-card strong {

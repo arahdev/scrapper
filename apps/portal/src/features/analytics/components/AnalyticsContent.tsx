@@ -170,7 +170,7 @@ function OverviewPage({
   overview,
   portalData,
 }: {
-  onOpenContent: (content: SocialContentManagementItem) => void;
+  onOpenContent: (content: SocialContentManagementDetail) => void;
   onOpenIssue: (issue: SocialIssueListItem, tab?: "overview" | "conversation") => void;
   onOpenRegion: (region: GeoRegionItem) => void;
   overview: AnalyticsOverview;
@@ -268,20 +268,8 @@ function OverviewPage({
             <ScopeNote />
           </Card>
         </Col>
-        <Col xs={24} xxl={10}>
-          <Card className="si-panel si-coverage-card" title="Comment Intelligence Coverage">
-            <div className="si-coverage-number">{formatCompact(portalData.commentStats?.summary.processed ?? 0)}</div>
-            <Typography.Text strong>comments analyzed</Typography.Text>
-            <Typography.Paragraph type="secondary">
-              Audience-response analysis is available within individual issues only when issue-scoped comment fields are exposed by the backend.
-            </Typography.Paragraph>
-            <Button type="primary" onClick={() => portalData.reload()}>
-              Refresh Coverage
-            </Button>
-          </Card>
-        </Col>
         <Col xs={24}>
-          <Card className="si-panel" title="Content Driving Conversation">
+          <Card className="si-panel" title="High Engagement Content">
             <Row gutter={[12, 12]}>
               {portalData.contents.items.length ? (
                 portalData.contents.items.map((content) => (
@@ -1263,15 +1251,54 @@ function PortalKpiCard({ icon, label, note, value }: { icon: ReactNode; label: s
   );
 }
 
-function ContentEvidenceCard({ content, onOpen }: { content: SocialContentManagementItem; onOpen: () => void }) {
+function ContentEvidenceCard({ content, onOpen }: { content: SocialContentManagementDetail; onOpen: () => void }) {
   return (
     <button className="si-content-card" onClick={onOpen} type="button">
-      <span className="si-content-thumb" />
+      <ContentMediaPreview content={content} />
       <span className="platform">{content.platform.toUpperCase()} · {content.author_username || "Unknown"}</span>
       <strong>{content.caption || "No caption available."}</strong>
       <span>{content.issue_name ? `Issue: ${content.issue_name}` : "Issue: Unassigned"}</span>
       <span>{content.location || "Location unavailable"}</span>
     </button>
+  );
+}
+
+function ContentMediaPreview({ content }: { content: SocialContentManagementDetail }) {
+  const mediaUrl = content.media_url?.trim();
+  const mediaKind = `${content.media_type ?? ""} ${content.content_type ?? ""}`.toLowerCase();
+
+  if (!mediaUrl) {
+    return <span className="si-content-thumb" />;
+  }
+
+  if (mediaKind.includes("video") || mediaKind.includes("reel")) {
+    return (
+      <span className="si-content-thumb has-media">
+        <video
+          muted
+          playsInline
+          preload="metadata"
+          src={mediaUrl}
+          onError={(event) => {
+            event.currentTarget.style.display = "none";
+          }}
+        />
+      </span>
+    );
+  }
+
+  return (
+    <span className="si-content-thumb has-media">
+      <img
+        alt=""
+        loading="lazy"
+        referrerPolicy="no-referrer"
+        src={mediaUrl}
+        onError={(event) => {
+          event.currentTarget.style.display = "none";
+        }}
+      />
+    </span>
   );
 }
 
