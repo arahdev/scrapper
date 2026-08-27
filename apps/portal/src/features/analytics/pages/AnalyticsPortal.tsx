@@ -4,7 +4,7 @@ import { Button, Result, message } from "antd";
 import type { AnalyticsQuery } from "@/lib/api/analytics";
 import type { GeoRegionLevel, PortalUser } from "@/lib/api/types";
 
-import { AnalyticsContent } from "../components/AnalyticsContent";
+import { AnalyticsContent, OverviewQuickFilters } from "../components/AnalyticsContent";
 import { AnalyticsShell, getAnalyticsPageTitle } from "../components/AnalyticsShell";
 import { DashboardSkeleton } from "../components/DashboardSkeleton";
 import { defaultAnalyticsQuery } from "../constants";
@@ -53,6 +53,11 @@ export default function AnalyticsPortal({ activePath, currentUser, navigate, onL
       logoutLoading={logoutLoading}
       navigate={navigate}
       onLogout={handleLogout}
+      pageActions={
+        activePath === "/analytics" && overview ? (
+          <OverviewQuickFilters onQueryChange={setQuery} overview={overview} query={query} />
+        ) : null
+      }
       pageTitle={getAnalyticsPageTitle(activePath)}
     >
       {(loading && !overview) || (portalData.loading && !overview) ? <DashboardSkeleton /> : null}

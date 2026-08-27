@@ -2328,6 +2328,13 @@ button {
   font-size: 1.8rem;
 }
 
+.si-page-actions {
+  display: flex;
+  justify-content: flex-end;
+  max-width: 100%;
+  padding-top: 4px;
+}
+
 .si-page-stack {
   display: grid;
   gap: 16px;
@@ -2335,6 +2342,61 @@ button {
 
 .si-section-toolbar {
   min-height: 34px;
+}
+
+.si-overview-quick-filters {
+  justify-content: flex-end;
+  max-width: 100%;
+}
+
+.si-overview-filter-button {
+  min-width: 64px;
+  height: 30px;
+  padding-inline: 12px;
+  border-radius: 8px;
+  font-size: 0.72rem;
+  font-weight: 850;
+}
+
+.si-overview-region-filter {
+  width: 104px;
+  max-width: 100%;
+  font-size: 0.72rem;
+  font-weight: 850;
+}
+
+.si-overview-region-filter.ant-select-single {
+  height: 30px;
+}
+
+.si-overview-region-filter .ant-select-selector {
+  min-height: 30px !important;
+  height: 30px !important;
+  padding: 0 28px 0 12px !important;
+  color: var(--text) !important;
+  border-color: var(--line) !important;
+  border-radius: 8px !important;
+  background: var(--surface) !important;
+  box-shadow: 0 2px 8px rgba(25, 34, 57, 0.025);
+}
+
+.si-overview-region-filter .ant-select-selection-search-input {
+  height: 28px !important;
+  font-size: 0.72rem !important;
+  font-weight: 850 !important;
+}
+
+.si-overview-region-filter .ant-select-selection-item,
+.si-overview-region-filter .ant-select-selection-placeholder {
+  line-height: 28px !important;
+  font-size: 0.72rem;
+  font-weight: 850;
+}
+
+.si-overview-region-filter .ant-select-selection-placeholder,
+.si-overview-region-filter .ant-select-arrow,
+.si-overview-region-filter .ant-select-clear {
+  color: var(--text);
 }
 
 .si-panel,
@@ -2888,8 +2950,28 @@ button {
     flex: 0 0 auto;
   }
 
+  .si-page-actions {
+    width: 100%;
+    justify-content: flex-start;
+    padding-top: 0;
+  }
+
+  .si-section-toolbar {
+    align-items: flex-start !important;
+  }
+
+  .si-overview-quick-filters {
+    width: 100%;
+    justify-content: flex-start;
+  }
+
   .si-menu-button {
     display: inline-grid;
+  }
+
+  .si-theme-button,
+  .si-avatar-button {
+    display: none;
   }
 
   .si-mobile-tabs {

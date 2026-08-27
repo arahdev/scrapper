@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState, type KeyboardEvent, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useState, type Dispatch, type KeyboardEvent, type ReactNode, type SetStateAction } from "react";
 import {
   Alert,
   Button,
@@ -12,6 +12,7 @@ import {
   Pagination,
   Row,
   Segmented,
+  Select,
   Skeleton,
   Space,
   Tag,
@@ -300,6 +301,66 @@ function OverviewPage({
     </div>
   );
 }
+
+export function OverviewQuickFilters({
+  onQueryChange,
+  overview,
+  query,
+}: {
+  onQueryChange: Dispatch<SetStateAction<AnalyticsQuery>>;
+  overview: AnalyticsOverview;
+  query: AnalyticsQuery;
+}) {
+  const regionOptions = useMemo(() => {
+    const values = (overview.options.locations ?? [])
+      .filter((location) => location.trim().length > 0)
+      .filter((location, index, items) => items.indexOf(location) === index);
+
+    return values.map((location) => ({ label: location, value: location }));
+  }, [overview.options.locations]);
+
+  const setDateRange = (dateRange: string) => {
+    onQueryChange((current) => ({ ...current, dateRange }));
+  };
+
+  const setRegion = (location?: string) => {
+    onQueryChange((current) => ({ ...current, location: location ?? "" }));
+  };
+
+  return (
+    <Flex className="si-overview-quick-filters" align="center" gap={8} wrap>
+      {overviewDateFilters.map((filter) => (
+        <Button
+          key={filter.value}
+          className="si-overview-filter-button"
+          size="small"
+          type={query.dateRange === filter.value ? "primary" : "default"}
+          onClick={() => setDateRange(filter.value)}
+        >
+          {filter.label}
+        </Button>
+      ))}
+      <Select
+        allowClear
+        className="si-overview-region-filter"
+        optionFilterProp="label"
+        options={regionOptions}
+        placeholder="Region"
+        popupMatchSelectWidth={false}
+        showSearch
+        size="small"
+        value={query.location || undefined}
+        onChange={setRegion}
+      />
+    </Flex>
+  );
+}
+
+const overviewDateFilters = [
+  { label: "Today", value: "1" },
+  { label: "7 Days", value: "7" },
+  { label: "30 Days", value: "30" },
+] as const;
 
 function IssuesPage({
   onOpenIssue,

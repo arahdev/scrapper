@@ -37,6 +37,7 @@ export function AnalyticsShell({
   logoutLoading,
   navigate,
   onLogout,
+  pageActions,
   pageTitle,
 }: {
   activePath: string;
@@ -45,6 +46,7 @@ export function AnalyticsShell({
   logoutLoading: boolean;
   navigate: Navigate;
   onLogout: () => void;
+  pageActions?: ReactNode;
   pageTitle: string;
 }) {
   const { mode, toggleMode } = useThemeMode();
@@ -103,6 +105,7 @@ export function AnalyticsShell({
           <Flex className="si-topbar-actions" align="center" gap={12}>
             <Tooltip title={mode === "light" ? "Aktifkan dark mode" : "Aktifkan light mode"}>
               <Button
+                className="si-theme-button"
                 shape="circle"
                 icon={mode === "light" ? <MoonOutlined /> : <SunOutlined />}
                 onClick={toggleMode}
@@ -166,6 +169,7 @@ export function AnalyticsShell({
               Early detection, geographic context, audience response, and evidence in one public portal.
             </Typography.Text>
           </div>
+          {pageActions ? <div className="si-page-actions">{pageActions}</div> : null}
         </Flex>
 
         {children}
