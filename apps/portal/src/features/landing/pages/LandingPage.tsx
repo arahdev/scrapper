@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { Button, Card, Col, Drawer, Empty, Flex, Layout, List, Progress, Row, Space, Tag, Typography } from "antd";
+import { Button, Card, Col, Drawer, Empty, Flex, Layout, List, Progress, Row, Space, Tag, Tooltip, Typography } from "antd";
 import type { ReactNode } from "react";
 import {
   AlertOutlined,
@@ -10,10 +10,13 @@ import {
   FileSearchOutlined,
   GoogleOutlined,
   MenuOutlined,
+  MoonOutlined,
+  SunOutlined,
 } from "@ant-design/icons";
 import ReactECharts from "echarts-for-react";
 
 import SocialIntelligenceIcon from "@/app/SocialIntelligenceIcon";
+import { useThemeMode } from "@/app/providers/ThemeModeProvider";
 import { getPublicLandingSummary } from "@/lib/api/public";
 import type { AnalyticsKpi, AnalyticsPoint, BreakdownItem, EnrichmentCoverage, PublicLandingSummary } from "@/lib/api/types";
 
@@ -75,6 +78,7 @@ const processSteps = [
 ];
 
 export default function LandingPage({ isAuthenticated, navigate }: LandingPageProps) {
+  const { mode, toggleMode } = useThemeMode();
   const loginTarget = isAuthenticated ? "/analytics" : "/login";
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [summary, setSummary] = useState<PublicLandingSummary | null>(null);
@@ -133,6 +137,15 @@ export default function LandingPage({ isAuthenticated, navigate }: LandingPagePr
             <a href="#about">Tentang</a>
           </nav>
           <div className="public-actions">
+            <Tooltip title={mode === "light" ? "Aktifkan dark mode" : "Aktifkan light mode"}>
+              <Button
+                className="public-theme-button"
+                shape="circle"
+                icon={mode === "light" ? <MoonOutlined /> : <SunOutlined />}
+                onClick={toggleMode}
+                aria-label={mode === "light" ? "Aktifkan dark mode" : "Aktifkan light mode"}
+              />
+            </Tooltip>
             <Button className="public-preview-button" href="#preview">
               Lihat Platform
             </Button>
@@ -162,6 +175,10 @@ export default function LandingPage({ isAuthenticated, navigate }: LandingPagePr
           <a href="#preview" onClick={closeMobileMenu}>Preview</a>
           <a href="#process" onClick={closeMobileMenu}>Cara Kerja</a>
           <a href="#about" onClick={closeMobileMenu}>Tentang</a>
+          <button type="button" onClick={toggleMode}>
+            {mode === "light" ? <MoonOutlined /> : <SunOutlined />}
+            <span>{mode === "light" ? "Dark mode" : "Light mode"}</span>
+          </button>
         </nav>
         <div className="mobile-drawer-actions">
           <Button href="#preview" onClick={closeMobileMenu} block>

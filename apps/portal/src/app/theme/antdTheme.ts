@@ -1,6 +1,8 @@
-import { type ThemeConfig } from "antd";
+import { theme, type ThemeConfig } from "antd";
 
-export const portalTheme: ThemeConfig = {
+export type AppThemeMode = "light" | "dark";
+
+const lightTheme: ThemeConfig = {
   token: {
     colorPrimary: "#3157d5",
     colorSuccess: "#14b86a",
@@ -64,3 +66,73 @@ export const portalTheme: ThemeConfig = {
     },
   },
 };
+
+const darkTheme: ThemeConfig = {
+  algorithm: theme.darkAlgorithm,
+  token: {
+    colorPrimary: "#86a0ff",
+    colorSuccess: "#32d583",
+    colorWarning: "#fdb022",
+    colorError: "#f97066",
+    colorInfo: "#86a0ff",
+    colorBgLayout: "#0f172a",
+    colorBgContainer: "#121d35",
+    colorBorder: "#263553",
+    colorBorderSecondary: "#1f2b44",
+    colorText: "#e7edff",
+    colorTextSecondary: "#aab7d8",
+    colorTextTertiary: "#7f8db1",
+    colorLink: "#9db1ff",
+    borderRadius: 10,
+    borderRadiusLG: 14,
+    boxShadow: "0 18px 44px rgba(2, 6, 23, 0.34)",
+    boxShadowSecondary: "0 14px 32px rgba(2, 6, 23, 0.24)",
+    fontFamily: '"Inter", "Plus Jakarta Sans", "Segoe UI", sans-serif',
+  },
+  components: {
+    Button: {
+      borderRadius: 10,
+      controlHeight: 38,
+      fontWeight: 700,
+    },
+    Card: {
+      borderRadiusLG: 14,
+      headerFontSize: 15,
+    },
+    Drawer: {
+      colorBgElevated: "#121d35",
+    },
+    Input: {
+      borderRadius: 10,
+      controlHeight: 38,
+    },
+    Select: {
+      borderRadius: 10,
+      controlHeight: 38,
+    },
+    Table: {
+      borderColor: "#1f2b44",
+      headerBg: "#16233f",
+      headerColor: "#aab7d8",
+      rowHoverBg: "#182642",
+    },
+    Menu: {
+      itemBorderRadius: 10,
+      itemColor: "#c4cff0",
+      itemHoverColor: "#ffffff",
+      itemSelectedBg: "rgba(134, 160, 255, 0.18)",
+      itemSelectedColor: "#ffffff",
+    },
+    Segmented: {
+      itemSelectedBg: "#1b2947",
+      itemSelectedColor: "#ffffff",
+    },
+    Tag: {
+      borderRadiusSM: 999,
+    },
+  },
+};
+
+export function getPortalTheme(mode: AppThemeMode): ThemeConfig {
+  return mode === "dark" ? darkTheme : lightTheme;
+}

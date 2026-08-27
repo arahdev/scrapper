@@ -1,16 +1,18 @@
 import { useState, type ReactNode } from "react";
-import { Avatar, Button, Descriptions, Drawer, Dropdown, Flex, Layout, Modal, Typography } from "antd";
+import { Avatar, Button, Descriptions, Drawer, Dropdown, Flex, Layout, Modal, Tooltip, Typography } from "antd";
 import {
   EnvironmentOutlined,
   HomeOutlined,
   LogoutOutlined,
   MenuOutlined,
-  ReloadOutlined,
+  MoonOutlined,
   SettingOutlined,
+  SunOutlined,
   UnorderedListOutlined,
 } from "@ant-design/icons";
 
 import SocialIntelligenceIcon from "@/app/SocialIntelligenceIcon";
+import { useThemeMode } from "@/app/providers/ThemeModeProvider";
 import type { PortalUser } from "@/lib/api/types";
 
 import { pathFromSection, sectionFromPath, type PortalSection } from "../portalModel";
@@ -45,6 +47,7 @@ export function AnalyticsShell({
   onLogout: () => void;
   pageTitle: string;
 }) {
+  const { mode, toggleMode } = useThemeMode();
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const activeSection = sectionFromPath(activePath);
@@ -98,6 +101,14 @@ export function AnalyticsShell({
           </nav>
 
           <Flex className="si-topbar-actions" align="center" gap={12}>
+            <Tooltip title={mode === "light" ? "Aktifkan dark mode" : "Aktifkan light mode"}>
+              <Button
+                shape="circle"
+                icon={mode === "light" ? <MoonOutlined /> : <SunOutlined />}
+                onClick={toggleMode}
+                aria-label={mode === "light" ? "Aktifkan dark mode" : "Aktifkan light mode"}
+              />
+            </Tooltip>
             <Button
               className="si-menu-button"
               icon={<MenuOutlined />}
@@ -183,6 +194,10 @@ export function AnalyticsShell({
           <button type="button" onClick={openSettings}>
             <SettingOutlined />
             <span>Profile</span>
+          </button>
+          <button type="button" onClick={toggleMode}>
+            {mode === "light" ? <MoonOutlined /> : <SunOutlined />}
+            <span>{mode === "light" ? "Dark mode" : "Light mode"}</span>
           </button>
           <button className="danger" type="button" onClick={logoutFromMobileMenu} disabled={logoutLoading}>
             <LogoutOutlined />

@@ -3,6 +3,7 @@
   --bg: #f6f8fc;
   --surface: #ffffff;
   --surface-soft: #f8faff;
+  --surface-muted: #fbfdff;
   --line: #e5e9f2;
   --line-soft: #eef2f8;
   --text: #141927;
@@ -16,6 +17,25 @@
   --shadow: 0 10px 30px rgba(25, 34, 57, 0.07);
   --page-max: 1360px;
   font-family: "Inter", "Plus Jakarta Sans", "Segoe UI", Arial, sans-serif;
+}
+
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --bg: #0f172a;
+  --surface: #121d35;
+  --surface-soft: #182642;
+  --surface-muted: #16233f;
+  --line: #263553;
+  --line-soft: #1f2b44;
+  --text: #e7edff;
+  --muted: #aab7d8;
+  --blue: #86a0ff;
+  --blue-soft: rgba(134, 160, 255, 0.16);
+  --green: #32d583;
+  --orange: #fdb022;
+  --purple: #b7a1ff;
+  --red: #f97066;
+  --shadow: 0 18px 44px rgba(2, 6, 23, 0.34);
 }
 
 * {
@@ -45,6 +65,7 @@ button {
 
 #root {
   min-height: 100vh;
+  background: var(--bg);
 }
 
 .full-width {
@@ -58,14 +79,14 @@ button {
   padding: 24px;
   background:
     linear-gradient(120deg, rgba(36, 92, 255, 0.08), transparent 32%),
-    linear-gradient(180deg, #ffffff 0%, #f5f8ff 100%);
+    linear-gradient(180deg, var(--surface) 0%, var(--bg) 100%);
 }
 
 .login-page {
   min-height: 100vh;
   background:
     linear-gradient(120deg, rgba(36, 92, 255, 0.08), transparent 32%),
-    linear-gradient(180deg, #ffffff 0%, #f5f8ff 100%);
+    linear-gradient(180deg, var(--surface) 0%, var(--bg) 100%);
 }
 
 .login-content {
@@ -109,7 +130,7 @@ button {
   display: block;
 }
 
-.dark .brand-mark,
+:root[data-theme="dark"] .brand-mark,
 .si-login-brand .brand-mark {
   color: #60a5fa;
   --si-accent: #22d3ee;
@@ -170,7 +191,7 @@ button {
 
 .login-provider-card {
   border-color: var(--line-soft);
-  background: #fbfdff;
+  background: var(--surface-muted);
   box-shadow: none !important;
 }
 
@@ -210,7 +231,7 @@ button {
   justify-content: center;
   border: 1px dashed #cbd8ff;
   border-radius: 8px;
-  background: #f8faff;
+  background: var(--surface-soft);
 }
 
 .login-divider {
@@ -246,9 +267,9 @@ button {
   font-size: 1rem;
   font-weight: 700;
   text-align: center;
-  border: 1px solid #d9e0ec;
+  border: 1px solid var(--line);
   border-radius: 6px;
-  background: #fff;
+  background: var(--surface);
   outline: none;
   transition:
     border-color 0.16s ease,
@@ -281,7 +302,7 @@ button {
   min-height: 100vh;
   background:
     linear-gradient(120deg, rgba(36, 92, 255, 0.07), transparent 28%),
-    linear-gradient(180deg, #ffffff 0%, #f8fbff 100%);
+    linear-gradient(180deg, var(--surface) 0%, var(--bg) 100%);
 }
 
 .public-topbar {
@@ -293,7 +314,7 @@ button {
   padding: 0;
   line-height: normal;
   border-bottom: 1px solid var(--line);
-  background: rgba(255, 255, 255, 0.9);
+  background: color-mix(in srgb, var(--surface) 92%, transparent);
   backdrop-filter: blur(18px);
 }
 
@@ -315,7 +336,7 @@ button {
   height: 72px;
   display: inline-flex;
   align-items: center;
-  color: #1f2a46;
+  color: var(--text);
   font-weight: 750;
   text-decoration: none;
   border-bottom: 3px solid transparent;
@@ -378,13 +399,13 @@ button {
   text-decoration: none;
   border: 1px solid var(--line-soft);
   border-radius: 8px;
-  background: #fff;
+  background: var(--surface);
 }
 
 .mobile-drawer-nav button:disabled {
   color: var(--green);
   cursor: default;
-  background: #ecfdf5;
+  background: color-mix(in srgb, var(--green) 14%, var(--surface));
 }
 
 .mobile-drawer-nav .danger {
@@ -412,7 +433,7 @@ button {
   padding: 12px;
   border: 1px solid var(--line-soft);
   border-radius: 8px;
-  background: #fbfdff;
+  background: var(--surface-muted);
 }
 
 .mobile-drawer-user strong,
@@ -453,12 +474,12 @@ button {
   font-weight: 850;
   border: 1px solid #ccd9ff;
   border-radius: 999px;
-  background: #f3f6ff;
+  background: var(--blue-soft);
 }
 
 .hero-copy h1.ant-typography {
   margin: 16px 0 14px;
-  color: #17203b;
+  color: var(--text);
   font-size: clamp(2.45rem, 4.1vw, 3.65rem);
   line-height: 1.06;
   letter-spacing: 0;
@@ -471,7 +492,7 @@ button {
 
 .hero-copy .ant-typography {
   max-width: 620px;
-  color: #394663;
+  color: var(--muted);
   font-size: 1rem;
   line-height: 1.62;
 }
@@ -513,7 +534,7 @@ button {
   padding: 12px;
   border: 1px solid var(--line-soft);
   border-radius: 8px;
-  background: #fff;
+  background: var(--surface);
 }
 
 .mention-row .ant-statistic-title,
@@ -549,7 +570,7 @@ button {
   overflow: hidden;
   border: 1px solid var(--line-soft);
   border-radius: 8px;
-  background: #fff;
+  background: var(--surface);
 }
 
 .donut-chart {
@@ -592,7 +613,7 @@ button {
   flex: 0 0 auto;
   color: var(--blue);
   border-radius: 12px;
-  background: #eef3ff;
+  background: var(--blue-soft);
   font-size: 1.45rem;
 }
 
@@ -625,7 +646,7 @@ button {
 
 .stat-card .ant-statistic-title {
   margin-bottom: 2px;
-  color: #1d2946;
+  color: var(--text);
   font-weight: 850;
 }
 
@@ -679,7 +700,7 @@ button {
 
 .public-progress-label {
   min-width: 0;
-  color: #1d2946;
+  color: var(--text);
   font-size: 0.84rem;
   font-weight: 750;
 }
@@ -690,7 +711,7 @@ button {
 
 .public-progress-value {
   width: auto;
-  color: #1d2946;
+  color: var(--text);
   text-align: right;
   font-size: 0.84rem;
   font-weight: 820;
@@ -711,7 +732,7 @@ button {
 .entity-list .ant-list-item-meta-title {
   margin: 0;
   overflow: hidden;
-  color: #1d2946;
+  color: var(--text);
   font-size: 0.84rem;
   font-weight: 820;
   text-overflow: ellipsis;
@@ -753,8 +774,8 @@ button {
 }
 
 .workflow-steps .ant-steps-item-icon {
-  background: #eef3ff;
-  border-color: #ccd9ff;
+  background: var(--blue-soft);
+  border-color: color-mix(in srgb, var(--blue) 35%, var(--line));
 }
 
 .workflow-steps .ant-steps-icon {
@@ -832,7 +853,7 @@ button {
   height: 100vh;
   padding: 24px 18px;
   border-right: 1px solid var(--line);
-  background: #fff !important;
+  background: var(--surface) !important;
 }
 
 .analytics-sidebar .ant-layout-sider-children {
@@ -852,14 +873,14 @@ button {
   height: 48px;
   margin: 3px 0;
   border-radius: 8px;
-  color: #263453;
+  color: var(--text);
   font-size: 0.95rem;
   font-weight: 760;
 }
 
 .portal-menu .ant-menu-item-selected {
   color: var(--blue);
-  background: #eef3ff;
+  background: var(--blue-soft);
 }
 
 .portal-menu .ant-menu-item .anticon {
@@ -872,7 +893,7 @@ button {
   align-items: center;
   gap: 12px;
   padding: 0 14px;
-  color: #263453;
+  color: var(--text);
   font-weight: 760;
   border: 0;
   border-radius: 8px;
@@ -981,17 +1002,17 @@ button {
 
 .kpi-icon.relevant_content {
   color: var(--green);
-  background: #eafaf2;
+  background: color-mix(in srgb, var(--green) 15%, var(--surface));
 }
 
 .kpi-icon.relevance_rate {
   color: var(--orange);
-  background: #fff7e8;
+  background: color-mix(in srgb, var(--orange) 15%, var(--surface));
 }
 
 .kpi-icon.total_comments {
   color: var(--purple);
-  background: #f4efff;
+  background: color-mix(in srgb, var(--purple) 15%, var(--surface));
 }
 
 .kpi-delta {
@@ -1047,7 +1068,7 @@ button {
 .progress-label {
   flex: 0 1 38%;
   min-width: 120px;
-  color: #1d2946;
+  color: var(--text);
   font-size: 0.84rem;
   font-weight: 760;
 }
@@ -1059,7 +1080,7 @@ button {
 
 .progress-value {
   width: 58px;
-  color: #1d2946;
+  color: var(--text);
   text-align: right;
   font-size: 0.84rem;
   font-weight: 820;
@@ -1087,7 +1108,7 @@ button {
   grid-template-columns: 10px 1fr auto;
   gap: 10px;
   align-items: center;
-  color: #263453;
+  color: var(--text);
   font-weight: 750;
 }
 
@@ -1129,7 +1150,7 @@ button {
 }
 
 .detail-table .ant-table-thead > tr > th {
-  color: #66708b;
+  color: var(--muted);
   font-size: 0.78rem;
   font-weight: 850;
 }
@@ -1163,7 +1184,7 @@ button {
 
 .report-summary {
   margin: 0;
-  color: #394663;
+  color: var(--muted);
   font-size: 1rem;
   line-height: 1.75;
 }
@@ -1176,9 +1197,9 @@ button {
 .empty-state {
   padding: 32px;
   color: var(--muted);
-  border: 1px dashed #cbd8ff;
+  border: 1px dashed color-mix(in srgb, var(--blue) 35%, var(--line));
   border-radius: 8px;
-  background: #f8faff;
+  background: var(--surface-soft);
 }
 
 @media (max-width: 1180px) {
@@ -1340,7 +1361,7 @@ button {
   --page-max: 1180px;
   background:
     radial-gradient(circle at 86% 0%, rgba(52, 87, 213, 0.13), transparent 28%),
-    linear-gradient(180deg, #fbfcff 0%, #f7f8fb 100%);
+    linear-gradient(180deg, var(--surface) 0%, var(--bg) 100%);
 }
 
 .si-hero {
@@ -1358,15 +1379,15 @@ button {
 }
 
 .si-hero .hero-copy .ant-typography {
-  color: #525c73;
+  color: var(--muted);
   font-size: 1.06rem;
 }
 
 .si-product-preview {
   padding: 14px;
   border-radius: 26px;
-  background: rgba(255, 255, 255, 0.74);
-  border: 1px solid rgba(224, 228, 238, 0.9);
+  background: color-mix(in srgb, var(--surface) 76%, transparent);
+  border: 1px solid color-mix(in srgb, var(--line) 90%, transparent);
   box-shadow: 0 30px 70px rgba(31, 44, 84, 0.13);
   transform: rotate(1deg);
 }
@@ -1375,7 +1396,7 @@ button {
   overflow: hidden;
   border: 1px solid var(--line);
   border-radius: 18px;
-  background: #fff;
+  background: var(--surface);
 }
 
 .si-preview-topbar {
@@ -1391,7 +1412,7 @@ button {
   width: 8px;
   height: 8px;
   border-radius: 50%;
-  background: #d4d8e2;
+  background: color-mix(in srgb, var(--muted) 35%, var(--surface));
 }
 
 .si-preview-body {
@@ -1403,7 +1424,7 @@ button {
 .si-hero-chart-card > span,
 .si-hero-issues-card > span {
   display: block;
-  color: #6d768c;
+  color: var(--muted);
   font-size: 0.68rem;
 }
 
@@ -1417,12 +1438,12 @@ button {
 
 .si-preview-heading .ant-tag {
   margin-inline-end: 0;
-  color: #141927;
+  color: var(--text);
   font-size: 0.66rem;
   font-weight: 850;
   border-color: var(--line);
   border-radius: 999px;
-  background: #fff;
+  background: var(--surface);
 }
 
 .si-hero-kpis {
@@ -1441,7 +1462,7 @@ button {
   padding: 13px;
   border: 1px solid var(--line);
   border-radius: 13px;
-  background: #fff;
+  background: var(--surface);
 }
 
 .si-hero-kpi strong {
@@ -1469,7 +1490,7 @@ button {
   padding: 13px;
   border: 1px solid var(--line);
   border-radius: 13px;
-  background: #fff;
+  background: var(--surface);
 }
 
 .si-hero-sparkline {
@@ -1558,7 +1579,7 @@ button {
   padding: 14px;
   border: 1px solid var(--line);
   border-radius: 12px;
-  background: #fff;
+  background: var(--surface);
 }
 
 .si-preview-kpi span,
@@ -1575,8 +1596,8 @@ button {
 
 .preview-shell {
   padding: 16px;
-  background: rgba(255, 255, 255, 0.72);
-  border: 1px solid rgba(224, 228, 238, 0.9);
+  background: color-mix(in srgb, var(--surface) 76%, transparent);
+  border: 1px solid color-mix(in srgb, var(--line) 90%, transparent);
   border-radius: 28px;
   box-shadow: 0 30px 70px rgba(31, 44, 84, 0.13);
   transform: rotate(1deg);
@@ -1586,7 +1607,7 @@ button {
   overflow: hidden;
   border: 1px solid var(--line);
   border-radius: 20px;
-  background: #fff;
+  background: var(--surface);
 }
 
 .preview-top {
@@ -1602,7 +1623,7 @@ button {
   width: 8px;
   height: 8px;
   border-radius: 50%;
-  background: #d4d8e2;
+  background: color-mix(in srgb, var(--muted) 35%, var(--surface));
 }
 
 .preview-content {
@@ -1618,7 +1639,7 @@ button {
 
 .preview-heading div div,
 .mini-panel-label {
-  color: #8a91a1;
+  color: var(--muted);
   font-size: 11px;
 }
 
@@ -1653,7 +1674,7 @@ button {
   padding: 13px;
   border: 1px solid var(--line);
   border-radius: 13px;
-  background: #fff;
+  background: var(--surface);
 }
 
 .mini-kpi small {
@@ -1692,7 +1713,7 @@ button {
   padding: 13px;
   border: 1px solid var(--line);
   border-radius: 13px;
-  background: #fff;
+  background: var(--surface);
 }
 
 .mini-panel-label.trending {
@@ -1760,7 +1781,7 @@ button {
   flex-wrap: wrap;
   margin: 0 auto;
   padding: 8px 0 46px;
-  color: #6c7383;
+  color: var(--muted);
   font-size: 0.78rem;
 }
 
@@ -1768,7 +1789,7 @@ button {
   padding: 8px 13px;
   border: 1px solid var(--line);
   border-radius: 999px;
-  background: #fff;
+  background: var(--surface);
 }
 
 .si-mini-map {
@@ -1818,7 +1839,7 @@ button {
   font-weight: 800;
   border: 1px solid var(--line);
   border-radius: 8px;
-  background: #fff;
+  background: var(--surface);
 }
 
 .si-map-label.l1 {
@@ -1845,7 +1866,7 @@ button {
   width: 100%;
   padding-right: max(20px, calc((100% - var(--page-max)) / 2));
   padding-left: max(20px, calc((100% - var(--page-max)) / 2));
-  background: #fff;
+  background: var(--surface);
   border-top: 1px solid var(--line);
   border-bottom: 1px solid var(--line);
 }
@@ -1955,7 +1976,7 @@ button {
   overflow: hidden;
   border: 1px solid var(--line);
   border-radius: 14px;
-  background: #fff;
+  background: var(--surface);
   box-shadow: 0 2px 6px rgba(25, 34, 57, 0.025);
 }
 
@@ -1999,7 +2020,7 @@ button {
   overflow: hidden;
   border: 1px solid var(--line);
   border-radius: 13px;
-  background: #fff;
+  background: var(--surface);
 }
 
 .si-preview-chart {
@@ -2036,7 +2057,7 @@ button {
   grid-template-columns: 74px minmax(0, 1fr) 40px;
   gap: 10px;
   align-items: center;
-  color: #263453;
+  color: var(--text);
   font-size: 0.78rem;
 }
 
@@ -2044,7 +2065,7 @@ button {
   height: 8px;
   overflow: hidden;
   border-radius: 999px;
-  background: #eef0f4;
+  background: var(--line-soft);
 }
 
 .si-sentiment-row i {
@@ -2076,8 +2097,8 @@ button {
   padding: 6px 9px;
   border: 1px solid var(--line);
   border-radius: 999px;
-  background: #fff;
-  color: #263453;
+  background: var(--surface);
+  color: var(--text);
   font-size: 0.72rem;
   font-weight: 800;
 }
@@ -2119,7 +2140,7 @@ button {
 
 .si-login-page {
   min-height: 100vh;
-  background: #fff;
+  background: var(--surface);
 }
 
 .si-login-grid {
@@ -2211,6 +2232,7 @@ button {
   display: grid;
   place-items: center;
   padding: 32px;
+  background: var(--surface);
 }
 
 .si-login-card {
@@ -2230,7 +2252,7 @@ button {
   padding: 0;
   line-height: normal;
   border-bottom: 1px solid var(--line);
-  background: rgba(255, 255, 255, 0.94);
+  background: color-mix(in srgb, var(--surface) 94%, transparent);
   backdrop-filter: blur(16px);
 }
 
@@ -2258,7 +2280,7 @@ button {
   align-items: center;
   gap: 8px;
   padding: 0 12px;
-  color: #586176;
+  color: var(--muted);
   font-weight: 800;
   border: 0;
   border-radius: 10px;
@@ -2398,7 +2420,7 @@ button {
   height: 28px;
   display: grid;
   place-items: center;
-  color: #8d96aa;
+  color: var(--muted);
   font-weight: 900;
 }
 
@@ -2437,27 +2459,27 @@ button {
 
 .si-status-badge.active {
   color: var(--red);
-  border-color: #ffd8d5;
-  background: #fff0ef;
+  border-color: color-mix(in srgb, var(--red) 35%, var(--line));
+  background: color-mix(in srgb, var(--red) 13%, var(--surface));
 }
 
 .si-status-badge.cooling {
   color: var(--orange);
-  border-color: #ffe5b7;
-  background: #fff7e8;
+  border-color: color-mix(in srgb, var(--orange) 35%, var(--line));
+  background: color-mix(in srgb, var(--orange) 13%, var(--surface));
 }
 
 .si-status-badge.closed,
 .si-status-badge.neutral {
   color: var(--muted);
   border-color: var(--line);
-  background: #f3f5f8;
+  background: var(--surface-soft);
 }
 
 .si-warning-badge {
-  color: #bd5b00;
-  border-color: #ffe0a6;
-  background: #fff7e8;
+  color: var(--orange);
+  border-color: color-mix(in srgb, var(--orange) 35%, var(--line));
+  background: color-mix(in srgb, var(--orange) 13%, var(--surface));
 }
 
 .si-coverage-card .ant-card-body {
@@ -2483,7 +2505,7 @@ button {
   color: var(--text);
   border: 1px solid var(--line);
   border-radius: 14px;
-  background: #fff;
+  background: var(--surface);
 }
 
 .si-content-card:hover {
@@ -2553,7 +2575,7 @@ button {
   padding: 18px !important;
   border: 1px solid var(--line) !important;
   border-radius: 14px;
-  background: #fff;
+  background: var(--surface);
   outline: none;
   transition:
     border-color 0.16s ease,
@@ -2622,7 +2644,7 @@ button {
   position: relative;
   width: 100%;
   overflow: hidden;
-  background: #eef3f7;
+  background: var(--surface-soft);
 }
 
 .portal-geo-map-caption {
@@ -2634,12 +2656,12 @@ button {
   align-items: center;
   gap: 8px;
   padding: 7px 10px;
-  color: #253044;
+  color: var(--text);
   font-size: 0.78rem;
   font-weight: 800;
   border: 1px solid rgba(126, 145, 178, 0.28);
   border-radius: 8px;
-  background: rgba(255, 255, 255, 0.92);
+  background: color-mix(in srgb, var(--surface) 92%, transparent);
   box-shadow: 0 10px 24px rgba(33, 44, 72, 0.12);
   pointer-events: none;
 }
@@ -2648,7 +2670,7 @@ button {
   width: 100%;
   height: clamp(460px, 58vh, 680px);
   min-height: 500px;
-  background: #eef3f7;
+  background: var(--surface-soft);
 }
 
 .portal-geo-map-status-bar {
@@ -2665,7 +2687,7 @@ button {
   text-align: center;
   border: 1px solid rgba(126, 145, 178, 0.24);
   border-radius: 8px;
-  background: rgba(255, 255, 255, 0.94);
+  background: color-mix(in srgb, var(--surface) 94%, transparent);
   box-shadow: 0 10px 24px rgba(33, 44, 72, 0.12);
   pointer-events: none;
 }
@@ -2679,7 +2701,7 @@ button {
 
 .portal-geo-map-card .leaflet-container {
   font-family: inherit;
-  color: #1f2937;
+  color: var(--text);
 }
 
 .si-scope-note {
@@ -2688,12 +2710,12 @@ button {
   gap: 9px;
   margin-top: 12px;
   padding: 10px 12px;
-  color: #5f6880;
+  color: var(--muted);
   font-size: 0.78rem;
   line-height: 1.5;
-  border: 1px solid #dfe5ff;
+  border: 1px solid var(--line);
   border-radius: 12px;
-  background: #f5f7ff;
+  background: var(--surface-soft);
 }
 
 .si-region-list .ant-list-items {
@@ -2738,14 +2760,14 @@ button {
 
 .si-drawer .ant-drawer-body {
   padding: 18px;
-  background: #fff;
+  background: var(--surface);
 }
 
 .si-drawer-hero {
   padding: 18px;
   border: 1px solid var(--line);
   border-radius: 14px;
-  background: #fff;
+  background: var(--surface);
 }
 
 .si-drawer-hero h2.ant-typography,
@@ -2810,7 +2832,7 @@ button {
   .si-login-panel {
     min-height: 100vh;
     padding: 24px;
-    background: #fff;
+    background: var(--surface);
   }
 
   .si-login-card {
@@ -2881,7 +2903,7 @@ button {
     margin: 0 auto;
     padding: 0 14px;
     border-bottom: 1px solid var(--line);
-    background: rgba(255, 255, 255, 0.96);
+    background: color-mix(in srgb, var(--surface) 96%, transparent);
     backdrop-filter: blur(16px);
   }
 
