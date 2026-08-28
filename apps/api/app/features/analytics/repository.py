@@ -220,6 +220,7 @@ def _filtered_cte(filters: AnalyticsFilters, name: str = "filtered") -> tuple[st
                 coalesce(c.repost_count, 0)::integer as reposts,
                 e.should_enrich,
                 e.primary_topic,
+                e.subtopic,
                 e.main_entity,
                 e.location,
                 e.enrichment_status
@@ -228,6 +229,7 @@ def _filtered_cte(filters: AnalyticsFilters, name: str = "filtered") -> tuple[st
                 select
                     sce.should_enrich,
                     sce.primary_topic,
+                    sce.subtopic,
                     sce.main_entity,
                     sce.location,
                     sce.enrichment_status,
@@ -319,7 +321,12 @@ def _fetch_breakdown(cursor: Any, filters: AnalyticsFilters, field: str, limit: 
 
 
 def _fetch_topic_metrics(cursor: Any, filters: AnalyticsFilters, *, field: str, limit: int) -> list[dict[str, Any]]:
-    if field not in {"primary_topic", "subtopic"}:
+    metric_fields = {
+        "primary_topic": "primary_topic",
+        "subtopic": "subtopic",
+    }
+    metric_field = metric_fields.get(field)
+    if metric_field is None:
         raise ValueError("Unsupported topic metric field.")
 
     current_cte, current_params = _filtered_cte(filters, "current_filtered")
@@ -329,18 +336,18 @@ def _fetch_topic_metrics(cursor: Any, filters: AnalyticsFilters, *, field: str, 
         + f"""
         , current_items as (
             select
-                nullif(trim({field}), '') as name,
+                nullif(trim({metric_field}), '') as name,
                 count(*)::integer as current_count
             from current_filtered
-            where nullif(trim({field}), '') is not null
+            where nullif(trim({metric_field}), '') is not null
             group by name
         ),
         previous_items as (
             select
-                nullif(trim({field}), '') as name,
+                nullif(trim({metric_field}), '') as name,
                 count(*)::integer as previous_count
             from previous_filtered
-            where nullif(trim({field}), '') is not null
+            where nullif(trim({metric_field}), '') is not null
             group by name
         )
         select

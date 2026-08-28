@@ -179,6 +179,42 @@ class PortalAnalyticsRepositoryContractTests(unittest.TestCase):
         self.assertIn("c.detail_status = 'DONE'", sql)
         self.assertEqual(params, ("default-v1", "instagram", 8))
 
+    @patch("app.features.analytics.repository.db_connection")
+    def test_topic_detail_subtopic_metrics_use_enrichment_subtopic(self, db_connection) -> None:
+        connection = db_connection.return_value.__enter__.return_value
+        cursor = connection.cursor.return_value.__enter__.return_value
+        cursor.fetchone.return_value = (0, 0)
+        cursor.fetchall.return_value = []
+        filters = analytics_repository.build_filters(
+            date_from=date(2026, 8, 22),
+            date_to=date(2026, 8, 28),
+            platform="instagram",
+        )
+
+        analytics_repository.get_topic_detail(filters, topic="POLITICS_GOVERNMENT", subtopic_limit=8)
+
+        subtopic_sql, subtopic_params = cursor.execute.call_args_list[1].args
+        self.assertIn("sce.primary_topic", subtopic_sql)
+        self.assertIn("sce.subtopic", subtopic_sql)
+        self.assertIn("e.primary_topic", subtopic_sql)
+        self.assertIn("e.subtopic", subtopic_sql)
+        self.assertIn("nullif(trim(subtopic), '') as name", subtopic_sql)
+        self.assertNotIn("c.subtopic", subtopic_sql)
+        self.assertEqual(
+            subtopic_params,
+            [
+                date(2026, 8, 22),
+                date(2026, 8, 28),
+                "instagram",
+                "POLITICS_GOVERNMENT",
+                date(2026, 8, 15),
+                date(2026, 8, 21),
+                "instagram",
+                "POLITICS_GOVERNMENT",
+                8,
+            ],
+        )
+
 
 if __name__ == "__main__":
     unittest.main()
