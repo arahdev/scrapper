@@ -263,6 +263,9 @@ export type SocialIssueContentItem = {
   caption: string | null;
   published_at: string | null;
   content_url: string;
+  content_type: string | null;
+  media_type: string | null;
+  media_url: string | null;
   issue_assignment_status: string;
   assigned_at: string | null;
   similarity: number | null;

@@ -145,6 +145,9 @@ class PortalServiceContractTests(unittest.TestCase):
                 {
                     "content_id": 22,
                     "content_url": "https://example.test/content/22",
+                    "content_type": "photo",
+                    "media_type": "image/jpeg",
+                    "media_url": "https://example.test/media/22.jpg",
                     "issue_assignment_status": "ASSIGNED",
                     "similarity": 0.91,
                     "cluster_probability": 0.83,
@@ -159,6 +162,7 @@ class PortalServiceContractTests(unittest.TestCase):
         self.assertNotIn("prompt_version", payload)
         self.assertNotIn("cluster_diagnostics", payload)
         self.assertNotIn("similarity", payload["contents"][0])
+        self.assertEqual(payload["contents"][0]["media_url"], "https://example.test/media/22.jpg")
         self.assertFalse(payload["conversation"]["available"])
 
     @patch("app.features.portal.service.content_management_service.list_social_contents")

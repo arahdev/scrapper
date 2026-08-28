@@ -1550,6 +1550,15 @@ function IssueOverviewTab({
   onOpenContent: (content: SocialIssueContentItem) => void;
 }) {
   const contents = detail?.contents ?? [];
+  const [evidencePage, setEvidencePage] = useState(1);
+  const evidencePageSize = 5;
+  const evidenceStart = (evidencePage - 1) * evidencePageSize;
+  const pagedContents = contents.slice(evidenceStart, evidenceStart + evidencePageSize);
+
+  useEffect(() => {
+    setEvidencePage(1);
+  }, [issue.id, contents.length]);
+
   return (
     <Space direction="vertical" size={16} className="full-width">
       <Card className="si-subpanel" title="Why This Issue Matters">
@@ -1580,11 +1589,11 @@ function IssueOverviewTab({
       </Descriptions>
       <Card className="si-subpanel" title="Content Evidence">
         <List
-          dataSource={contents.slice(0, 4)}
+          dataSource={pagedContents}
           locale={{ emptyText: <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="No content evidence available for this issue." /> }}
           renderItem={(content) => (
             <List.Item className="si-evidence-row" onClick={() => onOpenContent(content)}>
-              <div className="si-thumb" />
+              <EvidenceThumbnail content={content} />
               <div>
                 <Typography.Text className="platform">{content.author_username || "Source account unavailable"}</Typography.Text>
                 <Typography.Paragraph ellipsis={{ rows: 2 }}>{content.caption || "No caption available."}</Typography.Paragraph>
@@ -1594,8 +1603,36 @@ function IssueOverviewTab({
             </List.Item>
           )}
         />
+        {contents.length > evidencePageSize ? (
+          <Flex className="si-evidence-pagination" justify="flex-end">
+            <Pagination
+              current={evidencePage}
+              pageSize={evidencePageSize}
+              showSizeChanger={false}
+              size="small"
+              total={contents.length}
+              onChange={setEvidencePage}
+            />
+          </Flex>
+        ) : null}
       </Card>
     </Space>
+  );
+}
+
+function EvidenceThumbnail({ content }: { content: SocialIssueContentItem }) {
+  if (!content.media_url) {
+    return <div className="si-thumb" />;
+  }
+
+  return (
+    <div className="si-thumb media">
+      {isVideoMedia(content.media_type, content.content_type) ? (
+        <video muted playsInline preload="metadata" src={content.media_url} />
+      ) : (
+        <img alt={content.caption || "Content media"} loading="lazy" src={content.media_url} />
+      )}
+    </div>
   );
 }
 
@@ -1729,18 +1766,19 @@ function ContentMediaPreview({ detail }: { detail: SocialContentManagementDetail
     return null;
   }
 
-  const mediaKind = `${detail.media_type || ""} ${detail.content_type || ""}`.toLowerCase();
-  const isVideo = mediaKind.includes("video");
-
   return (
     <div className="si-content-media-preview">
-      {isVideo ? (
+      {isVideoMedia(detail.media_type, detail.content_type) ? (
         <video controls playsInline preload="metadata" src={detail.media_url} />
       ) : (
         <img alt={detail.caption || "Content media"} loading="lazy" src={detail.media_url} />
       )}
     </div>
   );
+}
+
+function isVideoMedia(mediaType: string | null | undefined, contentType: string | null | undefined) {
+  return `${mediaType || ""} ${contentType || ""}`.toLowerCase().includes("video");
 }
 
 function RegionInsightDrawer({

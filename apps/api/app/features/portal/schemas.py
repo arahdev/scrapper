@@ -114,6 +114,9 @@ class PortalIssueContentItem(BaseModel):
     caption: str | None = None
     published_at: datetime | None = None
     content_url: str
+    content_type: str | None = None
+    media_type: str | None = None
+    media_url: str | None = None
     issue_assignment_status: str
     assigned_at: datetime | None = None
     primary_topic: str | None = None
