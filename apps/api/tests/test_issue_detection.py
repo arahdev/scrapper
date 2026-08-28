@@ -68,6 +68,7 @@ from app.features.issue_detection.service import (
 from app.features.issue_detection.router import get_issue_detection_merge_history, run_issue_merge_backfill
 from app.repositories.issue_detection_repository import (
     PROCESSING_STALE_INTERVAL,
+    _refresh_issue_metadata_in_cursor,
     claim_embedding_candidates,
     clear_pending_cluster_members,
     delete_social_issue,
@@ -2902,6 +2903,86 @@ class IssueDetectionMathTests(unittest.TestCase):
 
 
 class IssueDetectionRepositoryTests(unittest.TestCase):
+    def test_refresh_issue_metadata_uses_assignment_diagnostics_for_trusted_centroid(self) -> None:
+        cursor = MagicMock()
+        cursor.fetchall.return_value = [
+            (
+                datetime(2026, 8, 28, 10, 0, tzinfo=UTC),
+                datetime(2026, 8, 28, 9, 0, tzinfo=UTC),
+                [1.0, 0.0],
+                "PLN",
+                "Jakarta",
+                None,
+                0.91,
+                "CONSISTENT",
+                "CORE_EVENT",
+            ),
+            (
+                datetime(2026, 8, 28, 11, 0, tzinfo=UTC),
+                datetime(2026, 8, 28, 10, 30, tzinfo=UTC),
+                [0.0, 1.0],
+                "PLN",
+                "Jakarta",
+                None,
+                None,
+                "UNKNOWN",
+                "CORE_EVENT",
+            ),
+            (
+                datetime(2026, 8, 28, 12, 0, tzinfo=UTC),
+                datetime(2026, 8, 28, 11, 30, tzinfo=UTC),
+                [0.0, 9.0],
+                "PLN",
+                "Jakarta",
+                None,
+                0.40,
+                "CONSISTENT",
+                "CORE_EVENT",
+            ),
+            (
+                datetime(2026, 8, 28, 13, 0, tzinfo=UTC),
+                datetime(2026, 8, 28, 12, 30, tzinfo=UTC),
+                [9.0, 0.0],
+                "PLN",
+                "Jakarta",
+                None,
+                0.99,
+                "CONSISTENT",
+                "RELATED_UPDATE",
+            ),
+        ]
+
+        with patch("app.repositories.issue_detection_repository.settings.issue_detection_assignment_threshold", 0.80):
+            _refresh_issue_metadata_in_cursor(
+                cursor,
+                issue_id=42,
+                assignment_version="issue-assignment-v1",
+                canonical_embedding=None,
+            )
+
+        select_query, select_params = cursor.execute.call_args_list[0].args
+        normalized_select = " ".join(select_query.lower().split())
+        self.assertIn("ass.similarity", normalized_select)
+        self.assertIn("ass.event_consistency_status", normalized_select)
+        self.assertIn("ass.relation_type", normalized_select)
+        self.assertEqual(
+            select_params,
+            (
+                settings.issue_detection_embedding_model,
+                settings.issue_detection_embedding_version,
+                42,
+                "issue-assignment-v1",
+            ),
+        )
+
+        update_query, update_params = cursor.execute.call_args_list[1].args
+        normalized_update = " ".join(update_query.lower().split())
+        self.assertIn("centroid_embedding = %s", normalized_update)
+        self.assertEqual(update_params[0], 4)
+        self.assertEqual(update_params[1], 4)
+        self.assertEqual(update_params[-2], [0.5, 0.5])
+        self.assertEqual(update_params[-1], 42)
+
     @patch("app.repositories.issue_detection_repository.db_connection")
     def test_has_do_not_merge_history_uses_unordered_issue_pair(self, db_connection) -> None:
         connection = MagicMock()

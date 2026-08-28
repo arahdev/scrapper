@@ -2076,7 +2076,10 @@ def _refresh_issue_metadata_in_cursor(
             emb.embedding,
             e.main_entity,
             e.location,
-            e.event_date
+            e.event_date,
+            ass.similarity,
+            ass.event_consistency_status,
+            ass.relation_type
         from social_content_issue_assignments ass
         join social_contents c on c.id = ass.social_content_id
         join social_content_embeddings emb
@@ -2108,28 +2111,47 @@ def _refresh_issue_metadata_in_cursor(
     rows = cursor.fetchall()
     if not rows:
         return
-    trusted_vectors = [
-        list(row[2])
-        for row in rows
-        if row[2] is not None
-        and (row[6] is None or float(row[6]) >= settings.issue_detection_assignment_threshold)
-        and str(row[7] or "UNKNOWN") in {"CONSISTENT", "UNKNOWN"}
-        and str(row[8] or "CORE_EVENT") == "CORE_EVENT"
-    ]
-    vectors = trusted_vectors or [list(row[2]) for row in rows if row[2] is not None]
+    trusted_vectors: list[list[float]] = []
+    fallback_vectors: list[list[float]] = []
+    entities: list[tuple[str, str]] = []
+    locations: list[tuple[str, str]] = []
+    event_dates: list[str] = []
+    seen_values: list[Any] = []
+    for row in rows:
+        (
+            published_at,
+            created_at,
+            embedding,
+            main_entity_value,
+            location_value,
+            event_date_value,
+            similarity,
+            event_consistency_status,
+            relation_type,
+        ) = row
+        if embedding is not None:
+            vector = list(embedding)
+            fallback_vectors.append(vector)
+            if (
+                (similarity is None or float(similarity) >= settings.issue_detection_assignment_threshold)
+                and str(event_consistency_status or "UNKNOWN") in {"CONSISTENT", "UNKNOWN"}
+                and str(relation_type or "CORE_EVENT") == "CORE_EVENT"
+            ):
+                trusted_vectors.append(vector)
+        normalized_entity = _normalize_metadata_value(main_entity_value)
+        if normalized_entity:
+            entities.append((normalized_entity, str(main_entity_value or "").strip()))
+        normalized_location = _normalize_metadata_value(location_value)
+        if normalized_location:
+            locations.append((normalized_location, str(location_value or "").strip()))
+        if event_date_value:
+            event_dates.append(
+                event_date_value.isoformat() if hasattr(event_date_value, "isoformat") else str(event_date_value)
+            )
+        if published_at is not None or created_at is not None:
+            seen_values.append(published_at or created_at)
+    vectors = trusted_vectors or fallback_vectors
     centroid_embedding = _mean_vector(vectors)
-    entities = [
-        (_normalize_metadata_value(row[3]), str(row[3] or "").strip())
-        for row in rows
-        if _normalize_metadata_value(row[3])
-    ]
-    locations = [
-        (_normalize_metadata_value(row[4]), str(row[4] or "").strip())
-        for row in rows
-        if _normalize_metadata_value(row[4])
-    ]
-    event_dates = [row[5].isoformat() if hasattr(row[5], "isoformat") else str(row[5]) for row in rows if row[5]]
-    seen_values = [row[0] or row[1] for row in rows if row[0] is not None or row[1] is not None]
     top_entities = _top_labels(entities, limit=10)
     top_locations = _top_labels(locations, limit=10)
     main_entity = top_entities[0] if top_entities else None
