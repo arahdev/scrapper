@@ -7,6 +7,10 @@ export const GOOGLE_CLIENT_ID = runtimeConfig?.GOOGLE_CLIENT_ID || "";
 export const AUTH_TOKEN_STORAGE_KEY = "portal_access_token";
 export const REFRESH_TOKEN_STORAGE_KEY = "portal_refresh_token";
 
+export function buildApiUrl(path: string) {
+  return `${API_BASE_URL}${path}`;
+}
+
 export function getStoredAccessToken() {
   if (typeof window === "undefined") {
     return null;

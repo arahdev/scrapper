@@ -34,7 +34,11 @@ import {
 import * as echarts from "echarts";
 import ReactECharts from "echarts-for-react";
 
-import { getManagedSocialContentDetail, listManagedSocialContents } from "@/lib/api/content-management";
+import {
+  contentMediaDisplayUrl,
+  getManagedSocialContentDetail,
+  listManagedSocialContents,
+} from "@/lib/api/content-management";
 import { getAnalyticsSources, getPortalTopicDetail, getPortalTopics, type AnalyticsQuery } from "@/lib/api/analytics";
 import { getGeoIntelligencePoints } from "@/lib/api/geo-intelligence";
 import { getSocialIssueDetail, listSocialIssues } from "@/lib/api/issue-detection";
@@ -1694,12 +1698,14 @@ function EvidenceThumbnail({ content }: { content: SocialIssueContentItem }) {
     return <div className="si-thumb" />;
   }
 
+  const mediaUrl = contentMediaDisplayUrl(content.media_url);
+
   return (
     <div className="si-thumb media">
-      {isVideoMedia(content.media_type, content.content_type) ? (
-        <video muted playsInline preload="metadata" src={content.media_url} />
+      {isVideoMedia(content.media_type, content.content_type, content.media_url) ? (
+        <video muted playsInline preload="metadata" src={mediaUrl} />
       ) : (
-        <img alt={content.caption || "Content media"} loading="lazy" src={content.media_url} />
+        <img alt={content.caption || "Content media"} loading="lazy" src={mediaUrl} />
       )}
     </div>
   );
@@ -1837,19 +1843,26 @@ function ContentMediaPreview({ detail }: { detail: SocialContentManagementDetail
     return null;
   }
 
+  const mediaUrl = contentMediaDisplayUrl(detail.media_url);
+
   return (
     <div className="si-content-media-preview">
-      {isVideoMedia(detail.media_type, detail.content_type) ? (
-        <video controls playsInline preload="metadata" src={detail.media_url} />
+      {isVideoMedia(detail.media_type, detail.content_type, detail.media_url) ? (
+        <video controls playsInline preload="metadata" src={mediaUrl} />
       ) : (
-        <img alt={detail.caption || "Content media"} loading="lazy" src={detail.media_url} />
+        <img alt={detail.caption || "Content media"} loading="lazy" src={mediaUrl} />
       )}
     </div>
   );
 }
 
-function isVideoMedia(mediaType: string | null | undefined, contentType: string | null | undefined) {
-  return `${mediaType || ""} ${contentType || ""}`.toLowerCase().includes("video");
+function isVideoMedia(
+  mediaType: string | null | undefined,
+  contentType: string | null | undefined,
+  mediaUrl?: string | null,
+) {
+  const mediaDescriptor = `${mediaType || ""} ${contentType || ""}`.toLowerCase();
+  return mediaDescriptor.includes("video") || /\.(mp4|webm|mov)(\?|$)/i.test(mediaUrl || "");
 }
 
 function RegionInsightDrawer({
