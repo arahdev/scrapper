@@ -2836,7 +2836,7 @@ button {
   background: transparent;
 }
 
-.si-top-content-row:hover .si-top-content-main strong {
+.si-top-content-row:hover .si-top-content-caption {
   color: var(--blue);
 }
 
@@ -2855,12 +2855,12 @@ button {
   gap: 6px;
 }
 
-.si-top-content-main strong {
+.si-top-content-caption {
   display: -webkit-box;
   overflow: hidden;
   color: var(--text);
   font-size: 0.94rem;
-  font-weight: 850;
+  font-weight: 520;
   line-height: 1.42;
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 2;
@@ -3140,6 +3140,14 @@ button {
   margin-bottom: 0;
   color: var(--muted);
   line-height: 1.6;
+}
+
+.si-drawer-hero .si-content-detail-caption.ant-typography {
+  margin: 10px 0 8px;
+  color: var(--text);
+  font-size: 0.95rem;
+  font-weight: 520;
+  line-height: 1.55;
 }
 
 .si-subpanel {

@@ -522,7 +522,7 @@ function TopContentCard({
             <button className="si-top-content-row" type="button" onClick={() => onOpenContent(content)}>
               <span className="si-top-content-rank">#{index + 1}</span>
               <span className="si-top-content-main">
-                <strong>{content.caption || "No caption available."}</strong>
+                <span className="si-top-content-caption">{content.caption || "No caption available."}</span>
                 <small>
                   {formatSourceLabel(content.author_username || "")} · {content.platform.toUpperCase()}
                 </small>
@@ -566,7 +566,7 @@ function TopContentListDrawer({
             <button className="si-top-content-row" type="button" onClick={() => onOpenContent(content)}>
               <span className="si-top-content-rank">#{index + 1}</span>
               <span className="si-top-content-main">
-                <strong>{content.caption || "No caption available."}</strong>
+                <span className="si-top-content-caption">{content.caption || "No caption available."}</span>
                 <small>
                   {formatSourceLabel(content.author_username || "")} · {content.platform.toUpperCase()}
                 </small>
@@ -1589,7 +1589,9 @@ function ContentDrawer({
         <Space direction="vertical" size={16} className="full-width">
           <div className="si-drawer-hero">
             <Typography.Text className="platform">{detail.platform.toUpperCase()} · {detail.author_username || "Unknown account"}</Typography.Text>
-            <Typography.Title level={3}>{detail.caption || "No caption available."}</Typography.Title>
+            <Typography.Paragraph className="si-content-detail-caption">
+              {detail.caption || "No caption available."}
+            </Typography.Paragraph>
             <Typography.Text type="secondary">{formatDateTime(detail.published_at)}</Typography.Text>
           </div>
           <Descriptions className="si-descriptions" size="small" column={1} bordered>
