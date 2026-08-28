@@ -52,7 +52,9 @@ NO_ISSUE_GROWTH_REASON = "Growth historis issue tersedia melalui endpoint growth
 
 
 def get_overview(query: PortalQuery) -> PortalOverviewResponse:
-    analytics = analytics_service.get_overview(_analytics_query(query))
+    analytics_query = _analytics_query(query)
+    analytics_filters = analytics_service.resolve_filters(analytics_query)
+    analytics = analytics_service.get_overview(analytics_query)
     platform = _selected_platform(query.platform, _filter_value(analytics.get("filters"), "platform"))
     issue_rows = issue_service.list_issue_summaries(
         platform=platform,
@@ -69,9 +71,20 @@ def get_overview(query: PortalQuery) -> PortalOverviewResponse:
     geo_regions = list_geo_regions(query, level="province", limit=60).items
     comment_stats = comment_enrichment_service.get_comment_enrichment_statistics(platform)
     high_engagement = _high_engagement_payload(
-        engagement_analytics_service.get_high_engagement_contents(platform=platform, limit=8)
+        engagement_analytics_service.get_top_contents(
+            filters=analytics_filters,
+            limit=8,
+            sort="engagement",
+        )
     )
-    top_topics = analytics_service.get_top_topics(_analytics_query(query), limit=8)
+    most_discussed = _high_engagement_payload(
+        engagement_analytics_service.get_top_contents(
+            filters=analytics_filters,
+            limit=3,
+            sort="comments",
+        )
+    )
+    top_topics = analytics_service.get_top_topics(analytics_query, limit=8)
     return PortalOverviewResponse(
         **analytics,
         issues=issues,
@@ -86,6 +99,7 @@ def get_overview(query: PortalQuery) -> PortalOverviewResponse:
         trending_issues=[_issue_payload(row) for row in trending_rows],
         top_topics=top_topics["items"],
         high_engagement_contents=high_engagement,
+        most_discussed_contents=most_discussed,
         comment_coverage=comment_stats.summary,
         geo_summary=geo_summary,
         geo_regions=geo_regions,
@@ -599,6 +613,7 @@ def _content_item_payload(item: Any) -> dict[str, Any]:
             "issue_status",
             "issue_assignment_status",
             "engagement_score",
+            "audience_reaction_available",
         )
     }
 
@@ -621,10 +636,12 @@ def _content_detail_payload_from_item(row: dict[str, Any]) -> dict[str, Any]:
         "view_count",
         "repost_count",
         "engagement_score",
+        "audience_reaction_available",
         "processed_at",
     ):
         payload[key] = row.get(key)
     payload["content_url"] = payload["content_url"] or ""
+    payload["audience_reaction_available"] = bool(payload.get("audience_reaction_available"))
     return payload
 
 

@@ -166,6 +166,11 @@ export type AnalyticsOverview = {
     available: boolean;
     reason?: string | null;
   };
+  most_discussed_contents?: {
+    items: HighEngagementContentItem[];
+    available: boolean;
+    reason?: string | null;
+  };
   comment_coverage?: CommentEnrichmentSummary;
   geo_summary?: GeoIntelligenceSummary;
   geo_regions?: GeoRegionItem[];
@@ -414,11 +419,18 @@ export type SocialContentManagementItem = {
 
 export type HighEngagementContentItem = Pick<
   SocialContentManagementItem,
-  "id" | "platform" | "author_username" | "caption" | "issue_name" | "location"
+  "id" | "platform" | "author_username" | "caption" | "published_at" | "issue_name" | "location"
 > & {
   content_type: string | null;
+  engagement_score?: number | null;
+  like_count?: number | null;
+  comment_count?: number | null;
   media_type: string | null;
   media_url: string | null;
+  repost_count?: number | null;
+  share_count?: number | null;
+  view_count?: number | null;
+  audience_reaction_available?: boolean;
 };
 
 export type SocialContentManagementList = {
@@ -439,6 +451,7 @@ export type SocialContentManagementDetail = SocialContentManagementItem & {
   share_count: number | null;
   view_count: number | null;
   repost_count: number | null;
+  audience_reaction_available?: boolean;
   model_provider: string | null;
   model_name: string | null;
   prompt_version: string | null;

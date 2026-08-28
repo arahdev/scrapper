@@ -235,9 +235,17 @@ class EngagementContentItem(BaseModel):
     view_count: int | None = None
     repost_count: int | None = None
     engagement_score: int = 0
+    audience_reaction_available: bool = False
 
 
 class HighEngagementContents(AnalyticsMetricAvailability):
+    items: list[EngagementContentItem] = Field(default_factory=list)
+
+
+TopContentSort = Literal["engagement", "comments"]
+
+
+class TopContentResponse(AnalyticsMetricAvailability):
     items: list[EngagementContentItem] = Field(default_factory=list)
 
 

@@ -195,6 +195,7 @@ class PortalContentDetail(PortalContentItem):
     view_count: int | None = None
     repost_count: int | None = None
     engagement_score: int | None = None
+    audience_reaction_available: bool = False
     processed_at: datetime | None = None
 
 
@@ -302,6 +303,7 @@ class PortalOverviewResponse(BaseModel):
     top_issues: list[PortalIssueListItem]
     trending_issues: list[PortalIssueListItem] = Field(default_factory=list)
     high_engagement_contents: PortalHighEngagementContentsResponse
+    most_discussed_contents: PortalHighEngagementContentsResponse
     comment_coverage: CommentEnrichmentSummary
     geo_summary: PortalGeoSummary
     geo_regions: list[PortalGeoRegionItem]

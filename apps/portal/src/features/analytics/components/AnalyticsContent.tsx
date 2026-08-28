@@ -205,6 +205,7 @@ function OverviewPage({
   query: AnalyticsQuery;
 }) {
   const [activityMetric, setActivityMetric] = useState<Extract<VolumeMetric, "contents" | "engagement">>("contents");
+  const [topContentTab, setTopContentTab] = useState<"engagement" | "comments">("engagement");
   const [selectedTopic, setSelectedTopic] = useState<TopicMetricItem | null>(null);
   const totalContent = findKpi(overview.kpis, "total_content");
   const activeIssues = portalData.issues.filter((issue) => issue.status === "ACTIVE").length;
@@ -332,21 +333,13 @@ function OverviewPage({
           </Card>
         </Col>
         <Col xs={24}>
-          <Card className="si-panel" title="High Engagement Content">
-            <Row gutter={[12, 12]}>
-              {portalData.contents.items.length ? (
-                portalData.contents.items.map((content) => (
-                  <Col key={content.id} xs={24} md={12} xl={6}>
-                    <ContentEvidenceCard content={content} onOpen={() => onOpenContent(content)} />
-                  </Col>
-                ))
-              ) : (
-                <Col span={24}>
-                  <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="No content evidence available." />
-                </Col>
-              )}
-            </Row>
-          </Card>
+          <TopContentPanel
+            activeTab={topContentTab}
+            highEngagementItems={overview.high_engagement_contents?.items ?? portalData.contents.items}
+            mostDiscussedItems={overview.most_discussed_contents?.items ?? []}
+            onOpenContent={onOpenContent}
+            onTabChange={setTopContentTab}
+          />
         </Col>
       </Row>
       <TopicDetailDrawer
@@ -456,6 +449,89 @@ function formatSourceLabel(account: string) {
     return "Unknown source";
   }
   return cleaned.startsWith("@") ? cleaned : `@${cleaned}`;
+}
+
+function TopContentPanel({
+  activeTab,
+  highEngagementItems,
+  mostDiscussedItems,
+  onOpenContent,
+  onTabChange,
+}: {
+  activeTab: "engagement" | "comments";
+  highEngagementItems: HighEngagementContentItem[];
+  mostDiscussedItems: HighEngagementContentItem[];
+  onOpenContent: (content: HighEngagementContentItem) => void;
+  onTabChange: (tab: "engagement" | "comments") => void;
+}) {
+  const items = activeTab === "engagement" ? highEngagementItems : mostDiscussedItems;
+
+  return (
+    <Card
+      className="si-panel si-top-content-panel"
+      title={
+        <div className="si-card-title-stack">
+          <span>Top Content</span>
+          <Typography.Text type="secondary">Most important content signals in the selected period</Typography.Text>
+        </div>
+      }
+      extra={
+        <Segmented
+          className="chart-segmented"
+          options={[
+            { label: "High Engagement", value: "engagement" },
+            { label: "Most Discussed", value: "comments" },
+          ]}
+          value={activeTab}
+          onChange={(value) => onTabChange(value as "engagement" | "comments")}
+        />
+      }
+    >
+      <List
+        className="si-top-content-list"
+        dataSource={items.slice(0, 3)}
+        locale={{ emptyText: <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="No content available." /> }}
+        renderItem={(content, index) => (
+          <List.Item className="si-top-content-item">
+            <button className="si-top-content-row" type="button" onClick={() => onOpenContent(content)}>
+              <span className="si-top-content-rank">#{index + 1}</span>
+              <span className="si-top-content-main">
+                <strong>{content.caption || "No caption available."}</strong>
+                <small>
+                  {formatSourceLabel(content.author_username || "")} · {content.platform.toUpperCase()}
+                </small>
+                <span className="si-top-content-metrics">{topContentMetricLine(content, activeTab)}</span>
+                {content.audience_reaction_available ? <Tag color="blue">Audience reaction available</Tag> : null}
+              </span>
+              <ArrowRightOutlined />
+            </button>
+          </List.Item>
+        )}
+      />
+    </Card>
+  );
+}
+
+function topContentMetricLine(content: HighEngagementContentItem, mode: "engagement" | "comments") {
+  if (mode === "comments") {
+    return [
+      `${formatCompact(content.comment_count)} comments`,
+      content.published_at ? formatDateTime(content.published_at) : null,
+    ]
+      .filter(Boolean)
+      .join(" · ");
+  }
+
+  return [
+    `${formatCompact(content.view_count)} views`,
+    `${formatCompact(content.like_count)} likes`,
+    `${formatCompact(content.comment_count)} comments`,
+    content.share_count ? `${formatCompact(content.share_count)} shares` : null,
+    content.repost_count ? `${formatCompact(content.repost_count)} reposts` : null,
+    content.engagement_score ? `Engagement: ${formatCompact(content.engagement_score)}` : null,
+  ]
+    .filter(Boolean)
+    .join(" · ");
 }
 
 function SourceDetailDrawer({
@@ -1660,57 +1736,6 @@ function PortalKpiCard({ icon, label, note, value }: { icon: ReactNode; label: s
       </Flex>
       <Typography.Text className="si-kpi-note">{note}</Typography.Text>
     </Card>
-  );
-}
-
-function ContentEvidenceCard({ content, onOpen }: { content: HighEngagementContentItem; onOpen: () => void }) {
-  return (
-    <button className="si-content-card" onClick={onOpen} type="button">
-      <ContentMediaPreview content={content} />
-      <span className="platform">{content.platform.toUpperCase()} · {content.author_username || "Unknown"}</span>
-      <strong>{content.caption || "No caption available."}</strong>
-      <span>{content.issue_name ? `Issue: ${content.issue_name}` : "Issue: Unassigned"}</span>
-      <span>{content.location || "Location unavailable"}</span>
-    </button>
-  );
-}
-
-function ContentMediaPreview({ content }: { content: HighEngagementContentItem }) {
-  const mediaUrl = content.media_url?.trim();
-  const mediaKind = `${content.media_type ?? ""} ${content.content_type ?? ""}`.toLowerCase();
-
-  if (!mediaUrl) {
-    return <span className="si-content-thumb" />;
-  }
-
-  if (mediaKind.includes("video") || mediaKind.includes("reel")) {
-    return (
-      <span className="si-content-thumb has-media">
-        <video
-          muted
-          playsInline
-          preload="metadata"
-          src={mediaUrl}
-          onError={(event) => {
-            event.currentTarget.style.display = "none";
-          }}
-        />
-      </span>
-    );
-  }
-
-  return (
-    <span className="si-content-thumb has-media">
-      <img
-        alt=""
-        loading="lazy"
-        referrerPolicy="no-referrer"
-        src={mediaUrl}
-        onError={(event) => {
-          event.currentTarget.style.display = "none";
-        }}
-      />
-    </span>
   );
 }
 

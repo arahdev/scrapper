@@ -225,6 +225,46 @@ class PortalAnalyticsRepositoryContractTests(unittest.TestCase):
         )
 
     @patch("app.features.analytics.repository.db_connection")
+    def test_top_contents_support_engagement_and_comment_rankings(self, db_connection) -> None:
+        connection = db_connection.return_value.__enter__.return_value
+        cursor = connection.cursor.return_value.__enter__.return_value
+        cursor.fetchall.return_value = []
+        filters = analytics_repository.build_filters(
+            date_from=date(2026, 8, 22),
+            date_to=date(2026, 8, 28),
+            platform="instagram",
+            location="Yogyakarta",
+        )
+
+        analytics_repository.list_top_contents(
+            filters=filters,
+            assignment_version="default-v1",
+            limit=3,
+            sort="engagement",
+        )
+        engagement_sql, engagement_params = cursor.execute.call_args.args
+
+        analytics_repository.list_top_contents(
+            filters=filters,
+            assignment_version="default-v1",
+            limit=3,
+            sort="comments",
+        )
+        comments_sql, comments_params = cursor.execute.call_args.args
+
+        self.assertIn("f.likes", engagement_sql)
+        self.assertIn("f.comments", engagement_sql)
+        self.assertIn("f.shares", engagement_sql)
+        self.assertIn("f.views", engagement_sql)
+        self.assertIn("f.reposts", engagement_sql)
+        self.assertIn("order by engagement_score desc", engagement_sql)
+        self.assertIn("order by f.comments desc", comments_sql)
+        self.assertNotIn("comment_count >= 500", comments_sql)
+        self.assertIn("e.location = %s", comments_sql)
+        self.assertEqual(engagement_params, [date(2026, 8, 22), date(2026, 8, 28), "instagram", "Yogyakarta", "default-v1", 3])
+        self.assertEqual(comments_params, [date(2026, 8, 22), date(2026, 8, 28), "instagram", "Yogyakarta", "default-v1", 3])
+
+    @patch("app.features.analytics.repository.db_connection")
     def test_high_engagement_contents_use_done_detail_status_only(self, db_connection) -> None:
         connection = db_connection.return_value.__enter__.return_value
         cursor = connection.cursor.return_value.__enter__.return_value

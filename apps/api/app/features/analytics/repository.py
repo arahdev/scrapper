@@ -212,26 +212,39 @@ def _filtered_cte(filters: AnalyticsFilters, name: str = "filtered") -> tuple[st
                 c.id,
                 c.platform,
                 c.author_username,
+                c.caption,
+                c.content_url,
+                c.content_type,
+                c.media_type,
+                c.media_url,
                 c.published_at::date as published_day,
+                c.published_at,
+                c.detail_status,
                 coalesce(c.like_count, 0)::integer as likes,
                 coalesce(c.comment_count, 0)::integer as comments,
                 coalesce(c.share_count, 0)::integer as shares,
                 coalesce(c.view_count, 0)::integer as views,
                 coalesce(c.repost_count, 0)::integer as reposts,
                 e.should_enrich,
+                e.skip_reason,
                 e.primary_topic,
                 e.subtopic,
                 e.main_entity,
+                e.main_event,
                 e.location,
+                e.event_date,
                 e.enrichment_status
             from social_contents c
             left join lateral (
                 select
                     sce.should_enrich,
+                    sce.skip_reason,
                     sce.primary_topic,
                     sce.subtopic,
                     sce.main_entity,
+                    sce.main_event,
                     sce.location,
+                    sce.event_date,
                     sce.enrichment_status,
                     sce.updated_at,
                     sce.id
@@ -935,6 +948,98 @@ def list_high_engagement_contents(
     return [_engagement_content_from_row(row) for row in rows]
 
 
+def list_top_contents(
+    *,
+    filters: AnalyticsFilters,
+    assignment_version: str,
+    limit: int,
+    sort: str,
+) -> list[dict[str, Any]]:
+    order_by = {
+        "engagement": "engagement_score desc, f.published_at desc nulls last, f.id desc",
+        "comments": "f.comments desc, engagement_score desc, f.published_at desc nulls last, f.id desc",
+    }.get(sort)
+    if order_by is None:
+        raise ValueError("Unsupported top content sort.")
+
+    cte, params = _filtered_cte(filters)
+    with db_connection() as connection:
+        with connection.cursor() as cursor:
+            cursor.execute(
+                cte
+                + f"""
+                select
+                    f.id,
+                    f.platform,
+                    f.author_username,
+                    f.caption,
+                    f.published_at,
+                    f.should_enrich,
+                    f.skip_reason,
+                    f.primary_topic,
+                    f.subtopic,
+                    f.main_entity,
+                    f.main_event,
+                    f.location,
+                    f.event_date,
+                    coalesce(f.enrichment_status, 'PENDING') as enrichment_status,
+                    ass.issue_id,
+                    si.name as issue_name,
+                    si.issue_scope,
+                    si.status as issue_status,
+                    ass.assignment_status,
+                    f.content_url,
+                    f.content_type,
+                    f.media_type,
+                    f.media_url,
+                    f.likes,
+                    f.comments,
+                    f.shares,
+                    f.views,
+                    f.reposts,
+                    (
+                        f.likes
+                        + f.comments
+                        + f.shares
+                        + f.views
+                        + f.reposts
+                    )::integer as engagement_score,
+                    exists (
+                        select 1
+                        from social_comments sc
+                        join social_comment_enrichments sce
+                          on sce.comment_id = sc.id
+                        where sc.content_id = f.id
+                          and sc.platform = f.platform
+                          and (sce.sentiment_status = 'DONE' or sce.emotion_status = 'DONE')
+                        limit 1
+                    ) as audience_reaction_available
+                from filtered f
+                left join lateral (
+                    select
+                        a.issue_id,
+                        a.assignment_status,
+                        a.updated_at,
+                        a.id
+                    from social_content_issue_assignments a
+                    where a.social_content_id = f.id
+                      and a.assignment_version = %s
+                    order by a.updated_at desc, a.id desc
+                    limit 1
+                ) ass on true
+                left join social_issues si
+                  on si.id = ass.issue_id
+                 and si.status <> 'DELETED'
+                order by {order_by}
+                limit %s
+                """,
+                [*params, assignment_version, limit],
+            )
+            rows = cursor.fetchall()
+
+    return [_engagement_content_from_row(row) for row in rows]
+
+
 def list_geo_region_growth_counts(
     *,
     filters: GeoAnalyticsFilters,
@@ -1359,6 +1464,7 @@ def _engagement_content_from_row(row: tuple[Any, ...]) -> dict[str, Any]:
         "view_count": row[26],
         "repost_count": row[27],
         "engagement_score": int(row[28] or 0),
+        "audience_reaction_available": bool(row[29]) if len(row) > 29 else False,
     }
 
 
