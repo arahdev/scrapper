@@ -238,7 +238,7 @@ function OverviewPage({
       </Row>
 
       <Row gutter={[16, 16]} className="si-dashboard-grid">
-        <Col xs={24} xxl={14}>
+        <Col xs={24} xl={14}>
           <Card
             className="si-panel"
             title="Conversation Activity"
@@ -263,7 +263,7 @@ function OverviewPage({
             </Typography.Text>
           </Card>
         </Col>
-        <Col xs={24} xxl={10}>
+        <Col xs={24} xl={10}>
           <Card className="si-panel" title="Top Topics">
             <TopicRankedBars items={topTopics} onSelect={setSelectedTopic} />
           </Card>
