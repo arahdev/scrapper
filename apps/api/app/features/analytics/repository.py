@@ -138,6 +138,30 @@ def get_engagement(filters: AnalyticsFilters) -> dict[str, Any]:
     return {"filters": filters, "items": items}
 
 
+def get_top_topics(filters: AnalyticsFilters, *, limit: int = 8) -> dict[str, Any]:
+    with db_connection() as connection:
+        with connection.cursor() as cursor:
+            items = _fetch_topic_metrics(cursor, filters, field="primary_topic", limit=limit)
+    return {"filters": filters, "items": items, "available": True}
+
+
+def get_topic_detail(filters: AnalyticsFilters, *, topic: str, subtopic_limit: int = 8) -> dict[str, Any]:
+    topic_filters = filters.model_copy(update={"topic": topic})
+    with db_connection() as connection:
+        with connection.cursor() as cursor:
+            totals = _fetch_topic_totals(cursor, topic_filters)
+            subtopics = _fetch_topic_metrics(cursor, topic_filters, field="subtopic", limit=subtopic_limit)
+    return {
+        "filters": topic_filters,
+        "topic": topic,
+        "count": totals["count"],
+        "previous_count": totals["previous_count"],
+        "growth_rate": totals["growth_rate"],
+        "subtopics": subtopics,
+        "available": True,
+    }
+
+
 def _previous_period(filters: AnalyticsFilters) -> AnalyticsFilters:
     days = (filters.date_to - filters.date_from).days + 1
     previous_to = date.fromordinal(filters.date_from.toordinal() - 1)
@@ -145,7 +169,7 @@ def _previous_period(filters: AnalyticsFilters) -> AnalyticsFilters:
     return filters.model_copy(update={"date_from": previous_from, "date_to": previous_to})
 
 
-def _filtered_cte(filters: AnalyticsFilters) -> tuple[str, list[Any]]:
+def _filtered_cte(filters: AnalyticsFilters, name: str = "filtered") -> tuple[str, list[Any]]:
     clauses = [
         "c.published_at is not null",
         "c.published_at >= %s::date",
@@ -183,7 +207,7 @@ def _filtered_cte(filters: AnalyticsFilters) -> tuple[str, list[Any]]:
 
     return (
         f"""
-        with filtered as (
+        with {name} as (
             select
                 c.id,
                 c.platform,
@@ -219,6 +243,10 @@ def _filtered_cte(filters: AnalyticsFilters) -> tuple[str, list[Any]]:
         """,
         params,
     )
+
+
+def _combine_ctes(first: str, second: str) -> str:
+    return f"{first}, {second.strip().removeprefix('with ').strip()}"
 
 
 def _fetch_summary(cursor: Any, filters: AnalyticsFilters) -> dict[str, Any]:
@@ -288,6 +316,82 @@ def _fetch_time_series(cursor: Any, filters: AnalyticsFilters) -> list[dict[str,
 def _fetch_breakdown(cursor: Any, filters: AnalyticsFilters, field: str, limit: int) -> list[dict[str, Any]]:
     items, _total = _fetch_breakdown_page(cursor, filters, field, limit, 0)
     return items
+
+
+def _fetch_topic_metrics(cursor: Any, filters: AnalyticsFilters, *, field: str, limit: int) -> list[dict[str, Any]]:
+    if field not in {"primary_topic", "subtopic"}:
+        raise ValueError("Unsupported topic metric field.")
+
+    current_cte, current_params = _filtered_cte(filters, "current_filtered")
+    previous_cte, previous_params = _filtered_cte(_previous_period(filters), "previous_filtered")
+    cursor.execute(
+        _combine_ctes(current_cte, previous_cte)
+        + f"""
+        , current_items as (
+            select
+                nullif(trim({field}), '') as name,
+                count(*)::integer as current_count
+            from current_filtered
+            where nullif(trim({field}), '') is not null
+            group by name
+        ),
+        previous_items as (
+            select
+                nullif(trim({field}), '') as name,
+                count(*)::integer as previous_count
+            from previous_filtered
+            where nullif(trim({field}), '') is not null
+            group by name
+        )
+        select
+            current_items.name,
+            current_items.current_count,
+            coalesce(previous_items.previous_count, 0)::integer as previous_count,
+            case
+                when coalesce(previous_items.previous_count, 0) = 0 then null
+                else round(
+                    ((current_items.current_count - previous_items.previous_count) * 100.0 / previous_items.previous_count)::numeric,
+                    1
+                )
+            end as growth_rate
+        from current_items
+        left join previous_items on previous_items.name = current_items.name
+        order by current_items.current_count desc, current_items.name asc
+        limit %s
+        """,
+        [*current_params, *previous_params, limit],
+    )
+    return [
+        {
+            "name": row[0],
+            "count": int(row[1] or 0),
+            "previous_count": int(row[2] or 0),
+            "growth_rate": float(row[3]) if row[3] is not None else None,
+        }
+        for row in cursor.fetchall()
+    ]
+
+
+def _fetch_topic_totals(cursor: Any, filters: AnalyticsFilters) -> dict[str, Any]:
+    current_cte, current_params = _filtered_cte(filters, "current_filtered")
+    previous_cte, previous_params = _filtered_cte(_previous_period(filters), "previous_filtered")
+    cursor.execute(
+        _combine_ctes(current_cte, previous_cte)
+        + """
+        select
+            (select count(*)::integer from current_filtered) as current_count,
+            (select count(*)::integer from previous_filtered) as previous_count
+        """,
+        [*current_params, *previous_params],
+    )
+    row = cursor.fetchone() or (0, 0)
+    current_count = int(row[0] or 0)
+    previous_count = int(row[1] or 0)
+    return {
+        "count": current_count,
+        "previous_count": previous_count,
+        "growth_rate": _growth_rate(current_count, previous_count),
+    }
 
 
 def _fetch_breakdown_page(
@@ -551,6 +655,12 @@ def _kpi(key: str, label: str, current: dict[str, Any], previous: dict[str, Any]
             1,
         )
     return item
+
+
+def _growth_rate(current_value: int, previous_value: int) -> float | None:
+    if previous_value == 0:
+        return None
+    return round(((current_value - previous_value) / previous_value) * 100, 1)
 
 
 def get_issue_growth_counts(

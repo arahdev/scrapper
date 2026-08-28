@@ -36,7 +36,7 @@ import * as echarts from "echarts";
 import ReactECharts from "echarts-for-react";
 
 import { getManagedSocialContentDetail } from "@/lib/api/content-management";
-import type { AnalyticsQuery } from "@/lib/api/analytics";
+import { getPortalTopicDetail, type AnalyticsQuery } from "@/lib/api/analytics";
 import { getGeoIntelligencePoints } from "@/lib/api/geo-intelligence";
 import { getSocialIssueDetail, listSocialIssues } from "@/lib/api/issue-detection";
 import type {
@@ -50,6 +50,8 @@ import type {
   SocialIssueContentItem,
   SocialIssueDetail,
   SocialIssueListItem,
+  PortalTopicDetailResponse,
+  TopicMetricItem,
 } from "@/lib/api/types";
 
 import { lineOption } from "../charts/options";
@@ -66,6 +68,7 @@ import {
   formatCompact,
   formatDateTime,
   formatNumber,
+  formatPercent,
   formatTimeOnly,
   getIssueWarningSignal,
   growthUnavailableLabel,
@@ -177,10 +180,19 @@ function OverviewPage({
   portalData: PortalData;
 }) {
   const [activityMetric, setActivityMetric] = useState<Extract<VolumeMetric, "contents" | "engagement">>("contents");
+  const [selectedTopic, setSelectedTopic] = useState<TopicMetricItem | null>(null);
   const totalContent = findKpi(overview.kpis, "total_content");
   const activeIssues = portalData.issues.filter((issue) => issue.status === "ACTIVE").length;
   const freshness = newestIssueTimestamp(portalData.issues, overview.content_volume);
   const trendingIssues = portalData.issues.slice(0, 5);
+  const topTopics = overview.top_topics?.length
+    ? overview.top_topics
+    : overview.topic_distribution.map((item) => ({
+        count: item.value,
+        growth_rate: null,
+        name: item.label,
+        previous_count: 0,
+      }));
 
   return (
     <div className="si-page-stack">
@@ -268,6 +280,11 @@ function OverviewPage({
             <ScopeNote />
           </Card>
         </Col>
+        <Col xs={24} xxl={10}>
+          <Card className="si-panel" title="Top Topics">
+            <TopicRankedBars items={topTopics} onSelect={setSelectedTopic} />
+          </Card>
+        </Col>
         <Col xs={24}>
           <Card className="si-panel" title="High Engagement Content">
             <Row gutter={[12, 12]}>
@@ -286,8 +303,165 @@ function OverviewPage({
           </Card>
         </Col>
       </Row>
+      <TopicDetailDrawer
+        onClose={() => setSelectedTopic(null)}
+        onOpenIssue={(issue) => {
+          setSelectedTopic(null);
+          onOpenIssue(issue);
+        }}
+        open={Boolean(selectedTopic)}
+        query={query}
+        topic={selectedTopic}
+      />
     </div>
   );
+}
+
+function TopicRankedBars({
+  items,
+  onSelect,
+}: {
+  items: TopicMetricItem[];
+  onSelect?: (item: TopicMetricItem) => void;
+}) {
+  const maxCount = Math.max(...items.map((item) => item.count), 1);
+
+  if (!items.length) {
+    return <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="No topic data available." />;
+  }
+
+  return (
+    <div className="si-topic-bars">
+      {items.slice(0, 10).map((item) => {
+        const row = (
+          <>
+            <span className="si-topic-bar-main">
+              <span className="si-topic-bar-label">{item.name}</span>
+              <span className="si-topic-bar-track">
+                <span className="si-topic-bar-fill" style={{ width: `${Math.max(6, (item.count / maxCount) * 100)}%` }} />
+              </span>
+            </span>
+            <span className="si-topic-bar-metrics">
+              <strong>{formatCompact(item.count)}</strong>
+              <GrowthPill value={item.growth_rate} />
+            </span>
+          </>
+        );
+
+        return onSelect ? (
+          <button key={item.name} className="si-topic-bar-row" type="button" onClick={() => onSelect(item)}>
+            {row}
+          </button>
+        ) : (
+          <div key={item.name} className="si-topic-bar-row static">
+            {row}
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
+function TopicDetailDrawer({
+  onClose,
+  onOpenIssue,
+  open,
+  query,
+  topic,
+}: {
+  onClose: () => void;
+  onOpenIssue: (issue: SocialIssueListItem) => void;
+  open: boolean;
+  query: AnalyticsQuery;
+  topic: TopicMetricItem | null;
+}) {
+  const [detail, setDetail] = useState<PortalTopicDetailResponse | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!open || !topic) {
+      setDetail(null);
+      setError(null);
+      setLoading(false);
+      return;
+    }
+
+    let cancelled = false;
+    setLoading(true);
+    setError(null);
+    getPortalTopicDetail(topic.name, query)
+      .then((response) => {
+        if (!cancelled) {
+          setDetail(response);
+        }
+      })
+      .catch((topicError) => {
+        if (!cancelled) {
+          setError(topicError instanceof Error ? topicError.message : "Detail topic gagal dimuat.");
+        }
+      })
+      .finally(() => {
+        if (!cancelled) {
+          setLoading(false);
+        }
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [open, query, topic]);
+
+  const effectiveTopic = detail?.topic ?? topic?.name ?? "";
+
+  return (
+    <Drawer className="si-drawer" width={560} title="Topic Detail" open={open} onClose={onClose} destroyOnClose>
+      {loading ? <Skeleton active paragraph={{ rows: 8 }} /> : null}
+      {error ? <Alert type="warning" showIcon message={error} /> : null}
+      {!loading && !error && topic ? (
+        <Space direction="vertical" size={16} className="full-width">
+          <div className="si-drawer-hero">
+            <Typography.Text className="platform">TOPIC</Typography.Text>
+            <Typography.Title level={2}>{effectiveTopic}</Typography.Title>
+            <Flex gap={10} wrap>
+              <MetricBlock label="Volume" value={formatCompact(detail?.count ?? topic.count)} />
+              <MetricBlock label="Previous" value={formatCompact(detail?.previous_count ?? topic.previous_count)} />
+            </Flex>
+            <GrowthPill value={detail?.growth_rate ?? topic.growth_rate} />
+          </div>
+
+          <Card className="si-subpanel" title="Top Subtopics">
+            {detail && !detail.available ? <Alert type="warning" showIcon message={detail.reason || "Topic data unavailable."} /> : null}
+            {detail?.subtopics.length ? (
+              <TopicRankedBars items={detail.subtopics} />
+            ) : (
+              <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="No subtopic data available." />
+            )}
+          </Card>
+
+          <Card className="si-subpanel" title="Related Issues">
+            <List
+              className="si-issue-list"
+              dataSource={detail?.issues ?? []}
+              locale={{ emptyText: <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="No related issues available." /> }}
+              renderItem={(issue, index) => (
+                <TrendingIssueCard index={index + 1} issue={issue} onOpen={() => onOpenIssue(issue)} />
+              )}
+            />
+          </Card>
+        </Space>
+      ) : null}
+    </Drawer>
+  );
+}
+
+function GrowthPill({ value }: { value: number | null | undefined }) {
+  if (value === null || value === undefined) {
+    return null;
+  }
+  const tone = value > 0 ? "up" : value < 0 ? "down" : "flat";
+  const sign = value > 0 ? "+" : "";
+  return <span className={`si-growth-pill ${tone}`}>{sign}{formatPercent(value)}</span>;
 }
 
 export function OverviewQuickFilters({

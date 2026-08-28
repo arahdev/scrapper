@@ -21,6 +21,8 @@ class PortalRouteContractTests(unittest.TestCase):
         routes = {route.path: route for route in app.routes}
         expected_routes = {
             "/portal/overview",
+            "/portal/topics",
+            "/portal/topics/{topic}",
             "/portal/analytics/sources",
             "/portal/analytics/engagement",
             "/portal/analytics/{dimension}",
@@ -108,6 +110,7 @@ class PortalServiceContractTests(unittest.TestCase):
             rapid_growth=True,
             date_from=date(2026, 8, 20),
             date_to=date(2026, 8, 26),
+            primary_topic=None,
         )
         count_issue_summaries_mock.assert_called_once_with(
             platform="instagram",
@@ -118,6 +121,7 @@ class PortalServiceContractTests(unittest.TestCase):
             rapid_growth=True,
             date_from=date(2026, 8, 20),
             date_to=date(2026, 8, 26),
+            primary_topic=None,
         )
         self.assertEqual(response.page, 2)
         self.assertEqual(response.page_size, 20)

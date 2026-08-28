@@ -47,6 +47,31 @@ class AnalyticsBreakdownItem(BaseModel):
     engagement: int = 0
 
 
+class TopicMetricItem(BaseModel):
+    name: str
+    count: int
+    previous_count: int = 0
+    growth_rate: float | None = None
+
+
+class TopicListResponse(BaseModel):
+    filters: AnalyticsFilters
+    items: list[TopicMetricItem]
+    available: bool = True
+    reason: str | None = None
+
+
+class TopicDetailResponse(BaseModel):
+    filters: AnalyticsFilters
+    topic: str
+    count: int = 0
+    previous_count: int = 0
+    growth_rate: float | None = None
+    subtopics: list[TopicMetricItem] = Field(default_factory=list)
+    available: bool = True
+    reason: str | None = None
+
+
 class TopicTrendSeries(BaseModel):
     topic: str
     points: list[AnalyticsPoint]

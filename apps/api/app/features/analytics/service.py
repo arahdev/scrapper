@@ -69,6 +69,16 @@ def get_engagement(query: AnalyticsQuery) -> dict[str, Any]:
     return engagement_service.get_time_series(resolve_filters(query))
 
 
+def get_top_topics(query: AnalyticsQuery, *, limit: int) -> dict[str, Any]:
+    safe_limit = max(1, min(limit, MAX_PAGE_SIZE))
+    return repository.get_top_topics(resolve_filters(query), limit=safe_limit)
+
+
+def get_topic_detail(query: AnalyticsQuery, *, topic: str, subtopic_limit: int) -> dict[str, Any]:
+    safe_limit = max(1, min(subtopic_limit, MAX_PAGE_SIZE))
+    return repository.get_topic_detail(resolve_filters(query), topic=topic, subtopic_limit=safe_limit)
+
+
 def _paginated(fetcher: Any, filters: AnalyticsFilters, dimension: str, *, page: int, page_size: int) -> dict[str, Any]:
     normalized_page, normalized_page_size, offset = _pagination(page, page_size)
     response = fetcher(filters, dimension, limit=normalized_page_size, offset=offset)

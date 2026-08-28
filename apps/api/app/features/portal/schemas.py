@@ -13,6 +13,7 @@ from app.features.analytics.schemas import (
     AnalyticsPoint,
     EnrichmentCoverage,
     SourceAccountItem,
+    TopicMetricItem,
     TopicTrendSeries,
 )
 from app.features.comment_enrichment.schemas import CommentEnrichmentSummary
@@ -264,6 +265,25 @@ class PortalGeoGrowthResponse(BaseModel):
     reason: str | None = None
 
 
+class PortalTopicListResponse(BaseModel):
+    filters: AnalyticsFilters
+    items: list[TopicMetricItem]
+    available: bool = True
+    reason: str | None = None
+
+
+class PortalTopicDetailResponse(BaseModel):
+    filters: AnalyticsFilters
+    topic: str
+    count: int = 0
+    previous_count: int = 0
+    growth_rate: float | None = None
+    subtopics: list[TopicMetricItem] = Field(default_factory=list)
+    issues: list[PortalIssueListItem] = Field(default_factory=list)
+    available: bool = True
+    reason: str | None = None
+
+
 class PortalOverviewResponse(BaseModel):
     filters: AnalyticsFilters
     options: AnalyticsOptions
@@ -274,6 +294,7 @@ class PortalOverviewResponse(BaseModel):
     top_entities: list[AnalyticsBreakdownItem]
     top_locations: list[AnalyticsBreakdownItem]
     top_sources: list[SourceAccountItem]
+    top_topics: list[TopicMetricItem] = Field(default_factory=list)
     enrichment_coverage: EnrichmentCoverage
     engagement_over_time: list[AnalyticsPoint]
     issues: list[PortalIssueListItem]

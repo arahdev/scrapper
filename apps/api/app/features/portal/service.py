@@ -43,6 +43,8 @@ from app.features.portal.schemas import (
     PortalOverviewResponse,
     PortalQuery,
     PortalRepresentativeComment,
+    PortalTopicDetailResponse,
+    PortalTopicListResponse,
 )
 
 NO_GEO_GROWTH_REASON = "Belum ada data wilayah pada periode pembanding yang dipilih."
@@ -64,6 +66,7 @@ def get_overview(query: PortalQuery) -> PortalOverviewResponse:
     high_engagement = _high_engagement_payload(
         engagement_analytics_service.get_high_engagement_contents(platform=platform, limit=8)
     )
+    top_topics = analytics_service.get_top_topics(_analytics_query(query), limit=8)
     return PortalOverviewResponse(
         **analytics,
         issues=issues,
@@ -75,6 +78,7 @@ def get_overview(query: PortalQuery) -> PortalOverviewResponse:
             _issue_payload(row)
             for row in issue_service.select_top_issue_summaries(issue_rows, limit=8)
         ],
+        top_topics=top_topics["items"],
         high_engagement_contents=high_engagement,
         comment_coverage=comment_stats.summary,
         geo_summary=geo_summary,
@@ -108,6 +112,40 @@ def get_analytics_engagement(query: PortalQuery) -> dict[str, Any]:
     return analytics_service.get_engagement(_analytics_query(query))
 
 
+def get_topics(query: PortalQuery, *, limit: int = 8) -> PortalTopicListResponse:
+    payload = analytics_service.get_top_topics(_analytics_query(query), limit=limit)
+    return PortalTopicListResponse(**payload)
+
+
+def get_topic_detail(
+    query: PortalQuery,
+    *,
+    topic: str,
+    subtopic_limit: int = 8,
+    issue_limit: int = 8,
+) -> PortalTopicDetailResponse:
+    topic_query = query.model_copy(update={"topic": topic})
+    payload = analytics_service.get_topic_detail(
+        _analytics_query(topic_query),
+        topic=topic,
+        subtopic_limit=subtopic_limit,
+    )
+    filters = analytics_service.resolve_filters(_analytics_query(topic_query))
+    issues = issue_service.list_issue_summaries(
+        platform=_selected_platform(topic_query.platform, filters.platform),
+        assignment_version=settings.issue_detection_assignment_version,
+        limit=issue_limit,
+        sort="most_engaged",
+        date_from=filters.date_from,
+        date_to=filters.date_to,
+        primary_topic=topic,
+    )
+    return PortalTopicDetailResponse(
+        **payload,
+        issues=[_issue_payload(row) for row in issues],
+    )
+
+
 def list_issues(
     *,
     query: PortalQuery | None = None,
@@ -123,11 +161,13 @@ def list_issues(
     resolved_platform = platform
     date_from = None
     date_to = None
+    primary_topic = None
     if query is not None:
         filters = analytics_service.resolve_filters(_analytics_query(query))
         resolved_platform = _selected_platform(query.platform, filters.platform)
         date_from = filters.date_from
         date_to = filters.date_to
+        primary_topic = filters.topic
 
     rows = issue_service.list_issue_summaries(
         platform=resolved_platform,
@@ -141,6 +181,7 @@ def list_issues(
         rapid_growth=rapid_growth,
         date_from=date_from,
         date_to=date_to,
+        primary_topic=primary_topic,
     )
     normalized_page_size = max(1, min(page_size if page_size is not None else limit, 500))
     should_count_total = page_size is not None or page > 1
@@ -154,6 +195,7 @@ def list_issues(
             rapid_growth=rapid_growth,
             date_from=date_from,
             date_to=date_to,
+            primary_topic=primary_topic,
         )
         if should_count_total
         else {

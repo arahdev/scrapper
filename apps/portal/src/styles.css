@@ -2544,6 +2544,100 @@ button {
   background: color-mix(in srgb, var(--orange) 13%, var(--surface));
 }
 
+.si-topic-bars {
+  display: grid;
+  gap: 10px;
+}
+
+.si-topic-bar-row {
+  width: 100%;
+  min-height: 58px;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 12px;
+  align-items: center;
+  padding: 10px 0;
+  text-align: left;
+  color: var(--text);
+  border: 0;
+  border-bottom: 1px solid var(--line);
+  background: transparent;
+}
+
+.si-topic-bar-row:not(.static) {
+  cursor: pointer;
+}
+
+.si-topic-bar-row:not(.static):hover .si-topic-bar-label {
+  color: var(--blue);
+}
+
+.si-topic-bar-main {
+  min-width: 0;
+  display: grid;
+  gap: 7px;
+}
+
+.si-topic-bar-label {
+  overflow-wrap: anywhere;
+  font-weight: 700;
+  line-height: 1.35;
+}
+
+.si-topic-bar-track {
+  width: 100%;
+  height: 9px;
+  overflow: hidden;
+  border-radius: 999px;
+  background: #edf2fb;
+}
+
+.si-topic-bar-fill {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: linear-gradient(90deg, #2563eb, #16a34a);
+}
+
+.si-topic-bar-metrics {
+  min-width: 72px;
+  display: grid;
+  justify-items: end;
+  gap: 5px;
+}
+
+.si-topic-bar-metrics strong {
+  font-size: 0.95rem;
+  line-height: 1;
+}
+
+.si-growth-pill {
+  width: fit-content;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 3px 7px;
+  color: var(--muted);
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--surface-soft);
+  font-size: 0.72rem;
+  font-weight: 800;
+  line-height: 1;
+}
+
+.si-growth-pill.up {
+  color: #047857;
+  border-color: #a7f3d0;
+  background: #ecfdf5;
+}
+
+.si-growth-pill.down {
+  color: #b91c1c;
+  border-color: #fecaca;
+  background: #fef2f2;
+}
+
 .si-content-card {
   width: 100%;
   min-height: 214px;
@@ -3115,5 +3209,17 @@ button {
   .si-thumb {
     width: 58px;
     height: 58px;
+  }
+
+  .si-topic-bar-row {
+    grid-template-columns: 1fr;
+    gap: 8px;
+  }
+
+  .si-topic-bar-metrics {
+    min-width: 0;
+    grid-auto-flow: column;
+    justify-content: space-between;
+    justify-items: start;
   }
 }

@@ -32,6 +32,8 @@ from app.features.portal.schemas import (
     PortalIssueListResponse,
     PortalOverviewResponse,
     PortalQuery,
+    PortalTopicDetailResponse,
+    PortalTopicListResponse,
 )
 from app.features.shared.platforms import PlatformName
 from app.features.shared.response import ApiSuccessResponse, STANDARD_ERROR_RESPONSES
@@ -72,6 +74,35 @@ def portal_query(
 @router.get("/overview", response_model=ApiSuccessResponse[PortalOverviewResponse])
 def get_portal_overview(query: PortalQuery = Depends(portal_query)):
     return success_response(service.get_overview(query), message="Overview portal berhasil diambil.")
+
+
+@router.get("/topics", response_model=ApiSuccessResponse[PortalTopicListResponse])
+def get_portal_topics(
+    limit: int = Query(default=8, ge=1, le=50),
+    query: PortalQuery = Depends(portal_query),
+):
+    return success_response(
+        service.get_topics(query, limit=limit),
+        message="Top topics portal berhasil diambil.",
+    )
+
+
+@router.get("/topics/{topic}", response_model=ApiSuccessResponse[PortalTopicDetailResponse])
+def get_portal_topic_detail(
+    topic: str,
+    subtopic_limit: int = Query(default=8, ge=1, le=50),
+    issue_limit: int = Query(default=8, ge=1, le=50),
+    query: PortalQuery = Depends(portal_query),
+):
+    return success_response(
+        service.get_topic_detail(
+            query,
+            topic=topic,
+            subtopic_limit=subtopic_limit,
+            issue_limit=issue_limit,
+        ),
+        message="Detail topic portal berhasil diambil.",
+    )
 
 
 @router.get("/analytics/sources", response_model=ApiSuccessResponse[AnalyticsSourcesResponse])

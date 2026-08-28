@@ -449,6 +449,7 @@ def list_social_issues(
     rapid_growth: bool | None = None,
     date_from: date | None = None,
     date_to: date | None = None,
+    primary_topic: str | None = None,
 ) -> list[dict[str, Any]]:
     safe_limit = max(1, min(limit, 500))
     safe_offset = max(0, offset)
@@ -460,6 +461,7 @@ def list_social_issues(
         rapid_growth=rapid_growth,
         date_from=date_from,
         date_to=date_to,
+        primary_topic=primary_topic,
     )
     order_by = _issue_metrics_order_by(sort)
     with db_connection() as connection:
@@ -564,6 +566,7 @@ def count_social_issues(
     rapid_growth: bool | None = None,
     date_from: date | None = None,
     date_to: date | None = None,
+    primary_topic: str | None = None,
 ) -> int:
     where_sql, where_params = _social_issue_list_where(
         platform=platform,
@@ -573,6 +576,7 @@ def count_social_issues(
         rapid_growth=rapid_growth,
         date_from=date_from,
         date_to=date_to,
+        primary_topic=primary_topic,
     )
     with db_connection() as connection:
         with connection.cursor() as cursor:
@@ -605,6 +609,7 @@ def _social_issue_list_where(
     rapid_growth: bool | None,
     date_from: date | None,
     date_to: date | None,
+    primary_topic: str | None,
 ) -> tuple[str, list[Any]]:
     clauses: list[str] = []
     params: list[Any] = []
@@ -619,6 +624,11 @@ def _social_issue_list_where(
 
     if rapid_growth is True:
         clauses.append("coalesce(m.growth_level, 'STABLE') = 'RAPID'")
+
+    normalized_topic = str(primary_topic or "").strip()
+    if normalized_topic:
+        clauses.append("si.primary_topic = %s")
+        params.append(normalized_topic)
 
     clauses.append(
         """

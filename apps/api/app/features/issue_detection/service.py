@@ -153,6 +153,7 @@ def list_issue_summaries(
     rapid_growth: bool | None = None,
     date_from: date | None = None,
     date_to: date | None = None,
+    primary_topic: str | None = None,
 ) -> list[dict[str, Any]]:
     safe_page = max(1, page)
     safe_limit = max(1, min(page_size if page_size is not None else limit, 500))
@@ -168,6 +169,7 @@ def list_issue_summaries(
         rapid_growth=rapid_growth,
         date_from=date_from,
         date_to=date_to,
+        primary_topic=primary_topic,
     )
     if include_debug_scores:
         return rows
@@ -190,6 +192,7 @@ def count_issue_summaries(
     rapid_growth: bool | None = None,
     date_from: date | None = None,
     date_to: date | None = None,
+    primary_topic: str | None = None,
 ) -> dict[str, int]:
     total_items = count_social_issue_rows(
         platform=platform,
@@ -199,6 +202,7 @@ def count_issue_summaries(
         rapid_growth=rapid_growth,
         date_from=date_from,
         date_to=date_to,
+        primary_topic=primary_topic,
     )
     return {
         "total_items": total_items,

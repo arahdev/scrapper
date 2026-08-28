@@ -94,6 +94,32 @@ export type TopicTrendSeries = {
   points: AnalyticsPoint[];
 };
 
+export type TopicMetricItem = {
+  name: string;
+  count: number;
+  previous_count: number;
+  growth_rate: number | null;
+};
+
+export type PortalTopicListResponse = {
+  filters: AnalyticsFilters;
+  items: TopicMetricItem[];
+  available: boolean;
+  reason?: string | null;
+};
+
+export type PortalTopicDetailResponse = {
+  filters: AnalyticsFilters;
+  topic: string;
+  count: number;
+  previous_count: number;
+  growth_rate: number | null;
+  subtopics: TopicMetricItem[];
+  issues: SocialIssueListItem[];
+  available: boolean;
+  reason?: string | null;
+};
+
 export type SourceAccountItem = {
   account: string;
   content: number;
@@ -127,6 +153,7 @@ export type AnalyticsOverview = {
   top_entities: BreakdownItem[];
   top_locations: BreakdownItem[];
   top_sources: SourceAccountItem[];
+  top_topics?: TopicMetricItem[];
   enrichment_coverage: EnrichmentCoverage;
   engagement_over_time: AnalyticsPoint[];
   issues?: SocialIssueListItem[];
