@@ -300,6 +300,7 @@ class PortalOverviewResponse(BaseModel):
     issues: list[PortalIssueListItem]
     emerging_issues: list[PortalIssueListItem]
     top_issues: list[PortalIssueListItem]
+    trending_issues: list[PortalIssueListItem] = Field(default_factory=list)
     high_engagement_contents: PortalHighEngagementContentsResponse
     comment_coverage: CommentEnrichmentSummary
     geo_summary: PortalGeoSummary

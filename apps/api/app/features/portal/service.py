@@ -59,6 +59,11 @@ def get_overview(query: PortalQuery) -> PortalOverviewResponse:
         assignment_version=settings.issue_detection_assignment_version,
         limit=60,
     )
+    trending_rows = issue_service.list_issue_summaries(
+        platform=platform,
+        assignment_version=settings.issue_detection_assignment_version,
+        limit=3,
+    )
     issues = [_issue_payload(row) for row in issue_rows]
     geo_summary = get_geo_summary(query)
     geo_regions = list_geo_regions(query, level="province", limit=60).items
@@ -78,6 +83,7 @@ def get_overview(query: PortalQuery) -> PortalOverviewResponse:
             _issue_payload(row)
             for row in issue_service.select_top_issue_summaries(issue_rows, limit=8)
         ],
+        trending_issues=[_issue_payload(row) for row in trending_rows],
         top_topics=top_topics["items"],
         high_engagement_contents=high_engagement,
         comment_coverage=comment_stats.summary,

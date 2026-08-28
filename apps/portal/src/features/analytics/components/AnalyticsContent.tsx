@@ -87,6 +87,7 @@ type PortalData = ReturnType<typeof usePortalIntelligence>;
 export function AnalyticsContent({
   activePath,
   geoRegionLevel,
+  navigate,
   onGeoRegionLevelChange,
   overview,
   portalData,
@@ -94,6 +95,7 @@ export function AnalyticsContent({
 }: {
   activePath: string;
   geoRegionLevel: GeoRegionLevel;
+  navigate: (path: string, options?: { replace?: boolean }) => void;
   onGeoRegionLevelChange: (level: GeoRegionLevel) => void;
   overview: AnalyticsOverview;
   portalData: PortalData;
@@ -125,8 +127,10 @@ export function AnalyticsContent({
           onOpenContent={openContent}
           onOpenIssue={openIssue}
           onOpenRegion={setSelectedRegion}
+          onViewAllIssues={() => navigate("/analytics/issues")}
           overview={overview}
           portalData={portalData}
+          query={query}
         />
       ) : null}
 
@@ -170,21 +174,25 @@ function OverviewPage({
   onOpenContent,
   onOpenIssue,
   onOpenRegion,
+  onViewAllIssues,
   overview,
   portalData,
+  query,
 }: {
   onOpenContent: (content: SocialContentManagementDetail) => void;
   onOpenIssue: (issue: SocialIssueListItem, tab?: "overview" | "conversation") => void;
   onOpenRegion: (region: GeoRegionItem) => void;
+  onViewAllIssues: () => void;
   overview: AnalyticsOverview;
   portalData: PortalData;
+  query: AnalyticsQuery;
 }) {
   const [activityMetric, setActivityMetric] = useState<Extract<VolumeMetric, "contents" | "engagement">>("contents");
   const [selectedTopic, setSelectedTopic] = useState<TopicMetricItem | null>(null);
   const totalContent = findKpi(overview.kpis, "total_content");
   const activeIssues = portalData.issues.filter((issue) => issue.status === "ACTIVE").length;
   const freshness = newestIssueTimestamp(portalData.issues, overview.content_volume);
-  const trendingIssues = portalData.issues.slice(0, 5);
+  const trendingIssues = overview.trending_issues?.length ? overview.trending_issues : portalData.issues.slice(0, 3);
   const topTopics = overview.top_topics?.length
     ? overview.top_topics
     : overview.topic_distribution.map((item) => ({
@@ -231,22 +239,6 @@ function OverviewPage({
       <Row gutter={[16, 16]} className="si-dashboard-grid">
         <Col xs={24} xxl={14}>
           <Card
-            className="si-panel si-trending-panel"
-            title="What's Trending Now"
-            extra={<Typography.Text type="secondary">Lifecycle, warning signal, and growth are separate fields.</Typography.Text>}
-          >
-            <List
-              className="si-issue-list"
-              dataSource={trendingIssues}
-              locale={{ emptyText: <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="No active issues found." /> }}
-              renderItem={(issue, index) => (
-                <TrendingIssueCard index={index + 1} issue={issue} onOpen={() => onOpenIssue(issue)} />
-              )}
-            />
-          </Card>
-        </Col>
-        <Col xs={24} xxl={10}>
-          <Card
             className="si-panel"
             title="Conversation Activity"
             extra={
@@ -270,6 +262,39 @@ function OverviewPage({
             </Typography.Text>
           </Card>
         </Col>
+        <Col xs={24} xxl={10}>
+          <Card className="si-panel" title="Top Topics">
+            <TopicRankedBars items={topTopics} onSelect={setSelectedTopic} />
+          </Card>
+        </Col>
+        <Col xs={24}>
+          <Card
+            className="si-panel si-trending-panel"
+            title={
+              <Flex className="si-trending-title" align="center" gap={10} wrap>
+                <span>Trending Now</span>
+                <span className="si-live-badge">LIVE</span>
+              </Flex>
+            }
+          >
+            <Typography.Text className="si-trending-subtitle" type="secondary">
+              Current signals · Independent of selected date range
+            </Typography.Text>
+            <List
+              className="si-issue-list"
+              dataSource={trendingIssues.slice(0, 3)}
+              locale={{ emptyText: <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="No active issues found." /> }}
+              renderItem={(issue, index) => (
+                <TrendingIssueCard index={index + 1} issue={issue} onOpen={() => onOpenIssue(issue)} />
+              )}
+            />
+            <Flex className="si-trending-footer" justify="flex-end">
+              <Button type="link" onClick={onViewAllIssues}>
+                View all issues <ArrowRightOutlined />
+              </Button>
+            </Flex>
+          </Card>
+        </Col>
         <Col xs={24} xxl={14}>
           <Card
             className="si-panel"
@@ -278,11 +303,6 @@ function OverviewPage({
           >
             <GeoBoundaryMap regions={portalData.geoRegions.slice(0, 12)} onRegionSelect={onOpenRegion} compact />
             <ScopeNote />
-          </Card>
-        </Col>
-        <Col xs={24} xxl={10}>
-          <Card className="si-panel" title="Top Topics">
-            <TopicRankedBars items={topTopics} onSelect={setSelectedTopic} />
           </Card>
         </Col>
         <Col xs={24}>
@@ -873,20 +893,19 @@ function GeographicPage({
 }
 
 function TrendingIssueCard({ index, issue, onOpen }: { index: number; issue: SocialIssueListItem; onOpen: () => void }) {
-  const warning = getIssueWarningSignal(issue);
   return (
     <List.Item className="si-trending-item" onClick={onOpen}>
-      <span className="si-issue-rank">{index}</span>
+      <span className="si-issue-rank">#{index}</span>
       <div className="si-issue-main">
         <Flex gap={8} wrap>
           <LifecycleBadge status={issue.status} />
-          {warning ? <WarningBadge signal={warning} /> : null}
         </Flex>
         <Typography.Title level={4}>{issue.issue_name}</Typography.Title>
-        <Typography.Paragraph type="secondary">{issue.canonical_event_summary || buildIssueImportanceSummary(issue)}</Typography.Paragraph>
+        <Typography.Paragraph className="si-trending-summary" type="secondary">
+          {issue.canonical_event_summary || buildIssueImportanceSummary(issue)}
+        </Typography.Paragraph>
         <Flex className="si-issue-meta" gap={14} wrap>
           <span>{formatCompact(issue.content_count)} Contents</span>
-          <span>{growthUnavailableLabel()}</span>
           <span>
             <EnvironmentOutlined /> {issueLocation(issue)}
           </span>

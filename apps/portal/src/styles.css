@@ -2410,6 +2410,35 @@ button {
 }
 
 .si-trending-panel .ant-card-body {
+  padding-top: 12px;
+}
+
+.si-trending-title {
+  font-weight: 850;
+}
+
+.si-live-badge {
+  min-height: 20px;
+  display: inline-flex;
+  align-items: center;
+  padding: 0 7px;
+  color: #b91c1c;
+  border: 1px solid #fecaca;
+  border-radius: 999px;
+  background: #fef2f2;
+  font-size: 0.66rem;
+  font-weight: 900;
+  letter-spacing: 0;
+}
+
+.si-trending-subtitle {
+  display: block;
+  margin-bottom: 4px;
+  font-size: 0.78rem;
+  font-weight: 760;
+}
+
+.si-trending-footer {
   padding-top: 8px;
 }
 
@@ -2478,7 +2507,7 @@ button {
 }
 
 .si-issue-rank {
-  width: 28px;
+  width: 34px;
   height: 28px;
   display: grid;
   place-items: center;
@@ -2497,6 +2526,13 @@ button {
   margin-bottom: 0;
   color: var(--muted);
   line-height: 1.55;
+}
+
+.si-trending-summary {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
 }
 
 .si-issue-meta {
@@ -3118,7 +3154,7 @@ button {
   }
 
   .si-trending-item {
-    grid-template-columns: 28px minmax(0, 1fr);
+    grid-template-columns: 34px minmax(0, 1fr);
   }
 
   .si-trending-item > .ant-btn {

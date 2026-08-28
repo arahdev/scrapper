@@ -159,6 +159,7 @@ export type AnalyticsOverview = {
   issues?: SocialIssueListItem[];
   emerging_issues?: SocialIssueListItem[];
   top_issues?: SocialIssueListItem[];
+  trending_issues?: SocialIssueListItem[];
   high_engagement_contents?: {
     items: SocialContentManagementDetail[];
     available: boolean;

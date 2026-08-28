@@ -94,6 +94,7 @@ export default function AnalyticsPortal({ activePath, currentUser, navigate, onL
           portalData={portalData}
           query={query}
           geoRegionLevel={geoRegionLevel}
+          navigate={navigate}
           onGeoRegionLevelChange={setGeoRegionLevel}
         />
       ) : null}
