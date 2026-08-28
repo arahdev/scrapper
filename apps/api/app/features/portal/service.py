@@ -64,7 +64,7 @@ def get_overview(query: PortalQuery) -> PortalOverviewResponse:
     trending_rows = issue_service.list_issue_summaries(
         platform=platform,
         assignment_version=settings.issue_detection_assignment_version,
-        limit=3,
+        limit=4,
     )
     issues = [_issue_payload(row) for row in issue_rows]
     geo_summary = get_geo_summary(query)

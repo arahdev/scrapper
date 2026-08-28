@@ -55,7 +55,7 @@ export default function AnalyticsPortal({ activePath, currentUser, navigate, onL
       onLogout={handleLogout}
       pageActions={
         activePath === "/analytics" && overview ? (
-          <OverviewQuickFilters onQueryChange={setQuery} overview={overview} query={query} />
+          <OverviewQuickFilters onQueryChange={setQuery} query={query} />
         ) : null
       }
       pageTitle={getAnalyticsPageTitle(activePath)}

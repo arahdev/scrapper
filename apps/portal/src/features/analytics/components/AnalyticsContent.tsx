@@ -12,7 +12,6 @@ import {
   Pagination,
   Row,
   Segmented,
-  Select,
   Skeleton,
   Space,
   Tag,
@@ -36,7 +35,7 @@ import * as echarts from "echarts";
 import ReactECharts from "echarts-for-react";
 
 import { getManagedSocialContentDetail, listManagedSocialContents } from "@/lib/api/content-management";
-import { getPortalTopicDetail, type AnalyticsQuery } from "@/lib/api/analytics";
+import { getAnalyticsSources, getPortalTopicDetail, getPortalTopics, type AnalyticsQuery } from "@/lib/api/analytics";
 import { getGeoIntelligencePoints } from "@/lib/api/geo-intelligence";
 import { getSocialIssueDetail, listSocialIssues } from "@/lib/api/issue-detection";
 import type {
@@ -206,6 +205,18 @@ function OverviewPage({
 }) {
   const [activityMetric, setActivityMetric] = useState<Extract<VolumeMetric, "contents" | "engagement">>("contents");
   const [selectedTopic, setSelectedTopic] = useState<TopicMetricItem | null>(null);
+  const [topicList, setTopicList] = useState<{
+    error: string | null;
+    items: TopicMetricItem[];
+    loading: boolean;
+    open: boolean;
+  }>({ error: null, items: [], loading: false, open: false });
+  const [sourceList, setSourceList] = useState<{
+    error: string | null;
+    items: SourceAccountItem[];
+    loading: boolean;
+    open: boolean;
+  }>({ error: null, items: [], loading: false, open: false });
   const [topContentList, setTopContentList] = useState<{
     items: HighEngagementContentItem[];
     mode: "engagement" | "comments";
@@ -214,7 +225,7 @@ function OverviewPage({
   const totalContent = findKpi(overview.kpis, "total_content");
   const activeIssues = portalData.issues.filter((issue) => issue.status === "ACTIVE").length;
   const freshness = newestIssueTimestamp(portalData.issues, overview.content_volume);
-  const trendingIssues = overview.trending_issues?.length ? overview.trending_issues : portalData.issues.slice(0, 3);
+  const trendingIssues = overview.trending_issues?.length ? overview.trending_issues : portalData.issues.slice(0, 5);
   const topTopics = overview.top_topics?.length
     ? overview.top_topics
     : overview.topic_distribution.map((item) => ({
@@ -223,6 +234,36 @@ function OverviewPage({
         name: item.label,
         previous_count: 0,
       }));
+  const openTopicList = useCallback(() => {
+    setTopicList({ error: null, items: topTopics, loading: true, open: true });
+    getPortalTopics(query, 50)
+      .then((response) => {
+        setTopicList({ error: null, items: response.items, loading: false, open: true });
+      })
+      .catch((topicError) => {
+        setTopicList({
+          error: topicError instanceof Error ? topicError.message : "Top topics gagal dimuat.",
+          items: topTopics,
+          loading: false,
+          open: true,
+        });
+      });
+  }, [query, topTopics]);
+  const openSourceList = useCallback(() => {
+    setSourceList({ error: null, items: overview.top_sources, loading: true, open: true });
+    getAnalyticsSources(query, { page: 1, pageSize: 50 })
+      .then((response) => {
+        setSourceList({ error: null, items: response.items, loading: false, open: true });
+      })
+      .catch((sourceError) => {
+        setSourceList({
+          error: sourceError instanceof Error ? sourceError.message : "Top sources gagal dimuat.",
+          items: overview.top_sources,
+          loading: false,
+          open: true,
+        });
+      });
+  }, [overview.top_sources, query]);
 
   return (
     <div className="si-page-stack">
@@ -286,7 +327,12 @@ function OverviewPage({
         </Col>
         <Col xs={24} xl={10}>
           <Card className="si-panel" title="Top Topics">
-            <TopicRankedBars items={topTopics} onSelect={setSelectedTopic} />
+            <TopicRankedBars items={topTopics} limit={5} onSelect={setSelectedTopic} />
+            <Flex className="si-list-footer" justify="flex-end">
+              <Button type="link" disabled={!topTopics.length} onClick={openTopicList}>
+                View all <ArrowRightOutlined />
+              </Button>
+            </Flex>
           </Card>
         </Col>
         <Col xs={24}>
@@ -299,15 +345,12 @@ function OverviewPage({
               </Flex>
             }
           >
-            <Typography.Text className="si-trending-subtitle" type="secondary">
-              Current signals · Independent of selected date range
-            </Typography.Text>
             <List
               className="si-issue-list"
-              dataSource={trendingIssues.slice(0, 3)}
+              dataSource={trendingIssues.slice(0, 5)}
               locale={{ emptyText: <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="No active issues found." /> }}
               renderItem={(issue, index) => (
-                <TrendingIssueCard index={index + 1} issue={issue} onOpen={() => onOpenIssue(issue)} />
+                <TrendingIssueCard index={index + 1} issue={issue} onOpen={() => onOpenIssue(issue)} showSummary={false} />
               )}
             />
             <Flex className="si-trending-footer" justify="flex-end">
@@ -333,7 +376,12 @@ function OverviewPage({
             title="Top Sources"
             extra={<Typography.Text type="secondary">Most active sources in the selected period</Typography.Text>}
           >
-            <TopSourcesRankedList items={overview.top_sources.slice(0, 5)} onSelect={onViewSource} />
+            <TopSourcesRankedList items={overview.top_sources} limit={5} onSelect={onViewSource} />
+            <Flex className="si-list-footer" justify="flex-end">
+              <Button type="link" disabled={!overview.top_sources.length} onClick={openSourceList}>
+                View all <ArrowRightOutlined />
+              </Button>
+            </Flex>
           </Card>
         </Col>
         <Col xs={24} xl={12}>
@@ -379,6 +427,22 @@ function OverviewPage({
         query={query}
         topic={selectedTopic}
       />
+      <TopicListDrawer
+        data={topicList}
+        onClose={() => setTopicList((current) => ({ ...current, open: false }))}
+        onSelect={(topic) => {
+          setTopicList((current) => ({ ...current, open: false }));
+          setSelectedTopic(topic);
+        }}
+      />
+      <SourceListDrawer
+        data={sourceList}
+        onClose={() => setSourceList((current) => ({ ...current, open: false }))}
+        onSelect={(source) => {
+          setSourceList((current) => ({ ...current, open: false }));
+          onViewSource(source);
+        }}
+      />
       <TopContentListDrawer
         data={topContentList}
         onClose={() => setTopContentList(null)}
@@ -393,12 +457,15 @@ function OverviewPage({
 
 function TopicRankedBars({
   items,
+  limit,
   onSelect,
 }: {
   items: TopicMetricItem[];
+  limit?: number;
   onSelect?: (item: TopicMetricItem) => void;
 }) {
   const maxCount = Math.max(...items.map((item) => item.count), 1);
+  const displayItems = typeof limit === "number" ? items.slice(0, limit) : items;
 
   if (!items.length) {
     return <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="No topic data available." />;
@@ -406,7 +473,7 @@ function TopicRankedBars({
 
   return (
     <div className="si-topic-bars">
-      {items.slice(0, 10).map((item) => {
+      {displayItems.map((item) => {
         const row = (
           <>
             <span className="si-topic-bar-main">
@@ -438,12 +505,15 @@ function TopicRankedBars({
 
 function TopSourcesRankedList({
   items,
+  limit,
   onSelect,
 }: {
   items: SourceAccountItem[];
+  limit?: number;
   onSelect: (source: SourceAccountItem) => void;
 }) {
   const maxContent = Math.max(...items.map((item) => item.content), 1);
+  const displayItems = typeof limit === "number" ? items.slice(0, limit) : items;
 
   if (!items.length) {
     return <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="No source data available." />;
@@ -451,7 +521,7 @@ function TopSourcesRankedList({
 
   return (
     <div className="si-source-bars">
-      {items.map((item) => {
+      {displayItems.map((item) => {
         const sourceLabel = formatSourceLabel(item.account);
         const platformLabel = item.platform ? item.platform.toUpperCase() : "UNKNOWN PLATFORM";
 
@@ -475,6 +545,46 @@ function TopSourcesRankedList({
         );
       })}
     </div>
+  );
+}
+
+function TopicListDrawer({
+  data,
+  onClose,
+  onSelect,
+}: {
+  data: { error: string | null; items: TopicMetricItem[]; loading: boolean; open: boolean };
+  onClose: () => void;
+  onSelect: (topic: TopicMetricItem) => void;
+}) {
+  return (
+    <Drawer className="si-drawer" width={560} title="Top Topics" open={data.open} onClose={onClose} destroyOnClose>
+      <Space direction="vertical" size={14} className="full-width">
+        {data.error ? <Alert type="warning" showIcon message={data.error} /> : null}
+        {data.loading ? <Skeleton active paragraph={{ rows: 4 }} /> : null}
+        {data.items.length || !data.loading ? <TopicRankedBars items={data.items} onSelect={onSelect} /> : null}
+      </Space>
+    </Drawer>
+  );
+}
+
+function SourceListDrawer({
+  data,
+  onClose,
+  onSelect,
+}: {
+  data: { error: string | null; items: SourceAccountItem[]; loading: boolean; open: boolean };
+  onClose: () => void;
+  onSelect: (source: SourceAccountItem) => void;
+}) {
+  return (
+    <Drawer className="si-drawer" width={560} title="Top Sources" open={data.open} onClose={onClose} destroyOnClose>
+      <Space direction="vertical" size={14} className="full-width">
+        {data.error ? <Alert type="warning" showIcon message={data.error} /> : null}
+        {data.loading ? <Skeleton active paragraph={{ rows: 4 }} /> : null}
+        {data.items.length || !data.loading ? <TopSourcesRankedList items={data.items} onSelect={onSelect} /> : null}
+      </Space>
+    </Drawer>
   );
 }
 
@@ -597,25 +707,22 @@ function topContentPrimaryMetric(content: HighEngagementContentItem, mode: "enga
 }
 
 function topContentSecondaryMetric(content: HighEngagementContentItem, mode: "engagement" | "comments") {
+  const metrics = [
+    mode === "comments" ? null : usefulMetric(content.comment_count, "comments"),
+    usefulMetric(content.like_count, "likes"),
+    usefulMetric(content.share_count, "shares"),
+    usefulMetric(content.view_count, "views"),
+  ];
+
   if (mode === "comments") {
-    return [
-      usefulMetric(content.view_count, "views"),
-      content.engagement_score ? `${formatCompact(content.engagement_score)} engagement` : null,
-    ]
-      .filter(Boolean)
-      .join(" · ");
+    return metrics.filter(Boolean).join(" · ");
   }
 
-  return [
-    usefulMetric(content.view_count, "views"),
-    usefulMetric(content.comment_count, "comments"),
-  ]
-    .filter(Boolean)
-    .join(" · ");
+  return metrics.filter(Boolean).join(" · ");
 }
 
 function usefulMetric(value: number | null | undefined, label: string) {
-  return value && value > 0 ? `${formatCompact(value)} ${label}` : null;
+  return value === null || value === undefined ? null : `${formatCompact(value)} ${label}`;
 }
 
 function SourceDetailDrawer({
@@ -865,27 +972,13 @@ function GrowthPill({ value }: { value: number | null | undefined }) {
 
 export function OverviewQuickFilters({
   onQueryChange,
-  overview,
   query,
 }: {
   onQueryChange: Dispatch<SetStateAction<AnalyticsQuery>>;
-  overview: AnalyticsOverview;
   query: AnalyticsQuery;
 }) {
-  const regionOptions = useMemo(() => {
-    const values = (overview.options.locations ?? [])
-      .filter((location) => location.trim().length > 0)
-      .filter((location, index, items) => items.indexOf(location) === index);
-
-    return values.map((location) => ({ label: location, value: location }));
-  }, [overview.options.locations]);
-
   const setDateRange = (dateRange: string) => {
     onQueryChange((current) => ({ ...current, dateRange }));
-  };
-
-  const setRegion = (location?: string) => {
-    onQueryChange((current) => ({ ...current, location: location ?? "" }));
   };
 
   return (
@@ -901,18 +994,6 @@ export function OverviewQuickFilters({
           {filter.label}
         </Button>
       ))}
-      <Select
-        allowClear
-        className="si-overview-region-filter"
-        optionFilterProp="label"
-        options={regionOptions}
-        placeholder="Region"
-        popupMatchSelectWidth={false}
-        showSearch
-        size="small"
-        value={query.location || undefined}
-        onChange={setRegion}
-      />
     </Flex>
   );
 }
@@ -1271,18 +1352,30 @@ function GeographicPage({
   );
 }
 
-function TrendingIssueCard({ index, issue, onOpen }: { index: number; issue: SocialIssueListItem; onOpen: () => void }) {
+function TrendingIssueCard({
+  index,
+  issue,
+  onOpen,
+  showSummary = true,
+}: {
+  index: number;
+  issue: SocialIssueListItem;
+  onOpen: () => void;
+  showSummary?: boolean;
+}) {
   return (
-    <List.Item className="si-trending-item" onClick={onOpen}>
+    <List.Item className={`si-trending-item${showSummary ? "" : " compact"}`} onClick={onOpen}>
       <span className="si-issue-rank">#{index}</span>
       <div className="si-issue-main">
-        <Flex gap={8} wrap>
+        <Flex className="si-trending-heading" align="center" gap={8} wrap>
+          <Typography.Title level={4}>{issue.issue_name}</Typography.Title>
           <LifecycleBadge status={issue.status} />
         </Flex>
-        <Typography.Title level={4}>{issue.issue_name}</Typography.Title>
-        <Typography.Paragraph className="si-trending-summary" type="secondary">
-          {issue.canonical_event_summary || buildIssueImportanceSummary(issue)}
-        </Typography.Paragraph>
+        {showSummary ? (
+          <Typography.Paragraph className="si-trending-summary" type="secondary">
+            {issue.canonical_event_summary || buildIssueImportanceSummary(issue)}
+          </Typography.Paragraph>
+        ) : null}
         <Flex className="si-issue-meta" gap={14} wrap>
           <span>{formatCompact(issue.content_count)} Contents</span>
           <span>
@@ -1594,6 +1687,7 @@ function ContentDrawer({
             </Typography.Paragraph>
             <Typography.Text type="secondary">{formatDateTime(detail.published_at)}</Typography.Text>
           </div>
+          <ContentMediaPreview detail={detail} />
           <Descriptions className="si-descriptions" size="small" column={1} bordered>
             <Descriptions.Item label="Associated Issue">{detail.issue_name || "-"}</Descriptions.Item>
             <Descriptions.Item label="Location">{detail.location || "-"}</Descriptions.Item>
@@ -1627,6 +1721,25 @@ function ContentDrawer({
         </Space>
       ) : null}
     </Drawer>
+  );
+}
+
+function ContentMediaPreview({ detail }: { detail: SocialContentManagementDetail }) {
+  if (!detail.media_url) {
+    return null;
+  }
+
+  const mediaKind = `${detail.media_type || ""} ${detail.content_type || ""}`.toLowerCase();
+  const isVideo = mediaKind.includes("video");
+
+  return (
+    <div className="si-content-media-preview">
+      {isVideo ? (
+        <video controls playsInline preload="metadata" src={detail.media_url} />
+      ) : (
+        <img alt={detail.caption || "Content media"} loading="lazy" src={detail.media_url} />
+      )}
+    </div>
   );
 }
 
