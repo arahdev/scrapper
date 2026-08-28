@@ -1502,9 +1502,9 @@ def list_active_issues(
             """
         )
         params.extend([assignment_version, platform])
-    order_params = [primary_topic, primary_topic]
+    order_sql = "last_seen_at desc, id desc"
     if limit is not None:
-        order_params.append(max(1, min(int(limit), 1000)))
+        params.append(max(1, min(int(limit), 1000)))
     with db_connection() as connection:
         with connection.cursor() as cursor:
             cursor.execute(
@@ -1531,13 +1531,10 @@ def list_active_issues(
                     canonical_event_summary
                 from social_issues
                 where {" and ".join(filters)}
-                order by
-                    case when %s is not null and primary_topic = %s then 0 else 1 end,
-                    last_seen_at desc,
-                    id desc
+                order by {order_sql}
                 {f"limit %s" if limit is not None else ""}
                 """,
-                (*params, *order_params),
+                tuple(params),
             )
             rows = cursor.fetchall()
     return [

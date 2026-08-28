@@ -2936,7 +2936,59 @@ class IssueDetectionRepositoryTests(unittest.TestCase):
         self.assertIn("status in ('active', 'cooling_down')", normalized)
         self.assertNotIn("'closed'", normalized)
         self.assertIn("primary_topic = %s", normalized)
-        self.assertEqual(params, ("7 days", "LAW_CRIME", "LAW_CRIME", "LAW_CRIME"))
+        self.assertNotIn("%s is not null", normalized)
+        self.assertEqual(params, ("7 days", "LAW_CRIME"))
+
+    @patch("app.repositories.issue_detection_repository.db_connection")
+    def test_list_active_issues_omits_nullable_topic_placeholder_for_cross_topic_lookup(self, db_connection) -> None:
+        connection = MagicMock()
+        cursor = MagicMock()
+        db_connection.return_value.__enter__.return_value = connection
+        connection.cursor.return_value.__enter__.return_value = cursor
+        cursor.fetchall.return_value = []
+
+        issues = list_active_issues(
+            primary_topic=None,
+            window_days=7,
+            platform="instagram",
+            assignment_version="issue-assignment-v1",
+            limit=800,
+        )
+
+        query, params = cursor.execute.call_args.args
+        normalized = " ".join(query.lower().split())
+        self.assertEqual(issues, [])
+        self.assertNotIn("primary_topic = %s", normalized)
+        self.assertNotIn("%s is not null", normalized)
+        self.assertIn("ass.assignment_version = %s", normalized)
+        self.assertIn("c.platform = %s", normalized)
+        self.assertIn("limit %s", normalized)
+        self.assertEqual(params, ("7 days", "issue-assignment-v1", "instagram", 800))
+
+    @patch("app.repositories.issue_detection_repository.db_connection")
+    def test_list_active_issues_keeps_params_aligned_when_all_filters_have_values(self, db_connection) -> None:
+        connection = MagicMock()
+        cursor = MagicMock()
+        db_connection.return_value.__enter__.return_value = connection
+        connection.cursor.return_value.__enter__.return_value = cursor
+        cursor.fetchall.return_value = []
+
+        issues = list_active_issues(
+            primary_topic="LAW_CRIME",
+            window_days=7,
+            platform="instagram",
+            assignment_version="issue-assignment-v1",
+            limit=50,
+        )
+
+        query, params = cursor.execute.call_args.args
+        normalized = " ".join(query.lower().split())
+        self.assertEqual(issues, [])
+        self.assertIn("primary_topic = %s", normalized)
+        self.assertIn("ass.assignment_version = %s", normalized)
+        self.assertIn("c.platform = %s", normalized)
+        self.assertIn("limit %s", normalized)
+        self.assertEqual(params, ("7 days", "LAW_CRIME", "issue-assignment-v1", "instagram", 50))
 
     @patch("app.repositories.issue_detection_repository.db_connection")
     def test_apply_issue_assignment_results_guards_existing_assignment_without_force(self, db_connection) -> None:
