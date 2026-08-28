@@ -161,7 +161,7 @@ export type AnalyticsOverview = {
   top_issues?: SocialIssueListItem[];
   trending_issues?: SocialIssueListItem[];
   high_engagement_contents?: {
-    items: SocialContentManagementDetail[];
+    items: HighEngagementContentItem[];
     available: boolean;
     reason?: string | null;
   };
@@ -406,6 +406,15 @@ export type SocialContentManagementItem = {
   issue_scope: string | null;
   issue_status: string | null;
   issue_assignment_status: string | null;
+};
+
+export type HighEngagementContentItem = Pick<
+  SocialContentManagementItem,
+  "id" | "platform" | "author_username" | "caption" | "issue_name" | "location"
+> & {
+  content_type: string | null;
+  media_type: string | null;
+  media_url: string | null;
 };
 
 export type SocialContentManagementList = {

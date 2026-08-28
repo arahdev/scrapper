@@ -44,9 +44,9 @@ import type {
   GeoPointItem,
   GeoRegionItem,
   GeoRegionLevel,
+  HighEngagementContentItem,
   IssueQuickFilter,
   SocialContentManagementDetail,
-  SocialContentManagementItem,
   SocialIssueContentItem,
   SocialIssueDetail,
   SocialIssueListItem,
@@ -83,6 +83,7 @@ import {
 } from "../portalModel";
 
 type PortalData = ReturnType<typeof usePortalIntelligence>;
+type OpenableContent = HighEngagementContentItem | SocialIssueContentItem;
 
 export function AnalyticsContent({
   activePath,
@@ -115,7 +116,7 @@ export function AnalyticsContent({
     setIssueTab(tab);
     setSelectedIssue(issue);
   };
-  const openContent = (content: SocialContentManagementItem | SocialIssueContentItem) => {
+  const openContent = (content: OpenableContent) => {
     const id = "content_id" in content ? content.content_id : content.id;
     setSelectedContent({ id, platform: portalData.platform });
   };
@@ -179,7 +180,7 @@ function OverviewPage({
   portalData,
   query,
 }: {
-  onOpenContent: (content: SocialContentManagementDetail) => void;
+  onOpenContent: (content: HighEngagementContentItem) => void;
   onOpenIssue: (issue: SocialIssueListItem, tab?: "overview" | "conversation") => void;
   onOpenRegion: (region: GeoRegionItem) => void;
   onViewAllIssues: () => void;
@@ -1444,7 +1445,7 @@ function PortalKpiCard({ icon, label, note, value }: { icon: ReactNode; label: s
   );
 }
 
-function ContentEvidenceCard({ content, onOpen }: { content: SocialContentManagementDetail; onOpen: () => void }) {
+function ContentEvidenceCard({ content, onOpen }: { content: HighEngagementContentItem; onOpen: () => void }) {
   return (
     <button className="si-content-card" onClick={onOpen} type="button">
       <ContentMediaPreview content={content} />
@@ -1456,7 +1457,7 @@ function ContentEvidenceCard({ content, onOpen }: { content: SocialContentManage
   );
 }
 
-function ContentMediaPreview({ content }: { content: SocialContentManagementDetail }) {
+function ContentMediaPreview({ content }: { content: HighEngagementContentItem }) {
   const mediaUrl = content.media_url?.trim();
   const mediaKind = `${content.media_type ?? ""} ${content.content_type ?? ""}`.toLowerCase();
 

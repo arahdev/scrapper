@@ -8,7 +8,7 @@ import type {
   GeoIntelligenceSummary,
   GeoRegionItem,
   GeoRegionLevel,
-  SocialContentManagementDetail,
+  HighEngagementContentItem,
   SocialContentManagementList,
   SocialIssueListItem,
 } from "@/lib/api/types";
@@ -16,7 +16,7 @@ import type {
 import { buildDateWindow, getDefaultPlatform } from "../portalModel";
 
 type HighEngagementContentList = Omit<SocialContentManagementList, "items"> & {
-  items: SocialContentManagementDetail[];
+  items: HighEngagementContentItem[];
 };
 
 type PortalIntelligenceState = {
@@ -29,7 +29,7 @@ type PortalIntelligenceState = {
   loading: boolean;
 };
 
-const emptyContents: SocialContentManagementList = {
+const emptyContents: HighEngagementContentList = {
   items: [],
   page: 1,
   page_size: 8,
