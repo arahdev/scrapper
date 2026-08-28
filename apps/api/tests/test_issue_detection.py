@@ -53,6 +53,7 @@ from app.features.issue_detection.service import (
     _score_cluster_members_against_issue,
     _score_issue_candidate,
     _split_cluster_with_agglomerative,
+    _micro_clusters_from_pending,
     assign_existing_issues,
     cluster_pending_contents,
     detect_and_merge_existing_issues,
@@ -71,6 +72,7 @@ from app.repositories.issue_detection_repository import (
     clear_pending_cluster_members,
     delete_social_issue,
     has_do_not_merge_history,
+    apply_issue_assignment_results,
     list_active_issues,
     list_cluster_candidates,
     list_issue_merge_history,
@@ -145,6 +147,40 @@ def _earthquake_issue(
         "event_end_date": event_date,
         "canonical_embedding": [1.0, 0.0],
         "centroid_embedding": [1.0, 0.0],
+        "content_count": 3,
+        "member_count": 3,
+    }
+
+
+def _localized_disaster_issue(
+    issue_id: int,
+    *,
+    issue_name: str,
+    canonical_event_summary: str,
+    event_type: str,
+    location: str,
+    event_date: str = "2026-08-15",
+    embedding: list[float] | None = None,
+) -> dict:
+    vector = embedding or [1.0, 0.0]
+    return {
+        "id": issue_id,
+        "issue_name": issue_name,
+        "canonical_event_summary": canonical_event_summary,
+        "issue_scope": "SPECIFIC_EVENT",
+        "primary_topic": "ENVIRONMENT_DISASTER",
+        "subtopic": "DISASTER_INCIDENT",
+        "event_type": event_type,
+        "main_entity": "",
+        "related_entities": [],
+        "location": location,
+        "primary_location": location,
+        "locations": [location],
+        "event_date": event_date,
+        "event_start_date": event_date,
+        "event_end_date": event_date,
+        "canonical_embedding": vector,
+        "centroid_embedding": vector,
         "content_count": 3,
         "member_count": 3,
     }
@@ -890,7 +926,7 @@ class IssueDetectionMathTests(unittest.TestCase):
         self.assertIsNotNone(match)
         assert match is not None
         self.assertEqual(match["issue_id"], 501)
-        self.assertEqual(match["issue_level_decision"], "RELATED_CONTEXT")
+        self.assertIn(match["issue_level_decision"], {"RELATED_CONTEXT", "DIFFERENT_ISSUE"})
         self.assertFalse(_is_existing_issue_match_assignable(match))
 
     @patch("app.features.issue_detection.service.list_recent_closed_issues", return_value=[])
@@ -961,6 +997,74 @@ class IssueDetectionMathTests(unittest.TestCase):
         self.assertIn(match["issue_level_decision"], {"SAME_ISSUE", "SAME_CASE_UPDATE"})
         self.assertTrue(_is_existing_issue_match_assignable(match))
         list_recent_closed.assert_not_called()
+
+    @patch("app.features.issue_detection.service.list_recent_closed_issues", return_value=[])
+    @patch("app.features.issue_detection.service.list_active_issues")
+    def test_cluster_match_rejects_unrelated_localized_disaster_even_when_embedding_is_high(
+        self,
+        list_active_issues,
+        _list_recent_closed,
+    ) -> None:
+        cluster = IssueCluster(
+            cluster_id="cluster-banjir-nepal",
+            primary_topic="ENVIRONMENT_DISASTER",
+            subtopic="DISASTER_INCIDENT",
+            members=[
+                {
+                    "id": 1,
+                    "embedding": [1.0, 0.0],
+                    "caption_clean": "Banjir besar melanda Nepal dan memicu evakuasi warga.",
+                    "location": "Nepal",
+                    "event_date": "2026-08-15",
+                },
+                {
+                    "id": 2,
+                    "embedding": [1.0, 0.0],
+                    "caption_clean": "Korban banjir Nepal bertambah setelah hujan deras.",
+                    "location": "Nepal",
+                    "event_date": "2026-08-15",
+                },
+                {
+                    "id": 3,
+                    "embedding": [1.0, 0.0],
+                    "caption_clean": "Tim penyelamat mengevakuasi korban banjir Nepal.",
+                    "location": "Nepal",
+                    "event_date": "2026-08-15",
+                },
+            ],
+            centroid=[1.0, 0.0],
+            cohesion=1.0,
+        )
+        list_active_issues.return_value = [
+            _localized_disaster_issue(
+                700,
+                issue_name="Kebakaran Pasar X Jakarta",
+                canonical_event_summary="Kebakaran melanda Pasar X di Jakarta.",
+                event_type="kebakaran",
+                location="Jakarta",
+            )
+        ]
+
+        match = _best_cluster_issue_match(
+            cluster=cluster,
+            issue_metadata={
+                "issue_name": "Banjir Nepal",
+                "issue_scope": "SPECIFIC_EVENT",
+                "event_type": "banjir",
+                "main_entity": "",
+                "location": "Nepal",
+                "event_date": "2026-08-15",
+                "canonical_event_summary": "Banjir besar melanda Nepal dan memicu evakuasi warga.",
+            },
+            representation_embedding=[1.0, 0.0],
+        )
+
+        self.assertIsNotNone(match)
+        assert match is not None
+        self.assertEqual(match["issue_id"], 700)
+        self.assertEqual(match["issue_level_decision"], "DIFFERENT_ISSUE")
+        self.assertTrue(match["localized_location_conflict"])
+        self.assertFalse(_is_existing_issue_match_assignable(match))
 
     @patch("app.features.issue_detection.service.list_recent_closed_issues")
     @patch("app.features.issue_detection.service.list_active_issues", return_value=[])
@@ -2831,7 +2935,47 @@ class IssueDetectionRepositoryTests(unittest.TestCase):
         self.assertEqual(issues, [])
         self.assertIn("status in ('active', 'cooling_down')", normalized)
         self.assertNotIn("'closed'", normalized)
-        self.assertEqual(params, ("LAW_CRIME", "7 days"))
+        self.assertIn("primary_topic = %s", normalized)
+        self.assertEqual(params, ("7 days", "LAW_CRIME", "LAW_CRIME", "LAW_CRIME"))
+
+    @patch("app.repositories.issue_detection_repository.db_connection")
+    def test_apply_issue_assignment_results_guards_existing_assignment_without_force(self, db_connection) -> None:
+        connection = MagicMock()
+        cursor = MagicMock()
+        cursor.rowcount = 0
+        db_connection.return_value.__enter__.return_value = connection
+        connection.cursor.return_value.__enter__.return_value = cursor
+
+        result = apply_issue_assignment_results(
+            issue_id=20,
+            cluster_id="cluster-new",
+            assignment_version="issue-assignment-v1",
+            results=[
+                {
+                    "id": 101,
+                    "assignment_status": "ASSIGNED",
+                    "similarity": 0.99,
+                    "similarity_source": "EXISTING_ISSUE_CENTROID",
+                    "event_consistency_status": "CONSISTENT",
+                    "event_consistency_reasons": [],
+                    "relation_type": "CORE_EVENT",
+                    "shared_case_anchors": ["location", "event_type"],
+                    "assignment_reason": "cluster_reused_existing_issue",
+                    "cluster_probability": None,
+                    "cluster_outlier_score": None,
+                }
+            ],
+            force_reprocess=False,
+        )
+
+        query, params = cursor.execute.call_args.args
+        normalized = " ".join(query.lower().split())
+        self.assertEqual(result, {"assigned": 0, "low_confidence": 0, "pending": 0})
+        self.assertIn("or issue_id is null", normalized)
+        self.assertIn("or issue_id = %s", normalized)
+        self.assertIn("or assignment_status <> 'assigned'", normalized)
+        self.assertEqual(params[-2:], (False, 20))
+        connection.commit.assert_called_once()
 
     @patch("app.repositories.issue_detection_repository.db_connection")
     def test_list_merge_candidate_issues_excludes_closed_from_normal_candidates(self, db_connection) -> None:
@@ -3407,6 +3551,205 @@ class IssueDetectionServiceTests(unittest.TestCase):
             assignment_version=settings.issue_detection_assignment_version,
         )
 
+    @patch("app.features.issue_detection.service.record_cluster_assignment_decision")
+    @patch("app.features.issue_detection.service.create_issue")
+    @patch("app.features.issue_detection.service.reopen_closed_issue")
+    @patch("app.features.issue_detection.service.refresh_issue_metadata")
+    @patch(
+        "app.features.issue_detection.service.apply_issue_assignment_results",
+        return_value={"assigned": 1, "low_confidence": 0, "pending": 0},
+    )
+    @patch("app.features.issue_detection.service.list_recent_closed_issues", return_value=[])
+    @patch("app.features.issue_detection.service.list_active_issues")
+    @patch("app.features.issue_detection.service._encode_texts", return_value=[[1.0, 0.0]])
+    @patch("app.features.issue_detection.service._generate_issue_metadata_with_retries")
+    def test_micro_cluster_reuses_existing_issue_only_with_strong_same_event_anchor(
+        self,
+        generate_metadata,
+        _encode,
+        list_active_issues,
+        list_recent_closed,
+        apply_results,
+        refresh_metadata,
+        reopen_issue,
+        create_issue_mock,
+        record_decision,
+    ) -> None:
+        cluster = IssueCluster(
+            cluster_id="micro-kebakaran-pasar-x",
+            primary_topic="ENVIRONMENT_DISASTER",
+            subtopic="FIRE_DISASTER",
+            members=[
+                {
+                    "id": 201,
+                    "caption_clean": "Update kebakaran Pasar X Jakarta, petugas masih melakukan pendinginan.",
+                    "embedding": [1.0, 0.0],
+                    "location": "Jakarta",
+                    "event_date": "2026-08-15",
+                }
+            ],
+            centroid=[1.0, 0.0],
+            cohesion=1.0,
+            source_type="MICRO_CLUSTER",
+        )
+        generate_metadata.return_value = {
+            "issue_name": "Update kebakaran Pasar X Jakarta",
+            "issue_scope": "SPECIFIC_EVENT",
+            "is_valid_issue": True,
+            "is_single_event": True,
+            "event_type": "kebakaran",
+            "main_entity": "",
+            "location": "Jakarta",
+            "event_date": "2026-08-15",
+            "canonical_event_summary": "Update kebakaran Pasar X di Jakarta.",
+        }
+        list_active_issues.return_value = [
+            _localized_disaster_issue(
+                10,
+                issue_name="Kebakaran Pasar X Jakarta",
+                canonical_event_summary="Kebakaran melanda Pasar X di Jakarta.",
+                event_type="kebakaran",
+                location="Jakarta",
+            )
+        ]
+
+        result = _generate_issues_from_clusters(
+            payload=IssueDetectionRunRequest(batch_size=10),
+            clusters=[cluster],
+            response_step="generate_issues",
+            llm_client=MagicMock(),
+            job_id=None,
+        )
+
+        self.assertEqual(result.issues_created, 0)
+        self.assertEqual(result.assigned, 1)
+        self.assertEqual(apply_results.call_args.kwargs["issue_id"], 10)
+        self.assertEqual(apply_results.call_args.kwargs["force_reprocess"], False)
+        create_issue_mock.assert_not_called()
+        reopen_issue.assert_not_called()
+        list_recent_closed.assert_not_called()
+        refresh_metadata.assert_called_once_with(
+            issue_id=10,
+            assignment_version=settings.issue_detection_assignment_version,
+        )
+        record_decision.assert_called_once()
+        self.assertEqual(record_decision.call_args.kwargs["decision"], "REUSE_EXISTING")
+        self.assertEqual(record_decision.call_args.kwargs["cluster_source"], "MICRO_CLUSTER")
+
+    @patch("app.features.issue_detection.service.record_cluster_assignment_decision")
+    @patch("app.features.issue_detection.service.create_issue")
+    @patch("app.features.issue_detection.service.refresh_issue_metadata")
+    @patch(
+        "app.features.issue_detection.service.apply_issue_assignment_results",
+        return_value={"assigned": 0, "low_confidence": 1, "pending": 0},
+    )
+    @patch("app.features.issue_detection.service.list_recent_closed_issues", return_value=[])
+    @patch("app.features.issue_detection.service.list_active_issues")
+    @patch("app.features.issue_detection.service._encode_texts", return_value=[[1.0, 0.0]])
+    @patch("app.features.issue_detection.service._generate_issue_metadata_with_retries")
+    def test_micro_cluster_unrelated_singleton_stays_low_confidence_without_new_issue(
+        self,
+        generate_metadata,
+        _encode,
+        list_active_issues,
+        _recent_closed,
+        apply_results,
+        refresh_metadata,
+        create_issue_mock,
+        record_decision,
+    ) -> None:
+        cluster = IssueCluster(
+            cluster_id="micro-banjir-nepal",
+            primary_topic="ENVIRONMENT_DISASTER",
+            subtopic="DISASTER_INCIDENT",
+            members=[
+                {
+                    "id": 301,
+                    "caption_clean": "Banjir besar melanda Nepal dan memicu evakuasi warga.",
+                    "embedding": [1.0, 0.0],
+                    "location": "Nepal",
+                    "event_date": "2026-08-15",
+                }
+            ],
+            centroid=[1.0, 0.0],
+            cohesion=1.0,
+            source_type="MICRO_CLUSTER",
+        )
+        generate_metadata.return_value = {
+            "issue_name": "Banjir Nepal",
+            "issue_scope": "SPECIFIC_EVENT",
+            "is_valid_issue": True,
+            "is_single_event": True,
+            "event_type": "banjir",
+            "main_entity": "",
+            "location": "Nepal",
+            "event_date": "2026-08-15",
+            "canonical_event_summary": "Banjir besar melanda Nepal dan memicu evakuasi warga.",
+        }
+        list_active_issues.return_value = [
+            _localized_disaster_issue(
+                10,
+                issue_name="Kebakaran Pasar X Jakarta",
+                canonical_event_summary="Kebakaran melanda Pasar X di Jakarta.",
+                event_type="kebakaran",
+                location="Jakarta",
+            )
+        ]
+
+        result = _generate_issues_from_clusters(
+            payload=IssueDetectionRunRequest(batch_size=10),
+            clusters=[cluster],
+            response_step="generate_issues",
+            llm_client=MagicMock(),
+            job_id=None,
+        )
+
+        self.assertEqual(result.issues_created, 0)
+        self.assertEqual(result.assigned, 0)
+        self.assertEqual(result.low_confidence, 1)
+        create_issue_mock.assert_not_called()
+        refresh_metadata.assert_not_called()
+        self.assertEqual(apply_results.call_args.kwargs["issue_id"], None)
+        persisted_results = apply_results.call_args.kwargs["results"]
+        self.assertEqual(persisted_results[0]["assignment_status"], "LOW_CONFIDENCE")
+        self.assertTrue(persisted_results[0]["assignment_reason"].startswith("micro_cluster_no_same_event_reuse:"))
+        record_decision.assert_called_once()
+        self.assertEqual(record_decision.call_args.kwargs["decision"], "LOW_CONFIDENCE")
+
+    def test_micro_clusters_from_pending_builds_provisional_groups_under_min_cluster_size(self) -> None:
+        candidates = [
+            {
+                "id": 401,
+                "embedding": [1.0, 0.0],
+                "caption_clean": "Update kebakaran Pasar X Jakarta.",
+                "primary_topic": "ENVIRONMENT_DISASTER",
+                "subtopic": "FIRE_DISASTER",
+                "published_at": datetime(2026, 8, 15, tzinfo=UTC),
+            },
+            {
+                "id": 402,
+                "embedding": [1.0, 0.0],
+                "caption_clean": "Petugas padamkan kebakaran Pasar X Jakarta.",
+                "primary_topic": "ENVIRONMENT_DISASTER",
+                "subtopic": "FIRE_DISASTER",
+                "published_at": datetime(2026, 8, 15, tzinfo=UTC),
+            },
+        ]
+
+        with patch(
+            "app.features.issue_detection.service.list_cluster_candidates",
+            return_value=candidates,
+        ):
+            micro_clusters = _micro_clusters_from_pending(
+                IssueDetectionRunRequest(batch_size=10),
+                excluded_content_ids=set(),
+                limit=5,
+            )
+
+        self.assertEqual(len(micro_clusters), 1)
+        self.assertEqual(micro_clusters[0].source_type, "MICRO_CLUSTER")
+        self.assertEqual([item["id"] for item in micro_clusters[0].members], [401, 402])
+
     def test_annotate_duplicate_preview_clusters_keeps_identical_member_fingerprint(self) -> None:
         cluster = IssueCluster(
             cluster_id="cluster-1",
@@ -3598,7 +3941,7 @@ class IssueDetectionServiceTests(unittest.TestCase):
         ), patch(
             "app.features.issue_detection.service.assign_existing_issues",
             return_value=IssueDetectionRunResponse(step="assign_existing_issues", processed=1, assigned=1),
-        ), patch(
+        ) as assign_existing, patch(
             "app.features.issue_detection.service.cluster_pending_contents",
             return_value=IssueDetectionRunResponse(step="cluster_pending_contents", processed=3, clusters=1),
         ), patch(
@@ -3620,8 +3963,11 @@ class IssueDetectionServiceTests(unittest.TestCase):
             result = run_issue_detection_pipeline(IssueDetectionRunRequest(batch_size=10))
 
         self.assertEqual(result.step, "run_issue_detection_pipeline")
+        self.assertEqual(result.processed, 5)
+        self.assertEqual(result.assigned, 0)
         self.assertEqual(result.rejected_clusters[0].cluster_id, "LAW_CRIME-GENERAL-abc123")
         self.assertEqual(result.rejected_clusters[0].reason, "Cluster berisi beberapa kejadian yang tidak konsisten.")
+        assign_existing.assert_not_called()
 
     def test_pending_cluster_preview_includes_duplicate_diagnostic_statuses(self) -> None:
         cluster_run_id = uuid4()
@@ -3785,6 +4131,9 @@ class IssueDetectionServiceTests(unittest.TestCase):
             "app.features.issue_detection.service._refine_candidate_clusters",
             return_value=[refined],
         ) as refine, patch(
+            "app.features.issue_detection.service._micro_clusters_from_pending",
+            return_value=[],
+        ), patch(
             "app.features.issue_detection.service._replace_pending_cluster_members"
         ) as replace, patch(
             "app.features.issue_detection.service._generate_issues_from_clusters",
@@ -4388,6 +4737,7 @@ class IssueDetectionServiceTests(unittest.TestCase):
     @patch("app.features.issue_detection.service._encode_texts", return_value=[[1.0, 0.0]])
     @patch("app.features.issue_detection.service._generate_issue_metadata_with_retries")
     @patch("app.features.issue_detection.service._refine_candidate_clusters", side_effect=lambda clusters: clusters)
+    @patch("app.features.issue_detection.service._micro_clusters_from_pending", return_value=[])
     @patch(
         "app.features.issue_detection.service.list_pending_clusters",
         return_value=[
@@ -4420,6 +4770,7 @@ class IssueDetectionServiceTests(unittest.TestCase):
         _llm_client,
         _config,
         _pending_clusters,
+        _micro_clusters,
         _refine_clusters,
         generate_metadata,
         _encode,

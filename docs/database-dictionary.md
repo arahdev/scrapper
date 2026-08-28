@@ -593,6 +593,7 @@ Catatan database manager:
 - Unique constraint ada pada `(social_content_id, assignment_version)`.
 - Content dianggap member issue hanya jika `assignment_status = 'ASSIGNED'` dan `issue_id` tidak null.
 - `LOW_CONFIDENCE` bukan error final; aplikasi masih bisa melakukan retry clustering selama `cluster_retry_count` belum melewati limit.
+- Normal pipeline tidak silently overwrite content yang sudah `ASSIGNED` ke issue berbeda. Reassignment eksplisit hanya dilakukan saat `force_reprocess`.
 
 ### `social_issues`
 
@@ -769,6 +770,37 @@ Catatan database manager:
 
 - `DO_NOT_MERGE` menjadi guard agar pair yang sama tidak auto-merge pada run berikutnya.
 - Pair diperlakukan unordered oleh service, sehingga keputusan `(A, B)` berlaku juga untuk `(B, A)` secara logika aplikasi.
+- Tabel ini hanya untuk merge issue-to-issue. Reuse cluster/micro-cluster ke issue existing dicatat di `social_issue_cluster_assignment_history`.
+
+### `social_issue_cluster_assignment_history`
+
+Fungsi:
+
+- Audit keputusan cluster atau micro-cluster saat diarahkan ke issue.
+- Memisahkan keputusan `REUSE_EXISTING`/`CREATE_NEW` dari histori merge issue.
+
+Data utama:
+
+- `cluster_run_id`: UUID run preview bila keputusan berasal dari cluster preview.
+- `cluster_id`: id cluster atau micro-cluster.
+- `cluster_source`: `CLUSTER` atau `MICRO_CLUSTER`.
+- `candidate_issue_id`: issue existing kandidat yang dibandingkan.
+- `final_issue_id`: issue akhir jika reuse/create berhasil.
+- `decision`: `REUSE_EXISTING`, `CREATE_NEW`, `REJECTED`, atau `LOW_CONFIDENCE`.
+- `similarity`, `canonical_similarity`, `centroid_similarity`: sinyal similarity kandidat.
+- `event_consistency_status`, `event_consistency_reasons`: hasil SAME EVENT/event consistency gate.
+- `shared_case_anchors`: anchor event/kasus yang sama.
+- `assignment_version`, `created_at`.
+
+Relasi:
+
+- `cluster_run_id` mengarah ke `social_issue_cluster_runs(id)` dengan `on delete set null`.
+- `candidate_issue_id` dan `final_issue_id` mengarah ke `social_issues(id)` dengan `on delete set null`.
+
+Catatan database manager:
+
+- Gunakan tabel ini untuk men-debug kenapa cluster reuse issue existing, membuat issue baru, atau turun menjadi low confidence.
+- Untuk audit gabung dua issue existing, tetap gunakan `social_issue_merge_history`.
 
 ### `issue_detection_jobs`
 

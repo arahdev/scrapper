@@ -582,6 +582,7 @@ Cara membaca data:
 - Kandidat belum selesai: `assignment_status = 'PENDING'` dan `issue_id` null.
 - Kandidat ambigu: `assignment_status = 'LOW_CONFIDENCE'`.
 - Assignment bersifat versioned. Satu content hanya punya satu row per `assignment_version`.
+- Normal pipeline memakai boundary cluster lebih dulu, lalu SAME EVENT validation di level cluster/micro-cluster sebelum `issue_id` terisi.
 
 ### `social_issue_metrics`
 
@@ -832,7 +833,8 @@ social_content_issue_assignments.issue_id is null
 
 Makna:
 
-- Content sudah siap dibandingkan ke issue existing atau ikut clustering.
+- Content sudah siap ikut clustering normal atau micro/provisional group.
+- Pada flow normal terbaru, content tidak langsung masuk nearest issue existing hanya karena similarity tinggi.
 
 ### Sudah menjadi member issue
 

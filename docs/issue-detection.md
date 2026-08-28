@@ -15,10 +15,25 @@ Setelah `Job 5` sukses, pipeline juga membuat `Job 7` bernama `issue_metrics_ref
 
 Tujuan utamanya:
 
-- mencoba memasukkan content baru ke issue existing lebih dulu
+- menjadikan cluster sebagai boundary utama sebelum content masuk issue
+- memakai issue existing hanya jika cluster/micro-cluster lolos validasi SAME EVENT
 - membuat issue baru untuk content yang merepresentasikan event, kasus berjalan, seri event, atau isu umum yang punya anchor yang sama
 - menjaga assignment tetap selektif, bukan assign borongan seluruh cluster
 - mencegah false merge saat narasi mirip tetapi lokasinya, entitasnya, atau kejadiannya berbeda
+
+Invariant normal flow:
+
+```text
+content -> grouping/cluster -> SAME EVENT validation -> issue
+```
+
+Normal Job 5 tidak lagi memakai jalur:
+
+```text
+content -> semantic nearest existing issue
+```
+
+`assign_existing_issues` masih ada untuk maintenance/manual/backfill terkontrol, tetapi bukan default path `run_issue_detection_pipeline`.
 
 ## Kandidat Masuk
 
@@ -73,6 +88,7 @@ Catatan:
 - uniqueness ada di `(social_content_id, assignment_version)`
 - jadi satu content hanya punya satu row assignment aktif per versi assignment
 - `LOW_CONFIDENCE` masih bisa ikut clustering ulang selama `cluster_retry_count < ISSUE_DETECTION_LOW_CONFIDENCE_CLUSTER_RETRY_LIMIT`
+- normal assignment tidak silently overwrite content yang sudah `ASSIGNED` ke issue berbeda; reassignment eksplisit hanya boleh lewat `force_reprocess`
 
 ### `social_issues`
 
@@ -268,6 +284,27 @@ Menyimpan audit merge:
 
 Pair history diperlakukan unordered. Jika `(A, B)` pernah dicatat `DO_NOT_MERGE`, maka `(B, A)` juga dianggap sudah ditolak.
 
+`social_issue_merge_history` hanya untuk operasi issue-to-issue merge. Reuse cluster ke issue existing tidak dicatat sebagai merge.
+
+### `social_issue_cluster_assignment_history`
+
+Menyimpan audit keputusan cluster atau micro-cluster terhadap issue:
+
+- `cluster_run_id`
+- `cluster_id`
+- `cluster_source`: `CLUSTER` atau `MICRO_CLUSTER`
+- `candidate_issue_id`
+- `final_issue_id`
+- `decision`: `REUSE_EXISTING`, `CREATE_NEW`, `REJECTED`, atau `LOW_CONFIDENCE`
+- `similarity`, `canonical_similarity`, `centroid_similarity`
+- `event_consistency_status`
+- `event_consistency_reasons`
+- `shared_case_anchors`
+- `assignment_version`
+- `created_at`
+
+Tabel ini memisahkan audit reuse cluster dari audit merge issue. Jika cluster reuse Issue A karena SAME EVENT, catatannya masuk tabel ini. Jika Issue A dan Issue B digabung, catatannya tetap masuk `social_issue_merge_history`.
+
 ### `issue_detection_jobs`
 
 Menyimpan status Celery job issue detection.
@@ -397,21 +434,6 @@ Output:
 - row `PENDING` di `social_content_issue_assignments`
 - embedding normalized untuk tiap content
 
-### Output step `assign_existing_issues`
-
-Input:
-
-- content dengan embedding `COMPLETED`
-- assignment `PENDING`
-- issue existing aktif dalam candidate window
-
-Output:
-
-- `ASSIGNED` jika cukup mirip dengan issue existing
-- `similarity` terisi
-- `issue_id` terisi
-- metadata issue lama di-refresh dari content `ASSIGNED`
-
 ### Output step `cluster_pending_contents`
 
 Input:
@@ -433,6 +455,7 @@ Belum ada `issue_id` di tahap ini. Clustering hanya membentuk kandidat cluster.
 Input:
 
 - cluster valid hasil tahap sebelumnya
+- micro/provisional group berisi 1-2 content pending jika tidak masuk cluster normal
 - representative captions dinamis
 - profil ringkas seluruh cluster
 - output JSON dari LLM
@@ -440,12 +463,14 @@ Input:
 Output:
 
 - bisa membuat row baru di `social_issues`
+- bisa reuse issue existing hanya jika SAME EVENT validation lolos di level cluster
 - tiap member cluster bisa berakhir sebagai:
   - `ASSIGNED`
   - `LOW_CONFIDENCE`
   - tetap `PENDING`
 - cluster yang ditolak LLM masuk `rejected_clusters` di job result
 - jika berasal dari preview, `social_issue_cluster_snapshots.rejection_reason` terisi
+- micro/provisional group tidak membuat issue baru dari singleton; jika tidak cukup kuat untuk reuse issue existing, content tetap `LOW_CONFIDENCE` atau `PENDING`
 
 ### Output step `issue_metrics_refresh`
 
@@ -508,12 +533,14 @@ Di implementasi saat ini, helper `_cosine()` cukup menjumlahkan hasil perkalian 
 
 ### Field `similarity` di database
 
-Field `social_content_issue_assignments.similarity` bisa diisi dari dua jalur:
+Field `social_content_issue_assignments.similarity` bisa diisi dari beberapa jalur:
 
-1. `assign_existing_issues`
-   - `similarity = cosine(content_embedding, issue_centroid_embedding lama)`
-2. `generate_issues`
+1. `generate_issues` membuat issue baru
    - `similarity = cosine(content_embedding, issue_representation_embedding baru)`
+2. `generate_issues` reuse issue existing setelah SAME EVENT validation
+   - `similarity = cosine(content_embedding, canonical_embedding atau centroid_embedding issue target)`
+3. `assign_existing_issues` manual/maintenance
+   - `similarity = cosine(content_embedding, issue_centroid_embedding lama)`
 
 Artinya `similarity` tidak selalu berarti kemiripan terhadap cluster centroid. Nilai itu selalu merepresentasikan kemiripan terhadap issue target pada jalur assignment yang dipakai.
 
@@ -525,7 +552,9 @@ Field `similarity_source` menjelaskan asal skor:
 
 ## Cara Kerja `assign_existing_issues`
 
-Step ini berjalan sebelum clustering agar issue lama bisa dipakai ulang bila masih relevan.
+Step ini masih tersedia untuk maintenance/manual/backfill terkontrol, tetapi tidak dipanggil oleh normal `run_issue_detection_pipeline`.
+
+Pada flow normal, reuse issue existing dilakukan di level cluster/micro-cluster setelah LLM menghasilkan metadata cluster dan SAME EVENT gate mengecek kompatibilitas event. Dengan begitu, similarity hanya dipakai sebagai sinyal kandidat, bukan bukti final bahwa content boleh masuk issue existing.
 
 Filter issue existing:
 
@@ -543,6 +572,8 @@ Algoritme:
 5. kandidat `INCONSISTENT` diturunkan skornya agar tidak auto-assign
 6. jika skor melewati `ISSUE_DETECTION_EXISTING_ISSUE_THRESHOLD`, content langsung `ASSIGNED`
 7. update dengan relation `RELATED_UPDATE` juga bisa assigned jika similarity melewati `ISSUE_DETECTION_ASSIGNMENT_THRESHOLD` dan punya shared case anchor
+
+Karena step ini bypass boundary cluster, jangan jadikan step ini default Job 5 normal.
 
 Event consistency guard memeriksa beberapa sinyal ringan:
 
@@ -1068,6 +1099,46 @@ Pipeline berjalan manual melalui Celery task:
 - `run_issue_detection_pipeline`
 - `update_issue_lifecycle`
 
+Catatan: daftar di atas adalah daftar step/task yang tersedia. Flow normal Job 5 tidak menjalankan `assign_existing_issues`.
+
+Visualisasi flow normal Job 5:
+
+```text
+Job 4 content enrichment sukses
+        |
+        v
+generate_pending_embeddings
+        |
+        v
+cluster_pending_contents
+        |
+        v
+generate_issues
+        |
+        +--> cluster valid -> LLM metadata -> SAME EVENT gate
+        |                         |
+        |                         +--> same event existing issue -> REUSE_EXISTING
+        |                         |
+        |                         +--> no same event existing issue -> CREATE_NEW
+        |                         |
+        |                         +--> invalid/too few accepted members -> LOW_CONFIDENCE/PENDING
+        |
+        +--> pending 1-2 content -> MICRO_CLUSTER -> stricter SAME EVENT gate
+                                  |
+                                  +--> strong same event -> REUSE_EXISTING
+                                  |
+                                  +--> weak/different event -> LOW_CONFIDENCE/PENDING
+        |
+        v
+detect_and_merge_existing_issues
+        |
+        v
+update_issue_lifecycle
+        |
+        v
+Job 7 issue_metrics_refresh
+```
+
 ### 1. Generate Embeddings
 
 Mengambil kandidat yang:
@@ -1077,25 +1148,7 @@ Mengambil kandidat yang:
 
 Output disimpan ke `social_content_embeddings`.
 
-### 2. Assign Existing Issues
-
-Sebelum clustering, content dicoba dulu ke issue existing yang:
-
-- `ACTIVE`
-- `primary_topic` sama
-- masih dalam `ISSUE_DETECTION_CANDIDATE_WINDOW_DAYS`
-- punya `centroid_embedding`
-
-Jika similarity melewati threshold:
-
-- content langsung `ASSIGNED`
-- issue lama di-refresh dari seluruh content `ASSIGNED`
-
-Konsekuensinya:
-
-- content yang sudah `ASSIGNED` tidak ikut clustering rutin
-
-### 3. Cluster Pending Contents
+### 2. Cluster Pending Contents
 
 Clustering hanya mengambil content yang:
 
@@ -1131,7 +1184,7 @@ Cluster valid harus lolos:
 - member dengan `cluster_probability` rendah dikeluarkan dulu
 - duplicate dominance tidak boleh terlalu tinggi
 
-### 4. Generate Issues
+### 3. Generate Issues
 
 Untuk cluster valid, backend memilih caption representatif secara dinamis:
 
@@ -1183,16 +1236,27 @@ Lalu tiap member cluster dihitung similarity-nya ke representation ini:
 
 Issue baru hanya dibuat jika jumlah member valid yang `ASSIGNED` tetap memenuhi minimal cluster size.
 
-### 5. Cluster Preview Pipeline
+Sebelum membuat issue baru, backend mencari kandidat issue existing memakai similarity terhadap `canonical_embedding` dan `centroid_embedding`. Candidate ini hanya boleh dipakai ulang jika SAME EVENT gate lolos:
+
+- semantic similarity melewati threshold
+- tidak ada hard event conflict
+- ada anchor event/case yang cukup, misalnya same parent event, identifying detail, same location plus compatible event type/context/date, atau entity plus konteks event yang kuat
+
+Untuk localized/geographic event, perbedaan lokasi jelas seperti Jakarta vs Nepal menjadi hard conflict bila event-nya lokal, misalnya kebakaran, banjir, gempa, longsor, kecelakaan, ledakan, evakuasi, atau tsunami.
+
+Jika cluster diputuskan reuse `issue_id=A`, member cluster hanya boleh `ASSIGNED` ke Issue A atau turun menjadi `LOW_CONFIDENCE`/`PENDING` sebagai outlier. Tahap ini tidak mencari nearest issue lain untuk member individual.
+
+Jika HDBSCAN tidak menghasilkan cluster cukup besar, `generate_issues` dapat membuat `MICRO_CLUSTER` dari 1-2 pending content. Micro-cluster memakai gate lebih ketat dan hanya boleh reuse issue existing bila evidence SAME EVENT sangat kuat. Micro-cluster yang tidak lolos tidak membuat issue baru dari singleton.
+
+### 4. Cluster Preview Pipeline
 
 UI manual utama memakai step `run_cluster_preview_pipeline`.
 
 Step ini menjalankan:
 
 1. `generate_pending_embeddings`
-2. `assign_existing_issues`
-3. clustering pending content
-4. simpan hasil cluster ke `social_issue_cluster_runs`, `social_issue_cluster_snapshots`, dan `social_issue_cluster_snapshot_members`
+2. clustering pending content
+3. simpan hasil cluster ke `social_issue_cluster_runs`, `social_issue_cluster_snapshots`, dan `social_issue_cluster_snapshot_members`
 
 Step ini belum membuat issue. Tujuannya agar user bisa review cluster dulu.
 
@@ -1210,7 +1274,7 @@ Default limit sekarang 40 dan UI menyediakan input `Limit`. Backend tetap clamp:
 1 <= limit <= 100
 ```
 
-### 6. Generate Cluster Preview Issues
+### 5. Generate Cluster Preview Issues
 
 Step `generate_cluster_preview_issues` dipakai oleh tombol:
 
@@ -1243,27 +1307,27 @@ Misal ada 8 content dengan:
 Flow sederhananya:
 
 1. 8 content di-embed
-2. 3 content langsung cocok ke issue existing lama -> `ASSIGNED`
-3. sisa 5 content masuk clustering
-4. HDBSCAN membentuk 1 cluster label `2` dengan 5 member
-5. 1 member punya probability rendah dan dikeluarkan
-6. tersisa 4 member, cohesion dan subtopic ratio lolos
-7. 4 caption dipilih karena cluster `<= 5`, dan profil cluster ikut dikirim ke LLM
-8. LLM memberi:
+2. 8 content masuk clustering karena belum punya `issue_id`
+3. HDBSCAN membentuk 1 cluster label `2` dengan 5 member, sementara 3 content lain tetap `PENDING`/noise untuk run berikutnya
+4. 1 member cluster punya probability rendah dan dikeluarkan
+5. tersisa 4 member, cohesion dan subtopic ratio lolos
+6. 4 caption dipilih karena cluster `<= 5`, dan profil cluster ikut dikirim ke LLM
+7. LLM memberi:
    - `issue_name = "Kasus Febrie Adriansson di Jampidsus"`
    - `issue_scope = "ONGOING_CASE"`
    - `is_valid_issue = true`
    - `is_single_event = false`
-9. issue representation dibuat dari nama issue + canonical summary + metadata event
-10. similarity tiap member terhadap representation dihitung:
+8. backend mencari kandidat issue existing dan menjalankan SAME EVENT gate
+9. jika kandidat existing adalah kasus Febrie yang sama, cluster reuse issue tersebut; jika tidak, issue baru dibuat setelah member valid cukup
+10. similarity tiap member terhadap selected issue representation dihitung:
     - 2 member menjadi `CORE_EVENT` -> `ASSIGNED`
     - 1 member menjadi `RELATED_UPDATE` -> `ASSIGNED`
     - 1 member menjadi `LOW_CONFIDENCE`
-11. karena ada minimal 3 member `ASSIGNED`, issue baru dibuat
+11. karena ada minimal 3 member `ASSIGNED`, keputusan cluster dipersist sebagai reuse existing atau create new
 
 Output akhirnya:
 
-- 1 row baru di `social_issues`
+- 1 row baru di `social_issues` jika tidak ada existing issue SAME EVENT, atau reuse issue lama jika gate lolos
 - 3 row assignment `ASSIGNED`
 - 1 row assignment `LOW_CONFIDENCE`
 
@@ -1274,7 +1338,7 @@ Ini menjelaskan kenapa:
 
 ## Merge Existing Issues
 
-Selain `assign_existing_issues`, backend juga punya pass `detect_and_merge_existing_issues`.
+Setelah cluster/micro-cluster selesai reuse atau create issue, backend menjalankan pass `detect_and_merge_existing_issues`.
 
 Tujuannya:
 
@@ -1290,7 +1354,7 @@ Kandidat merge diambil dari issue:
 
 Window merge sengaja dipisah dari candidate assignment window:
 
-- `ISSUE_DETECTION_CANDIDATE_WINDOW_DAYS`, default 7 hari, dipakai untuk assignment content baru ke issue existing
+- `ISSUE_DETECTION_CANDIDATE_WINDOW_DAYS`, default 7 hari, dipakai untuk mencari kandidat issue existing pada reuse cluster/micro-cluster
 - `ISSUE_DETECTION_MERGE_WINDOW_DAYS`, default 90 hari, dipakai untuk membandingkan issue existing dengan issue existing
 - `ISSUE_DETECTION_REOPEN_WINDOW_DAYS`, default 14 hari, dipakai sebagai fallback untuk memeriksa issue `CLOSED` yang masih relatif baru ketika tidak ada match valid dari `ACTIVE`/`COOLING_DOWN`
 

@@ -58,6 +58,7 @@ from app.repositories.issue_detection_repository import (
     mark_cluster_low_confidence,
     mark_cluster_failed,
     mark_cluster_members,
+    record_cluster_assignment_decision,
     mark_embedding_failed,
     record_issue_merge_decision,
     refresh_issue_metadata,
@@ -465,6 +466,7 @@ class IssueCluster:
     subtopic_distribution: dict[str, int] | None = None
     subtopic_consistency_ratio: float = 1.0
     preview_status: str = "PREVIEW"
+    source_type: str = "CLUSTER"
 
 
 _BOILERPLATE_PATTERNS = [
@@ -727,6 +729,20 @@ def generate_issues(
         clusters = _cluster_pending(payload)
         _replace_pending_cluster_members(payload, clusters)
 
+    if not payload.force_reprocess and len(clusters) < settings.issue_detection_max_clusters_per_run:
+        clustered_content_ids = {
+            int(member["id"])
+            for cluster in clusters
+            for member in cluster.members
+        }
+        clusters.extend(
+            _micro_clusters_from_pending(
+                payload,
+                excluded_content_ids=clustered_content_ids,
+                limit=settings.issue_detection_max_clusters_per_run - len(clusters),
+            )
+        )
+
     if not clusters:
         logger.warning("Issue detection issue generation no clusters: platform=%s", payload.platform)
         return IssueDetectionRunResponse(step="generate_issues")
@@ -903,6 +919,13 @@ def _generate_issues_from_clusters(
                 content_ids=content_ids,
                 assignment_version=settings.issue_detection_assignment_version,
             )
+            _record_cluster_assignment_decision_safely(
+                cluster_run_id=cluster_run_id,
+                cluster=cluster,
+                candidate_match=None,
+                final_issue_id=None,
+                decision="REJECTED",
+            )
             if cluster_run_id is not None:
                 update_cluster_preview_snapshot_status(
                     cluster_run_id=cluster_run_id,
@@ -926,6 +949,13 @@ def _generate_issues_from_clusters(
             mark_cluster_low_confidence(
                 content_ids=content_ids,
                 assignment_version=settings.issue_detection_assignment_version,
+            )
+            _record_cluster_assignment_decision_safely(
+                cluster_run_id=cluster_run_id,
+                cluster=cluster,
+                candidate_match=None,
+                final_issue_id=None,
+                decision="LOW_CONFIDENCE",
             )
             if cluster_run_id is not None:
                 update_cluster_preview_snapshot_status(
@@ -957,6 +987,8 @@ def _generate_issues_from_clusters(
             cluster=cluster,
             issue_metadata=result,
             representation_embedding=issue_representation_embedding,
+            platform=payload.platform,
+            source_type=cluster.source_type,
         )
         existing_match_is_assignable = _is_existing_issue_match_assignable(existing_match)
         if existing_match is not None and existing_match_is_assignable:
@@ -979,6 +1011,14 @@ def _generate_issues_from_clusters(
                 cluster_id=cluster.cluster_id,
                 assignment_version=settings.issue_detection_assignment_version,
                 results=member_results_for_existing_issue,
+                force_reprocess=payload.force_reprocess,
+            )
+            _record_cluster_assignment_decision_safely(
+                cluster_run_id=cluster_run_id,
+                cluster=cluster,
+                candidate_match=existing_match,
+                final_issue_id=issue_id if persisted["assigned"] > 0 else None,
+                decision="REUSE_EXISTING",
             )
             if bool(existing_match.get("reopen_candidate")) and persisted["assigned"] > 0:
                 reopen_closed_issue(
@@ -1032,6 +1072,27 @@ def _generate_issues_from_clusters(
                 existing_match.get("shared_case_anchors"),
                 existing_match.get("event_consistency_reasons"),
             )
+        if cluster.source_type == "MICRO_CLUSTER":
+            persisted = apply_issue_assignment_results(
+                issue_id=None,
+                cluster_id=cluster.cluster_id,
+                assignment_version=settings.issue_detection_assignment_version,
+                results=_results_without_issue_assignment(
+                    member_results,
+                    reason_prefix="micro_cluster_no_same_event_reuse",
+                ),
+                force_reprocess=False,
+            )
+            _record_cluster_assignment_decision_safely(
+                cluster_run_id=cluster_run_id,
+                cluster=cluster,
+                candidate_match=existing_match,
+                final_issue_id=None,
+                decision="LOW_CONFIDENCE",
+            )
+            low_confidence += persisted["low_confidence"]
+            pending += persisted["pending"]
+            continue
         if len(assigned_members) < settings.issue_detection_cluster_min_contents:
             rejection_reason = (
                 f"Assigned members {len(assigned_members)} di bawah minimum "
@@ -1047,7 +1108,18 @@ def _generate_issues_from_clusters(
                 issue_id=None,
                 cluster_id=cluster.cluster_id,
                 assignment_version=settings.issue_detection_assignment_version,
-                results=member_results,
+                results=_results_without_issue_assignment(
+                    member_results,
+                    reason_prefix="cluster_rejected_before_issue_creation",
+                ),
+                force_reprocess=payload.force_reprocess,
+            )
+            _record_cluster_assignment_decision_safely(
+                cluster_run_id=cluster_run_id,
+                cluster=cluster,
+                candidate_match=existing_match,
+                final_issue_id=None,
+                decision="LOW_CONFIDENCE",
             )
             if cluster_run_id is not None:
                 update_cluster_preview_snapshot_status(
@@ -1086,8 +1158,16 @@ def _generate_issues_from_clusters(
             cluster_id=cluster.cluster_id,
             assignment_version=settings.issue_detection_assignment_version,
             results=member_results,
+            force_reprocess=payload.force_reprocess,
         )
         if issue_id is not None:
+            _record_cluster_assignment_decision_safely(
+                cluster_run_id=cluster_run_id,
+                cluster=cluster,
+                candidate_match=existing_match,
+                final_issue_id=issue_id,
+                decision="CREATE_NEW",
+            )
             refresh_issue_metadata(
                 issue_id=issue_id,
                 assignment_version=settings.issue_detection_assignment_version,
@@ -1137,6 +1217,71 @@ def _generate_issues_from_clusters(
     )
 
 
+def _results_without_issue_assignment(
+    results: list[dict[str, Any]],
+    *,
+    reason_prefix: str,
+) -> list[dict[str, Any]]:
+    normalized: list[dict[str, Any]] = []
+    for item in results:
+        similarity = float(item.get("similarity") or 0.0)
+        if similarity >= settings.issue_detection_member_borderline_threshold:
+            status = "LOW_CONFIDENCE"
+            relation_type = "LOW_CONFIDENCE"
+        else:
+            status = "PENDING"
+            relation_type = "REJECTED"
+        normalized.append(
+            {
+                **item,
+                "assignment_status": status,
+                "relation_type": relation_type,
+                "assignment_reason": f"{reason_prefix}:{item.get('assignment_reason') or 'no_issue_selected'}",
+            }
+        )
+    return normalized
+
+
+def _record_cluster_assignment_decision_safely(
+    *,
+    cluster_run_id: Any | None,
+    cluster: IssueCluster,
+    candidate_match: dict[str, Any] | None,
+    final_issue_id: int | None,
+    decision: str,
+) -> None:
+    try:
+        record_cluster_assignment_decision(
+            cluster_run_id=cluster_run_id,
+            cluster_id=cluster.cluster_id,
+            cluster_source=cluster.source_type,
+            candidate_issue_id=int(candidate_match["issue_id"]) if candidate_match else None,
+            final_issue_id=final_issue_id,
+            decision=decision,
+            similarity=float(candidate_match["similarity"]) if candidate_match else None,
+            canonical_similarity=float(candidate_match["canonical_similarity"]) if candidate_match else None,
+            centroid_similarity=float(candidate_match["centroid_similarity"]) if candidate_match else None,
+            event_consistency_status=str(candidate_match.get("event_consistency_status"))
+            if candidate_match
+            and candidate_match.get("event_consistency_status") is not None
+            else None,
+            event_consistency_reasons=list(candidate_match.get("event_consistency_reasons") or [])
+            if candidate_match
+            else [],
+            shared_case_anchors=list(candidate_match.get("shared_case_anchors") or [])
+            if candidate_match
+            else [],
+            assignment_version=settings.issue_detection_assignment_version,
+        )
+    except Exception:
+        logger.exception(
+            "Issue detection cluster assignment audit failed: cluster_id=%s decision=%s final_issue_id=%s",
+            cluster.cluster_id,
+            decision,
+            final_issue_id,
+        )
+
+
 def run_issue_detection_pipeline(
     payload: IssueDetectionRunRequest,
     *,
@@ -1151,8 +1296,6 @@ def run_issue_detection_pipeline(
     )
     embeddings = generate_pending_embeddings(payload)
     logger.warning("Issue detection pipeline step finished: step=%s result=%s", embeddings.step, embeddings.model_dump(mode="json"))
-    assignments = assign_existing_issues(payload)
-    logger.warning("Issue detection pipeline step finished: step=%s result=%s", assignments.step, assignments.model_dump(mode="json"))
     clustering = cluster_pending_contents(payload)
     logger.warning("Issue detection pipeline step finished: step=%s result=%s", clustering.step, clustering.model_dump(mode="json"))
     generated = generate_issues(payload, llm_client=llm_client, job_id=job_id)
@@ -1163,8 +1306,8 @@ def run_issue_detection_pipeline(
     logger.warning(
         "Issue detection pipeline finished: platform=%s processed=%s assigned=%s clusters=%s issues_created=%s merged=%s issues_updated=%s",
         payload.platform,
-        embeddings.processed + assignments.processed + generated.processed,
-        assignments.assigned + generated.assigned,
+        embeddings.processed + generated.processed,
+        generated.assigned,
         generated.clusters,
         generated.issues_created,
         merged,
@@ -1172,11 +1315,11 @@ def run_issue_detection_pipeline(
     )
     return IssueDetectionRunResponse(
         step="run_issue_detection_pipeline",
-        processed=embeddings.processed + assignments.processed + generated.processed,
-        assigned=assignments.assigned + generated.assigned,
-        pending=assignments.pending + generated.pending,
+        processed=embeddings.processed + generated.processed,
+        assigned=generated.assigned,
+        pending=generated.pending,
         low_confidence=generated.low_confidence,
-        failed=embeddings.failed + assignments.failed + generated.failed,
+        failed=embeddings.failed + generated.failed,
         clusters=generated.clusters,
         issues_created=generated.issues_created,
         issues_updated=lifecycle.issues_updated + merged,
@@ -2598,6 +2741,150 @@ def _score_issue_candidate(
     }
 
 
+def _cluster_same_event_reuse_decision(
+    *,
+    candidate_issue: dict[str, Any],
+    existing_issue: dict[str, Any],
+    candidate_match: dict[str, Any],
+    source_type: str,
+) -> dict[str, Any]:
+    left_facts = _issue_facts(candidate_issue)
+    right_facts = _issue_facts(existing_issue)
+    conflict_reasons = list(candidate_match.get("event_consistency_reasons") or [])
+    same_parent_event = bool(candidate_match.get("same_parent_event"))
+    blocking_conflicts = _compatibility_conflicts(
+        conflict_reasons,
+        parent_event_compatible=same_parent_event,
+    )
+    anchors = set(candidate_match.get("shared_case_anchors") or [])
+    semantic_similarity = float(candidate_match.get("similarity") or 0.0)
+    threshold = settings.issue_detection_existing_issue_threshold
+    if source_type == "MICRO_CLUSTER":
+        threshold = min(0.95, settings.issue_detection_existing_issue_threshold + 0.03)
+    has_strong_anchor = _has_sufficient_same_event_anchor(
+        left_facts=left_facts,
+        right_facts=right_facts,
+        shared_case_anchors=anchors,
+        same_parent_event=same_parent_event,
+        micro_cluster=source_type == "MICRO_CLUSTER",
+    )
+    localized_location_conflict = _has_localized_location_conflict(
+        left_facts=left_facts,
+        right_facts=right_facts,
+        conflict_reasons=blocking_conflicts,
+    )
+    topic_conflict = _has_strong_topic_conflict(candidate_issue, existing_issue, anchors)
+    specific_event_guard = _specific_event_merge_guard_reason(candidate_issue, existing_issue) is not None
+    hard_conflict = (
+        str(candidate_match.get("event_consistency_status") or "") == "INCONSISTENT"
+        or _has_hard_case_conflict(blocking_conflicts)
+        or localized_location_conflict
+        or topic_conflict
+        or specific_event_guard
+    )
+    if hard_conflict:
+        decision = "DIFFERENT_ISSUE"
+    elif semantic_similarity >= threshold and has_strong_anchor:
+        decision = "SAME_CASE_UPDATE" if same_parent_event or _is_case_update_scope_pair(candidate_issue, existing_issue) else "SAME_ISSUE"
+    elif anchors:
+        decision = "RELATED_CONTEXT"
+    else:
+        decision = "UNKNOWN"
+    return {
+        "issue_level_decision": decision,
+        "issue_reuse_allowed": decision in _ISSUE_REUSE_ALLOWED_DECISIONS,
+        "issue_level_merge_decision": decision,
+        "issue_level_merge_score": semantic_similarity,
+        "same_event_anchor_sufficient": has_strong_anchor,
+        "localized_location_conflict": localized_location_conflict,
+        "topic_conflict": topic_conflict,
+    }
+
+
+def _has_sufficient_same_event_anchor(
+    *,
+    left_facts: dict[str, Any],
+    right_facts: dict[str, Any],
+    shared_case_anchors: set[str],
+    same_parent_event: bool,
+    micro_cluster: bool,
+) -> bool:
+    if same_parent_event:
+        return True
+    if "identifying_detail" in shared_case_anchors:
+        return True
+    if "location" in shared_case_anchors and (
+        "event_type" in shared_case_anchors
+        or "event_context" in shared_case_anchors
+        or "event_date" in shared_case_anchors
+    ):
+        return True
+    if "entity" in shared_case_anchors and (
+        "event_type" in shared_case_anchors
+        or "event_context" in shared_case_anchors
+        or (not micro_cluster and "event_date" in shared_case_anchors)
+    ):
+        return True
+    if not _facts_have_geographic_identity(left_facts, right_facts):
+        return "event_type" in shared_case_anchors and "event_context" in shared_case_anchors
+    return False
+
+
+def _facts_have_geographic_identity(left_facts: dict[str, Any], right_facts: dict[str, Any]) -> bool:
+    return bool(
+        _fact_values(left_facts, "location", "locations")
+        or _fact_values(right_facts, "location", "locations")
+    )
+
+
+def _has_localized_location_conflict(
+    *,
+    left_facts: dict[str, Any],
+    right_facts: dict[str, Any],
+    conflict_reasons: list[str],
+) -> bool:
+    if "location_mismatch" not in set(conflict_reasons):
+        return False
+    return _is_localized_event_facts(left_facts) or _is_localized_event_facts(right_facts)
+
+
+def _is_localized_event_facts(facts: dict[str, Any]) -> bool:
+    if not _fact_values(facts, "location", "locations"):
+        return False
+    localized_terms = {
+        "banjir",
+        "flood",
+        "kebakaran",
+        "fire",
+        "gempa",
+        "earthquake",
+        "longsor",
+        "landslide",
+        "kecelakaan",
+        "accident",
+        "ledakan",
+        "explosion",
+        "evakuasi",
+        "tsunami",
+    }
+    tokens = set(facts.get("event_tokens") or []) | set(_fact_tokens(facts.get("event_type")))
+    return bool(tokens & localized_terms)
+
+
+def _has_strong_topic_conflict(
+    candidate_issue: dict[str, Any],
+    existing_issue: dict[str, Any],
+    shared_case_anchors: set[str],
+) -> bool:
+    if candidate_issue.get("primary_topic") == existing_issue.get("primary_topic"):
+        return False
+    return not bool(shared_case_anchors & {"entity", "location", "event_context", "event_type", "identifying_detail"})
+
+
+def _is_case_update_scope_pair(left: dict[str, Any], right: dict[str, Any]) -> bool:
+    return bool(_issue_scope_pair(left, right) & _CASE_UPDATE_SCOPES)
+
+
 def _candidate_issue_payload(
     *,
     cluster: IssueCluster,
@@ -2714,18 +3001,25 @@ def _best_cluster_issue_match(
     cluster: IssueCluster,
     issue_metadata: dict[str, Any],
     representation_embedding: list[float],
+    platform: str | None = None,
+    source_type: str = "CLUSTER",
 ) -> dict[str, Any] | None:
     cluster_facts = _issue_facts(issue_metadata)
+    active_issues = list_active_issues(
+        primary_topic=None if platform else cluster.primary_topic,
+        window_days=settings.issue_detection_candidate_window_days,
+        platform=platform,
+        assignment_version=settings.issue_detection_assignment_version if platform else None,
+        limit=settings.issue_detection_max_clusters_per_run * 20 if platform else None,
+    )
     normal_match = _best_cluster_issue_match_from_candidates(
         cluster=cluster,
         issue_metadata=issue_metadata,
         representation_embedding=representation_embedding,
         cluster_facts=cluster_facts,
-        issues=list_active_issues(
-            primary_topic=cluster.primary_topic,
-            window_days=settings.issue_detection_candidate_window_days,
-        ),
+        issues=active_issues,
         reopen_closed=False,
+        source_type=source_type,
     )
     if _is_existing_issue_match_assignable(normal_match):
         return normal_match
@@ -2739,6 +3033,7 @@ def _best_cluster_issue_match(
             window_days=settings.issue_detection_reopen_window_days,
         ),
         reopen_closed=True,
+        source_type=source_type,
     )
     return closed_match or normal_match
 
@@ -2751,6 +3046,7 @@ def _best_cluster_issue_match_from_candidates(
     cluster_facts: dict[str, Any],
     issues: list[dict[str, Any]],
     reopen_closed: bool,
+    source_type: str,
 ) -> dict[str, Any] | None:
     best_match: dict[str, Any] | None = None
     best_valid_match: dict[str, Any] | None = None
@@ -2816,7 +3112,12 @@ def _best_cluster_issue_match_from_candidates(
                 subtopic_mismatch,
             )
         else:
-            issue_reuse_decision = _issue_level_reuse_decision(candidate_issue, issue)
+            issue_reuse_decision = _cluster_same_event_reuse_decision(
+                candidate_issue=candidate_issue,
+                existing_issue=issue,
+                candidate_match=candidate_match,
+                source_type=source_type,
+            )
             candidate_match = {**candidate_match, **issue_reuse_decision}
             logger.warning(
                 "Issue detection cluster existing issue candidate scored: cluster_id=%s issue_id=%s canonical_similarity=%.4f centroid_similarity=%.4f similarity=%.4f shared_case_anchors=%s conflict_reasons=%s relation_type=%s issue_level_decision=%s issue_reuse_allowed=%s subtopic_mismatch=%s",
@@ -3267,6 +3568,76 @@ def _cluster_from_stored(item: dict[str, Any]) -> IssueCluster:
         subtopic_distribution=_subtopic_distribution(members),
         subtopic_consistency_ratio=_subtopic_consistency_ratio(members),
     )
+
+
+def _micro_clusters_from_pending(
+    payload: IssueDetectionRunRequest,
+    *,
+    excluded_content_ids: set[int],
+    limit: int,
+) -> list[IssueCluster]:
+    if limit <= 0:
+        return []
+    candidates = [
+        item
+        for item in list_cluster_candidates(
+            platform=payload.platform,
+            embedding_model=settings.issue_detection_embedding_model,
+            embedding_version=settings.issue_detection_embedding_version,
+            assignment_version=settings.issue_detection_assignment_version,
+            backfill_days=settings.issue_detection_backfill_days if payload.backfill_mode else _cluster_window_days(payload),
+            limit=None,
+            force_reprocess=False,
+        )
+        if int(item["id"]) not in excluded_content_ids
+    ]
+    grouped = _group_cluster_candidates_by_window(candidates, payload=payload)
+    micro_clusters: list[IssueCluster] = []
+    for group_key, members in grouped.items():
+        if len(members) < 1 or len(members) >= settings.issue_detection_cluster_min_contents:
+            continue
+        topic, window_start, window_end = _parse_group_key(group_key)
+        vectors = [member["embedding"] for member in members]
+        metrics = _cluster_quality_metrics(vectors)
+        centroid = _centroid(vectors)
+        label = int(sha1(f"micro:{group_key}:{_ids_hash(members)}".encode("utf-8")).hexdigest()[:6], 16)
+        cluster = IssueCluster(
+            cluster_id=_build_cluster_id(
+                topic=topic,
+                subtopic=_dominant_subtopic(members),
+                window_start=window_start,
+                window_end=window_end,
+                label=label,
+                members=members,
+            ),
+            primary_topic=topic,
+            subtopic=_dominant_subtopic(members),
+            members=members,
+            centroid=centroid,
+            cohesion=metrics["mean_pairwise_similarity"],
+            mean_pairwise_similarity=metrics["mean_pairwise_similarity"],
+            min_pairwise_similarity=metrics["min_pairwise_similarity"],
+            p10_pairwise_similarity=metrics["p10_pairwise_similarity"],
+            cluster_diameter=metrics["cluster_diameter"],
+            detected_subcluster_count=1,
+            representative_content_ids=[int(item["id"]) for item in _representative_members(members, centroid)],
+            window_start=window_start,
+            window_end=window_end,
+            subtopic_distribution=_subtopic_distribution(members),
+            subtopic_consistency_ratio=_subtopic_consistency_ratio(members),
+            source_type="MICRO_CLUSTER",
+        )
+        micro_clusters.append(cluster)
+        if len(micro_clusters) >= limit:
+            break
+    if micro_clusters:
+        logger.warning(
+            "Issue detection micro clusters prepared: platform=%s micro_clusters=%s contents=%s",
+            payload.platform,
+            len(micro_clusters),
+            sum(len(cluster.members) for cluster in micro_clusters),
+        )
+    return micro_clusters
 
 
 def _refine_candidate_clusters(clusters: list[IssueCluster]) -> list[IssueCluster]:

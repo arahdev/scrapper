@@ -966,7 +966,10 @@ def get_social_issue_detail(*, issue_id: int, platform: str, assignment_version:
                     e.main_entity,
                     e.main_event,
                     e.location,
-                    e.event_date
+                    e.event_date,
+                    ass.similarity,
+                    ass.event_consistency_status,
+                    ass.relation_type
                 from social_content_issue_assignments ass
                 join social_contents c
                   on c.id = ass.social_content_id
@@ -1467,11 +1470,45 @@ def list_assignment_candidates(
     ]
 
 
-def list_active_issues(*, primary_topic: str, window_days: int) -> list[dict[str, Any]]:
+def list_active_issues(
+    *,
+    primary_topic: str | None,
+    window_days: int,
+    platform: str | None = None,
+    assignment_version: str | None = None,
+    limit: int | None = None,
+) -> list[dict[str, Any]]:
+    filters = [
+        "status in ('ACTIVE', 'COOLING_DOWN')",
+        "last_seen_at >= now() - %s::interval",
+        "centroid_embedding is not null",
+    ]
+    params: list[Any] = [f"{window_days} days"]
+    if primary_topic is not None:
+        filters.append("primary_topic = %s")
+        params.append(primary_topic)
+    if platform is not None and assignment_version is not None:
+        filters.append(
+            """
+            exists (
+                select 1
+                from social_content_issue_assignments ass
+                join social_contents c on c.id = ass.social_content_id
+                where ass.issue_id = social_issues.id
+                  and ass.assignment_version = %s
+                  and ass.assignment_status = 'ASSIGNED'
+                  and c.platform = %s
+            )
+            """
+        )
+        params.extend([assignment_version, platform])
+    order_params = [primary_topic, primary_topic]
+    if limit is not None:
+        order_params.append(max(1, min(int(limit), 1000)))
     with db_connection() as connection:
         with connection.cursor() as cursor:
             cursor.execute(
-                """
+                f"""
                 select
                     id,
                     centroid_embedding,
@@ -1493,13 +1530,14 @@ def list_active_issues(*, primary_topic: str, window_days: int) -> list[dict[str
                     event_end_date,
                     canonical_event_summary
                 from social_issues
-                where primary_topic = %s
-                  and status in ('ACTIVE', 'COOLING_DOWN')
-                  and last_seen_at >= now() - %s::interval
-                  and centroid_embedding is not null
-                order by last_seen_at desc, id desc
+                where {" and ".join(filters)}
+                order by
+                    case when %s is not null and primary_topic = %s then 0 else 1 end,
+                    last_seen_at desc,
+                    id desc
+                {f"limit %s" if limit is not None else ""}
                 """,
-                (primary_topic, f"{window_days} days"),
+                (*params, *order_params),
             )
             rows = cursor.fetchall()
     return [
@@ -1870,6 +1908,59 @@ def record_issue_merge_decision(
         connection.commit()
 
 
+def record_cluster_assignment_decision(
+    *,
+    cluster_run_id: UUID | None,
+    cluster_id: str,
+    cluster_source: str,
+    candidate_issue_id: int | None,
+    final_issue_id: int | None,
+    decision: str,
+    similarity: float | None,
+    canonical_similarity: float | None,
+    centroid_similarity: float | None,
+    event_consistency_status: str | None,
+    event_consistency_reasons: list[str] | None,
+    shared_case_anchors: list[str] | None,
+    assignment_version: str,
+) -> None:
+    with db_connection() as connection:
+        with connection.cursor() as cursor:
+            cursor.execute(
+                """
+                insert into social_issue_cluster_assignment_history (
+                    cluster_run_id, cluster_id, cluster_source, candidate_issue_id,
+                    final_issue_id, decision, similarity, canonical_similarity,
+                    centroid_similarity, event_consistency_status,
+                    event_consistency_reasons, shared_case_anchors,
+                    assignment_version, created_at
+                ) values (
+                    %s, %s, %s, %s,
+                    %s, %s, %s, %s,
+                    %s, %s,
+                    %s::jsonb, %s::jsonb,
+                    %s, now()
+                )
+                """,
+                (
+                    cluster_run_id,
+                    cluster_id,
+                    cluster_source,
+                    candidate_issue_id,
+                    final_issue_id,
+                    decision,
+                    similarity,
+                    canonical_similarity,
+                    centroid_similarity,
+                    event_consistency_status,
+                    json.dumps(event_consistency_reasons or []),
+                    json.dumps(shared_case_anchors or []),
+                    assignment_version,
+                ),
+            )
+        connection.commit()
+
+
 def has_do_not_merge_history(*, left_issue_id: int, right_issue_id: int) -> bool:
     with db_connection() as connection:
         with connection.cursor() as cursor:
@@ -2020,7 +2111,15 @@ def _refresh_issue_metadata_in_cursor(
     rows = cursor.fetchall()
     if not rows:
         return
-    vectors = [list(row[2]) for row in rows if row[2] is not None]
+    trusted_vectors = [
+        list(row[2])
+        for row in rows
+        if row[2] is not None
+        and (row[6] is None or float(row[6]) >= settings.issue_detection_assignment_threshold)
+        and str(row[7] or "UNKNOWN") in {"CONSISTENT", "UNKNOWN"}
+        and str(row[8] or "CORE_EVENT") == "CORE_EVENT"
+    ]
+    vectors = trusted_vectors or [list(row[2]) for row in rows if row[2] is not None]
     centroid_embedding = _mean_vector(vectors)
     entities = [
         (_normalize_metadata_value(row[3]), str(row[3] or "").strip())
@@ -3091,6 +3190,7 @@ def apply_issue_assignment_results(
     cluster_id: str,
     assignment_version: str,
     results: list[dict[str, Any]],
+    force_reprocess: bool = False,
 ) -> dict[str, int]:
     if not results:
         return {"assigned": 0, "low_confidence": 0, "pending": 0}
@@ -3100,8 +3200,9 @@ def apply_issue_assignment_results(
     pending_count = 0
     with db_connection() as connection:
         with connection.cursor() as cursor:
-            cursor.executemany(
-                """
+            for item in results:
+                cursor.execute(
+                    """
                 update social_content_issue_assignments
                 set assignment_status = %s,
                     issue_id = %s,
@@ -3120,8 +3221,13 @@ def apply_issue_assignment_results(
                     updated_at = %s
                 where social_content_id = %s
                   and assignment_version = %s
+                  and (
+                    %s
+                    or issue_id is null
+                    or issue_id = %s
+                    or assignment_status <> 'ASSIGNED'
+                  )
                 """,
-                [
                     (
                         item["assignment_status"],
                         issue_id if item["assignment_status"] == "ASSIGNED" else None,
@@ -3140,11 +3246,12 @@ def apply_issue_assignment_results(
                         now,
                         int(item["id"]),
                         assignment_version,
-                    )
-                    for item in results
-                ],
-            )
-            for item in results:
+                        force_reprocess,
+                        issue_id,
+                    ),
+                )
+                if int(cursor.rowcount or 0) <= 0:
+                    continue
                 status = str(item["assignment_status"])
                 if status == "ASSIGNED":
                     assigned_count += 1
