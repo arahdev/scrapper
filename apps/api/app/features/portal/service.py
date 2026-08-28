@@ -80,7 +80,7 @@ def get_overview(query: PortalQuery) -> PortalOverviewResponse:
     most_discussed = _high_engagement_payload(
         engagement_analytics_service.get_top_contents(
             filters=analytics_filters,
-            limit=3,
+            limit=8,
             sort="comments",
         )
     )

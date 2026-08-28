@@ -257,6 +257,8 @@ class PortalAnalyticsRepositoryContractTests(unittest.TestCase):
         self.assertIn("f.shares", engagement_sql)
         self.assertIn("f.views", engagement_sql)
         self.assertIn("f.reposts", engagement_sql)
+        self.assertIn("f.detail_status = 'DONE'", engagement_sql)
+        self.assertIn("f.detail_status = 'DONE'", comments_sql)
         self.assertIn("order by engagement_score desc", engagement_sql)
         self.assertIn("order by f.comments desc", comments_sql)
         self.assertNotIn("comment_count >= 500", comments_sql)

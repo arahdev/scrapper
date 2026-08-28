@@ -205,8 +205,12 @@ function OverviewPage({
   query: AnalyticsQuery;
 }) {
   const [activityMetric, setActivityMetric] = useState<Extract<VolumeMetric, "contents" | "engagement">>("contents");
-  const [topContentTab, setTopContentTab] = useState<"engagement" | "comments">("engagement");
   const [selectedTopic, setSelectedTopic] = useState<TopicMetricItem | null>(null);
+  const [topContentList, setTopContentList] = useState<{
+    items: HighEngagementContentItem[];
+    mode: "engagement" | "comments";
+    title: string;
+  } | null>(null);
   const totalContent = findKpi(overview.kpis, "total_content");
   const activeIssues = portalData.issues.filter((issue) => issue.status === "ACTIVE").length;
   const freshness = newestIssueTimestamp(portalData.issues, overview.content_volume);
@@ -332,13 +336,36 @@ function OverviewPage({
             <TopSourcesRankedList items={overview.top_sources.slice(0, 5)} onSelect={onViewSource} />
           </Card>
         </Col>
-        <Col xs={24}>
-          <TopContentPanel
-            activeTab={topContentTab}
-            highEngagementItems={overview.high_engagement_contents?.items ?? portalData.contents.items}
-            mostDiscussedItems={overview.most_discussed_contents?.items ?? []}
+        <Col xs={24} xl={12}>
+          <TopContentCard
+            description="Top content by overall engagement"
+            items={overview.high_engagement_contents?.items ?? portalData.contents.items}
+            mode="engagement"
             onOpenContent={onOpenContent}
-            onTabChange={setTopContentTab}
+            onViewAll={() =>
+              setTopContentList({
+                items: overview.high_engagement_contents?.items ?? portalData.contents.items,
+                mode: "engagement",
+                title: "High Engagement Content",
+              })
+            }
+            title="High Engagement Content"
+          />
+        </Col>
+        <Col xs={24} xl={12}>
+          <TopContentCard
+            description="Top content by comment volume"
+            items={overview.most_discussed_contents?.items ?? []}
+            mode="comments"
+            onOpenContent={onOpenContent}
+            onViewAll={() =>
+              setTopContentList({
+                items: overview.most_discussed_contents?.items ?? [],
+                mode: "comments",
+                title: "Most Discussed Content",
+              })
+            }
+            title="Most Discussed Content"
           />
         </Col>
       </Row>
@@ -351,6 +378,14 @@ function OverviewPage({
         open={Boolean(selectedTopic)}
         query={query}
         topic={selectedTopic}
+      />
+      <TopContentListDrawer
+        data={topContentList}
+        onClose={() => setTopContentList(null)}
+        onOpenContent={(content) => {
+          setTopContentList(null);
+          onOpenContent(content);
+        }}
       />
     </div>
   );
@@ -451,45 +486,36 @@ function formatSourceLabel(account: string) {
   return cleaned.startsWith("@") ? cleaned : `@${cleaned}`;
 }
 
-function TopContentPanel({
-  activeTab,
-  highEngagementItems,
-  mostDiscussedItems,
+function TopContentCard({
+  description,
+  items,
+  mode,
   onOpenContent,
-  onTabChange,
+  onViewAll,
+  title,
 }: {
-  activeTab: "engagement" | "comments";
-  highEngagementItems: HighEngagementContentItem[];
-  mostDiscussedItems: HighEngagementContentItem[];
+  description: string;
+  items: HighEngagementContentItem[];
+  mode: "engagement" | "comments";
   onOpenContent: (content: HighEngagementContentItem) => void;
-  onTabChange: (tab: "engagement" | "comments") => void;
+  onViewAll: () => void;
+  title: string;
 }) {
-  const items = activeTab === "engagement" ? highEngagementItems : mostDiscussedItems;
+  const previewItems = items.slice(0, 3);
 
   return (
     <Card
-      className="si-panel si-top-content-panel"
+      className="si-panel si-top-content-card"
       title={
         <div className="si-card-title-stack">
-          <span>Top Content</span>
-          <Typography.Text type="secondary">Most important content signals in the selected period</Typography.Text>
+          <span>{title}</span>
+          <Typography.Text type="secondary">{description}</Typography.Text>
         </div>
-      }
-      extra={
-        <Segmented
-          className="chart-segmented"
-          options={[
-            { label: "High Engagement", value: "engagement" },
-            { label: "Most Discussed", value: "comments" },
-          ]}
-          value={activeTab}
-          onChange={(value) => onTabChange(value as "engagement" | "comments")}
-        />
       }
     >
       <List
         className="si-top-content-list"
-        dataSource={items.slice(0, 3)}
+        dataSource={previewItems}
         locale={{ emptyText: <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="No content available." /> }}
         renderItem={(content, index) => (
           <List.Item className="si-top-content-item">
@@ -500,7 +526,10 @@ function TopContentPanel({
                 <small>
                   {formatSourceLabel(content.author_username || "")} · {content.platform.toUpperCase()}
                 </small>
-                <span className="si-top-content-metrics">{topContentMetricLine(content, activeTab)}</span>
+                <span className="si-top-content-primary">{topContentPrimaryMetric(content, mode)}</span>
+                {topContentSecondaryMetric(content, mode) ? (
+                  <span className="si-top-content-metrics">{topContentSecondaryMetric(content, mode)}</span>
+                ) : null}
                 {content.audience_reaction_available ? <Tag color="blue">Audience reaction available</Tag> : null}
               </span>
               <ArrowRightOutlined />
@@ -508,30 +537,85 @@ function TopContentPanel({
           </List.Item>
         )}
       />
+      <Flex className="si-top-content-footer" justify="flex-end">
+        <Button type="link" disabled={!items.length} onClick={onViewAll}>
+          View all <ArrowRightOutlined />
+        </Button>
+      </Flex>
     </Card>
   );
 }
 
-function topContentMetricLine(content: HighEngagementContentItem, mode: "engagement" | "comments") {
+function TopContentListDrawer({
+  data,
+  onClose,
+  onOpenContent,
+}: {
+  data: { items: HighEngagementContentItem[]; mode: "engagement" | "comments"; title: string } | null;
+  onClose: () => void;
+  onOpenContent: (content: HighEngagementContentItem) => void;
+}) {
+  return (
+    <Drawer className="si-drawer" width={560} title={data?.title || "Top Content"} open={Boolean(data)} onClose={onClose} destroyOnClose>
+      <List
+        className="si-top-content-list"
+        dataSource={data?.items ?? []}
+        locale={{ emptyText: <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="No content available." /> }}
+        renderItem={(content, index) => (
+          <List.Item className="si-top-content-item">
+            <button className="si-top-content-row" type="button" onClick={() => onOpenContent(content)}>
+              <span className="si-top-content-rank">#{index + 1}</span>
+              <span className="si-top-content-main">
+                <strong>{content.caption || "No caption available."}</strong>
+                <small>
+                  {formatSourceLabel(content.author_username || "")} · {content.platform.toUpperCase()}
+                </small>
+                <span className="si-top-content-primary">{topContentPrimaryMetric(content, data?.mode ?? "engagement")}</span>
+                {topContentSecondaryMetric(content, data?.mode ?? "engagement") ? (
+                  <span className="si-top-content-metrics">{topContentSecondaryMetric(content, data?.mode ?? "engagement")}</span>
+                ) : null}
+                {content.audience_reaction_available ? <Tag color="blue">Audience reaction available</Tag> : null}
+              </span>
+              <ArrowRightOutlined />
+            </button>
+          </List.Item>
+        )}
+      />
+    </Drawer>
+  );
+}
+
+function topContentPrimaryMetric(content: HighEngagementContentItem, mode: "engagement" | "comments") {
+  if (mode === "comments") {
+    return content.comment_count === null || content.comment_count === undefined
+      ? "Comments unavailable"
+      : `${formatCompact(content.comment_count)} comments`;
+  }
+  return content.engagement_score === null || content.engagement_score === undefined
+    ? "Engagement unavailable"
+    : `${formatCompact(content.engagement_score)} engagement`;
+}
+
+function topContentSecondaryMetric(content: HighEngagementContentItem, mode: "engagement" | "comments") {
   if (mode === "comments") {
     return [
-      `${formatCompact(content.comment_count)} comments`,
-      content.published_at ? formatDateTime(content.published_at) : null,
+      usefulMetric(content.view_count, "views"),
+      content.engagement_score ? `${formatCompact(content.engagement_score)} engagement` : null,
     ]
       .filter(Boolean)
       .join(" · ");
   }
 
   return [
-    `${formatCompact(content.view_count)} views`,
-    `${formatCompact(content.like_count)} likes`,
-    `${formatCompact(content.comment_count)} comments`,
-    content.share_count ? `${formatCompact(content.share_count)} shares` : null,
-    content.repost_count ? `${formatCompact(content.repost_count)} reposts` : null,
-    content.engagement_score ? `Engagement: ${formatCompact(content.engagement_score)}` : null,
+    usefulMetric(content.view_count, "views"),
+    usefulMetric(content.comment_count, "comments"),
   ]
     .filter(Boolean)
     .join(" · ");
+}
+
+function usefulMetric(value: number | null | undefined, label: string) {
+  return value && value > 0 ? `${formatCompact(value)} ${label}` : null;
 }
 
 function SourceDetailDrawer({

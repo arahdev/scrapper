@@ -2791,6 +2791,28 @@ button {
   line-height: 1.35;
 }
 
+.si-top-content-card {
+  height: 100%;
+}
+
+.si-top-content-card > .ant-card-body {
+  display: flex;
+  flex-direction: column;
+}
+
+.si-top-content-card .si-top-content-list {
+  flex: 1 1 auto;
+}
+
+.si-top-content-footer {
+  padding-top: 8px;
+}
+
+.si-top-content-footer .ant-btn {
+  padding-inline: 0;
+  font-weight: 850;
+}
+
 .si-top-content-list .ant-list-item {
   padding: 0 !important;
   border-block-end: 1px solid var(--line-soft) !important;
@@ -2845,11 +2867,18 @@ button {
 }
 
 .si-top-content-main small,
+.si-top-content-primary,
 .si-top-content-metrics {
   color: var(--muted);
   font-size: 0.76rem;
   font-weight: 720;
   line-height: 1.45;
+}
+
+.si-top-content-primary {
+  color: var(--text);
+  font-size: 0.86rem;
+  font-weight: 900;
 }
 
 .si-top-content-main .ant-tag {
@@ -3489,19 +3518,8 @@ button {
     grid-column: 1 / -1;
   }
 
-  .si-top-content-panel .ant-card-head {
+  .si-top-content-card .ant-card-head {
     align-items: flex-start;
-  }
-
-  .si-top-content-panel .ant-card-extra {
-    width: 100%;
-    margin-left: 0;
-    padding-top: 0;
-  }
-
-  .si-top-content-panel .ant-segmented {
-    max-width: 100%;
-    overflow-x: auto;
   }
 
   .si-top-content-row {

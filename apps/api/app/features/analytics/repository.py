@@ -1030,6 +1030,7 @@ def list_top_contents(
                 left join social_issues si
                   on si.id = ass.issue_id
                  and si.status <> 'DELETED'
+                where f.detail_status = 'DONE'
                 order by {order_by}
                 limit %s
                 """,
