@@ -1796,6 +1796,8 @@ function ContentDrawer({
           <ContentMediaPreview detail={detail} />
           <Descriptions className="si-descriptions" size="small" column={1} bordered>
             <Descriptions.Item label="Associated Issue">{detail.issue_name || "-"}</Descriptions.Item>
+            <Descriptions.Item label="Flag Topic">{detail.primary_topic || "-"}</Descriptions.Item>
+            <Descriptions.Item label="Sub Topic">{detail.subtopic || "-"}</Descriptions.Item>
             <Descriptions.Item label="Location">{detail.location || "-"}</Descriptions.Item>
             <Descriptions.Item label="Entity">{detail.main_entity || "-"}</Descriptions.Item>
             <Descriptions.Item label="Source URL">
