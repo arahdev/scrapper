@@ -3001,6 +3001,98 @@ button {
   height: 295px !important;
 }
 
+.si-geo-hotspots-panel .ant-card-extra .ant-btn {
+  padding-inline: 0;
+  font-weight: 850;
+}
+
+.si-geo-hotspots-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(210px, 0.56fr);
+  gap: 16px;
+  align-items: stretch;
+}
+
+.si-geo-hotspots-map {
+  min-width: 0;
+}
+
+.si-geo-hotspots-summary {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding-left: 16px;
+  border-left: 1px solid var(--line-soft);
+}
+
+.si-geo-hotspots-heading {
+  color: var(--text);
+  font-size: 0.78rem;
+  font-weight: 850;
+}
+
+.si-geo-hotspot-list .ant-list-empty-text {
+  padding: 18px 0;
+}
+
+.si-geo-hotspot-item {
+  padding: 0 !important;
+  border-block-end: 0 !important;
+}
+
+.si-geo-hotspot-row {
+  width: 100%;
+  min-height: 74px;
+  display: grid;
+  grid-template-columns: 36px minmax(0, 1fr) auto;
+  gap: 10px;
+  align-items: center;
+  padding: 10px 0;
+  color: inherit;
+  text-align: left;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  cursor: pointer;
+}
+
+.si-geo-hotspot-row:hover,
+.si-geo-hotspot-row:focus-visible {
+  background: var(--surface-soft);
+  outline: none;
+}
+
+.si-geo-hotspot-rank {
+  color: var(--blue);
+  font-size: 0.82rem;
+  font-weight: 900;
+  text-align: center;
+}
+
+.si-geo-hotspot-main {
+  min-width: 0;
+  display: grid;
+  gap: 4px;
+}
+
+.si-geo-hotspot-main > span {
+  overflow: hidden;
+  color: var(--text);
+  font-size: 0.86rem;
+  font-weight: 850;
+  line-height: 1.3;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.si-geo-hotspot-main small {
+  color: var(--muted);
+  font-size: 0.74rem;
+  font-weight: 720;
+  line-height: 1.35;
+}
+
 .portal-geo-map-card > .ant-card-body {
   padding: 0;
   overflow: hidden;
@@ -3462,6 +3554,27 @@ button {
   .si-geo-map.compact {
     height: 320px !important;
     min-height: 0;
+  }
+
+  .si-geo-hotspots-panel .ant-card-head {
+    align-items: flex-start;
+  }
+
+  .si-geo-hotspots-panel .ant-card-extra {
+    width: 100%;
+    margin-left: 0;
+    padding-top: 0;
+  }
+
+  .si-geo-hotspots-layout {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .si-geo-hotspots-summary {
+    padding-left: 0;
+    padding-top: 14px;
+    border-left: 0;
+    border-top: 1px solid var(--line-soft);
   }
 
   .portal-geo-map-card .ant-card-head {

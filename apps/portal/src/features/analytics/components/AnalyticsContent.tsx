@@ -130,6 +130,7 @@ export function AnalyticsContent({
           onOpenContent={openContent}
           onOpenIssue={openIssue}
           onOpenRegion={setSelectedRegion}
+          onViewGeographic={() => navigate("/analytics/geographic")}
           onViewAllIssues={() => navigate("/analytics/issues")}
           onViewSource={setSelectedSource}
           overview={overview}
@@ -188,6 +189,7 @@ function OverviewPage({
   onOpenContent,
   onOpenIssue,
   onOpenRegion,
+  onViewGeographic,
   onViewSource,
   onViewAllIssues,
   overview,
@@ -197,6 +199,7 @@ function OverviewPage({
   onOpenContent: (content: HighEngagementContentItem) => void;
   onOpenIssue: (issue: SocialIssueListItem, tab?: "overview" | "conversation") => void;
   onOpenRegion: (region: GeoRegionItem) => void;
+  onViewGeographic: () => void;
   onViewSource: (source: SourceAccountItem) => void;
   onViewAllIssues: () => void;
   overview: AnalyticsOverview;
@@ -361,14 +364,11 @@ function OverviewPage({
           </Card>
         </Col>
         <Col xs={24} xl={14}>
-          <Card
-            className="si-panel"
-            title="Geographic Hotspots"
-            extra={<Typography.Text type="secondary">Overview preview</Typography.Text>}
-          >
-            <GeoBoundaryMap regions={portalData.geoRegions.slice(0, 12)} onRegionSelect={onOpenRegion} compact />
-            <ScopeNote />
-          </Card>
+          <GeographicHotspotsPreview
+            onOpenRegion={onOpenRegion}
+            onViewGeographic={onViewGeographic}
+            regions={portalData.geoRegions}
+          />
         </Col>
         <Col xs={24} xl={10}>
           <Card
@@ -452,6 +452,75 @@ function OverviewPage({
         }}
       />
     </div>
+  );
+}
+
+function GeographicHotspotsPreview({
+  onOpenRegion,
+  onViewGeographic,
+  regions,
+}: {
+  onOpenRegion: (region: GeoRegionItem) => void;
+  onViewGeographic: () => void;
+  regions: GeoRegionItem[];
+}) {
+  const sortedRegions = useMemo(
+    () => [...regions].sort((a, b) => b.content_count - a.content_count || b.issue_count - a.issue_count),
+    [regions],
+  );
+  const topHotspots = sortedRegions.slice(0, 3);
+  const mapRegions = sortedRegions.slice(0, 12);
+
+  return (
+    <Card
+      className="si-panel si-geo-hotspots-panel"
+      title={
+        <div className="si-card-title-stack">
+          <span>Geographic Hotspots</span>
+          <Typography.Text type="secondary">Where monitored activity is concentrated</Typography.Text>
+        </div>
+      }
+      extra={
+        <Button type="link" onClick={onViewGeographic}>
+          View geographic <ArrowRightOutlined />
+        </Button>
+      }
+    >
+      <div className="si-geo-hotspots-layout">
+        <div className="si-geo-hotspots-map">
+          <GeoBoundaryMap regions={mapRegions} onRegionSelect={onOpenRegion} compact />
+        </div>
+        <div className="si-geo-hotspots-summary">
+          <Typography.Text className="si-geo-hotspots-heading">Top Hotspots</Typography.Text>
+          <List
+            className="si-geo-hotspot-list"
+            dataSource={topHotspots}
+            locale={{ emptyText: <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="No geographic data available." /> }}
+            renderItem={(region, index) => {
+              const growthPercent =
+                region.growth?.available && typeof region.growth.growth_percent === "number"
+                  ? region.growth.growth_percent
+                  : null;
+              return (
+                <List.Item className="si-geo-hotspot-item">
+                  <button className="si-geo-hotspot-row" type="button" onClick={() => onOpenRegion(region)}>
+                    <span className="si-geo-hotspot-rank">#{index + 1}</span>
+                    <span className="si-geo-hotspot-main">
+                      <span>{region.region_name}</span>
+                      <small>
+                        {formatCompact(region.content_count)} contents · {formatNumber(region.issue_count)} issues
+                      </small>
+                    </span>
+                    <GrowthPill value={growthPercent} />
+                  </button>
+                </List.Item>
+              );
+            }}
+          />
+        </div>
+      </div>
+      <ScopeNote />
+    </Card>
   );
 }
 
@@ -1893,9 +1962,9 @@ function GeoBoundaryMap({
       grid: { top: 12, right: 18, bottom: 24, left: 36 },
       tooltip: {
         trigger: "item",
-        formatter: (params: { data?: [number, number, number, string] }) => {
+        formatter: (params: { data?: [number, number, number, string, string, number] }) => {
           const data = params.data;
-          return data ? `${data[3]}<br/>${formatCompact(data[2])} contents` : "";
+          return data ? `${data[3]}<br/>${formatCompact(data[2])} contents<br/>${formatNumber(data[5])} issues` : "";
         },
       },
       xAxis: { min: 94, max: 142, axisLabel: { color: "#8a93a8" }, splitLine: { lineStyle: { color: "#edf1f8" } } },
@@ -1903,9 +1972,20 @@ function GeoBoundaryMap({
       series: [
         {
           type: "scatter",
-          data: regions
-            .filter((region) => region.longitude !== null && region.latitude !== null)
-            .map((region) => [region.longitude, region.latitude, region.content_count, region.region_name, region.region_code]),
+          data: regions.flatMap((region) =>
+            region.longitude === null || region.latitude === null
+              ? []
+              : [
+                  [
+                    region.longitude,
+                    region.latitude,
+                    region.content_count,
+                    region.region_name,
+                    region.region_code,
+                    region.issue_count,
+                  ],
+                ],
+          ),
           symbolSize: (value: [number, number, number]) => Math.max(10, Math.min(38, Math.sqrt(value[2] || 1) * 4)),
           itemStyle: { color: "#3157d5", opacity: 0.72 },
         },
@@ -1915,7 +1995,7 @@ function GeoBoundaryMap({
 
   const onEvents = useMemo(
     () => ({
-      click: (params: { data?: { region_code?: string } | [number, number, number, string, string]; name?: string }) => {
+      click: (params: { data?: { region_code?: string } | [number, number, number, string, string, number]; name?: string }) => {
         const regionCode = Array.isArray(params.data) ? params.data[4] : params.data?.region_code;
         const region = regions.find((item) => item.region_code === regionCode || item.region_name === params.name);
         if (region) {

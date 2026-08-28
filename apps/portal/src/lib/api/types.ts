@@ -79,6 +79,27 @@ export type AnalyticsPoint = {
   reposts: number;
 };
 
+export type PortalGrowthMetric = {
+  available: boolean;
+  status: "available" | "unavailable";
+  reason?: string | null;
+  issue_id?: number | null;
+  region_code?: string | null;
+  current_value?: number | null;
+  previous_value?: number | null;
+  absolute_growth?: number | null;
+  growth_percent?: number | null;
+  velocity?: number | null;
+  velocity_1h?: number | null;
+  velocity_6h?: number | null;
+  velocity_24h?: number | null;
+  warning_signal?: string | null;
+  current_period_start?: string | null;
+  current_period_end?: string | null;
+  previous_period_start?: string | null;
+  previous_period_end?: string | null;
+};
+
 export type BreakdownItem = {
   label: string;
   value: number;
@@ -340,6 +361,8 @@ export type GeoRegionItem = {
   latitude: number | null;
   longitude: number | null;
   boundary_geojson: string | null;
+  growth?: PortalGrowthMetric | null;
+  top_issue?: SocialIssueListItem | null;
 };
 
 export type GeoIntelligenceSummary = {
@@ -352,6 +375,7 @@ export type GeoIntelligenceSummary = {
   issue_count: number;
   top_province: GeoRegionItem | null;
   top_regency: GeoRegionItem | null;
+  fastest_growing_region?: PortalGrowthMetric | null;
 };
 
 export type GeoRegionsResponse = {
