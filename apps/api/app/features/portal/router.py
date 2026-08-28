@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from datetime import date
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, Path, Query
 
 from app.features.analytics.schemas import (
     AnalyticsBreakdownResponse,
@@ -71,6 +71,29 @@ def portal_query(
     )
 
 
+def portal_topic_detail_query(
+    date_from: date | None = Query(default=None),
+    date_to: date | None = Query(default=None),
+    start_date: date | None = Query(default=None),
+    end_date: date | None = Query(default=None),
+    issue_id: int | None = Query(default=None, ge=1),
+    platform: str | None = Query(default=None, max_length=50),
+    entity: str | None = Query(default=None, max_length=180),
+    location: str | None = Query(default=None, max_length=180),
+    search: str | None = Query(default=None, max_length=120),
+) -> PortalQuery:
+    return PortalQuery(
+        date_from=date_from or start_date,
+        date_to=date_to or end_date,
+        issue_id=issue_id,
+        platform=platform,
+        topic=None,
+        entity=entity,
+        location=location,
+        search=search,
+    )
+
+
 @router.get("/overview", response_model=ApiSuccessResponse[PortalOverviewResponse])
 def get_portal_overview(query: PortalQuery = Depends(portal_query)):
     return success_response(service.get_overview(query), message="Overview portal berhasil diambil.")
@@ -89,10 +112,10 @@ def get_portal_topics(
 
 @router.get("/topics/{topic}", response_model=ApiSuccessResponse[PortalTopicDetailResponse])
 def get_portal_topic_detail(
-    topic: str,
+    topic: str = Path(..., max_length=60),
     subtopic_limit: int = Query(default=8, ge=1, le=50),
     issue_limit: int = Query(default=8, ge=1, le=50),
-    query: PortalQuery = Depends(portal_query),
+    query: PortalQuery = Depends(portal_topic_detail_query),
 ):
     return success_response(
         service.get_topic_detail(
