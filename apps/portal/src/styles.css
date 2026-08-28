@@ -3114,6 +3114,56 @@ button {
   padding: 12px 0 !important;
 }
 
+.si-source-content-list .ant-list-item {
+  padding: 0 !important;
+  border-block-end: 1px solid var(--line-soft) !important;
+}
+
+.si-source-content-list .ant-list-item:last-child {
+  border-block-end: 0 !important;
+}
+
+.si-source-content-row {
+  width: 100%;
+  min-width: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 12px;
+  align-items: center;
+  padding: 12px 0;
+  color: var(--text);
+  text-align: left;
+  border: 0;
+  background: transparent;
+}
+
+.si-source-content-row:hover strong {
+  color: var(--blue);
+}
+
+.si-source-content-row span,
+.si-source-content-row strong,
+.si-source-content-row small {
+  min-width: 0;
+  display: block;
+}
+
+.si-source-content-row strong {
+  display: -webkit-box;
+  overflow: hidden;
+  line-height: 1.4;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+
+.si-source-content-row small {
+  margin-top: 5px;
+  color: var(--muted);
+  font-size: 0.75rem;
+  font-weight: 700;
+  line-height: 1.45;
+}
+
 .si-thumb {
   width: 74px;
   height: 74px;

@@ -28,7 +28,10 @@ def list_social_contents(
             skip_reason=filters.skip_reason,
             primary_topic=filters.primary_topic,
             subtopic=filters.subtopic,
+            main_entity=filters.main_entity,
+            location=filters.location,
             keyword=filters.keyword,
+            author_username=filters.author_username,
         )
     )
 

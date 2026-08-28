@@ -25,7 +25,10 @@ class SocialContentManagementFilters(BaseModel):
     skip_reason: SkipReason | None = None
     primary_topic: str | None = Field(default=None, max_length=60)
     subtopic: str | None = Field(default=None, max_length=60)
+    main_entity: str | None = Field(default=None, max_length=180)
+    location: str | None = Field(default=None, max_length=180)
     keyword: str | None = Field(default=None, max_length=200)
+    author_username: str | None = Field(default=None, max_length=255)
 
 
 class SocialContentManagementListItem(BaseModel):

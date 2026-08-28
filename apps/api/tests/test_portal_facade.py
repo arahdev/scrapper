@@ -161,6 +161,35 @@ class PortalServiceContractTests(unittest.TestCase):
         self.assertNotIn("similarity", payload["contents"][0])
         self.assertFalse(payload["conversation"]["available"])
 
+    @patch("app.features.portal.service.content_management_service.list_social_contents")
+    def test_content_list_passes_source_detail_filters_to_shared_service(self, list_social_contents_mock) -> None:
+        list_social_contents_mock.return_value = type(
+            "ContentList",
+            (),
+            {"items": [], "page": 1, "page_size": 6, "total_items": 0, "total_pages": 0},
+        )()
+
+        service.list_contents(
+            platform="instagram",
+            page=1,
+            page_size=6,
+            published_from=date(2026, 8, 22),
+            published_to=date(2026, 8, 28),
+            primary_topic="Bencana",
+            main_entity="Merapi",
+            location="Yogyakarta",
+            author_username="@merapi_uncover",
+        )
+
+        filters = list_social_contents_mock.call_args.args[0]
+        self.assertEqual(filters.platform, "instagram")
+        self.assertEqual(filters.published_from, date(2026, 8, 22))
+        self.assertEqual(filters.published_to, date(2026, 8, 28))
+        self.assertEqual(filters.primary_topic, "Bencana")
+        self.assertEqual(filters.main_entity, "Merapi")
+        self.assertEqual(filters.location, "Yogyakarta")
+        self.assertEqual(filters.author_username, "@merapi_uncover")
+
 
 class PortalAnalyticsRepositoryContractTests(unittest.TestCase):
     @patch("app.features.analytics.repository.db_connection")

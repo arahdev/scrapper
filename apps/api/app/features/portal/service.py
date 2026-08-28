@@ -277,7 +277,10 @@ def list_contents(
     skip_reason: str | None = None,
     primary_topic: str | None = None,
     subtopic: str | None = None,
+    main_entity: str | None = None,
+    location: str | None = None,
     keyword: str | None = None,
+    author_username: str | None = None,
 ) -> PortalContentListResponse:
     response = content_management_service.list_social_contents(
         SocialContentManagementFilters(
@@ -288,7 +291,10 @@ def list_contents(
             skip_reason=skip_reason,
             primary_topic=primary_topic,
             subtopic=subtopic,
+            main_entity=main_entity,
+            location=location,
             keyword=keyword,
+            author_username=author_username,
         ),
         page=page,
         page_size=page_size,

@@ -230,7 +230,10 @@ def list_portal_contents(
     skip_reason: str | None = Query(default=None, max_length=60),
     primary_topic: str | None = Query(default=None, max_length=60),
     subtopic: str | None = Query(default=None, max_length=60),
+    main_entity: str | None = Query(default=None, max_length=180),
+    location: str | None = Query(default=None, max_length=180),
     keyword: str | None = Query(default=None, max_length=200),
+    author_username: str | None = Query(default=None, max_length=255),
 ):
     return success_response(
         service.list_contents(
@@ -243,7 +246,10 @@ def list_portal_contents(
             skip_reason=skip_reason,
             primary_topic=primary_topic,
             subtopic=subtopic,
+            main_entity=main_entity,
+            location=location,
             keyword=keyword,
+            author_username=author_username,
         ),
         message="Daftar konten portal berhasil diambil.",
     )

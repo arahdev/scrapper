@@ -384,7 +384,10 @@ export type SocialContentManagementFilters = {
   skip_reason?: string | null;
   primary_topic?: string | null;
   subtopic?: string | null;
+  main_entity?: string | null;
+  location?: string | null;
   keyword?: string | null;
+  author_username?: string | null;
 };
 
 export type SocialContentManagementItem = {

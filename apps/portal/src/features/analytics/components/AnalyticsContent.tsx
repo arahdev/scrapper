@@ -35,7 +35,7 @@ import {
 import * as echarts from "echarts";
 import ReactECharts from "echarts-for-react";
 
-import { getManagedSocialContentDetail } from "@/lib/api/content-management";
+import { getManagedSocialContentDetail, listManagedSocialContents } from "@/lib/api/content-management";
 import { getPortalTopicDetail, type AnalyticsQuery } from "@/lib/api/analytics";
 import { getGeoIntelligencePoints } from "@/lib/api/geo-intelligence";
 import { getSocialIssueDetail, listSocialIssues } from "@/lib/api/issue-detection";
@@ -47,6 +47,7 @@ import type {
   HighEngagementContentItem,
   IssueQuickFilter,
   SocialContentManagementDetail,
+  SocialContentManagementItem,
   SocialIssueContentItem,
   SocialIssueDetail,
   SocialIssueListItem,
@@ -84,13 +85,12 @@ import {
 } from "../portalModel";
 
 type PortalData = ReturnType<typeof usePortalIntelligence>;
-type OpenableContent = HighEngagementContentItem | SocialIssueContentItem;
+type OpenableContent = HighEngagementContentItem | SocialContentManagementItem | SocialIssueContentItem;
 
 export function AnalyticsContent({
   activePath,
   geoRegionLevel,
   navigate,
-  onQueryChange,
   onGeoRegionLevelChange,
   overview,
   portalData,
@@ -99,7 +99,6 @@ export function AnalyticsContent({
   activePath: string;
   geoRegionLevel: GeoRegionLevel;
   navigate: (path: string, options?: { replace?: boolean }) => void;
-  onQueryChange: Dispatch<SetStateAction<AnalyticsQuery>>;
   onGeoRegionLevelChange: (level: GeoRegionLevel) => void;
   overview: AnalyticsOverview;
   portalData: PortalData;
@@ -109,6 +108,7 @@ export function AnalyticsContent({
   const [issueTab, setIssueTab] = useState<"overview" | "conversation">("overview");
   const [selectedContent, setSelectedContent] = useState<{ id: number; platform: string } | null>(null);
   const [selectedRegion, setSelectedRegion] = useState<GeoRegionItem | null>(null);
+  const [selectedSource, setSelectedSource] = useState<SourceAccountItem | null>(null);
 
   const section = sectionFromPath(activePath);
   const handleGeoRegionLevelChange = (level: GeoRegionLevel) => {
@@ -132,15 +132,7 @@ export function AnalyticsContent({
           onOpenIssue={openIssue}
           onOpenRegion={setSelectedRegion}
           onViewAllIssues={() => navigate("/analytics/issues")}
-          onViewSource={(source) => {
-            const account = source.account === "Tidak diketahui" ? "" : source.account.replace(/^@/, "");
-            onQueryChange((current) => ({
-              ...current,
-              platform: source.platform || current.platform,
-              search: account,
-            }));
-            navigate("/analytics/sources");
-          }}
+          onViewSource={setSelectedSource}
           overview={overview}
           portalData={portalData}
           query={query}
@@ -178,6 +170,16 @@ export function AnalyticsContent({
         onOpenIssue={openIssue}
         open={Boolean(selectedRegion)}
         region={selectedRegion}
+      />
+      <SourceDetailDrawer
+        onClose={() => setSelectedSource(null)}
+        onOpenContent={(content) => {
+          setSelectedSource(null);
+          openContent(content);
+        }}
+        open={Boolean(selectedSource)}
+        query={query}
+        source={selectedSource}
       />
     </>
   );
@@ -454,6 +456,149 @@ function formatSourceLabel(account: string) {
     return "Unknown source";
   }
   return cleaned.startsWith("@") ? cleaned : `@${cleaned}`;
+}
+
+function SourceDetailDrawer({
+  onClose,
+  onOpenContent,
+  open,
+  query,
+  source,
+}: {
+  onClose: () => void;
+  onOpenContent: (content: SocialContentManagementItem) => void;
+  open: boolean;
+  query: AnalyticsQuery;
+  source: SourceAccountItem | null;
+}) {
+  const [contents, setContents] = useState<SocialContentManagementItem[]>([]);
+  const [totalItems, setTotalItems] = useState(0);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const dateWindow = useMemo(() => buildDateWindow(query), [query.dateRange]);
+
+  useEffect(() => {
+    if (!open || !source) {
+      setContents([]);
+      setTotalItems(0);
+      setError(null);
+      setLoading(false);
+      return;
+    }
+
+    let cancelled = false;
+    setLoading(true);
+    setError(null);
+    listManagedSocialContents({
+      author_username: source.account,
+      location: query.location || null,
+      main_entity: query.entity || null,
+      page: 1,
+      page_size: 6,
+      platform: source.platform || query.platform || "instagram",
+      primary_topic: query.topic || null,
+      published_from: dateWindow.dateFrom,
+      published_to: dateWindow.dateTo,
+    })
+      .then((response) => {
+        if (!cancelled) {
+          setContents(response.items);
+          setTotalItems(response.total_items);
+        }
+      })
+      .catch((sourceError) => {
+        if (!cancelled) {
+          setError(sourceError instanceof Error ? sourceError.message : "Detail source gagal dimuat.");
+          setContents([]);
+          setTotalItems(0);
+        }
+      })
+      .finally(() => {
+        if (!cancelled) {
+          setLoading(false);
+        }
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [dateWindow.dateFrom, dateWindow.dateTo, open, query.entity, query.location, query.platform, query.topic, source]);
+
+  const sourceLabel = source ? formatSourceLabel(source.account) : "";
+  const relatedIssues = uniqueSourceIssues(contents);
+
+  return (
+    <Drawer className="si-drawer" width={560} title="Source Detail" open={open} onClose={onClose} destroyOnClose>
+      {source ? (
+        <Space direction="vertical" size={16} className="full-width">
+          <div className="si-drawer-hero">
+            <Typography.Text className="platform">{source.platform || "UNKNOWN PLATFORM"}</Typography.Text>
+            <Typography.Title level={2}>{sourceLabel}</Typography.Title>
+            <Flex gap={10} wrap>
+              <MetricBlock label="Contents" value={formatCompact(source.content)} />
+              <MetricBlock label="Relevant" value={formatCompact(source.relevant)} />
+              <MetricBlock label="Engagement" value={formatCompact(source.engagement)} />
+            </Flex>
+          </div>
+
+          {error ? <Alert type="warning" showIcon message={error} /> : null}
+
+          <Card className="si-subpanel" title="Related Issues">
+            {loading ? <Skeleton active paragraph={{ rows: 2 }} /> : null}
+            {!loading && relatedIssues.length ? (
+              <Flex gap={8} wrap>
+                {relatedIssues.map((issue) => (
+                  <Tag key={issue.id} color={issue.status === "ACTIVE" ? "red" : "blue"}>
+                    {issue.name}
+                  </Tag>
+                ))}
+              </Flex>
+            ) : null}
+            {!loading && !relatedIssues.length ? (
+              <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="No related issues available." />
+            ) : null}
+          </Card>
+
+          <Card className="si-subpanel" title={`Recent Contents (${formatNumber(totalItems)})`}>
+            {loading ? <Skeleton active paragraph={{ rows: 5 }} /> : null}
+            {!loading ? (
+              <List
+                className="si-source-content-list"
+                dataSource={contents}
+                locale={{ emptyText: <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="No content found for this source." /> }}
+                renderItem={(content) => (
+                  <List.Item className="si-source-content-item">
+                    <button className="si-source-content-row" type="button" onClick={() => onOpenContent(content)}>
+                      <span>
+                        <strong>{content.caption || "No caption available."}</strong>
+                        <small>
+                          {[content.primary_topic, content.location, content.issue_name, content.published_at ? formatDateTime(content.published_at) : null]
+                            .filter(Boolean)
+                            .join(" · ")}
+                        </small>
+                      </span>
+                      <ArrowRightOutlined />
+                    </button>
+                  </List.Item>
+                )}
+              />
+            ) : null}
+          </Card>
+        </Space>
+      ) : null}
+    </Drawer>
+  );
+}
+
+function uniqueSourceIssues(contents: SocialContentManagementItem[]) {
+  const seen = new Set<number>();
+  return contents.flatMap((content) => {
+    if (!content.issue_id || !content.issue_name || seen.has(content.issue_id)) {
+      return [];
+    }
+    seen.add(content.issue_id);
+    return [{ id: content.issue_id, name: content.issue_name, status: content.issue_status }];
+  });
 }
 
 function TopicDetailDrawer({

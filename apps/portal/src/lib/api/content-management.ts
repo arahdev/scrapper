@@ -24,7 +24,10 @@ export function listManagedSocialContents(filters: SocialContentManagementFilter
   appendQueryParam(params, "skip_reason", filters.skip_reason);
   appendQueryParam(params, "primary_topic", filters.primary_topic);
   appendQueryParam(params, "subtopic", filters.subtopic);
+  appendQueryParam(params, "main_entity", filters.main_entity);
+  appendQueryParam(params, "location", filters.location);
   appendQueryParam(params, "keyword", filters.keyword?.trim());
+  appendQueryParam(params, "author_username", filters.author_username?.trim());
 
   return request<SocialContentManagementList>(`/portal/contents?${params.toString()}`);
 }
