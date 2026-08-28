@@ -50,6 +50,7 @@ import type {
   SocialIssueContentItem,
   SocialIssueDetail,
   SocialIssueListItem,
+  SourceAccountItem,
   PortalTopicDetailResponse,
   TopicMetricItem,
 } from "@/lib/api/types";
@@ -89,6 +90,7 @@ export function AnalyticsContent({
   activePath,
   geoRegionLevel,
   navigate,
+  onQueryChange,
   onGeoRegionLevelChange,
   overview,
   portalData,
@@ -97,6 +99,7 @@ export function AnalyticsContent({
   activePath: string;
   geoRegionLevel: GeoRegionLevel;
   navigate: (path: string, options?: { replace?: boolean }) => void;
+  onQueryChange: Dispatch<SetStateAction<AnalyticsQuery>>;
   onGeoRegionLevelChange: (level: GeoRegionLevel) => void;
   overview: AnalyticsOverview;
   portalData: PortalData;
@@ -129,6 +132,15 @@ export function AnalyticsContent({
           onOpenIssue={openIssue}
           onOpenRegion={setSelectedRegion}
           onViewAllIssues={() => navigate("/analytics/issues")}
+          onViewSource={(source) => {
+            const account = source.account === "Tidak diketahui" ? "" : source.account.replace(/^@/, "");
+            onQueryChange((current) => ({
+              ...current,
+              platform: source.platform || current.platform,
+              search: account,
+            }));
+            navigate("/analytics/sources");
+          }}
           overview={overview}
           portalData={portalData}
           query={query}
@@ -175,6 +187,7 @@ function OverviewPage({
   onOpenContent,
   onOpenIssue,
   onOpenRegion,
+  onViewSource,
   onViewAllIssues,
   overview,
   portalData,
@@ -183,6 +196,7 @@ function OverviewPage({
   onOpenContent: (content: HighEngagementContentItem) => void;
   onOpenIssue: (issue: SocialIssueListItem, tab?: "overview" | "conversation") => void;
   onOpenRegion: (region: GeoRegionItem) => void;
+  onViewSource: (source: SourceAccountItem) => void;
   onViewAllIssues: () => void;
   overview: AnalyticsOverview;
   portalData: PortalData;
@@ -296,7 +310,7 @@ function OverviewPage({
             </Flex>
           </Card>
         </Col>
-        <Col xs={24} xxl={14}>
+        <Col xs={24} xl={14}>
           <Card
             className="si-panel"
             title="Geographic Hotspots"
@@ -304,6 +318,15 @@ function OverviewPage({
           >
             <GeoBoundaryMap regions={portalData.geoRegions.slice(0, 12)} onRegionSelect={onOpenRegion} compact />
             <ScopeNote />
+          </Card>
+        </Col>
+        <Col xs={24} xl={10}>
+          <Card
+            className="si-panel si-source-panel"
+            title="Top Sources"
+            extra={<Typography.Text type="secondary">Most active sources in the selected period</Typography.Text>}
+          >
+            <TopSourcesRankedList items={overview.top_sources.slice(0, 5)} onSelect={onViewSource} />
           </Card>
         </Col>
         <Col xs={24}>
@@ -381,6 +404,56 @@ function TopicRankedBars({
       })}
     </div>
   );
+}
+
+function TopSourcesRankedList({
+  items,
+  onSelect,
+}: {
+  items: SourceAccountItem[];
+  onSelect: (source: SourceAccountItem) => void;
+}) {
+  const maxContent = Math.max(...items.map((item) => item.content), 1);
+
+  if (!items.length) {
+    return <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="No source data available." />;
+  }
+
+  return (
+    <div className="si-source-bars">
+      {items.map((item) => {
+        const sourceLabel = formatSourceLabel(item.account);
+        const platformLabel = item.platform ? item.platform.toUpperCase() : "UNKNOWN PLATFORM";
+
+        return (
+          <button
+            key={`${item.platform || "unknown"}:${item.account}`}
+            className="si-source-bar-row"
+            type="button"
+            onClick={() => onSelect(item)}
+            aria-label={`Open ${sourceLabel} source analytics`}
+          >
+            <span className="si-source-name">
+              <strong>{sourceLabel}</strong>
+              <span>{platformLabel}</span>
+            </span>
+            <span className="si-source-bar-track" aria-hidden="true">
+              <span className="si-source-bar-fill" style={{ width: `${Math.max(7, (item.content / maxContent) * 100)}%` }} />
+            </span>
+            <span className="si-source-count">{formatCompact(item.content)}</span>
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
+function formatSourceLabel(account: string) {
+  const cleaned = account.trim();
+  if (!cleaned || cleaned.toLowerCase() === "tidak diketahui") {
+    return "Unknown source";
+  }
+  return cleaned.startsWith("@") ? cleaned : `@${cleaned}`;
 }
 
 function TopicDetailDrawer({

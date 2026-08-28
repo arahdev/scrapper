@@ -522,21 +522,23 @@ def _fetch_sources_page(
         + """
         , grouped as (
             select
+                platform,
                 coalesce(nullif(trim(author_username), ''), 'Tidak diketahui') as account,
                 count(*)::integer as content,
                 count(*) filter (where should_enrich is true)::integer as relevant,
                 coalesce(sum(likes + comments + shares + views + reposts), 0)::integer as engagement
             from filtered
-            group by account
+            group by platform, account
         )
         select
+            platform,
             account,
             content,
             relevant,
             engagement,
             count(*) over ()::integer as total_groups
         from grouped
-        order by content desc, engagement desc, account asc
+        order by content desc, engagement desc, account asc, platform asc
         limit %s
         offset %s
         """,
@@ -544,17 +546,18 @@ def _fetch_sources_page(
     )
     items = []
     rows = cursor.fetchall()
-    total = int(rows[0][4] or 0) if rows else 0
+    total = int(rows[0][5] or 0) if rows else 0
     for row in rows:
-        content = int(row[1] or 0)
-        relevant = int(row[2] or 0)
+        content = int(row[2] or 0)
+        relevant = int(row[3] or 0)
         items.append(
             {
-                "account": row[0],
+                "account": row[1],
+                "platform": row[0],
                 "content": content,
                 "relevant": relevant,
                 "relevance_rate": round((relevant / content * 100) if content else 0, 1),
-                "engagement": int(row[3] or 0),
+                "engagement": int(row[4] or 0),
             }
         )
     return items, total

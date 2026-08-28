@@ -79,6 +79,7 @@ class TopicTrendSeries(BaseModel):
 
 class SourceAccountItem(BaseModel):
     account: str
+    platform: str | None = None
     content: int
     relevant: int
     relevance_rate: float

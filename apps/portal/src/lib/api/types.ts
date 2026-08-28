@@ -122,6 +122,7 @@ export type PortalTopicDetailResponse = {
 
 export type SourceAccountItem = {
   account: string;
+  platform?: string | null;
   content: number;
   relevant: number;
   relevance_rate: number;

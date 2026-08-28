@@ -164,6 +164,38 @@ class PortalServiceContractTests(unittest.TestCase):
 
 class PortalAnalyticsRepositoryContractTests(unittest.TestCase):
     @patch("app.features.analytics.repository.db_connection")
+    def test_sources_are_ranked_by_platform_account_content_volume(self, db_connection) -> None:
+        connection = db_connection.return_value.__enter__.return_value
+        cursor = connection.cursor.return_value.__enter__.return_value
+        cursor.fetchall.return_value = [
+            ("instagram", "makassar.info", 24, 18, 6400, 2),
+            ("threads", "makassar.info", 9, 7, 1800, 2),
+        ]
+        filters = analytics_repository.build_filters(
+            date_from=date(2026, 8, 22),
+            date_to=date(2026, 8, 28),
+        )
+
+        response = analytics_repository.get_sources(filters, limit=5, offset=0)
+
+        sql, params = cursor.execute.call_args.args
+        self.assertIn("group by platform, account", sql)
+        self.assertIn("order by content desc, engagement desc, account asc, platform asc", sql)
+        self.assertEqual(params, [date(2026, 8, 22), date(2026, 8, 28), 5, 0])
+        self.assertEqual(response["total"], 2)
+        self.assertEqual(
+            response["items"][0],
+            {
+                "account": "makassar.info",
+                "platform": "instagram",
+                "content": 24,
+                "relevant": 18,
+                "relevance_rate": 75.0,
+                "engagement": 6400,
+            },
+        )
+
+    @patch("app.features.analytics.repository.db_connection")
     def test_high_engagement_contents_use_done_detail_status_only(self, db_connection) -> None:
         connection = db_connection.return_value.__enter__.return_value
         cursor = connection.cursor.return_value.__enter__.return_value
