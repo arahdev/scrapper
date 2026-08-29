@@ -1,3 +1,5 @@
+"""HTTP endpoints for issue detection jobs, issues, and cluster previews."""
+
 from fastapi import APIRouter, HTTPException, Query
 
 from app.config import settings
