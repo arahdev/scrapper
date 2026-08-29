@@ -1,3 +1,5 @@
+"""Pydantic request and response schemas for issue detection APIs and tasks."""
+
 from __future__ import annotations
 
 from datetime import date, datetime
