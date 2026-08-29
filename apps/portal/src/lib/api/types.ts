@@ -268,6 +268,7 @@ export type SocialIssueListItem = {
   previous_window_count?: number;
   priority_score?: number;
   metrics_calculated_at?: string | null;
+  growth?: PortalGrowthMetric | null;
 };
 
 export type SocialIssueListResponse = {

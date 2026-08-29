@@ -2522,8 +2522,10 @@ button {
 }
 
 .si-issue-card h3.ant-typography {
-  margin: 8px 0 5px;
+  margin: 7px 0 4px;
   color: var(--text);
+  font-size: 1.08rem;
+  line-height: 1.28;
 }
 
 .si-trending-heading h4.ant-typography {
@@ -2541,7 +2543,7 @@ button {
 .si-issue-card p.ant-typography {
   margin-bottom: 0;
   color: var(--muted);
-  line-height: 1.55;
+  line-height: 1.45;
 }
 
 .si-trending-summary {
@@ -2946,9 +2948,9 @@ button {
 
 .si-issue-card {
   display: block !important;
-  padding: 18px !important;
+  padding: 13px 14px !important;
   border: 1px solid var(--line) !important;
-  border-radius: 14px;
+  border-radius: 8px;
   background: var(--surface);
   outline: none;
   transition:
@@ -2959,11 +2961,75 @@ button {
 .si-issue-card:hover,
 .si-issue-card:focus-visible {
   border-color: #cbd6ff !important;
-  box-shadow: 0 8px 22px rgba(25, 34, 57, 0.07);
+  box-shadow: 0 6px 18px rgba(25, 34, 57, 0.06);
 }
 
-.si-card-metrics {
-  margin-top: 12px;
+.si-issue-card-content {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 32px;
+  gap: 12px;
+  align-items: center;
+}
+
+.si-issue-card-main {
+  min-width: 0;
+}
+
+.si-issue-badges {
+  min-width: 0;
+}
+
+.si-issue-card-summary {
+  display: -webkit-box;
+  overflow: hidden;
+  margin-bottom: 0 !important;
+  color: var(--muted);
+  line-height: 1.45;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+
+.si-issue-list-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 3px 9px;
+  margin-top: 8px;
+  color: var(--muted);
+  font-size: 0.76rem;
+  font-weight: 760;
+}
+
+.si-issue-list-meta > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+}
+
+.si-issue-list-meta > span:not(:last-child)::after {
+  content: "·";
+  margin-left: 9px;
+  color: #a5afc5;
+}
+
+.si-issue-growth-inline.up {
+  color: #11885a;
+}
+
+.si-issue-growth-inline.down {
+  color: #b42318;
+}
+
+.si-issue-growth-inline.flat {
+  color: var(--muted);
+}
+
+.si-issue-card-arrow {
+  width: 32px;
+  height: 32px;
+  display: grid;
+  place-items: center;
+  color: var(--muted);
 }
 
 .si-metric-block {
@@ -2989,7 +3055,9 @@ button {
 }
 
 .si-issue-tags {
-  margin-top: 12px;
+  margin-top: 9px;
+  max-height: 56px;
+  overflow: hidden;
 }
 
 .si-geo-map {
@@ -3543,6 +3611,14 @@ button {
   }
 
   .si-trending-item > .ant-btn {
+    display: none;
+  }
+
+  .si-issue-card-content {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .si-issue-card-arrow {
     display: none;
   }
 

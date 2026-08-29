@@ -1692,12 +1692,36 @@ def detect_and_merge_existing_issues(*, llm_client: LlmClient | None = None) -> 
         limit=settings.issue_detection_max_clusters_per_run * 20,
     )
     merged_count = 0
+    evaluated_pair_count = 0
+    merge_candidate_count = 0
+    do_not_merge_count = 0
+    skipped_consumed_count = 0
+    skipped_guard_count = 0
+    skipped_after_merge_count = 0
     consumed: set[int] = set()
     for left_index, left in enumerate(issues):
-        if int(left["id"]) in consumed:
+        left_id = int(left["id"])
+        if left_id in consumed:
+            for skipped_right in issues[left_index + 1 :]:
+                skipped_right_id = int(skipped_right["id"])
+                if skipped_right_id == left_id:
+                    continue
+                skipped_consumed_count += 1
+                logger.warning(
+                    "Issue detection normal merge pair skipped: left_issue_id=%s right_issue_id=%s reason=left_consumed",
+                    left_id,
+                    skipped_right_id,
+                )
             continue
-        for right in issues[left_index + 1 :]:
-            if int(right["id"]) in consumed:
+        for right_index, right in enumerate(issues[left_index + 1 :], start=left_index + 1):
+            right_id = int(right["id"])
+            if right_id in consumed:
+                skipped_consumed_count += 1
+                logger.warning(
+                    "Issue detection normal merge pair skipped: left_issue_id=%s right_issue_id=%s reason=right_consumed",
+                    left_id,
+                    right_id,
+                )
                 continue
             outcome = _evaluate_issue_merge_pair(
                 left,
@@ -1708,10 +1732,54 @@ def detect_and_merge_existing_issues(*, llm_client: LlmClient | None = None) -> 
                 record_final_do_not_merge=False,
                 do_not_merge_reason="incremental_merge_do_not_merge",
             )
+            if outcome["action"] == "SKIPPED_HISTORY":
+                skipped_guard_count += 1
+                logger.warning(
+                    "Issue detection normal merge pair skipped: left_issue_id=%s right_issue_id=%s reason=guarded_by_previous_do_not_merge",
+                    left_id,
+                    right_id,
+                )
+                continue
+            evaluated_pair_count += 1
+            if outcome["action"] == "MERGE_CANDIDATE":
+                merge_candidate_count += 1
+            elif outcome["action"] == "DO_NOT_MERGE":
+                do_not_merge_count += 1
+            logger.warning(
+                "Issue detection normal merge pair evaluated: left_issue_id=%s right_issue_id=%s decision=%s merge_score=%s reason=%s shared_case_anchors=%s conflict_reasons=%s",
+                left_id,
+                right_id,
+                outcome["action"],
+                outcome.get("merge_score"),
+                outcome.get("reason"),
+                outcome.get("shared_case_anchors") or [],
+                outcome.get("conflict_reasons") or [],
+            )
             if outcome["action"] == "AUTO_MERGE":
                 consumed.add(int(outcome["source_issue_id"]))
                 merged_count += 1
+                remaining_right_ids = [int(issue["id"]) for issue in issues[right_index + 1 :]]
+                skipped_after_merge_count += len(remaining_right_ids)
+                for skipped_right_id in remaining_right_ids:
+                    logger.warning(
+                        "Issue detection normal merge pair skipped: left_issue_id=%s right_issue_id=%s reason=loop_break_after_merge merged_survivor_issue_id=%s merged_source_issue_id=%s",
+                        left_id,
+                        skipped_right_id,
+                        outcome["survivor_issue_id"],
+                        outcome["source_issue_id"],
+                    )
                 break
+    logger.warning(
+        "Issue detection normal merge reconciliation finished: eligible_issue_count=%s evaluated_pair_count=%s auto_merge_count=%s merge_candidate_count=%s do_not_merge_count=%s skipped_consumed_count=%s skipped_guard_count=%s skipped_after_merge_count=%s",
+        len(issues),
+        evaluated_pair_count,
+        merged_count,
+        merge_candidate_count,
+        do_not_merge_count,
+        skipped_consumed_count,
+        skipped_guard_count,
+        skipped_after_merge_count,
+    )
     return merged_count
 
 
@@ -1814,6 +1882,39 @@ def merge_issue_backfill(
     )
 
 
+def _merge_pair_outcome(
+    *,
+    action: str,
+    left_issue_id: int | None = None,
+    right_issue_id: int | None = None,
+    survivor_issue_id: int | None = None,
+    source_issue_id: int | None = None,
+    decision: dict[str, Any] | None = None,
+    reason: str | None = None,
+) -> dict[str, Any]:
+    outcome: dict[str, Any] = {"action": action}
+    if left_issue_id is not None:
+        outcome["left_issue_id"] = left_issue_id
+    if right_issue_id is not None:
+        outcome["right_issue_id"] = right_issue_id
+    if survivor_issue_id is not None:
+        outcome["survivor_issue_id"] = survivor_issue_id
+    if source_issue_id is not None:
+        outcome["source_issue_id"] = source_issue_id
+    if decision is not None:
+        outcome.update(
+            {
+                "merge_score": float(decision.get("merge_score") or 0.0),
+                "shared_case_anchors": list(decision.get("shared_case_anchors") or []),
+                "conflict_reasons": list(decision.get("conflict_reasons") or []),
+                "reason": reason or str(decision.get("reason") or ""),
+            }
+        )
+    elif reason is not None:
+        outcome["reason"] = reason
+    return outcome
+
+
 def _evaluate_issue_merge_pair(
     left: dict[str, Any],
     right: dict[str, Any],
@@ -1833,7 +1934,12 @@ def _evaluate_issue_merge_pair(
             left_id,
             right_id,
         )
-        return {"action": "SKIPPED_HISTORY", "left_issue_id": left_id, "right_issue_id": right_id}
+        return _merge_pair_outcome(
+            action="SKIPPED_HISTORY",
+            left_issue_id=left_id,
+            right_issue_id=right_id,
+            reason="guarded_by_previous_do_not_merge",
+        )
     decision = _issue_merge_decision(left, right)
     logger.warning(
         "Issue detection merge candidate scored: left_issue_id=%s right_issue_id=%s merge_score=%.4f canonical_similarity=%.4f centroid_similarity=%.4f score_components=%s shared_case_anchors=%s conflict_reasons=%s decision=%s",
@@ -1855,11 +1961,13 @@ def _evaluate_issue_merge_pair(
                 survivor["id"],
                 source["id"],
             )
-            return {
-                "action": "SKIPPED_CHAIN",
-                "survivor_issue_id": int(survivor["id"]),
-                "source_issue_id": int(source["id"]),
-            }
+            return _merge_pair_outcome(
+                action="SKIPPED_CHAIN",
+                survivor_issue_id=int(survivor["id"]),
+                source_issue_id=int(source["id"]),
+                decision=decision,
+                reason="blocked_source_issue_id",
+            )
         merge_issues(
             survivor_issue_id=int(survivor["id"]),
             source_issue_id=int(source["id"]),
@@ -1869,11 +1977,13 @@ def _evaluate_issue_merge_pair(
             conflict_reasons=list(decision["conflict_reasons"]),
             reason=auto_merge_reason,
         )
-        return {
-            "action": "AUTO_MERGE",
-            "survivor_issue_id": int(survivor["id"]),
-            "source_issue_id": int(source["id"]),
-        }
+        return _merge_pair_outcome(
+            action="AUTO_MERGE",
+            survivor_issue_id=int(survivor["id"]),
+            source_issue_id=int(source["id"]),
+            decision=decision,
+            reason=auto_merge_reason,
+        )
     if decision["decision"] == "MERGE_CANDIDATE":
         validated_decision = _validate_ambiguous_merge_with_llm(
             left=left,
@@ -1893,7 +2003,13 @@ def _evaluate_issue_merge_pair(
                     conflict_reasons=list(decision["conflict_reasons"]),
                     reason=specific_event_guard_reason,
                 )
-                return {"action": "DO_NOT_MERGE", "left_issue_id": left_id, "right_issue_id": right_id}
+                return _merge_pair_outcome(
+                    action="DO_NOT_MERGE",
+                    left_issue_id=left_id,
+                    right_issue_id=right_id,
+                    decision=decision,
+                    reason=specific_event_guard_reason,
+                )
             survivor, source = _choose_merge_survivor(left, right)
             if blocked_source_issue_ids and int(source["id"]) in blocked_source_issue_ids:
                 logger.warning(
@@ -1901,11 +2017,13 @@ def _evaluate_issue_merge_pair(
                     survivor["id"],
                     source["id"],
                 )
-                return {
-                    "action": "SKIPPED_CHAIN",
-                    "survivor_issue_id": int(survivor["id"]),
-                    "source_issue_id": int(source["id"]),
-                }
+                return _merge_pair_outcome(
+                    action="SKIPPED_CHAIN",
+                    survivor_issue_id=int(survivor["id"]),
+                    source_issue_id=int(source["id"]),
+                    decision=decision,
+                    reason="blocked_source_issue_id",
+                )
             merge_issues(
                 survivor_issue_id=int(survivor["id"]),
                 source_issue_id=int(source["id"]),
@@ -1915,11 +2033,13 @@ def _evaluate_issue_merge_pair(
                 conflict_reasons=list(decision["conflict_reasons"]),
                 reason=llm_auto_merge_reason,
             )
-            return {
-                "action": "AUTO_MERGE",
-                "survivor_issue_id": int(survivor["id"]),
-                "source_issue_id": int(source["id"]),
-            }
+            return _merge_pair_outcome(
+                action="AUTO_MERGE",
+                survivor_issue_id=int(survivor["id"]),
+                source_issue_id=int(source["id"]),
+                decision=decision,
+                reason=llm_auto_merge_reason,
+            )
         record_issue_merge_decision(
             left_issue_id=left_id,
             right_issue_id=right_id,
@@ -1931,11 +2051,15 @@ def _evaluate_issue_merge_pair(
             if validated_decision == "DO_NOT_MERGE"
             else "merge_candidate_llm_validation",
         )
-        return {
-            "action": "DO_NOT_MERGE" if validated_decision == "DO_NOT_MERGE" else "MERGE_CANDIDATE",
-            "left_issue_id": left_id,
-            "right_issue_id": right_id,
-        }
+        return _merge_pair_outcome(
+            action="DO_NOT_MERGE" if validated_decision == "DO_NOT_MERGE" else "MERGE_CANDIDATE",
+            left_issue_id=left_id,
+            right_issue_id=right_id,
+            decision=decision,
+            reason="llm_validated_do_not_merge"
+            if validated_decision == "DO_NOT_MERGE"
+            else "merge_candidate_llm_validation",
+        )
     if record_final_do_not_merge:
         record_issue_merge_decision(
             left_issue_id=left_id,
@@ -1946,8 +2070,20 @@ def _evaluate_issue_merge_pair(
             conflict_reasons=list(decision["conflict_reasons"]),
             reason=str(decision.get("reason") or do_not_merge_reason),
         )
-        return {"action": "DO_NOT_MERGE", "left_issue_id": left_id, "right_issue_id": right_id}
-    return {"action": "DO_NOT_MERGE", "left_issue_id": left_id, "right_issue_id": right_id}
+        return _merge_pair_outcome(
+            action="DO_NOT_MERGE",
+            left_issue_id=left_id,
+            right_issue_id=right_id,
+            decision=decision,
+            reason=str(decision.get("reason") or do_not_merge_reason),
+        )
+    return _merge_pair_outcome(
+        action="DO_NOT_MERGE",
+        left_issue_id=left_id,
+        right_issue_id=right_id,
+        decision=decision,
+        reason=str(decision.get("reason") or do_not_merge_reason),
+    )
 
 
 def _issue_merge_backfill_candidate_pairs(

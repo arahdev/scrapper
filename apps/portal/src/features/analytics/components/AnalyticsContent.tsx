@@ -61,6 +61,7 @@ import type {
 
 import { lineOption } from "../charts/options";
 import { type VolumeMetric, volumeMetricColors } from "../constants";
+import { formatLabel } from "../formatters";
 import type { usePortalIntelligence } from "../hooks/usePortalIntelligence";
 import PortalGeoIntelligenceMap, {
   DETAIL_ZOOM_THRESHOLD,
@@ -347,8 +348,7 @@ function OverviewPage({
             className="si-panel si-trending-panel"
             title={
               <Flex className="si-trending-title" align="center" gap={10} wrap>
-                <span>Trending Now</span>
-                <span className="si-live-badge">LIVE</span>
+                <span>Issue</span> 
               </Flex>
             }
           >
@@ -1088,7 +1088,7 @@ function IssuesPage({
 }) {
   const [quickFilter, setQuickFilter] = useState<IssueQuickFilter>("all");
   const [page, setPage] = useState(1);
-  const [pageSize, setPageSize] = useState(20);
+  const [pageSize, setPageSize] = useState(10);
   const [issues, setIssues] = useState<SocialIssueListItem[]>([]);
   const [totalItems, setTotalItems] = useState(0);
   const [loading, setLoading] = useState(false);
@@ -1472,6 +1472,10 @@ function IssueListCard({
   onOpen: () => void;
 }) {
   const warning = getIssueWarningSignal(issue);
+  const metadata = buildIssueListMetadata(issue);
+  const chips = buildIssueListChips(issue);
+  const visibleChips = chips.slice(0, 3);
+  const hiddenChipCount = Math.max(0, chips.length - visibleChips.length);
   const openFromKeyboard = (event: KeyboardEvent<HTMLElement>) => {
     if (event.key === "Enter" || event.key === " ") {
       event.preventDefault();
@@ -1481,41 +1485,161 @@ function IssueListCard({
 
   return (
     <List.Item className="si-issue-card" onClick={onOpen} onKeyDown={openFromKeyboard} role="button" tabIndex={0}>
-      <Flex justify="space-between" gap={16} align="flex-start" wrap>
-        <Space direction="vertical" size={10}>
-          <Flex gap={8} wrap>
+      <div className="si-issue-card-content">
+        <div className="si-issue-card-main">
+          <Flex className="si-issue-badges" gap={8} wrap>
             <LifecycleBadge status={issue.status} />
             {warning ? <WarningBadge signal={warning} /> : null}
-            <Tag>{issue.primary_topic}</Tag>
+            <Tag>{formatIssueTopicLabel(issue.primary_topic)}</Tag>
           </Flex>
           <div>
             <Typography.Title level={3}>{issue.issue_name}</Typography.Title>
-            <Typography.Paragraph type="secondary">{issue.canonical_event_summary || buildIssueImportanceSummary(issue)}</Typography.Paragraph>
+            <Typography.Paragraph className="si-issue-card-summary" type="secondary">
+              {issue.canonical_event_summary || buildIssueImportanceSummary(issue)}
+            </Typography.Paragraph>
           </div>
-        </Space>
-      </Flex>
-      <Row gutter={[10, 10]} className="si-card-metrics">
-        <Col xs={12} md={6}>
-          <MetricBlock label="Growth" value={growthUnavailableLabel()} />
-        </Col>
-        <Col xs={12} md={6}>
-          <MetricBlock label="Contents" value={formatCompact(issue.content_count)} />
-        </Col>
-        <Col xs={12} md={6}>
-          <MetricBlock label="Analyzed Comments" value="Unavailable" />
-        </Col>
-        <Col xs={12} md={6}>
-          <MetricBlock label="Updated" value={timeAgo(issue.last_seen_at)} />
-        </Col>
-      </Row>
-      <Flex className="si-issue-tags" gap={8} wrap>
-        <Tag icon={<EnvironmentOutlined />}>{issueLocation(issue)}</Tag>
-        {issueEntities(issue).slice(0, 3).map((entity) => (
-          <Tag key={entity}>{entity}</Tag>
-        ))}
-      </Flex>
+          <IssueListMetadata items={metadata} />
+          {visibleChips.length ? (
+            <Flex className="si-issue-tags" gap={8} wrap>
+              {visibleChips.map((chip) => (
+                <Tag
+                  key={`${chip.kind}-${chip.label}`}
+                  icon={chip.kind === "location" ? <EnvironmentOutlined /> : undefined}
+                >
+                  {chip.label}
+                </Tag>
+              ))}
+              {hiddenChipCount ? <Tag>+{hiddenChipCount}</Tag> : null}
+            </Flex>
+          ) : null}
+        </div>
+        <span className="si-issue-card-arrow" aria-hidden="true">
+          <ArrowRightOutlined />
+        </span>
+      </div>
     </List.Item>
   );
+}
+
+type IssueListMetadataItem = {
+  className?: string;
+  value: ReactNode;
+};
+
+function IssueListMetadata({ items }: { items: IssueListMetadataItem[] }) {
+  return (
+    <div className="si-issue-list-meta">
+      {items.map((item, index) => (
+        <span className={item.className} key={index}>
+          {item.value}
+        </span>
+      ))}
+    </div>
+  );
+}
+
+function buildIssueListMetadata(issue: SocialIssueListItem): IssueListMetadataItem[] {
+  const metadata: IssueListMetadataItem[] = [
+    { value: `${formatCompact(issue.content_count)} contents` },
+  ];
+  const growth = issueListGrowth(issue);
+  const analyzedCommentCount = issueAnalyzedCommentCount(issue);
+
+  if (growth) {
+    metadata.push(growth);
+  }
+  if (analyzedCommentCount !== null) {
+    metadata.push({ value: `${formatCompact(analyzedCommentCount)} comments analyzed` });
+  }
+  if (issue.last_seen_at) {
+    metadata.push({ value: timeAgo(issue.last_seen_at) });
+  }
+
+  return metadata;
+}
+
+function issueListGrowth(issue: SocialIssueListItem): IssueListMetadataItem | null {
+  let growthPercent: number | null = null;
+  if (issue.growth) {
+    growthPercent =
+      issue.growth.available && isFiniteNumber(issue.growth.growth_percent)
+        ? Number(issue.growth.growth_percent)
+        : null;
+  } else if (issue.metrics_calculated_at && isFiniteNumber(issue.growth_rate)) {
+    growthPercent = Number(issue.growth_rate) * 100;
+  }
+
+  if (growthPercent === null) {
+    return null;
+  }
+  const tone = growthPercent > 0 ? "up" : growthPercent < 0 ? "down" : "flat";
+  const sign = growthPercent > 0 ? "+" : "";
+  const arrow = growthPercent > 0 ? "↑" : growthPercent < 0 ? "↓" : "";
+
+  return {
+    className: `si-issue-growth-inline ${tone}`,
+    value: `${arrow} ${sign}${formatPercent(growthPercent)}`.trim(),
+  };
+}
+
+const issueTopicLabels: Record<string, string> = {
+  DISASTER: "Disaster",
+  ENTERTAINMENT_LIFEART_CULTURE: "Entertainment, Lifestyle & Culture",
+  ENVIRONMENT_DISASTER: "Environment & Disaster",
+  LAW_CRIME: "Law & Crime",
+  POLITICS_GOVERNMENT: "Politics & Government",
+  TECHNOLOGY_CYBER: "Technology & Cyber",
+};
+
+function formatIssueTopicLabel(value: string) {
+  const normalized = value.trim().toUpperCase();
+  return issueTopicLabels[normalized] ?? formatLabel(value);
+}
+
+function issueAnalyzedCommentCount(issue: SocialIssueListItem) {
+  const issueWithCommentMetrics = issue as SocialIssueListItem & {
+    analyzed_comment_count?: number | null;
+    analyzed_comments_count?: number | null;
+    comment_analyzed_count?: number | null;
+  };
+  const value =
+    issueWithCommentMetrics.analyzed_comment_count ??
+    issueWithCommentMetrics.analyzed_comments_count ??
+    issueWithCommentMetrics.comment_analyzed_count;
+
+  return isFiniteNumber(value) ? Number(value) : null;
+}
+
+function buildIssueListChips(issue: SocialIssueListItem) {
+  const chips: Array<{ kind: "location" | "entity"; label: string }> = [];
+  const location = issueLocation(issue);
+  if (isPublicIssueChip(location, "Location unavailable")) {
+    chips.push({ kind: "location", label: location });
+  }
+
+  issueEntities(issue).forEach((entity) => {
+    if (!isPublicIssueChip(entity, "Entity unavailable")) {
+      return;
+    }
+    const isDuplicate = chips.some((chip) => chip.label.toLowerCase() === entity.toLowerCase());
+    if (!isDuplicate) {
+      chips.push({ kind: "entity", label: entity });
+    }
+  });
+
+  return chips;
+}
+
+function isPublicIssueChip(value: string, unavailableLabel: string) {
+  const normalized = value.trim().toLowerCase();
+  return Boolean(normalized) && normalized !== unavailableLabel.toLowerCase();
+}
+
+function isFiniteNumber(value: number | string | null | undefined) {
+  if (value === null || value === undefined || value === "") {
+    return false;
+  }
+  return Number.isFinite(Number(value));
 }
 
 function IssueDrawer({
