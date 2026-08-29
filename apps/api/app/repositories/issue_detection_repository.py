@@ -1788,6 +1788,75 @@ def list_issue_merge_backfill_candidates(
     ]
 
 
+def list_issues_by_ids(*, issue_ids: list[int] | set[int] | tuple[int, ...]) -> list[dict[str, Any]]:
+    normalized_ids = sorted({int(issue_id) for issue_id in issue_ids if issue_id is not None})
+    if not normalized_ids:
+        return []
+    with db_connection() as connection:
+        with connection.cursor() as cursor:
+            cursor.execute(
+                """
+                select
+                    id,
+                    centroid_embedding,
+                    canonical_embedding,
+                    content_count,
+                    member_count,
+                    name,
+                    issue_scope,
+                    primary_topic,
+                    subtopic,
+                    event_type,
+                    main_entity,
+                    related_entities,
+                    location,
+                    primary_location,
+                    locations,
+                    event_date,
+                    event_start_date,
+                    event_end_date,
+                    canonical_event_summary,
+                    first_seen_at,
+                    last_seen_at,
+                    status
+                from social_issues
+                where id = any(%s)
+                  and status in ('ACTIVE', 'COOLING_DOWN')
+                  and centroid_embedding is not null
+                order by primary_topic asc, subtopic asc nulls last, last_seen_at desc, id desc
+                """,
+                (normalized_ids,),
+            )
+            rows = cursor.fetchall()
+    return [
+        {
+            "id": int(row[0]),
+            "centroid_embedding": list(row[1]),
+            "canonical_embedding": list(row[2]) if row[2] is not None else list(row[1]),
+            "content_count": int(row[3] or 0),
+            "member_count": int(row[4] or row[3] or 0),
+            "issue_name": row[5],
+            "issue_scope": row[6],
+            "primary_topic": row[7],
+            "subtopic": row[8],
+            "event_type": row[9],
+            "main_entity": row[10],
+            "related_entities": row[11] or [],
+            "location": row[12],
+            "primary_location": row[13],
+            "locations": row[14] or [],
+            "event_date": row[15],
+            "event_start_date": row[16],
+            "event_end_date": row[17],
+            "canonical_event_summary": row[18],
+            "first_seen_at": row[19],
+            "last_seen_at": row[20],
+            "status": row[21],
+        }
+        for row in rows
+    ]
+
+
 def merge_issues(
     *,
     survivor_issue_id: int,

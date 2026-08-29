@@ -46,6 +46,7 @@ from app.features.issue_detection.service import (
     _classify_issue_growth,
     _evaluate_issue_merge_pair,
     _merge_llm_issue_payload,
+    _reconcile_new_issues_with_preexisting,
     _is_closed_issue_reopen_match,
     _is_existing_issue_match_assignable,
     _refine_candidate_clusters,
@@ -1644,6 +1645,91 @@ class IssueDetectionMathTests(unittest.TestCase):
             & set(decision["conflict_reasons"])
         )
 
+    def test_issue_merge_rejects_clearly_separated_dated_specific_events(self) -> None:
+        left = _specific_event_issue(
+            931,
+            issue_name="Sidang Tahunan MPR 2026 pidato kenegaraan Prabowo",
+            canonical_event_summary="Sidang Tahunan MPR dan pidato kenegaraan Prabowo di Kompleks Parlemen.",
+            event_type="sidang tahunan MPR",
+            main_entity="Prabowo",
+            location="Jakarta",
+            event_date="2026-08-14",
+            related_entities=["MPR", "DPR"],
+        )
+        right = _specific_event_issue(
+            932,
+            issue_name="Demonstrasi di Gedung DPR Jakarta",
+            canonical_event_summary="Massa aksi menggelar demonstrasi di Gedung DPR Jakarta.",
+            event_type="demonstrasi DPR",
+            main_entity="massa aksi",
+            location="Jakarta",
+            event_date="2026-08-27",
+            related_entities=["DPR", "Satpol PP"],
+        )
+
+        decision = _issue_merge_decision(left, right)
+
+        self.assertEqual(decision["decision"], "DO_NOT_MERGE")
+        self.assertIn("specific_event_temporal_mismatch", decision["conflict_reasons"])
+        self.assertNotIn("event_date", decision["shared_case_anchors"])
+
+    def test_issue_merge_allows_same_specific_event_with_different_angle_same_date(self) -> None:
+        left = _specific_event_issue(
+            941,
+            issue_name="Sidang Tahunan MPR 2026 pidato kenegaraan Prabowo",
+            canonical_event_summary="Prabowo menyampaikan pidato kenegaraan dalam Sidang Tahunan MPR.",
+            event_type="Sidang Tahunan MPR",
+            main_entity="Prabowo",
+            location="Kompleks Parlemen Senayan Jakarta",
+            event_date="2026-08-14",
+            related_entities=["MPR", "DPR"],
+        )
+        right = _specific_event_issue(
+            942,
+            issue_name="Jokowi memberi jempol setelah pidato Prabowo",
+            canonical_event_summary="Jokowi memberi jempol setelah pidato Prabowo dalam Sidang Tahunan MPR.",
+            event_type="Sidang Tahunan MPR",
+            main_entity="Jokowi",
+            location="Kompleks Parlemen Senayan Jakarta",
+            event_date="2026-08-14",
+            related_entities=["Prabowo", "MPR"],
+        )
+
+        decision = _issue_merge_decision(left, right)
+
+        self.assertIn(decision["decision"], {"AUTO_MERGE", "MERGE_CANDIDATE"})
+        self.assertIn("event_date", decision["shared_case_anchors"])
+        self.assertNotIn("specific_event_temporal_mismatch", decision["conflict_reasons"])
+
+    def test_issue_merge_allows_specific_event_range_overlap(self) -> None:
+        left = {
+            **_specific_event_issue(
+                951,
+                issue_name="Muktamar organisasi nasional 2026",
+                canonical_event_summary="Muktamar berlangsung pada 27-28 Agustus 2026.",
+                event_type="muktamar",
+                main_entity="organisasi nasional",
+                location="Jakarta",
+                event_date="2026-08-27",
+            ),
+            "event_start_date": "2026-08-27",
+            "event_end_date": "2026-08-28",
+        }
+        right = _specific_event_issue(
+            952,
+            issue_name="Update Muktamar organisasi nasional",
+            canonical_event_summary="Update Muktamar pada hari kedua di Jakarta.",
+            event_type="muktamar",
+            main_entity="organisasi nasional",
+            location="Jakarta",
+            event_date="2026-08-28",
+        )
+
+        decision = _issue_merge_decision(left, right)
+
+        self.assertNotIn("specific_event_temporal_mismatch", decision["conflict_reasons"])
+        self.assertIn(decision["decision"], {"AUTO_MERGE", "MERGE_CANDIDATE"})
+
     def test_merge_llm_payload_contains_only_factual_issue_metadata(self) -> None:
         payload = _merge_llm_issue_payload(_paskibraka_issue(921))
 
@@ -2033,6 +2119,65 @@ class IssueDetectionMathTests(unittest.TestCase):
 
         self.assertEqual(merged, 0)
         self.assertEqual(candidates.call_args.kwargs["window_days"], 90)
+
+    @patch("app.features.issue_detection.service.merge_issues")
+    @patch("app.features.issue_detection.service._validate_ambiguous_merge_with_llm")
+    @patch("app.features.issue_detection.service._issue_merge_decision", return_value=_merge_decision_payload("AUTO_MERGE"))
+    @patch("app.features.issue_detection.service.has_do_not_merge_history", return_value=False)
+    @patch("app.features.issue_detection.service.list_issues_by_ids")
+    def test_reconcile_new_issues_with_preexisting_never_compares_new_to_new(
+        self,
+        list_issues,
+        _history,
+        _merge_decision,
+        validator,
+        merge_issues_mock,
+    ) -> None:
+        preexisting = {**_raja_juli_issue(issue_id=100), "status": "ACTIVE", "member_count": 10}
+        new_a = {**_raja_juli_issue(issue_id=210), "status": "ACTIVE", "member_count": 2}
+        new_b = {**_raja_juli_issue(issue_id=211), "status": "ACTIVE", "member_count": 2}
+        list_issues.side_effect = [
+            [preexisting, new_a, new_b],
+            [preexisting],
+            [preexisting],
+        ]
+
+        merged = _reconcile_new_issues_with_preexisting(
+            new_issue_ids=[210, 211],
+            preexisting_issue_ids={100},
+            llm_client=None,
+            job_id="job-1",
+        )
+
+        self.assertEqual(merged, 2)
+        called_pairs = [
+            (call.args[0]["id"], call.args[1]["id"])
+            for call in _merge_decision.call_args_list
+        ]
+        self.assertEqual(called_pairs, [(210, 100), (211, 100)])
+        self.assertEqual(merge_issues_mock.call_count, 2)
+        self.assertTrue(
+            all(call.kwargs["survivor_issue_id"] == 100 for call in merge_issues_mock.call_args_list)
+        )
+        self.assertEqual(
+            [call.kwargs["source_issue_id"] for call in merge_issues_mock.call_args_list],
+            [210, 211],
+        )
+        validator.assert_not_called()
+
+    @patch("app.features.issue_detection.service.list_merge_candidate_issues")
+    def test_detect_and_merge_existing_issues_filters_to_preexisting_snapshot(self, list_candidates) -> None:
+        list_candidates.return_value = [
+            _raja_juli_issue(issue_id=100),
+            _raja_juli_issue(issue_id=210),
+            _raja_juli_issue(issue_id=211),
+        ]
+
+        with patch("app.features.issue_detection.service.has_do_not_merge_history", return_value=False) as history:
+            merged = detect_and_merge_existing_issues(eligible_issue_ids={100})
+
+        self.assertEqual(merged, 0)
+        history.assert_not_called()
 
     @patch("app.features.issue_detection.service.merge_issues")
     @patch("app.features.issue_detection.service.record_issue_merge_decision")
@@ -3684,6 +3829,101 @@ class IssueDetectionServiceTests(unittest.TestCase):
             assignment_version=settings.issue_detection_assignment_version,
         )
 
+    @patch("app.features.issue_detection.service.create_issue", return_value=777)
+    @patch("app.features.issue_detection.service.refresh_issue_metadata")
+    @patch(
+        "app.features.issue_detection.service.apply_issue_assignment_results",
+        return_value={"assigned": 3, "low_confidence": 0, "pending": 0},
+    )
+    @patch("app.features.issue_detection.service.list_recent_closed_issues", return_value=[])
+    @patch("app.features.issue_detection.service.list_active_issues")
+    @patch("app.features.issue_detection.service._encode_texts", return_value=[[1.0, 0.0]])
+    @patch("app.features.issue_detection.service._generate_issue_metadata_with_retries")
+    def test_generate_cluster_create_first_mode_does_not_reuse_existing_issue(
+        self,
+        generate_metadata,
+        _encode,
+        list_active_issues,
+        list_recent_closed,
+        apply_results,
+        refresh_metadata,
+        create_issue_mock,
+    ) -> None:
+        cluster = IssueCluster(
+            cluster_id="cluster-gempa-ntt",
+            primary_topic="DISASTER",
+            subtopic="EARTHQUAKE",
+            members=[
+                {
+                    "id": 1,
+                    "caption_clean": "BMKG memperbarui informasi gempa M 7,7 di NTT.",
+                    "embedding": [1.0, 0.0],
+                    "main_entity": "BMKG",
+                    "location": "NTT",
+                    "event_date": "2026-08-15",
+                },
+                {
+                    "id": 2,
+                    "caption_clean": "BNPB mengevakuasi warga setelah gempa magnitudo 7,7 di NTT.",
+                    "embedding": [1.0, 0.0],
+                    "main_entity": "BNPB",
+                    "location": "NTT",
+                    "event_date": "2026-08-15",
+                },
+                {
+                    "id": 3,
+                    "caption_clean": "Update gempa M7,7 NTT.",
+                    "embedding": [1.0, 0.0],
+                    "main_entity": "BMKG",
+                    "location": "NTT",
+                    "event_date": "2026-08-15",
+                },
+            ],
+            centroid=[1.0, 0.0],
+            cohesion=1.0,
+        )
+        generate_metadata.return_value = {
+            "issue_name": "Dampak gempa M 7,7 NTT",
+            "issue_scope": "ONGOING_CASE",
+            "is_valid_issue": True,
+            "is_single_event": False,
+            "event_type": "gempa bumi",
+            "main_entity": "BNPB",
+            "location": "NTT",
+            "event_date": "2026-08-15",
+            "canonical_event_summary": "Kerusakan dan evakuasi warga setelah gempa M 7,7 di NTT.",
+        }
+        list_active_issues.return_value = [
+            _earthquake_issue(
+                issue_id=601,
+                issue_name="Gempa M 7,7 NTT dan peringatan tsunami BMKG",
+                canonical_event_summary="BMKG menerbitkan peringatan tsunami setelah gempa M 7,7 di NTT.",
+            )
+        ]
+        created_issue_ids: list[int] = []
+
+        result = _generate_issues_from_clusters(
+            payload=IssueDetectionRunRequest(batch_size=10),
+            clusters=[cluster],
+            response_step="generate_issues",
+            llm_client=MagicMock(),
+            job_id=None,
+            allow_existing_issue_reuse=False,
+            created_issue_ids=created_issue_ids,
+        )
+
+        self.assertEqual(result.issues_created, 1)
+        self.assertEqual(created_issue_ids, [777])
+        create_issue_mock.assert_called_once()
+        self.assertEqual(apply_results.call_args.kwargs["issue_id"], 777)
+        list_active_issues.assert_not_called()
+        list_recent_closed.assert_not_called()
+        refresh_metadata.assert_called_once_with(
+            issue_id=777,
+            assignment_version=settings.issue_detection_assignment_version,
+            canonical_embedding=[1.0, 0.0],
+        )
+
     @patch("app.features.issue_detection.service.record_cluster_assignment_decision")
     @patch("app.features.issue_detection.service.create_issue")
     @patch("app.features.issue_detection.service.reopen_closed_issue")
@@ -4271,7 +4511,16 @@ class IssueDetectionServiceTests(unittest.TestCase):
         ) as replace, patch(
             "app.features.issue_detection.service._generate_issues_from_clusters",
             return_value=SimpleNamespace(step="generate_issues", clusters=1),
-        ) as generate:
+        ) as generate, patch(
+            "app.features.issue_detection.service._capture_preexisting_issue_ids",
+            return_value=set(),
+        ), patch(
+            "app.features.issue_detection.service.detect_and_merge_existing_issues",
+            return_value=0,
+        ), patch(
+            "app.features.issue_detection.service._reconcile_new_issues_with_preexisting",
+            return_value=0,
+        ):
             result = generate_issues(IssueDetectionRunRequest(batch_size=10), llm_client=MagicMock())
 
         self.assertEqual(result.clusters, 1)
@@ -4283,6 +4532,7 @@ class IssueDetectionServiceTests(unittest.TestCase):
         )
         generate.assert_called_once()
         self.assertEqual(generate.call_args.kwargs["clusters"], [refined])
+        self.assertFalse(generate.call_args.kwargs["allow_existing_issue_reuse"])
 
     @patch("app.features.issue_detection.service.assign_content_to_issue")
     @patch(
@@ -4929,7 +5179,14 @@ class IssueDetectionServiceTests(unittest.TestCase):
             },
         ]
 
-        result = generate_issues(IssueDetectionRunRequest(batch_size=10))
+        with patch("app.features.issue_detection.service._capture_preexisting_issue_ids", return_value=set()), patch(
+            "app.features.issue_detection.service.detect_and_merge_existing_issues",
+            return_value=0,
+        ), patch(
+            "app.features.issue_detection.service._reconcile_new_issues_with_preexisting",
+            return_value=0,
+        ):
+            result = generate_issues(IssueDetectionRunRequest(batch_size=10))
 
         self.assertEqual(result.issues_created, 1)
         self.assertEqual(result.failed, 3)
