@@ -2,7 +2,7 @@ import json
 import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import Mock, patch
+from unittest.mock import MagicMock, Mock, patch
 
 from app.features.comment_enrichment.emotion import (
     EmotionResult,
@@ -25,6 +25,10 @@ from app.features.comment_enrichment.service import (
     run_comment_enrichment,
 )
 from app.features.pipeline.schemas import PipelineStageProgress
+from app.repositories.comment_enrichment_repository import (
+    PROCESSING_STALE_INTERVAL,
+    claim_comment_enrichment_candidates,
+)
 from app.services.pipeline.helpers import stage6_progress
 
 
@@ -133,6 +137,38 @@ class CommentEnrichmentProviderTests(unittest.TestCase):
             "app.features.comment_enrichment.service.settings.comment_enrich_emotion_enabled", False
         ), patch("app.features.comment_enrichment.service.settings.comment_enrich_embedding_enabled", True):
             self.assertEqual(default_comment_enrichment_steps(), ["sentiment", "embedding"])
+
+
+class CommentEnrichmentRepositoryTests(unittest.TestCase):
+    @patch("app.repositories.comment_enrichment_repository.db_connection")
+    def test_claim_candidates_prioritizes_newest_parent_content(self, db_connection) -> None:
+        connection = MagicMock()
+        cursor = MagicMock()
+        db_connection.return_value.__enter__.return_value = connection
+        connection.cursor.return_value.__enter__.return_value = cursor
+        cursor.fetchall.return_value = []
+
+        candidates = claim_comment_enrichment_candidates(
+            platform="instagram",
+            steps=["sentiment"],
+            limit=30,
+        )
+
+        query, params = cursor.execute.call_args.args
+        normalized = query.lower()
+        self.assertEqual(candidates, [])
+        self.assertIn("from social_comments c", normalized)
+        self.assertIn("join social_contents content", normalized)
+        self.assertIn("content.id = c.content_id", normalized)
+        self.assertIn("content.platform = c.platform", normalized)
+        self.assertIn(
+            "order by coalesce(content.published_at, content.created_at) desc nulls last",
+            normalized,
+        )
+        self.assertIn("content.id desc", normalized)
+        self.assertIn("c.commented_at asc nulls last", normalized)
+        self.assertIn("c.id asc", normalized)
+        self.assertEqual(params, ("instagram", PROCESSING_STALE_INTERVAL, 30))
 
 
 class CommentEnrichmentServiceLifecycleTests(unittest.TestCase):
