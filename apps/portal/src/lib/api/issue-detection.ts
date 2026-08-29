@@ -8,6 +8,7 @@ export type SocialIssueListQuery = {
   page_size?: number;
   platform: PlatformName;
   rapid_growth?: boolean;
+  search?: string;
   sort?: IssueSort;
   status?: IssueLifecycleFilter;
 };
@@ -31,6 +32,9 @@ export function listSocialIssues(
   }
   if (query.rapid_growth) {
     params.set("rapid_growth", "true");
+  }
+  if (query.search?.trim()) {
+    params.set("search", query.search.trim());
   }
   return request<SocialIssueListResponse>(
     `/portal/issues?${params.toString()}`,

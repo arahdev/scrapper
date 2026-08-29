@@ -58,6 +58,7 @@ export function listSocialIssues(
   limit = 100,
   sort: IssueSort = "recommended",
   includeHistory = true,
+  search?: string,
 ) {
   const params = new URLSearchParams({
     platform,
@@ -65,6 +66,9 @@ export function listSocialIssues(
     sort,
     include_history: String(includeHistory),
   });
+  if (search?.trim()) {
+    params.set("search", search.trim());
+  }
   return request<SocialIssueListResponse>(
     `/issue-detection/issues?${params.toString()}`,
   );

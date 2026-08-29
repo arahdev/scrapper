@@ -8,6 +8,7 @@ import {
   Drawer,
   Empty,
   Flex,
+  Input,
   List,
   Pagination,
   Row,
@@ -1089,6 +1090,8 @@ function IssuesPage({
   const [quickFilter, setQuickFilter] = useState<IssueQuickFilter>("all");
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(10);
+  const [issueSearch, setIssueSearch] = useState(query.search);
+  const [appliedIssueSearch, setAppliedIssueSearch] = useState(query.search.trim());
   const [issues, setIssues] = useState<SocialIssueListItem[]>([]);
   const [totalItems, setTotalItems] = useState(0);
   const [loading, setLoading] = useState(false);
@@ -1101,6 +1104,13 @@ function IssuesPage({
     setPage(1);
     setAppliedScopeKey(issueScopeKey);
   }, [issueScopeKey]);
+
+  useEffect(() => {
+    const normalizedSearch = query.search.trim();
+    setIssueSearch(query.search);
+    setAppliedIssueSearch(normalizedSearch);
+    setPage(1);
+  }, [query.search]);
 
   useEffect(() => {
     if (appliedScopeKey !== issueScopeKey) {
@@ -1116,6 +1126,7 @@ function IssuesPage({
       page_size: pageSize,
       platform: portalData.platform,
       rapid_growth: quickFilter === "rapid_growth" ? true : undefined,
+      search: appliedIssueSearch || undefined,
       sort: "recommended",
       status: quickFilterStatus(quickFilter),
     })
@@ -1140,11 +1151,17 @@ function IssuesPage({
     return () => {
       cancelled = true;
     };
-  }, [appliedScopeKey, dateWindow.dateFrom, dateWindow.dateTo, issueScopeKey, page, pageSize, portalData.platform, quickFilter]);
+  }, [appliedIssueSearch, appliedScopeKey, dateWindow.dateFrom, dateWindow.dateTo, issueScopeKey, page, pageSize, portalData.platform, quickFilter]);
 
   const onPageChange = (nextPage: number, nextPageSize: number) => {
     setPageSize(nextPageSize);
     setPage(nextPageSize === pageSize ? nextPage : 1);
+  };
+  const applyIssueSearch = (value: string) => {
+    const normalizedSearch = value.trim();
+    setIssueSearch(value);
+    setAppliedIssueSearch(normalizedSearch);
+    setPage(1);
   };
 
   return (
@@ -1155,20 +1172,35 @@ function IssuesPage({
             <Typography.Title level={3}>Issue mana yang perlu diperhatikan?</Typography.Title>
             <Typography.Text type="secondary">Public issue list hides ML diagnostics and focuses on decision context.</Typography.Text>
           </div>
-          <Flex className="si-quick-filter-bar" gap={8} wrap>
-            {quickFilters.map((filter) => (
-              <Button
-                key={filter.value}
-                size="small"
-                type={quickFilter === filter.value ? "primary" : "default"}
-                onClick={() => {
-                  setQuickFilter(filter.value);
-                  setPage(1);
-                }}
-              >
-                {filter.label}
-              </Button>
-            ))}
+          <Flex align="center" gap={10} wrap>
+            <Input.Search
+              allowClear
+              placeholder="Search issues"
+              style={{ width: 280 }}
+              value={issueSearch}
+              onChange={(event) => {
+                setIssueSearch(event.target.value);
+                if (!event.target.value && appliedIssueSearch) {
+                  applyIssueSearch("");
+                }
+              }}
+              onSearch={applyIssueSearch}
+            />
+            <Flex className="si-quick-filter-bar" gap={8} wrap>
+              {quickFilters.map((filter) => (
+                <Button
+                  key={filter.value}
+                  size="small"
+                  type={quickFilter === filter.value ? "primary" : "default"}
+                  onClick={() => {
+                    setQuickFilter(filter.value);
+                    setPage(1);
+                  }}
+                >
+                  {filter.label}
+                </Button>
+              ))}
+            </Flex>
           </Flex>
         </Flex>
       </Card>
@@ -1178,7 +1210,14 @@ function IssuesPage({
         className="si-issue-page-list"
         dataSource={issues}
         loading={loading}
-        locale={{ emptyText: <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="No issues found." /> }}
+        locale={{
+          emptyText: (
+            <Empty
+              image={Empty.PRESENTED_IMAGE_SIMPLE}
+              description={appliedIssueSearch ? `No issues match "${appliedIssueSearch}".` : "No issues found."}
+            />
+          ),
+        }}
         renderItem={(issue) => (
           <IssueListCard
             issue={issue}

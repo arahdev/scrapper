@@ -450,6 +450,7 @@ def list_social_issues(
     date_from: date | None = None,
     date_to: date | None = None,
     primary_topic: str | None = None,
+    search: str | None = None,
 ) -> list[dict[str, Any]]:
     safe_limit = max(1, min(limit, 500))
     safe_offset = max(0, offset)
@@ -462,6 +463,7 @@ def list_social_issues(
         date_from=date_from,
         date_to=date_to,
         primary_topic=primary_topic,
+        search=search,
     )
     order_by = _issue_metrics_order_by(sort)
     with db_connection() as connection:
@@ -567,6 +569,7 @@ def count_social_issues(
     date_from: date | None = None,
     date_to: date | None = None,
     primary_topic: str | None = None,
+    search: str | None = None,
 ) -> int:
     where_sql, where_params = _social_issue_list_where(
         platform=platform,
@@ -577,6 +580,7 @@ def count_social_issues(
         date_from=date_from,
         date_to=date_to,
         primary_topic=primary_topic,
+        search=search,
     )
     with db_connection() as connection:
         with connection.cursor() as cursor:
@@ -610,6 +614,7 @@ def _social_issue_list_where(
     date_from: date | None,
     date_to: date | None,
     primary_topic: str | None,
+    search: str | None,
 ) -> tuple[str, list[Any]]:
     clauses: list[str] = []
     params: list[Any] = []
@@ -629,6 +634,26 @@ def _social_issue_list_where(
     if normalized_topic:
         clauses.append("si.primary_topic = %s")
         params.append(normalized_topic)
+
+    normalized_search = str(search or "").strip()
+    if normalized_search:
+        keyword = f"%{normalized_search}%"
+        clauses.append(
+            """
+            (
+                si.name ilike %s
+                or si.canonical_event_summary ilike %s
+                or si.primary_topic ilike %s
+                or si.subtopic ilike %s
+                or si.main_entity ilike %s
+                or si.location ilike %s
+                or si.primary_location ilike %s
+                or si.related_entities::text ilike %s
+                or si.locations::text ilike %s
+            )
+            """
+        )
+        params.extend([keyword, keyword, keyword, keyword, keyword, keyword, keyword, keyword, keyword])
 
     clauses.append(
         """

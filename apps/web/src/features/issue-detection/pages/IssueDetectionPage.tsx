@@ -10,7 +10,7 @@ import {
   PlayCircleOutlined,
   ReloadOutlined,
 } from "@ant-design/icons";
-import { Alert, Button, Card, Checkbox, Col, Collapse, Descriptions, Drawer, Flex, Form, InputNumber, Modal, Row, Space, Table, Tabs, Tag, Typography } from "antd";
+import { Alert, Button, Card, Checkbox, Col, Collapse, Descriptions, Drawer, Flex, Form, Input, InputNumber, Modal, Row, Space, Table, Tabs, Tag, Typography } from "antd";
 import type { ColumnsType } from "antd/es/table";
 import ReactECharts from "echarts-for-react";
 
@@ -231,6 +231,8 @@ export default function IssueDetectionPage({
   const [jobs, setJobs] = useState<IssueDetectionJob[]>([]);
   const [mergeHistory, setMergeHistory] = useState<IssueMergeHistoryItem[]>([]);
   const [issues, setIssues] = useState<SocialIssueListItem[]>([]);
+  const [issueSearch, setIssueSearch] = useState("");
+  const [appliedIssueSearch, setAppliedIssueSearch] = useState("");
   const [issuesLoading, setIssuesLoading] = useState(false);
   const [mergeHistoryLoading, setMergeHistoryLoading] = useState(false);
   const [clusterPreview, setClusterPreview] = useState<PendingClusterPreview | null>(null);
@@ -1065,16 +1067,23 @@ export default function IssueDetectionPage({
     }
   }
 
-  async function refreshIssues() {
+  async function refreshIssues(search = appliedIssueSearch) {
     setIssuesLoading(true);
     try {
-      const response = await listSocialIssues(activePlatform, 100);
+      const response = await listSocialIssues(activePlatform, 100, "recommended", true, search);
       setIssues(response.items);
     } catch {
       // Keep pipeline controls usable if issue list is unavailable.
     } finally {
       setIssuesLoading(false);
     }
+  }
+
+  function applyIssueSearch(value: string) {
+    const normalized = value.trim();
+    setIssueSearch(value);
+    setAppliedIssueSearch(normalized);
+    void refreshIssues(normalized);
   }
 
   async function refreshClusterPreview() {
@@ -1635,9 +1644,24 @@ export default function IssueDetectionPage({
                 className="panel-card"
                 title="Detected Issues"
                 extra={
-                  <Button icon={<ReloadOutlined />} loading={issuesLoading} onClick={() => void refreshIssues()}>
-                    Refresh Issues
-                  </Button>
+                  <Space wrap>
+                    <Input.Search
+                      allowClear
+                      placeholder="Search issues"
+                      style={{ width: 280 }}
+                      value={issueSearch}
+                      onChange={(event) => {
+                        setIssueSearch(event.target.value);
+                        if (!event.target.value && appliedIssueSearch) {
+                          applyIssueSearch("");
+                        }
+                      }}
+                      onSearch={applyIssueSearch}
+                    />
+                    <Button icon={<ReloadOutlined />} loading={issuesLoading} onClick={() => void refreshIssues()}>
+                      Refresh Issues
+                    </Button>
+                  </Space>
                 }
               >
                 <Table

@@ -1,4 +1,4 @@
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Query
 
 from app.config import settings
 from app.features.issue_detection.schemas import (
@@ -131,6 +131,7 @@ def get_issue_detection_issues(
     limit: int = 100,
     sort: IssueSort = "recommended",
     include_history: bool = True,
+    search: str | None = Query(default=None, max_length=120),
 ):
     safe_limit = max(1, min(limit, 500))
     return success_response(
@@ -144,6 +145,7 @@ def get_issue_detection_issues(
                     sort=sort,
                     include_history=include_history,
                     include_debug_scores=True,
+                    search=search,
                 )
             ]
         )

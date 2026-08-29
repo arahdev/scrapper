@@ -182,12 +182,14 @@ def list_issues(
     date_from = None
     date_to = None
     primary_topic = None
+    search = None
     if query is not None:
         filters = analytics_service.resolve_filters(_analytics_query(query))
         resolved_platform = _selected_platform(query.platform, filters.platform)
         date_from = filters.date_from
         date_to = filters.date_to
         primary_topic = filters.topic
+        search = filters.search
 
     rows = issue_service.list_issue_summaries(
         platform=resolved_platform,
@@ -202,6 +204,7 @@ def list_issues(
         date_from=date_from,
         date_to=date_to,
         primary_topic=primary_topic,
+        search=search,
     )
     normalized_page_size = max(1, min(page_size if page_size is not None else limit, 500))
     should_count_total = page_size is not None or page > 1
@@ -216,6 +219,7 @@ def list_issues(
             date_from=date_from,
             date_to=date_to,
             primary_topic=primary_topic,
+            search=search,
         )
         if should_count_total
         else {
