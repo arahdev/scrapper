@@ -2,8 +2,10 @@ import { useEffect, useMemo, useState } from "react";
 import { Spin } from "antd";
 
 import AnalyticsPortal from "./features/analytics/pages/AnalyticsPortal";
+import AuthChallengePage from "./features/auth/pages/AuthChallengePage";
 import LoginPage from "./features/auth/pages/LoginPage";
 import LandingPage from "./features/landing/pages/LandingPage";
+import SocialIntelligenceIcon from "./app/SocialIntelligenceIcon";
 import { usePortalSession } from "./features/auth/hooks/usePortalSession";
 
 function currentPath() {
@@ -45,10 +47,10 @@ export default function App() {
     if (session.status === "loading") {
       return;
     }
-    if (path === "/login" && session.user) {
+    if (path === "/login" && session.status === "authenticated" && session.user) {
       navigate("/analytics", { replace: true });
     }
-    if (isAnalyticsPath(path) && !session.user) {
+    if (isAnalyticsPath(path) && session.status === "unauthenticated" && !session.user) {
       navigate("/login", { replace: true });
     }
   }, [navigate, path, session.status, session.user]);
@@ -56,9 +58,39 @@ export default function App() {
   if (session.status === "loading") {
     return (
       <main className="portal-loading">
-        <span className="brand-mark">m</span>
+        <span className="brand-mark">
+          <SocialIntelligenceIcon title="Memuat Social Intelligence Portal" />
+        </span>
         <Spin />
       </main>
+    );
+  }
+
+  if (session.status === "totp_setup") {
+    return (
+      <AuthChallengePage
+        error={session.error}
+        mode="setup"
+        navigate={navigate}
+        userEmail={session.twoFactorUser?.email ?? null}
+        onCancel={() => void session.signOut()}
+        onLoadSetup={session.loadTwoFactorSetup}
+        onVerify={session.completeTwoFactorSetup}
+      />
+    );
+  }
+
+  if (session.status === "totp_verification") {
+    return (
+      <AuthChallengePage
+        error={session.error}
+        mode="verify"
+        navigate={navigate}
+        userEmail={session.twoFactorUser?.email ?? null}
+        onCancel={() => void session.signOut()}
+        onLoadSetup={session.loadTwoFactorSetup}
+        onVerify={session.completeTwoFactorVerification}
+      />
     );
   }
 
@@ -67,7 +99,14 @@ export default function App() {
   }
 
   if (path === "/login" && !session.user) {
-    return <LoginPage error={session.error} navigate={navigate} onGoogleCredential={session.signInWithGoogle} />;
+    return (
+      <LoginPage
+        error={session.error}
+        navigate={navigate}
+        onEmailPassword={session.signInWithEmailPassword}
+        onGoogleCredential={session.signInWithGoogle}
+      />
+    );
   }
 
   return <LandingPage isAuthenticated={Boolean(session.user)} navigate={navigate} />;

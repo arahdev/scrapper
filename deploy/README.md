@@ -104,7 +104,9 @@ Scaling notes:
 Security notes:
 
 - `AUTH_JWT_SECRET` must be replaced before the API starts. Placeholder secrets now fail fast at startup.
-- `API_CORS_ALLOWED_ORIGINS` must list explicit frontend origins. Wildcard `*` is rejected.
+- `TOTP_ENCRYPTION_KEY` must be set to a stable random secret before running TOTP setup or migration. Do not rotate it casually because existing Authenticator enrollments depend on it.
+- Generate `TOTP_ENCRYPTION_KEY` with `openssl rand -base64 32`, then store that exact value in the runtime env.
+- `API_CORS_ALLOWED_ORIGINS` must list explicit frontend origins, including `https://app.socialintelligence.my.id` for the operational frontend. Wildcard `*` is rejected.
 - Google Sign-In requires `GOOGLE_OAUTH_CLIENT_ID` on both `api` and `portal`.
 - Access and refresh tokens are issued via `HttpOnly` cookie settings controlled by `AUTH_ACCESS_COOKIE_*` and `AUTH_REFRESH_COOKIE_*`.
 - Login throttling is controlled by `AUTH_LOGIN_MAX_FAILURES`, `AUTH_LOGIN_WINDOW_MINUTES`, and `AUTH_LOGIN_LOCKOUT_MINUTES`.

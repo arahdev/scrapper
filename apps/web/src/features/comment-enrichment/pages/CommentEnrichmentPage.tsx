@@ -320,7 +320,7 @@ export default function CommentEnrichmentPage({
                 <Row gutter={[16, 16]}>
                   <Col xs={24} sm={8}>
                     <Form.Item label="Max Items" style={{ marginBottom: 0 }}>
-                      <InputNumber min={1} max={5000} value={maxItems} onChange={(value) => setMaxItems(value || 1)} style={{ width: "100%" }} />
+                      <InputNumber min={1} max={10000} value={maxItems} onChange={(value) => setMaxItems(value || 1)} style={{ width: "100%" }} />
                     </Form.Item>
                   </Col>
                   <Col xs={24} sm={16}>

@@ -11,6 +11,7 @@ from app.features.pipeline.schemas import (
     PipelineStage4Progress,
     PipelineStage5Progress,
     PipelineStage6Progress,
+    PipelineStage7Progress,
     PipelineStageProgress,
 )
 from app.features.targets.schemas import SocialTargetAccountResponse
@@ -164,4 +165,19 @@ def stage6_progress(
         progress_percentage=progress_percentage,
         current_step=current_step,
         run_mode=run_mode,
+    )
+
+
+def stage7_progress(
+    *,
+    processed_issues: int | None = None,
+    skipped: int | None = None,
+    failed: int | None = None,
+    metrics_calculated_at: datetime | None = None,
+):
+    return PipelineStage7Progress(
+        processed_issues=processed_issues,
+        skipped=skipped,
+        failed=failed,
+        metrics_calculated_at=metrics_calculated_at,
     )

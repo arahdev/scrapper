@@ -132,6 +132,13 @@ class PipelineStage6Progress(BaseModel):
     run_mode: str | None = None
 
 
+class PipelineStage7Progress(BaseModel):
+    processed_issues: int | None = None
+    skipped: int | None = None
+    failed: int | None = None
+    metrics_calculated_at: datetime | None = None
+
+
 class PipelineStageProgress(BaseModel):
     job_1: PipelineStage1Progress | None = None
     job_2: PipelineStage2Progress | None = None
@@ -139,6 +146,7 @@ class PipelineStageProgress(BaseModel):
     job_4: PipelineStage4Progress | None = None
     job_5: PipelineStage5Progress | None = None
     job_6: PipelineStage6Progress | None = None
+    job_7: PipelineStage7Progress | None = None
 
 
 class PipelineExecutionSummary(BaseModel):

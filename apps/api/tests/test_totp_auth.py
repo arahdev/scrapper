@@ -1,10 +1,12 @@
 import os
+import json
 from datetime import UTC, datetime, timedelta
 import unittest
 from unittest.mock import patch
 from uuid import UUID, uuid4
 
 os.environ.setdefault("AUTH_JWT_SECRET", "test-suite-secret-0123456789abcdef")
+os.environ.setdefault("TOTP_ENCRYPTION_KEY", "test-suite-totp-encryption-key-0123456789abcdef")
 os.environ.setdefault("API_CORS_ALLOWED_ORIGINS", "http://localhost:5173")
 
 from fastapi import HTTPException
@@ -92,21 +94,48 @@ class TotpAuthTests(unittest.TestCase):
         self.assertIsInstance(response, AuthTwoFactorRequiredResponse)
         self.assertEqual(response.challenge, "verify")
 
-    def test_setup_totp_first_time_generates_encrypted_secret_and_qr_uri(self) -> None:
+    def test_setup_totp_first_time_generates_encrypted_secret_and_qr_code(self) -> None:
         user = _admin_user(totp_enabled=False)
 
         with patch(
             "app.features.auth.service.user_repository.get_user_totp_state",
             return_value=_totp_state(user, encrypted_secret=None, enabled=False),
+        ), patch(
+            "app.features.auth.service.build_totp_qr_code_data_url",
+            return_value="data:image/png;base64,qr-code",
         ), patch("app.features.auth.service.user_repository.save_user_totp_secret") as save_secret:
             response = service.start_totp_setup(user)
 
-        self.assertTrue(response.manual_setup_key)
-        self.assertIn("otpauth://totp/", response.provisioning_uri)
-        self.assertIn("secret=", response.provisioning_uri)
+        self.assertEqual(response.qr_code_data_url, "data:image/png;base64,qr-code")
+        response_payload = response.model_dump()
+        self.assertNotIn("manual_setup_key", response_payload)
+        self.assertNotIn("provisioning_uri", response_payload)
         encrypted_secret = save_secret.call_args.args[1]
-        self.assertNotEqual(encrypted_secret, response.manual_setup_key)
-        self.assertNotIn(response.manual_setup_key, encrypted_secret)
+        decrypted_secret = security.decrypt_totp_secret(encrypted_secret)
+        serialized_response = json.dumps(response_payload)
+        self.assertTrue(encrypted_secret.startswith("totp-v2:"))
+        self.assertNotEqual(encrypted_secret, decrypted_secret)
+        self.assertNotIn(decrypted_secret, encrypted_secret)
+        self.assertNotIn(decrypted_secret, serialized_response)
+        self.assertNotIn(encrypted_secret, serialized_response)
+
+    def test_setup_totp_does_not_decrypt_existing_pending_secret(self) -> None:
+        user = _admin_user(totp_enabled=False)
+        existing_secret = security.encrypt_totp_secret(security.generate_totp_secret())
+
+        with patch(
+            "app.features.auth.service.user_repository.get_user_totp_state",
+            return_value=_totp_state(user, encrypted_secret=existing_secret, enabled=False),
+        ), patch("app.features.auth.service.decrypt_totp_secret") as decrypt_secret, patch(
+            "app.features.auth.service.build_totp_qr_code_data_url",
+            return_value="data:image/png;base64,qr-code",
+        ), patch("app.features.auth.service.user_repository.save_user_totp_secret") as save_secret:
+            service.start_totp_setup(user)
+
+        decrypt_secret.assert_not_called()
+        encrypted_secret = save_secret.call_args.args[1]
+        self.assertTrue(encrypted_secret.startswith("totp-v2:"))
+        self.assertNotEqual(encrypted_secret, existing_secret)
 
     def test_verify_totp_setup_valid_code_enables_totp_and_issues_full_session(self) -> None:
         user = _admin_user(totp_enabled=False)

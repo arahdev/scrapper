@@ -1,5 +1,11 @@
 import { request } from "./client";
-import type { AnalyticsBreakdownResponse, AnalyticsEngagementResponse, AnalyticsOverview, AnalyticsSourcesResponse } from "./types";
+import type {
+  AnalyticsBreakdownResponse,
+  AnalyticsOverview,
+  AnalyticsSourcesResponse,
+  PortalTopicDetailResponse,
+  PortalTopicListResponse,
+} from "./types";
 
 export type AnalyticsQuery = {
   dateRange: string;
@@ -41,7 +47,7 @@ export function buildAnalyticsParams(query: AnalyticsQuery) {
 }
 
 export function getAnalyticsOverview(query: AnalyticsQuery) {
-  return request<AnalyticsOverview>(`/analytics/overview?${buildAnalyticsParams(query).toString()}`);
+  return request<AnalyticsOverview>(`/portal/overview?${buildAnalyticsParams(query).toString()}`);
 }
 
 export function getAnalyticsBreakdown(
@@ -52,16 +58,25 @@ export function getAnalyticsBreakdown(
   const params = buildAnalyticsParams(query);
   params.set("page", String(pagination.page));
   params.set("page_size", String(pagination.pageSize));
-  return request<AnalyticsBreakdownResponse>(`/analytics/${dimension}?${params.toString()}`);
+  return request<AnalyticsBreakdownResponse>(`/portal/analytics/${dimension}?${params.toString()}`);
 }
 
 export function getAnalyticsSources(query: AnalyticsQuery, pagination: { page: number; pageSize: number }) {
   const params = buildAnalyticsParams(query);
   params.set("page", String(pagination.page));
   params.set("page_size", String(pagination.pageSize));
-  return request<AnalyticsSourcesResponse>(`/analytics/sources?${params.toString()}`);
+  return request<AnalyticsSourcesResponse>(`/portal/analytics/sources?${params.toString()}`);
 }
 
-export function getAnalyticsEngagement(query: AnalyticsQuery) {
-  return request<AnalyticsEngagementResponse>(`/analytics/engagement?${buildAnalyticsParams(query).toString()}`);
+export function getPortalTopics(query: AnalyticsQuery, limit = 8) {
+  const params = buildAnalyticsParams(query);
+  params.set("limit", String(limit));
+  return request<PortalTopicListResponse>(`/portal/topics?${params.toString()}`);
+}
+
+export function getPortalTopicDetail(topic: string, query: AnalyticsQuery, options?: { issueLimit?: number; subtopicLimit?: number }) {
+  const params = buildAnalyticsParams(query);
+  params.set("subtopic_limit", String(options?.subtopicLimit ?? 8));
+  params.set("issue_limit", String(options?.issueLimit ?? 8));
+  return request<PortalTopicDetailResponse>(`/portal/topics/${encodeURIComponent(topic)}?${params.toString()}`);
 }

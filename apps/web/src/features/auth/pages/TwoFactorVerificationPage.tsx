@@ -1,5 +1,7 @@
 import { FormEvent, useState } from "react";
-import { Alert, Button, Card, Flex, Form, Input, Typography } from "antd";
+import { Alert, Button, Card, Flex, Form, Typography } from "antd";
+
+import OtpCodeInput from "../components/OtpCodeInput";
 
 const { Paragraph, Text, Title } = Typography;
 
@@ -55,17 +57,12 @@ export default function TwoFactorVerificationPage({
           </div>
 
           <Form layout="vertical" onSubmitCapture={(event) => void handleSubmit(event as FormEvent<HTMLFormElement>)}>
-            <Form.Item label="Kode OTP" htmlFor="totp-login-code">
-              <Input
-                id="totp-login-code"
-                autoComplete="one-time-code"
+            <Form.Item label="Kode OTP" htmlFor="totp-login-code-1">
+              <OtpCodeInput
                 autoFocus
-                inputMode="numeric"
-                maxLength={6}
-                placeholder="123456"
+                idPrefix="totp-login-code"
                 value={code}
-                onChange={(event) => setCode(event.target.value.replace(/\D/g, "").slice(0, 6))}
-                required
+                onChange={setCode}
               />
             </Form.Item>
 

@@ -17,6 +17,7 @@ from app.features.issue_detection.service import (
     generate_cluster_preview_issues,
     generate_pending_embeddings,
     merge_issue_backfill,
+    refresh_issue_metrics,
     run_cluster_preview_pipeline,
     run_issue_detection_pipeline,
     update_issue_lifecycle,
@@ -27,7 +28,7 @@ from app.repositories.issue_detection_repository import (
     mark_issue_detection_job_succeeded,
 )
 from app.repositories.pipeline_repository import pipeline_store
-from app.services.pipeline.helpers import format_duration, stage5_progress
+from app.services.pipeline.helpers import format_duration, stage5_progress, stage7_progress
 
 logger = logging.getLogger(__name__)
 
@@ -39,6 +40,11 @@ def enqueue_issue_detection(step: IssuePipelineStep, payload: IssueDetectionRunR
 
 def enqueue_pipeline_issue_detection(*, platform: str, cycle_id: str, job_id: str) -> str:
     task = run_pipeline_issue_detection_task.delay(platform, cycle_id, job_id)
+    return str(task.id)
+
+
+def enqueue_pipeline_issue_metrics_refresh(*, platform: str, cycle_id: str, job_id: str) -> str:
+    task = run_pipeline_issue_metrics_refresh_task.delay(platform, cycle_id, job_id)
     return str(task.id)
 
 
@@ -124,6 +130,8 @@ def _run_tracked_step(task: Any, step: IssuePipelineStep, payload: dict[str, obj
             result = run_cluster_preview_pipeline(request, job_id=job_id)
         elif step == "update_issue_lifecycle":
             result = update_issue_lifecycle(request)
+        elif step == "issue_metrics_refresh":
+            result = refresh_issue_metrics(request)
         else:
             raise IssueDetectionError(f"Unknown issue detection step: {step}")
     except Exception as exc:
@@ -148,6 +156,19 @@ def _run_tracked_step(task: Any, step: IssuePipelineStep, payload: dict[str, obj
     mark_issue_detection_job_succeeded(job_id=job_id, result=dumped)
     logger.warning("Issue detection task finished: job_id=%s step=%s result=%s", job_id, step, dumped)
     return dumped
+
+
+def _pipeline_stage7_progress(result: dict[str, object]) -> PipelineStageProgress:
+    raw_calculated_at = result.get("metrics_calculated_at")
+    calculated_at = datetime.fromisoformat(raw_calculated_at) if isinstance(raw_calculated_at, str) else None
+    return PipelineStageProgress(
+        job_7=stage7_progress(
+            processed_issues=int(result.get("processed_issues") or result.get("issues_updated") or 0),
+            skipped=int(result.get("skipped") or 0),
+            failed=int(result.get("failed") or 0),
+            metrics_calculated_at=calculated_at,
+        )
+    )
 
 
 @celery_app.task(bind=True, name="app.tasks.issue_detection.generate_pending_embeddings", **ISSUE_TASK_RETRY_OPTIONS)
@@ -235,6 +256,17 @@ def run_pipeline_issue_detection_task(self, platform: str, cycle_id: str, job_id
         duration=format_duration(started_at, finished_at),
     )
     try:
+        from app.services.pipeline.execution import try_finalize_issue_metrics_cycle
+
+        try_finalize_issue_metrics_cycle(UUID(cycle_id), platform)
+    except Exception:
+        logger.exception(
+            "Pipeline issue metrics refresh dispatch failed after issue detection success: cycle_id=%s job_id=%s platform=%s",
+            cycle_id,
+            job_id,
+            platform,
+        )
+    try:
         from app.services.pipeline.execution import try_finalize_comment_enrichment_cycle
 
         try_finalize_comment_enrichment_cycle(UUID(cycle_id), platform)
@@ -252,6 +284,56 @@ def run_pipeline_issue_detection_task(self, platform: str, cycle_id: str, job_id
     }
 
 
+@celery_app.task(bind=True, name="app.tasks.issue_detection.run_pipeline_issue_metrics_refresh", **ISSUE_TASK_RETRY_OPTIONS)
+def run_pipeline_issue_metrics_refresh_task(self, platform: str, cycle_id: str, job_id: str) -> dict[str, object]:
+    started_at = datetime.now(UTC)
+    request = IssueDetectionRunRequest(platform=platform)
+    pipeline_store.update_issue_metrics_execution(
+        job_id=UUID(job_id),
+        status="running",
+        stage_progress=PipelineStageProgress(job_7=stage7_progress(processed_issues=0, skipped=0, failed=0)),
+        processed=0,
+        failed=0,
+    )
+    try:
+        result = _run_tracked_step(self, "issue_metrics_refresh", request.model_dump(mode="json"))
+    except Exception as exc:
+        retry_count = int(getattr(self.request, "retries", 0) or 0)
+        will_retry = not isinstance(exc, IssueDetectionError) and retry_count < settings.issue_detection_max_retries
+        finished_at = None if will_retry else datetime.now(UTC)
+        pipeline_store.update_issue_metrics_execution(
+            job_id=UUID(job_id),
+            status="running" if will_retry else "failed",
+            stage_progress=PipelineStageProgress(job_7=stage7_progress(processed_issues=0, skipped=0, failed=0 if will_retry else 1)),
+            processed=0,
+            failed=0 if will_retry else 1,
+            error_message=None if will_retry else str(exc),
+            finished_at=finished_at,
+            duration=format_duration(started_at, finished_at) if finished_at is not None else None,
+        )
+        raise
+
+    finished_at = datetime.now(UTC)
+    skipped = int(result.get("skipped") or 0)
+    processed = int(result.get("processed_issues") or result.get("issues_updated") or 0)
+    pipeline_store.update_issue_metrics_execution(
+        job_id=UUID(job_id),
+        status="succeeded",
+        stage_progress=_pipeline_stage7_progress(result),
+        processed=processed,
+        failed=0,
+        error_message=None,
+        finished_at=finished_at,
+        duration=format_duration(started_at, finished_at),
+    )
+    return {
+        "cycle_id": cycle_id,
+        "job_id": job_id,
+        "skipped": skipped,
+        **result,
+    }
+
+
 @celery_app.task(bind=True, name="app.tasks.issue_detection.update_issue_lifecycle", **ISSUE_TASK_RETRY_OPTIONS)
 def update_issue_lifecycle_task(self, payload: dict[str, object] | None = None) -> dict[str, object]:
     return _run_tracked_step(self, "update_issue_lifecycle", payload or {})
@@ -259,4 +341,11 @@ def update_issue_lifecycle_task(self, payload: dict[str, object] | None = None) 
 
 @celery_app.task(bind=True, name="app.tasks.issue_detection.run_step", **ISSUE_TASK_RETRY_OPTIONS)
 def run_issue_detection_step_task(self, step: IssuePipelineStep, payload: dict[str, object]) -> dict[str, object]:
-    return _run_tracked_step(self, step, payload)
+    result = _run_tracked_step(self, step, payload)
+    if step == "run_issue_detection_pipeline":
+        try:
+            request = IssueDetectionRunRequest.model_validate(payload)
+            enqueue_issue_detection("issue_metrics_refresh", request)
+        except Exception:
+            logger.exception("Manual issue metrics refresh dispatch failed after manual issue detection success.")
+    return result

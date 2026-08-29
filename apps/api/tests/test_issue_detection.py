@@ -1,6 +1,7 @@
 import os
 import json
 import unittest
+from datetime import UTC, datetime
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
@@ -42,14 +43,18 @@ from app.features.issue_detection.service import (
     _issue_merge_decision,
     _issue_detection_provider_options,
     _issue_metadata_error_kind,
+    _classify_issue_growth,
     _evaluate_issue_merge_pair,
     _merge_llm_issue_payload,
+    _reconcile_new_issues_with_preexisting,
     _is_closed_issue_reopen_match,
     _is_existing_issue_match_assignable,
     _refine_candidate_clusters,
+    _score_issue_summary,
     _score_cluster_members_against_issue,
     _score_issue_candidate,
     _split_cluster_with_agglomerative,
+    _micro_clusters_from_pending,
     assign_existing_issues,
     cluster_pending_contents,
     detect_and_merge_existing_issues,
@@ -57,16 +62,19 @@ from app.features.issue_detection.service import (
     generate_issues,
     get_pending_cluster_preview,
     merge_issue_backfill,
+    refresh_issue_metrics,
     run_cluster_preview_pipeline,
     run_issue_detection_pipeline,
 )
 from app.features.issue_detection.router import get_issue_detection_merge_history, run_issue_merge_backfill
 from app.repositories.issue_detection_repository import (
     PROCESSING_STALE_INTERVAL,
+    _refresh_issue_metadata_in_cursor,
     claim_embedding_candidates,
     clear_pending_cluster_members,
     delete_social_issue,
     has_do_not_merge_history,
+    apply_issue_assignment_results,
     list_active_issues,
     list_cluster_candidates,
     list_issue_merge_history,
@@ -141,6 +149,40 @@ def _earthquake_issue(
         "event_end_date": event_date,
         "canonical_embedding": [1.0, 0.0],
         "centroid_embedding": [1.0, 0.0],
+        "content_count": 3,
+        "member_count": 3,
+    }
+
+
+def _localized_disaster_issue(
+    issue_id: int,
+    *,
+    issue_name: str,
+    canonical_event_summary: str,
+    event_type: str,
+    location: str,
+    event_date: str = "2026-08-15",
+    embedding: list[float] | None = None,
+) -> dict:
+    vector = embedding or [1.0, 0.0]
+    return {
+        "id": issue_id,
+        "issue_name": issue_name,
+        "canonical_event_summary": canonical_event_summary,
+        "issue_scope": "SPECIFIC_EVENT",
+        "primary_topic": "ENVIRONMENT_DISASTER",
+        "subtopic": "DISASTER_INCIDENT",
+        "event_type": event_type,
+        "main_entity": "",
+        "related_entities": [],
+        "location": location,
+        "primary_location": location,
+        "locations": [location],
+        "event_date": event_date,
+        "event_start_date": event_date,
+        "event_end_date": event_date,
+        "canonical_embedding": vector,
+        "centroid_embedding": vector,
         "content_count": 3,
         "member_count": 3,
     }
@@ -241,6 +283,90 @@ def _candidate_facts(
 
 
 class IssueDetectionMathTests(unittest.TestCase):
+    def test_issue_growth_classification_keeps_momentum_separate_from_lifecycle(self) -> None:
+        self.assertEqual(
+            _classify_issue_growth(current_count=30, absolute_growth=20, growth_rate=1.0),
+            "RAPID",
+        )
+        self.assertEqual(
+            _classify_issue_growth(current_count=15, absolute_growth=3, growth_rate=0.4),
+            "RISING",
+        )
+        self.assertEqual(
+            _classify_issue_growth(current_count=8, absolute_growth=-1, growth_rate=-0.2),
+            "STABLE",
+        )
+        self.assertEqual(
+            _classify_issue_growth(current_count=3, absolute_growth=-4, growth_rate=-0.8),
+            "DECLINING",
+        )
+
+    def test_issue_priority_score_is_bounded_and_explainable(self) -> None:
+        now = datetime(2026, 8, 25, 4, 0, tzinfo=UTC)
+        row = {
+            "id": 10,
+            "status": "ACTIVE",
+            "content_count": 250,
+            "last_seen_at": now,
+        }
+        scored = _score_issue_summary(
+            row,
+            metrics={
+                "current_window_count": 40,
+                "previous_window_count": 10,
+                "current_window_engagement": 1_000_000,
+                "latest_observed_at": now,
+                "metrics_calculated_at": now,
+            },
+            now=now,
+        )
+
+        self.assertEqual(scored["growth_level"], "RAPID")
+        self.assertEqual(scored["absolute_growth"], 30)
+        self.assertGreaterEqual(scored["priority_score"], 0)
+        self.assertLessEqual(scored["priority_score"], 100)
+        self.assertLessEqual(scored["engagement_score"], 1)
+
+    def test_refresh_issue_metrics_scores_and_persists_snapshot(self) -> None:
+        class FakeLock:
+            def acquire(self, blocking: bool = False) -> bool:
+                return True
+
+            def release(self) -> None:
+                return None
+
+        class FakeRedis:
+            def lock(self, *args, **kwargs):
+                return FakeLock()
+
+        now = datetime.now(UTC)
+        with patch("app.features.issue_detection.service._issue_metrics_redis", return_value=FakeRedis()), patch(
+            "app.features.issue_detection.service.list_issue_metric_source_rows"
+        ) as source_rows_mock, patch(
+            "app.features.issue_detection.service.upsert_issue_metrics"
+        ) as upsert_mock:
+            source_rows_mock.return_value = [
+                {
+                    "id": 10,
+                    "status": "ACTIVE",
+                    "content_count": 40,
+                    "last_seen_at": now,
+                    "current_window_count": 30,
+                    "previous_window_count": 10,
+                    "current_window_engagement": 500,
+                    "latest_observed_at": now,
+                    "metrics_calculated_at": now,
+                }
+            ]
+
+            result = refresh_issue_metrics(IssueDetectionRunRequest(platform="instagram"))
+
+        self.assertEqual(result.step, "issue_metrics_refresh")
+        self.assertEqual(result.processed_issues, 1)
+        persisted = upsert_mock.call_args.kwargs["metrics"][0]
+        self.assertEqual(persisted["issue_id"], 10)
+        self.assertEqual(persisted["growth_level"], "RAPID")
+
     def test_issue_detection_model_uses_task_override(self) -> None:
         with patch("app.features.issue_detection.service.settings.llm_model", "gpt-4o-mini"), patch(
             "app.features.issue_detection.service.settings.issue_detection_llm_model", "MiniMax-M2.7-highspeed"
@@ -802,7 +928,7 @@ class IssueDetectionMathTests(unittest.TestCase):
         self.assertIsNotNone(match)
         assert match is not None
         self.assertEqual(match["issue_id"], 501)
-        self.assertEqual(match["issue_level_decision"], "RELATED_CONTEXT")
+        self.assertIn(match["issue_level_decision"], {"RELATED_CONTEXT", "DIFFERENT_ISSUE"})
         self.assertFalse(_is_existing_issue_match_assignable(match))
 
     @patch("app.features.issue_detection.service.list_recent_closed_issues", return_value=[])
@@ -873,6 +999,74 @@ class IssueDetectionMathTests(unittest.TestCase):
         self.assertIn(match["issue_level_decision"], {"SAME_ISSUE", "SAME_CASE_UPDATE"})
         self.assertTrue(_is_existing_issue_match_assignable(match))
         list_recent_closed.assert_not_called()
+
+    @patch("app.features.issue_detection.service.list_recent_closed_issues", return_value=[])
+    @patch("app.features.issue_detection.service.list_active_issues")
+    def test_cluster_match_rejects_unrelated_localized_disaster_even_when_embedding_is_high(
+        self,
+        list_active_issues,
+        _list_recent_closed,
+    ) -> None:
+        cluster = IssueCluster(
+            cluster_id="cluster-banjir-nepal",
+            primary_topic="ENVIRONMENT_DISASTER",
+            subtopic="DISASTER_INCIDENT",
+            members=[
+                {
+                    "id": 1,
+                    "embedding": [1.0, 0.0],
+                    "caption_clean": "Banjir besar melanda Nepal dan memicu evakuasi warga.",
+                    "location": "Nepal",
+                    "event_date": "2026-08-15",
+                },
+                {
+                    "id": 2,
+                    "embedding": [1.0, 0.0],
+                    "caption_clean": "Korban banjir Nepal bertambah setelah hujan deras.",
+                    "location": "Nepal",
+                    "event_date": "2026-08-15",
+                },
+                {
+                    "id": 3,
+                    "embedding": [1.0, 0.0],
+                    "caption_clean": "Tim penyelamat mengevakuasi korban banjir Nepal.",
+                    "location": "Nepal",
+                    "event_date": "2026-08-15",
+                },
+            ],
+            centroid=[1.0, 0.0],
+            cohesion=1.0,
+        )
+        list_active_issues.return_value = [
+            _localized_disaster_issue(
+                700,
+                issue_name="Kebakaran Pasar X Jakarta",
+                canonical_event_summary="Kebakaran melanda Pasar X di Jakarta.",
+                event_type="kebakaran",
+                location="Jakarta",
+            )
+        ]
+
+        match = _best_cluster_issue_match(
+            cluster=cluster,
+            issue_metadata={
+                "issue_name": "Banjir Nepal",
+                "issue_scope": "SPECIFIC_EVENT",
+                "event_type": "banjir",
+                "main_entity": "",
+                "location": "Nepal",
+                "event_date": "2026-08-15",
+                "canonical_event_summary": "Banjir besar melanda Nepal dan memicu evakuasi warga.",
+            },
+            representation_embedding=[1.0, 0.0],
+        )
+
+        self.assertIsNotNone(match)
+        assert match is not None
+        self.assertEqual(match["issue_id"], 700)
+        self.assertEqual(match["issue_level_decision"], "DIFFERENT_ISSUE")
+        self.assertTrue(match["localized_location_conflict"])
+        self.assertFalse(_is_existing_issue_match_assignable(match))
 
     @patch("app.features.issue_detection.service.list_recent_closed_issues")
     @patch("app.features.issue_detection.service.list_active_issues", return_value=[])
@@ -1451,6 +1645,91 @@ class IssueDetectionMathTests(unittest.TestCase):
             & set(decision["conflict_reasons"])
         )
 
+    def test_issue_merge_rejects_clearly_separated_dated_specific_events(self) -> None:
+        left = _specific_event_issue(
+            931,
+            issue_name="Sidang Tahunan MPR 2026 pidato kenegaraan Prabowo",
+            canonical_event_summary="Sidang Tahunan MPR dan pidato kenegaraan Prabowo di Kompleks Parlemen.",
+            event_type="sidang tahunan MPR",
+            main_entity="Prabowo",
+            location="Jakarta",
+            event_date="2026-08-14",
+            related_entities=["MPR", "DPR"],
+        )
+        right = _specific_event_issue(
+            932,
+            issue_name="Demonstrasi di Gedung DPR Jakarta",
+            canonical_event_summary="Massa aksi menggelar demonstrasi di Gedung DPR Jakarta.",
+            event_type="demonstrasi DPR",
+            main_entity="massa aksi",
+            location="Jakarta",
+            event_date="2026-08-27",
+            related_entities=["DPR", "Satpol PP"],
+        )
+
+        decision = _issue_merge_decision(left, right)
+
+        self.assertEqual(decision["decision"], "DO_NOT_MERGE")
+        self.assertIn("specific_event_temporal_mismatch", decision["conflict_reasons"])
+        self.assertNotIn("event_date", decision["shared_case_anchors"])
+
+    def test_issue_merge_allows_same_specific_event_with_different_angle_same_date(self) -> None:
+        left = _specific_event_issue(
+            941,
+            issue_name="Sidang Tahunan MPR 2026 pidato kenegaraan Prabowo",
+            canonical_event_summary="Prabowo menyampaikan pidato kenegaraan dalam Sidang Tahunan MPR.",
+            event_type="Sidang Tahunan MPR",
+            main_entity="Prabowo",
+            location="Kompleks Parlemen Senayan Jakarta",
+            event_date="2026-08-14",
+            related_entities=["MPR", "DPR"],
+        )
+        right = _specific_event_issue(
+            942,
+            issue_name="Jokowi memberi jempol setelah pidato Prabowo",
+            canonical_event_summary="Jokowi memberi jempol setelah pidato Prabowo dalam Sidang Tahunan MPR.",
+            event_type="Sidang Tahunan MPR",
+            main_entity="Jokowi",
+            location="Kompleks Parlemen Senayan Jakarta",
+            event_date="2026-08-14",
+            related_entities=["Prabowo", "MPR"],
+        )
+
+        decision = _issue_merge_decision(left, right)
+
+        self.assertIn(decision["decision"], {"AUTO_MERGE", "MERGE_CANDIDATE"})
+        self.assertIn("event_date", decision["shared_case_anchors"])
+        self.assertNotIn("specific_event_temporal_mismatch", decision["conflict_reasons"])
+
+    def test_issue_merge_allows_specific_event_range_overlap(self) -> None:
+        left = {
+            **_specific_event_issue(
+                951,
+                issue_name="Muktamar organisasi nasional 2026",
+                canonical_event_summary="Muktamar berlangsung pada 27-28 Agustus 2026.",
+                event_type="muktamar",
+                main_entity="organisasi nasional",
+                location="Jakarta",
+                event_date="2026-08-27",
+            ),
+            "event_start_date": "2026-08-27",
+            "event_end_date": "2026-08-28",
+        }
+        right = _specific_event_issue(
+            952,
+            issue_name="Update Muktamar organisasi nasional",
+            canonical_event_summary="Update Muktamar pada hari kedua di Jakarta.",
+            event_type="muktamar",
+            main_entity="organisasi nasional",
+            location="Jakarta",
+            event_date="2026-08-28",
+        )
+
+        decision = _issue_merge_decision(left, right)
+
+        self.assertNotIn("specific_event_temporal_mismatch", decision["conflict_reasons"])
+        self.assertIn(decision["decision"], {"AUTO_MERGE", "MERGE_CANDIDATE"})
+
     def test_merge_llm_payload_contains_only_factual_issue_metadata(self) -> None:
         payload = _merge_llm_issue_payload(_paskibraka_issue(921))
 
@@ -1840,6 +2119,65 @@ class IssueDetectionMathTests(unittest.TestCase):
 
         self.assertEqual(merged, 0)
         self.assertEqual(candidates.call_args.kwargs["window_days"], 90)
+
+    @patch("app.features.issue_detection.service.merge_issues")
+    @patch("app.features.issue_detection.service._validate_ambiguous_merge_with_llm")
+    @patch("app.features.issue_detection.service._issue_merge_decision", return_value=_merge_decision_payload("AUTO_MERGE"))
+    @patch("app.features.issue_detection.service.has_do_not_merge_history", return_value=False)
+    @patch("app.features.issue_detection.service.list_issues_by_ids")
+    def test_reconcile_new_issues_with_preexisting_never_compares_new_to_new(
+        self,
+        list_issues,
+        _history,
+        _merge_decision,
+        validator,
+        merge_issues_mock,
+    ) -> None:
+        preexisting = {**_raja_juli_issue(issue_id=100), "status": "ACTIVE", "member_count": 10}
+        new_a = {**_raja_juli_issue(issue_id=210), "status": "ACTIVE", "member_count": 2}
+        new_b = {**_raja_juli_issue(issue_id=211), "status": "ACTIVE", "member_count": 2}
+        list_issues.side_effect = [
+            [preexisting, new_a, new_b],
+            [preexisting],
+            [preexisting],
+        ]
+
+        merged = _reconcile_new_issues_with_preexisting(
+            new_issue_ids=[210, 211],
+            preexisting_issue_ids={100},
+            llm_client=None,
+            job_id="job-1",
+        )
+
+        self.assertEqual(merged, 2)
+        called_pairs = [
+            (call.args[0]["id"], call.args[1]["id"])
+            for call in _merge_decision.call_args_list
+        ]
+        self.assertEqual(called_pairs, [(210, 100), (211, 100)])
+        self.assertEqual(merge_issues_mock.call_count, 2)
+        self.assertTrue(
+            all(call.kwargs["survivor_issue_id"] == 100 for call in merge_issues_mock.call_args_list)
+        )
+        self.assertEqual(
+            [call.kwargs["source_issue_id"] for call in merge_issues_mock.call_args_list],
+            [210, 211],
+        )
+        validator.assert_not_called()
+
+    @patch("app.features.issue_detection.service.list_merge_candidate_issues")
+    def test_detect_and_merge_existing_issues_filters_to_preexisting_snapshot(self, list_candidates) -> None:
+        list_candidates.return_value = [
+            _raja_juli_issue(issue_id=100),
+            _raja_juli_issue(issue_id=210),
+            _raja_juli_issue(issue_id=211),
+        ]
+
+        with patch("app.features.issue_detection.service.has_do_not_merge_history", return_value=False) as history:
+            merged = detect_and_merge_existing_issues(eligible_issue_ids={100})
+
+        self.assertEqual(merged, 0)
+        history.assert_not_called()
 
     @patch("app.features.issue_detection.service.merge_issues")
     @patch("app.features.issue_detection.service.record_issue_merge_decision")
@@ -2710,6 +3048,86 @@ class IssueDetectionMathTests(unittest.TestCase):
 
 
 class IssueDetectionRepositoryTests(unittest.TestCase):
+    def test_refresh_issue_metadata_uses_assignment_diagnostics_for_trusted_centroid(self) -> None:
+        cursor = MagicMock()
+        cursor.fetchall.return_value = [
+            (
+                datetime(2026, 8, 28, 10, 0, tzinfo=UTC),
+                datetime(2026, 8, 28, 9, 0, tzinfo=UTC),
+                [1.0, 0.0],
+                "PLN",
+                "Jakarta",
+                None,
+                0.91,
+                "CONSISTENT",
+                "CORE_EVENT",
+            ),
+            (
+                datetime(2026, 8, 28, 11, 0, tzinfo=UTC),
+                datetime(2026, 8, 28, 10, 30, tzinfo=UTC),
+                [0.0, 1.0],
+                "PLN",
+                "Jakarta",
+                None,
+                None,
+                "UNKNOWN",
+                "CORE_EVENT",
+            ),
+            (
+                datetime(2026, 8, 28, 12, 0, tzinfo=UTC),
+                datetime(2026, 8, 28, 11, 30, tzinfo=UTC),
+                [0.0, 9.0],
+                "PLN",
+                "Jakarta",
+                None,
+                0.40,
+                "CONSISTENT",
+                "CORE_EVENT",
+            ),
+            (
+                datetime(2026, 8, 28, 13, 0, tzinfo=UTC),
+                datetime(2026, 8, 28, 12, 30, tzinfo=UTC),
+                [9.0, 0.0],
+                "PLN",
+                "Jakarta",
+                None,
+                0.99,
+                "CONSISTENT",
+                "RELATED_UPDATE",
+            ),
+        ]
+
+        with patch("app.repositories.issue_detection_repository.settings.issue_detection_assignment_threshold", 0.80):
+            _refresh_issue_metadata_in_cursor(
+                cursor,
+                issue_id=42,
+                assignment_version="issue-assignment-v1",
+                canonical_embedding=None,
+            )
+
+        select_query, select_params = cursor.execute.call_args_list[0].args
+        normalized_select = " ".join(select_query.lower().split())
+        self.assertIn("ass.similarity", normalized_select)
+        self.assertIn("ass.event_consistency_status", normalized_select)
+        self.assertIn("ass.relation_type", normalized_select)
+        self.assertEqual(
+            select_params,
+            (
+                settings.issue_detection_embedding_model,
+                settings.issue_detection_embedding_version,
+                42,
+                "issue-assignment-v1",
+            ),
+        )
+
+        update_query, update_params = cursor.execute.call_args_list[1].args
+        normalized_update = " ".join(update_query.lower().split())
+        self.assertIn("centroid_embedding = %s", normalized_update)
+        self.assertEqual(update_params[0], 4)
+        self.assertEqual(update_params[1], 4)
+        self.assertEqual(update_params[-2], [0.5, 0.5])
+        self.assertEqual(update_params[-1], 42)
+
     @patch("app.repositories.issue_detection_repository.db_connection")
     def test_has_do_not_merge_history_uses_unordered_issue_pair(self, db_connection) -> None:
         connection = MagicMock()
@@ -2743,7 +3161,99 @@ class IssueDetectionRepositoryTests(unittest.TestCase):
         self.assertEqual(issues, [])
         self.assertIn("status in ('active', 'cooling_down')", normalized)
         self.assertNotIn("'closed'", normalized)
-        self.assertEqual(params, ("LAW_CRIME", "7 days"))
+        self.assertIn("primary_topic = %s", normalized)
+        self.assertNotIn("%s is not null", normalized)
+        self.assertEqual(params, ("7 days", "LAW_CRIME"))
+
+    @patch("app.repositories.issue_detection_repository.db_connection")
+    def test_list_active_issues_omits_nullable_topic_placeholder_for_cross_topic_lookup(self, db_connection) -> None:
+        connection = MagicMock()
+        cursor = MagicMock()
+        db_connection.return_value.__enter__.return_value = connection
+        connection.cursor.return_value.__enter__.return_value = cursor
+        cursor.fetchall.return_value = []
+
+        issues = list_active_issues(
+            primary_topic=None,
+            window_days=7,
+            platform="instagram",
+            assignment_version="issue-assignment-v1",
+            limit=800,
+        )
+
+        query, params = cursor.execute.call_args.args
+        normalized = " ".join(query.lower().split())
+        self.assertEqual(issues, [])
+        self.assertNotIn("primary_topic = %s", normalized)
+        self.assertNotIn("%s is not null", normalized)
+        self.assertIn("ass.assignment_version = %s", normalized)
+        self.assertIn("c.platform = %s", normalized)
+        self.assertIn("limit %s", normalized)
+        self.assertEqual(params, ("7 days", "issue-assignment-v1", "instagram", 800))
+
+    @patch("app.repositories.issue_detection_repository.db_connection")
+    def test_list_active_issues_keeps_params_aligned_when_all_filters_have_values(self, db_connection) -> None:
+        connection = MagicMock()
+        cursor = MagicMock()
+        db_connection.return_value.__enter__.return_value = connection
+        connection.cursor.return_value.__enter__.return_value = cursor
+        cursor.fetchall.return_value = []
+
+        issues = list_active_issues(
+            primary_topic="LAW_CRIME",
+            window_days=7,
+            platform="instagram",
+            assignment_version="issue-assignment-v1",
+            limit=50,
+        )
+
+        query, params = cursor.execute.call_args.args
+        normalized = " ".join(query.lower().split())
+        self.assertEqual(issues, [])
+        self.assertIn("primary_topic = %s", normalized)
+        self.assertIn("ass.assignment_version = %s", normalized)
+        self.assertIn("c.platform = %s", normalized)
+        self.assertIn("limit %s", normalized)
+        self.assertEqual(params, ("7 days", "LAW_CRIME", "issue-assignment-v1", "instagram", 50))
+
+    @patch("app.repositories.issue_detection_repository.db_connection")
+    def test_apply_issue_assignment_results_guards_existing_assignment_without_force(self, db_connection) -> None:
+        connection = MagicMock()
+        cursor = MagicMock()
+        cursor.rowcount = 0
+        db_connection.return_value.__enter__.return_value = connection
+        connection.cursor.return_value.__enter__.return_value = cursor
+
+        result = apply_issue_assignment_results(
+            issue_id=20,
+            cluster_id="cluster-new",
+            assignment_version="issue-assignment-v1",
+            results=[
+                {
+                    "id": 101,
+                    "assignment_status": "ASSIGNED",
+                    "similarity": 0.99,
+                    "similarity_source": "EXISTING_ISSUE_CENTROID",
+                    "event_consistency_status": "CONSISTENT",
+                    "event_consistency_reasons": [],
+                    "relation_type": "CORE_EVENT",
+                    "shared_case_anchors": ["location", "event_type"],
+                    "assignment_reason": "cluster_reused_existing_issue",
+                    "cluster_probability": None,
+                    "cluster_outlier_score": None,
+                }
+            ],
+            force_reprocess=False,
+        )
+
+        query, params = cursor.execute.call_args.args
+        normalized = " ".join(query.lower().split())
+        self.assertEqual(result, {"assigned": 0, "low_confidence": 0, "pending": 0})
+        self.assertIn("or issue_id is null", normalized)
+        self.assertIn("or issue_id = %s", normalized)
+        self.assertIn("or assignment_status <> 'assigned'", normalized)
+        self.assertEqual(params[-2:], (False, 20))
+        connection.commit.assert_called_once()
 
     @patch("app.repositories.issue_detection_repository.db_connection")
     def test_list_merge_candidate_issues_excludes_closed_from_normal_candidates(self, db_connection) -> None:
@@ -3319,6 +3829,300 @@ class IssueDetectionServiceTests(unittest.TestCase):
             assignment_version=settings.issue_detection_assignment_version,
         )
 
+    @patch("app.features.issue_detection.service.create_issue", return_value=777)
+    @patch("app.features.issue_detection.service.refresh_issue_metadata")
+    @patch(
+        "app.features.issue_detection.service.apply_issue_assignment_results",
+        return_value={"assigned": 3, "low_confidence": 0, "pending": 0},
+    )
+    @patch("app.features.issue_detection.service.list_recent_closed_issues", return_value=[])
+    @patch("app.features.issue_detection.service.list_active_issues")
+    @patch("app.features.issue_detection.service._encode_texts", return_value=[[1.0, 0.0]])
+    @patch("app.features.issue_detection.service._generate_issue_metadata_with_retries")
+    def test_generate_cluster_create_first_mode_does_not_reuse_existing_issue(
+        self,
+        generate_metadata,
+        _encode,
+        list_active_issues,
+        list_recent_closed,
+        apply_results,
+        refresh_metadata,
+        create_issue_mock,
+    ) -> None:
+        cluster = IssueCluster(
+            cluster_id="cluster-gempa-ntt",
+            primary_topic="DISASTER",
+            subtopic="EARTHQUAKE",
+            members=[
+                {
+                    "id": 1,
+                    "caption_clean": "BMKG memperbarui informasi gempa M 7,7 di NTT.",
+                    "embedding": [1.0, 0.0],
+                    "main_entity": "BMKG",
+                    "location": "NTT",
+                    "event_date": "2026-08-15",
+                },
+                {
+                    "id": 2,
+                    "caption_clean": "BNPB mengevakuasi warga setelah gempa magnitudo 7,7 di NTT.",
+                    "embedding": [1.0, 0.0],
+                    "main_entity": "BNPB",
+                    "location": "NTT",
+                    "event_date": "2026-08-15",
+                },
+                {
+                    "id": 3,
+                    "caption_clean": "Update gempa M7,7 NTT.",
+                    "embedding": [1.0, 0.0],
+                    "main_entity": "BMKG",
+                    "location": "NTT",
+                    "event_date": "2026-08-15",
+                },
+            ],
+            centroid=[1.0, 0.0],
+            cohesion=1.0,
+        )
+        generate_metadata.return_value = {
+            "issue_name": "Dampak gempa M 7,7 NTT",
+            "issue_scope": "ONGOING_CASE",
+            "is_valid_issue": True,
+            "is_single_event": False,
+            "event_type": "gempa bumi",
+            "main_entity": "BNPB",
+            "location": "NTT",
+            "event_date": "2026-08-15",
+            "canonical_event_summary": "Kerusakan dan evakuasi warga setelah gempa M 7,7 di NTT.",
+        }
+        list_active_issues.return_value = [
+            _earthquake_issue(
+                issue_id=601,
+                issue_name="Gempa M 7,7 NTT dan peringatan tsunami BMKG",
+                canonical_event_summary="BMKG menerbitkan peringatan tsunami setelah gempa M 7,7 di NTT.",
+            )
+        ]
+        created_issue_ids: list[int] = []
+
+        result = _generate_issues_from_clusters(
+            payload=IssueDetectionRunRequest(batch_size=10),
+            clusters=[cluster],
+            response_step="generate_issues",
+            llm_client=MagicMock(),
+            job_id=None,
+            allow_existing_issue_reuse=False,
+            created_issue_ids=created_issue_ids,
+        )
+
+        self.assertEqual(result.issues_created, 1)
+        self.assertEqual(created_issue_ids, [777])
+        create_issue_mock.assert_called_once()
+        self.assertEqual(apply_results.call_args.kwargs["issue_id"], 777)
+        list_active_issues.assert_not_called()
+        list_recent_closed.assert_not_called()
+        refresh_metadata.assert_called_once_with(
+            issue_id=777,
+            assignment_version=settings.issue_detection_assignment_version,
+            canonical_embedding=[1.0, 0.0],
+        )
+
+    @patch("app.features.issue_detection.service.record_cluster_assignment_decision")
+    @patch("app.features.issue_detection.service.create_issue")
+    @patch("app.features.issue_detection.service.reopen_closed_issue")
+    @patch("app.features.issue_detection.service.refresh_issue_metadata")
+    @patch(
+        "app.features.issue_detection.service.apply_issue_assignment_results",
+        return_value={"assigned": 1, "low_confidence": 0, "pending": 0},
+    )
+    @patch("app.features.issue_detection.service.list_recent_closed_issues", return_value=[])
+    @patch("app.features.issue_detection.service.list_active_issues")
+    @patch("app.features.issue_detection.service._encode_texts", return_value=[[1.0, 0.0]])
+    @patch("app.features.issue_detection.service._generate_issue_metadata_with_retries")
+    def test_micro_cluster_reuses_existing_issue_only_with_strong_same_event_anchor(
+        self,
+        generate_metadata,
+        _encode,
+        list_active_issues,
+        list_recent_closed,
+        apply_results,
+        refresh_metadata,
+        reopen_issue,
+        create_issue_mock,
+        record_decision,
+    ) -> None:
+        cluster = IssueCluster(
+            cluster_id="micro-kebakaran-pasar-x",
+            primary_topic="ENVIRONMENT_DISASTER",
+            subtopic="FIRE_DISASTER",
+            members=[
+                {
+                    "id": 201,
+                    "caption_clean": "Update kebakaran Pasar X Jakarta, petugas masih melakukan pendinginan.",
+                    "embedding": [1.0, 0.0],
+                    "location": "Jakarta",
+                    "event_date": "2026-08-15",
+                }
+            ],
+            centroid=[1.0, 0.0],
+            cohesion=1.0,
+            source_type="MICRO_CLUSTER",
+        )
+        generate_metadata.return_value = {
+            "issue_name": "Update kebakaran Pasar X Jakarta",
+            "issue_scope": "SPECIFIC_EVENT",
+            "is_valid_issue": True,
+            "is_single_event": True,
+            "event_type": "kebakaran",
+            "main_entity": "",
+            "location": "Jakarta",
+            "event_date": "2026-08-15",
+            "canonical_event_summary": "Update kebakaran Pasar X di Jakarta.",
+        }
+        list_active_issues.return_value = [
+            _localized_disaster_issue(
+                10,
+                issue_name="Kebakaran Pasar X Jakarta",
+                canonical_event_summary="Kebakaran melanda Pasar X di Jakarta.",
+                event_type="kebakaran",
+                location="Jakarta",
+            )
+        ]
+
+        result = _generate_issues_from_clusters(
+            payload=IssueDetectionRunRequest(batch_size=10),
+            clusters=[cluster],
+            response_step="generate_issues",
+            llm_client=MagicMock(),
+            job_id=None,
+        )
+
+        self.assertEqual(result.issues_created, 0)
+        self.assertEqual(result.assigned, 1)
+        self.assertEqual(apply_results.call_args.kwargs["issue_id"], 10)
+        self.assertEqual(apply_results.call_args.kwargs["force_reprocess"], False)
+        create_issue_mock.assert_not_called()
+        reopen_issue.assert_not_called()
+        list_recent_closed.assert_not_called()
+        refresh_metadata.assert_called_once_with(
+            issue_id=10,
+            assignment_version=settings.issue_detection_assignment_version,
+        )
+        record_decision.assert_called_once()
+        self.assertEqual(record_decision.call_args.kwargs["decision"], "REUSE_EXISTING")
+        self.assertEqual(record_decision.call_args.kwargs["cluster_source"], "MICRO_CLUSTER")
+
+    @patch("app.features.issue_detection.service.record_cluster_assignment_decision")
+    @patch("app.features.issue_detection.service.create_issue")
+    @patch("app.features.issue_detection.service.refresh_issue_metadata")
+    @patch(
+        "app.features.issue_detection.service.apply_issue_assignment_results",
+        return_value={"assigned": 0, "low_confidence": 1, "pending": 0},
+    )
+    @patch("app.features.issue_detection.service.list_recent_closed_issues", return_value=[])
+    @patch("app.features.issue_detection.service.list_active_issues")
+    @patch("app.features.issue_detection.service._encode_texts", return_value=[[1.0, 0.0]])
+    @patch("app.features.issue_detection.service._generate_issue_metadata_with_retries")
+    def test_micro_cluster_unrelated_singleton_stays_low_confidence_without_new_issue(
+        self,
+        generate_metadata,
+        _encode,
+        list_active_issues,
+        _recent_closed,
+        apply_results,
+        refresh_metadata,
+        create_issue_mock,
+        record_decision,
+    ) -> None:
+        cluster = IssueCluster(
+            cluster_id="micro-banjir-nepal",
+            primary_topic="ENVIRONMENT_DISASTER",
+            subtopic="DISASTER_INCIDENT",
+            members=[
+                {
+                    "id": 301,
+                    "caption_clean": "Banjir besar melanda Nepal dan memicu evakuasi warga.",
+                    "embedding": [1.0, 0.0],
+                    "location": "Nepal",
+                    "event_date": "2026-08-15",
+                }
+            ],
+            centroid=[1.0, 0.0],
+            cohesion=1.0,
+            source_type="MICRO_CLUSTER",
+        )
+        generate_metadata.return_value = {
+            "issue_name": "Banjir Nepal",
+            "issue_scope": "SPECIFIC_EVENT",
+            "is_valid_issue": True,
+            "is_single_event": True,
+            "event_type": "banjir",
+            "main_entity": "",
+            "location": "Nepal",
+            "event_date": "2026-08-15",
+            "canonical_event_summary": "Banjir besar melanda Nepal dan memicu evakuasi warga.",
+        }
+        list_active_issues.return_value = [
+            _localized_disaster_issue(
+                10,
+                issue_name="Kebakaran Pasar X Jakarta",
+                canonical_event_summary="Kebakaran melanda Pasar X di Jakarta.",
+                event_type="kebakaran",
+                location="Jakarta",
+            )
+        ]
+
+        result = _generate_issues_from_clusters(
+            payload=IssueDetectionRunRequest(batch_size=10),
+            clusters=[cluster],
+            response_step="generate_issues",
+            llm_client=MagicMock(),
+            job_id=None,
+        )
+
+        self.assertEqual(result.issues_created, 0)
+        self.assertEqual(result.assigned, 0)
+        self.assertEqual(result.low_confidence, 1)
+        create_issue_mock.assert_not_called()
+        refresh_metadata.assert_not_called()
+        self.assertEqual(apply_results.call_args.kwargs["issue_id"], None)
+        persisted_results = apply_results.call_args.kwargs["results"]
+        self.assertEqual(persisted_results[0]["assignment_status"], "LOW_CONFIDENCE")
+        self.assertTrue(persisted_results[0]["assignment_reason"].startswith("micro_cluster_no_same_event_reuse:"))
+        record_decision.assert_called_once()
+        self.assertEqual(record_decision.call_args.kwargs["decision"], "LOW_CONFIDENCE")
+
+    def test_micro_clusters_from_pending_builds_provisional_groups_under_min_cluster_size(self) -> None:
+        candidates = [
+            {
+                "id": 401,
+                "embedding": [1.0, 0.0],
+                "caption_clean": "Update kebakaran Pasar X Jakarta.",
+                "primary_topic": "ENVIRONMENT_DISASTER",
+                "subtopic": "FIRE_DISASTER",
+                "published_at": datetime(2026, 8, 15, tzinfo=UTC),
+            },
+            {
+                "id": 402,
+                "embedding": [1.0, 0.0],
+                "caption_clean": "Petugas padamkan kebakaran Pasar X Jakarta.",
+                "primary_topic": "ENVIRONMENT_DISASTER",
+                "subtopic": "FIRE_DISASTER",
+                "published_at": datetime(2026, 8, 15, tzinfo=UTC),
+            },
+        ]
+
+        with patch(
+            "app.features.issue_detection.service.list_cluster_candidates",
+            return_value=candidates,
+        ):
+            micro_clusters = _micro_clusters_from_pending(
+                IssueDetectionRunRequest(batch_size=10),
+                excluded_content_ids=set(),
+                limit=5,
+            )
+
+        self.assertEqual(len(micro_clusters), 1)
+        self.assertEqual(micro_clusters[0].source_type, "MICRO_CLUSTER")
+        self.assertEqual([item["id"] for item in micro_clusters[0].members], [401, 402])
+
     def test_annotate_duplicate_preview_clusters_keeps_identical_member_fingerprint(self) -> None:
         cluster = IssueCluster(
             cluster_id="cluster-1",
@@ -3510,7 +4314,7 @@ class IssueDetectionServiceTests(unittest.TestCase):
         ), patch(
             "app.features.issue_detection.service.assign_existing_issues",
             return_value=IssueDetectionRunResponse(step="assign_existing_issues", processed=1, assigned=1),
-        ), patch(
+        ) as assign_existing, patch(
             "app.features.issue_detection.service.cluster_pending_contents",
             return_value=IssueDetectionRunResponse(step="cluster_pending_contents", processed=3, clusters=1),
         ), patch(
@@ -3532,8 +4336,11 @@ class IssueDetectionServiceTests(unittest.TestCase):
             result = run_issue_detection_pipeline(IssueDetectionRunRequest(batch_size=10))
 
         self.assertEqual(result.step, "run_issue_detection_pipeline")
+        self.assertEqual(result.processed, 5)
+        self.assertEqual(result.assigned, 0)
         self.assertEqual(result.rejected_clusters[0].cluster_id, "LAW_CRIME-GENERAL-abc123")
         self.assertEqual(result.rejected_clusters[0].reason, "Cluster berisi beberapa kejadian yang tidak konsisten.")
+        assign_existing.assert_not_called()
 
     def test_pending_cluster_preview_includes_duplicate_diagnostic_statuses(self) -> None:
         cluster_run_id = uuid4()
@@ -3697,11 +4504,23 @@ class IssueDetectionServiceTests(unittest.TestCase):
             "app.features.issue_detection.service._refine_candidate_clusters",
             return_value=[refined],
         ) as refine, patch(
+            "app.features.issue_detection.service._micro_clusters_from_pending",
+            return_value=[],
+        ), patch(
             "app.features.issue_detection.service._replace_pending_cluster_members"
         ) as replace, patch(
             "app.features.issue_detection.service._generate_issues_from_clusters",
             return_value=SimpleNamespace(step="generate_issues", clusters=1),
-        ) as generate:
+        ) as generate, patch(
+            "app.features.issue_detection.service._capture_preexisting_issue_ids",
+            return_value=set(),
+        ), patch(
+            "app.features.issue_detection.service.detect_and_merge_existing_issues",
+            return_value=0,
+        ), patch(
+            "app.features.issue_detection.service._reconcile_new_issues_with_preexisting",
+            return_value=0,
+        ):
             result = generate_issues(IssueDetectionRunRequest(batch_size=10), llm_client=MagicMock())
 
         self.assertEqual(result.clusters, 1)
@@ -3713,6 +4532,7 @@ class IssueDetectionServiceTests(unittest.TestCase):
         )
         generate.assert_called_once()
         self.assertEqual(generate.call_args.kwargs["clusters"], [refined])
+        self.assertFalse(generate.call_args.kwargs["allow_existing_issue_reuse"])
 
     @patch("app.features.issue_detection.service.assign_content_to_issue")
     @patch(
@@ -4300,6 +5120,7 @@ class IssueDetectionServiceTests(unittest.TestCase):
     @patch("app.features.issue_detection.service._encode_texts", return_value=[[1.0, 0.0]])
     @patch("app.features.issue_detection.service._generate_issue_metadata_with_retries")
     @patch("app.features.issue_detection.service._refine_candidate_clusters", side_effect=lambda clusters: clusters)
+    @patch("app.features.issue_detection.service._micro_clusters_from_pending", return_value=[])
     @patch(
         "app.features.issue_detection.service.list_pending_clusters",
         return_value=[
@@ -4332,6 +5153,7 @@ class IssueDetectionServiceTests(unittest.TestCase):
         _llm_client,
         _config,
         _pending_clusters,
+        _micro_clusters,
         _refine_clusters,
         generate_metadata,
         _encode,
@@ -4357,7 +5179,14 @@ class IssueDetectionServiceTests(unittest.TestCase):
             },
         ]
 
-        result = generate_issues(IssueDetectionRunRequest(batch_size=10))
+        with patch("app.features.issue_detection.service._capture_preexisting_issue_ids", return_value=set()), patch(
+            "app.features.issue_detection.service.detect_and_merge_existing_issues",
+            return_value=0,
+        ), patch(
+            "app.features.issue_detection.service._reconcile_new_issues_with_preexisting",
+            return_value=0,
+        ):
+            result = generate_issues(IssueDetectionRunRequest(batch_size=10))
 
         self.assertEqual(result.issues_created, 1)
         self.assertEqual(result.failed, 3)

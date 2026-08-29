@@ -5,6 +5,7 @@ Summary: FastAPI gateway for analytics dashboard
 Requires-Python: >=3.11
 Requires-Dist: alembic==1.18.5
 Requires-Dist: celery[redis]==5.5.3
+Requires-Dist: cryptography==46.0.3
 Requires-Dist: redis==5.2.1
 Requires-Dist: fastapi==0.136.3
 Requires-Dist: uvicorn[standard]==0.49.0
@@ -12,7 +13,9 @@ Requires-Dist: pydantic-settings==2.14.1
 Requires-Dist: openai<3.0.0,>=1.0.0
 Requires-Dist: minio==7.2.15
 Requires-Dist: Pillow==11.1.0
+Requires-Dist: pyotp==2.9.0
 Requires-Dist: psycopg[binary]==3.3.4
+Requires-Dist: qrcode==8.2
 Requires-Dist: sqlalchemy==2.0.51
 Requires-Dist: urllib3==2.5.0
 Provides-Extra: issue-detection
@@ -21,3 +24,8 @@ Requires-Dist: hdbscan==0.8.40; extra == "issue-detection"
 Requires-Dist: numpy==2.3.5; extra == "issue-detection"
 Requires-Dist: scikit-learn==1.7.2; extra == "issue-detection"
 Requires-Dist: sentence-transformers==5.1.2; extra == "issue-detection"
+Provides-Extra: comment-enrichment
+Requires-Dist: numpy<3,>=2; extra == "comment-enrichment"
+Requires-Dist: onnxruntime<2.0,>=1.20; extra == "comment-enrichment"
+Requires-Dist: sentencepiece<0.3,>=0.2; extra == "comment-enrichment"
+Requires-Dist: transformers<5.0,>=4.57; extra == "comment-enrichment"

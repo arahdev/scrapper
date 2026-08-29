@@ -34,7 +34,7 @@ export function SourceTable({
 
   return (
     <Table
-      rowKey="account"
+      rowKey={(item) => `${item.platform || "unknown"}:${item.account}`}
       className="detail-table"
       loading={loading}
       size={pagination ? "middle" : "small"}
@@ -44,6 +44,7 @@ export function SourceTable({
       dataSource={items}
       columns={[
         { title: "Account", dataIndex: "account" },
+        { title: "Platform", dataIndex: "platform", render: (value) => value || "-" },
         { title: "Content", dataIndex: "content", render: formatNumber },
         { title: "Relevant", dataIndex: "relevant", render: formatNumber },
         { title: "Rate", dataIndex: "relevance_rate", render: formatPercent },

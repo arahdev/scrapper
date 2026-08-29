@@ -1,34 +1,33 @@
 import { useState, type ReactNode } from "react";
-import { Avatar, Button, Card, Descriptions, Flex, Input, Layout, Menu, Modal, Typography } from "antd";
+import { Avatar, Button, Descriptions, Drawer, Dropdown, Flex, Layout, Modal, Tooltip, Typography } from "antd";
 import {
-  BankOutlined,
-  DatabaseOutlined,
   EnvironmentOutlined,
   HomeOutlined,
   LogoutOutlined,
-  NumberOutlined,
-  ReloadOutlined,
-  SearchOutlined,
+  MenuOutlined,
+  MoonOutlined,
   SettingOutlined,
-  UsergroupAddOutlined,
+  SunOutlined,
+  UnorderedListOutlined,
 } from "@ant-design/icons";
 
+import SocialIntelligenceIcon from "@/app/SocialIntelligenceIcon";
+import { useThemeMode } from "@/app/providers/ThemeModeProvider";
 import type { PortalUser } from "@/lib/api/types";
+
+import { pathFromSection, sectionFromPath, type PortalSection } from "../portalModel";
 
 type Navigate = (path: string, options?: { replace?: boolean }) => void;
 
 const navItems = [
   ["/analytics", "Overview", <HomeOutlined />],
-  ["/analytics/topics", "Topics", <NumberOutlined />],
-  ["/analytics/entities", "Entities", <UsergroupAddOutlined />],
-  ["/analytics/locations", "Locations", <EnvironmentOutlined />],
-  ["/analytics/sources", "Sources", <DatabaseOutlined />],
-  ["/analytics/reports", "Reports", <BankOutlined />],
+  ["/analytics/issues", "Issues", <UnorderedListOutlined />],
+  ["/analytics/geographic", "Geographic", <EnvironmentOutlined />],
 ] as const;
 
 export function getAnalyticsPageTitle(activePath: string) {
   const pageTitle = navItems.find(([path]) => path === activePath)?.[1] ?? "Overview";
-  return pageTitle === "Overview" ? "Analytics Overview" : pageTitle;
+  return pageTitle === "Overview" ? "Apa yang sedang terjadi?" : pageTitle;
 }
 
 export function AnalyticsShell({
@@ -38,9 +37,8 @@ export function AnalyticsShell({
   logoutLoading,
   navigate,
   onLogout,
-  onSearchChange,
+  pageActions,
   pageTitle,
-  search,
 }: {
   activePath: string;
   children: ReactNode;
@@ -48,68 +46,169 @@ export function AnalyticsShell({
   logoutLoading: boolean;
   navigate: Navigate;
   onLogout: () => void;
-  onSearchChange: (value: string) => void;
+  pageActions?: ReactNode;
   pageTitle: string;
-  search: string;
 }) {
+  const { mode, toggleMode } = useThemeMode();
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const activeSection = sectionFromPath(activePath);
+  const displayName = currentUser.name || currentUser.display_name || currentUser.email;
+
+  const goToSection = (section: PortalSection) => navigate(pathFromSection(section));
+  const openSettings = () => {
+    setMobileMenuOpen(false);
+    setSettingsOpen(true);
+  };
+  const logoutFromMobileMenu = () => {
+    setMobileMenuOpen(false);
+    onLogout();
+  };
+  const navigateHomeFromMobileMenu = () => {
+    setMobileMenuOpen(false);
+    navigate("/");
+  };
+  const navigateLandingSectionFromMobileMenu = (hash: string) => {
+    setMobileMenuOpen(false);
+    navigate(`/${hash}`);
+    window.setTimeout(() => document.querySelector(hash)?.scrollIntoView({ block: "start" }), 80);
+  };
 
   return (
-    <Layout className="analytics-app">
-      <Layout.Sider className="analytics-sidebar" width={244} breakpoint="lg" collapsedWidth={0}>
-        <button className="brand-button" onClick={() => navigate("/")}>
-          <span className="brand-mark">m</span>
-          <span>Social Intelligence</span>
-        </button>
+    <Layout className="si-app">
+      <Layout.Header className="si-topbar">
+        <Flex className="si-topbar-inner" align="center" justify="space-between" gap={18}>
+          <button className="brand-button si-brand-button" onClick={() => navigate("/")}>
+            <span className="brand-mark">
+              <SocialIntelligenceIcon aria-hidden="true" focusable="false" />
+            </span>
+            <span>Social Intelligence</span>
+          </button>
 
-        <Menu
-          className="portal-menu"
-          mode="inline"
-          selectedKeys={[activePath]}
-          onClick={({ key }) => navigate(String(key))}
-          items={navItems.map(([key, label, icon]) => ({ key, icon, label }))}
-        />
+          <nav className="si-topnav" aria-label="Portal navigation">
+            {navItems.map(([path, label, icon]) => {
+              const section = sectionFromPath(path);
+              return (
+                <button
+                  key={path}
+                  className={activeSection === section ? "si-nav-pill active" : "si-nav-pill"}
+                  onClick={() => goToSection(section)}
+                  type="button"
+                >
+                  {icon}
+                  <span>{label}</span>
+                </button>
+              );
+            })}
+          </nav>
 
-        <div className="sidebar-spacer" />
+          <Flex className="si-topbar-actions" align="center" gap={12}>
+            <Tooltip title={mode === "light" ? "Aktifkan dark mode" : "Aktifkan light mode"}>
+              <Button
+                className="si-theme-button"
+                shape="circle"
+                icon={mode === "light" ? <MoonOutlined /> : <SunOutlined />}
+                onClick={toggleMode}
+                aria-label={mode === "light" ? "Aktifkan dark mode" : "Aktifkan light mode"}
+              />
+            </Tooltip>
+            <Button
+              className="si-menu-button"
+              icon={<MenuOutlined />}
+              aria-label="Buka menu portal"
+              onClick={() => setMobileMenuOpen(true)}
+            />
+            <Dropdown
+              menu={{
+                items: [
+                  { key: "settings", icon: <SettingOutlined />, label: "Pengaturan" },
+                  { key: "logout", danger: true, disabled: logoutLoading, icon: <LogoutOutlined />, label: "Keluar" },
+                ],
+                onClick: ({ key }) => {
+                  if (key === "settings") {
+                    setSettingsOpen(true);
+                  }
+                  if (key === "logout") {
+                    onLogout();
+                  }
+                },
+              }}
+              trigger={["click"]}
+            >
+              <button className="si-avatar-button" type="button" aria-label="Open user menu">
+                <Avatar src={currentUser.picture_url}>{displayName.slice(0, 1).toUpperCase()}</Avatar>
+              </button>
+            </Dropdown>
+          </Flex>
+        </Flex>
+      </Layout.Header>
 
-        <Card className="profile-panel" size="small">
-          <Avatar src={currentUser.picture_url} size={42}>
-            {(currentUser.name || currentUser.email).slice(0, 1).toUpperCase()}
-          </Avatar>
+      <nav className="si-mobile-tabs" aria-label="Mobile portal navigation">
+        {navItems.map(([path, label]) => {
+          const section = sectionFromPath(path);
+          const mobileLabel = label === "Geographic" ? "Geo" : label;
+
+          return (
+            <button
+              key={path}
+              className={activeSection === section ? "si-mobile-tab active" : "si-mobile-tab"}
+              onClick={() => goToSection(section)}
+              type="button"
+            >
+              {mobileLabel}
+            </button>
+          );
+        })}
+      </nav>
+
+      <Layout.Content className="analytics-content si-content">
+        <Flex className="analytics-header si-page-header" gap={16} align="flex-start" justify="space-between" wrap>
           <div>
-            <strong>{currentUser.name || currentUser.display_name || currentUser.email}</strong>
-            <span>{currentUser.role}</span>
+            <Typography.Title level={1}>{pageTitle}</Typography.Title>
+            <Typography.Text type="secondary">
+              Early detection, geographic context, audience response, and evidence in one public portal.
+            </Typography.Text>
           </div>
-        </Card>
-        <button className="sidebar-action" onClick={() => setSettingsOpen(true)}>
-          <SettingOutlined />
-          <span>Pengaturan</span>
-        </button>
-        <button className="sidebar-action danger" onClick={onLogout} disabled={logoutLoading}>
-          <LogoutOutlined />
-          <span>Keluar</span>
-        </button>
-      </Layout.Sider>
-
-      <Layout.Content className="analytics-content">
-        <Flex className="analytics-header" gap={16} align="center" wrap>
-          <Typography.Title level={1}>{pageTitle}</Typography.Title>
-          <Input
-            className="analytics-search"
-            prefix={<SearchOutlined />}
-            placeholder="Cari caption, entity, event, lokasi..."
-            value={search}
-            onChange={(event) => onSearchChange(event.target.value)}
-            onPressEnter={(event) => onSearchChange(event.currentTarget.value)}
-          />
-          <span className="updated-label">
-            <ReloadOutlined /> Diperbarui berkala
-          </span>
-          <Avatar src={currentUser.picture_url} />
+          {pageActions ? <div className="si-page-actions">{pageActions}</div> : null}
         </Flex>
 
         {children}
       </Layout.Content>
+
+      <Drawer
+        className="si-mobile-drawer"
+        title="Menu Portal"
+        placement="right"
+        width={300}
+        open={mobileMenuOpen}
+        onClose={() => setMobileMenuOpen(false)}
+      >
+        <div className="mobile-drawer-user">
+          <Avatar src={currentUser.picture_url}>{displayName.slice(0, 1).toUpperCase()}</Avatar>
+          <div>
+            <strong>{displayName}</strong>
+            <span>{currentUser.email}</span>
+          </div>
+        </div>
+        <nav className="mobile-drawer-nav" aria-label="Mobile portal actions">
+          <button type="button" onClick={navigateHomeFromMobileMenu}>
+            <HomeOutlined />
+            <span>Landing Page</span>
+          </button>
+          <button type="button" onClick={openSettings}>
+            <SettingOutlined />
+            <span>Profile</span>
+          </button>
+          <button type="button" onClick={toggleMode}>
+            {mode === "light" ? <MoonOutlined /> : <SunOutlined />}
+            <span>{mode === "light" ? "Dark mode" : "Light mode"}</span>
+          </button>
+          <button className="danger" type="button" onClick={logoutFromMobileMenu} disabled={logoutLoading}>
+            <LogoutOutlined />
+            <span>Keluar</span>
+          </button>
+        </nav>
+      </Drawer>
 
       <Modal
         title="Pengaturan Portal"

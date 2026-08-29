@@ -1,9 +1,11 @@
 from __future__ import annotations
 
 import base64
+import binascii
 from datetime import UTC, datetime, timedelta
 import hashlib
 import hmac
+from io import BytesIO
 import json
 import secrets
 import struct
@@ -13,9 +15,21 @@ from urllib.parse import quote, urlencode
 from app.config import settings
 
 try:
+    from cryptography.exceptions import InvalidTag
+    from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+except ImportError:  # pragma: no cover - production installs cryptography from project deps.
+    AESGCM = None
+    InvalidTag = ValueError
+
+try:
     import pyotp as _pyotp
 except ImportError:  # pragma: no cover - production installs pyotp from project deps.
     _pyotp = None
+
+try:
+    import qrcode as _qrcode
+except ImportError:  # pragma: no cover - production installs qrcode from project deps.
+    _qrcode = None
 
 JWT_ALGORITHM = "HS256"
 PASSWORD_HASH_ALGORITHM = "pbkdf2_sha256"
@@ -23,7 +37,9 @@ PASSWORD_HASH_ITERATIONS = 390_000
 TOTP_ALGORITHM = "SHA1"
 TOTP_DIGITS = 6
 TOTP_INTERVAL_SECONDS = 30
-TOTP_SECRET_ENCRYPTION_VERSION = "totp-v1"
+TOTP_SECRET_ENCRYPTION_VERSION = "totp-v2"
+TOTP_LEGACY_SECRET_ENCRYPTION_VERSION = "totp-v1"
+TOTP_AES_GCM_NONCE_BYTES = 12
 
 
 class AuthTokenError(ValueError):
@@ -31,6 +47,10 @@ class AuthTokenError(ValueError):
 
 
 class TotpSecretError(ValueError):
+    pass
+
+
+class TotpQrCodeError(ValueError):
     pass
 
 
@@ -47,8 +67,33 @@ def _json_dumps(payload: dict[str, Any]) -> bytes:
     return json.dumps(payload, separators=(",", ":"), sort_keys=True).encode("utf-8")
 
 
-def _derive_totp_secret_keys() -> tuple[bytes, bytes]:
-    key_source = settings.auth_totp_secret_encryption_key.strip() or settings.auth_jwt_secret
+def _totp_encryption_key_source() -> str:
+    key_source = settings.effective_totp_encryption_key
+    if not key_source:
+        raise TotpSecretError("TOTP encryption key is not configured.")
+    return key_source
+
+
+def _derive_totp_aes_key() -> bytes:
+    key_source = _totp_encryption_key_source()
+    return hashlib.sha256(f"totp-aes-gcm:{key_source}".encode("utf-8")).digest()
+
+
+def _legacy_totp_key_sources() -> list[str]:
+    seen: set[str] = set()
+    key_sources: list[str] = []
+    for key_source in (
+        settings.auth_totp_secret_encryption_key.strip(),
+        settings.totp_encryption_key.strip(),
+        settings.auth_jwt_secret.strip(),
+    ):
+        if key_source and key_source not in seen:
+            key_sources.append(key_source)
+            seen.add(key_source)
+    return key_sources
+
+
+def _derive_legacy_totp_secret_keys(key_source: str) -> tuple[bytes, bytes]:
     master_key = hashlib.sha256(f"totp-secret:{key_source}".encode("utf-8")).digest()
     encryption_key = hmac.new(master_key, b"encryption", hashlib.sha256).digest()
     mac_key = hmac.new(master_key, b"authentication", hashlib.sha256).digest()
@@ -75,43 +120,94 @@ def normalize_totp_secret(secret: str) -> str:
     return secret.strip().replace(" ", "").upper()
 
 
+def is_current_totp_secret_encryption(encrypted_secret: str) -> bool:
+    return encrypted_secret.startswith(f"{TOTP_SECRET_ENCRYPTION_VERSION}:")
+
+
 def encrypt_totp_secret(secret: str) -> str:
+    if AESGCM is None:
+        raise TotpSecretError("TOTP AES-GCM encryption is unavailable.")
+
     normalized_secret = normalize_totp_secret(secret)
     plaintext = normalized_secret.encode("ascii")
-    encryption_key, mac_key = _derive_totp_secret_keys()
-    nonce = secrets.token_bytes(16)
-    ciphertext = _xor_bytes(plaintext, _keystream(encryption_key, nonce, len(plaintext)))
-    signed_payload = b".".join([TOTP_SECRET_ENCRYPTION_VERSION.encode("ascii"), nonce, ciphertext])
-    tag = hmac.new(mac_key, signed_payload, hashlib.sha256).digest()
+    nonce = secrets.token_bytes(TOTP_AES_GCM_NONCE_BYTES)
+    ciphertext = AESGCM(_derive_totp_aes_key()).encrypt(
+        nonce,
+        plaintext,
+        TOTP_SECRET_ENCRYPTION_VERSION.encode("ascii"),
+    )
     return ":".join(
         [
             TOTP_SECRET_ENCRYPTION_VERSION,
             _base64url_encode(nonce),
             _base64url_encode(ciphertext),
-            _base64url_encode(tag),
         ]
     )
 
 
 def decrypt_totp_secret(encrypted_secret: str) -> str:
     try:
+        version, *parts = encrypted_secret.split(":")
+    except (ValueError, binascii.Error) as exc:
+        raise TotpSecretError("Malformed TOTP secret.") from exc
+
+    if version != TOTP_SECRET_ENCRYPTION_VERSION:
+        if version == TOTP_LEGACY_SECRET_ENCRYPTION_VERSION:
+            return _decrypt_legacy_totp_secret(encrypted_secret)
+        raise TotpSecretError("Unsupported TOTP secret version.")
+    if len(parts) != 2:
+        raise TotpSecretError("Malformed TOTP secret.")
+
+    try:
+        nonce_text, ciphertext_text = parts
+        nonce = _base64url_decode(nonce_text)
+        ciphertext = _base64url_decode(ciphertext_text)
+    except (ValueError, binascii.Error) as exc:
+        raise TotpSecretError("Malformed TOTP secret.") from exc
+    if len(nonce) != TOTP_AES_GCM_NONCE_BYTES:
+        raise TotpSecretError("Malformed TOTP secret.")
+    if AESGCM is None:
+        raise TotpSecretError("TOTP AES-GCM encryption is unavailable.")
+
+    try:
+        plaintext = AESGCM(_derive_totp_aes_key()).decrypt(
+            nonce,
+            ciphertext,
+            TOTP_SECRET_ENCRYPTION_VERSION.encode("ascii"),
+        )
+    except InvalidTag as exc:
+        raise TotpSecretError("Invalid TOTP secret signature.") from exc
+
+    try:
+        return normalize_totp_secret(plaintext.decode("ascii"))
+    except UnicodeDecodeError as exc:
+        raise TotpSecretError("Invalid TOTP secret payload.") from exc
+
+
+def _decrypt_legacy_totp_secret(encrypted_secret: str) -> str:
+    try:
         version, nonce_text, ciphertext_text, tag_text = encrypted_secret.split(":", 3)
     except ValueError as exc:
         raise TotpSecretError("Malformed TOTP secret.") from exc
-    if version != TOTP_SECRET_ENCRYPTION_VERSION:
+    if version != TOTP_LEGACY_SECRET_ENCRYPTION_VERSION:
         raise TotpSecretError("Unsupported TOTP secret version.")
 
     try:
         nonce = _base64url_decode(nonce_text)
         ciphertext = _base64url_decode(ciphertext_text)
         actual_tag = _base64url_decode(tag_text)
-    except ValueError as exc:
+    except (ValueError, binascii.Error) as exc:
         raise TotpSecretError("Malformed TOTP secret.") from exc
 
-    encryption_key, mac_key = _derive_totp_secret_keys()
-    signed_payload = b".".join([version.encode("ascii"), nonce, ciphertext])
-    expected_tag = hmac.new(mac_key, signed_payload, hashlib.sha256).digest()
-    if not hmac.compare_digest(actual_tag, expected_tag):
+    encryption_key = None
+    for key_source in _legacy_totp_key_sources():
+        candidate_encryption_key, mac_key = _derive_legacy_totp_secret_keys(key_source)
+        signed_payload = b".".join([version.encode("ascii"), nonce, ciphertext])
+        expected_tag = hmac.new(mac_key, signed_payload, hashlib.sha256).digest()
+        if hmac.compare_digest(actual_tag, expected_tag):
+            encryption_key = candidate_encryption_key
+            break
+    if encryption_key is None:
         raise TotpSecretError("Invalid TOTP secret signature.")
 
     plaintext = _xor_bytes(ciphertext, _keystream(encryption_key, nonce, len(ciphertext)))
@@ -363,3 +459,13 @@ def build_totp_provisioning_uri(*, secret: str, account_name: str, issuer: str) 
         }
     )
     return f"otpauth://totp/{label}?{query}"
+
+
+def build_totp_qr_code_data_url(provisioning_uri: str) -> str:
+    if _qrcode is None:
+        raise TotpQrCodeError("TOTP QR code generation is unavailable.")
+
+    image = _qrcode.make(provisioning_uri)
+    buffer = BytesIO()
+    image.save(buffer, format="PNG")
+    return f"data:image/png;base64,{base64.b64encode(buffer.getvalue()).decode('ascii')}"

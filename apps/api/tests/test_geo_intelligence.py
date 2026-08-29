@@ -200,6 +200,7 @@ class GeoIntelligenceRepositoryTests(unittest.TestCase):
         self.assertIn("status = 'MATCHED'", query)
         self.assertIn("canonical_name is not null", query)
         self.assertIn("coordinate_source = 'OSM'", query)
+        self.assertIn("g.coordinate_source", query)
         self.assertIn("coalesce(g.country, 'Indonesia') = 'Indonesia'", query)
         self.assertIn("map_resolution in ('POI', 'STREET')", query)
         self.assertIn("latitude <= %s", query)

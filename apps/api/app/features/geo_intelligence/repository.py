@@ -367,6 +367,7 @@ def _filtered_geo_cte(filters: GeoIntelligenceFilterParams) -> tuple[str, list[A
                 g.village,
                 g.latitude,
                 g.longitude,
+                g.coordinate_source,
                 g.map_resolution,
                 g.coordinate_accuracy,
                 g.processed_at,

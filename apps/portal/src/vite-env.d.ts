@@ -5,6 +5,8 @@ declare global {
     __PORTAL_CONFIG__?: {
       API_BASE_URL?: string;
       GOOGLE_CLIENT_ID?: string;
+      VITE_LEAFLET_TILE_ATTRIBUTION?: string;
+      VITE_LEAFLET_TILE_URL?: string;
     };
     google?: {
       accounts?: {

@@ -12,6 +12,7 @@ import type {
   SocialIssueListResponse,
   IssueDetectionStatus,
   IssueDetectionStep,
+  IssueSort,
   PlatformName,
 } from "./types";
 
@@ -52,9 +53,24 @@ export function getIssueDetectionStatus(platform: PlatformName) {
   );
 }
 
-export function listSocialIssues(platform: PlatformName, limit = 100) {
+export function listSocialIssues(
+  platform: PlatformName,
+  limit = 100,
+  sort: IssueSort = "recommended",
+  includeHistory = true,
+  search?: string,
+) {
+  const params = new URLSearchParams({
+    platform,
+    limit: String(limit),
+    sort,
+    include_history: String(includeHistory),
+  });
+  if (search?.trim()) {
+    params.set("search", search.trim());
+  }
   return request<SocialIssueListResponse>(
-    `/issue-detection/issues?platform=${encodeURIComponent(platform)}&limit=${limit}`,
+    `/issue-detection/issues?${params.toString()}`,
   );
 }
 

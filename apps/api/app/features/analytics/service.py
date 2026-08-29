@@ -5,7 +5,7 @@ from typing import Any
 
 from fastapi import HTTPException, status
 
-from app.features.analytics import repository
+from app.features.analytics import engagement_service, repository
 from app.features.analytics.schemas import AnalyticsFilters, AnalyticsQuery
 
 DEFAULT_RANGE_DAYS = 7
@@ -66,7 +66,17 @@ def get_sources(query: AnalyticsQuery, *, page: int, page_size: int) -> dict[str
 
 
 def get_engagement(query: AnalyticsQuery) -> dict[str, Any]:
-    return repository.get_engagement(resolve_filters(query))
+    return engagement_service.get_time_series(resolve_filters(query))
+
+
+def get_top_topics(query: AnalyticsQuery, *, limit: int) -> dict[str, Any]:
+    safe_limit = max(1, min(limit, MAX_PAGE_SIZE))
+    return repository.get_top_topics(resolve_filters(query), limit=safe_limit)
+
+
+def get_topic_detail(query: AnalyticsQuery, *, topic: str, subtopic_limit: int) -> dict[str, Any]:
+    safe_limit = max(1, min(subtopic_limit, MAX_PAGE_SIZE))
+    return repository.get_topic_detail(resolve_filters(query), topic=topic, subtopic_limit=safe_limit)
 
 
 def _paginated(fetcher: Any, filters: AnalyticsFilters, dimension: str, *, page: int, page_size: int) -> dict[str, Any]:

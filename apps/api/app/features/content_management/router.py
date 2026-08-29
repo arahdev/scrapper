@@ -91,7 +91,10 @@ def list_contents(
     skip_reason: SkipReason | None = None,
     primary_topic: str | None = Query(default=None, max_length=60),
     subtopic: str | None = Query(default=None, max_length=60),
+    main_entity: str | None = Query(default=None, max_length=180),
+    location: str | None = Query(default=None, max_length=180),
     keyword: str | None = Query(default=None, max_length=200),
+    author_username: str | None = Query(default=None, max_length=255),
 ):
     filters = SocialContentManagementFilters(
         platform=platform,
@@ -101,7 +104,10 @@ def list_contents(
         skip_reason=skip_reason,
         primary_topic=primary_topic,
         subtopic=subtopic,
+        main_entity=main_entity,
+        location=location,
         keyword=keyword,
+        author_username=author_username,
     )
     return success_response(
         list_social_contents(filters, page=page, page_size=page_size),

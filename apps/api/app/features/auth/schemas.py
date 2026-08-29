@@ -64,8 +64,7 @@ AuthLoginResponse = AuthTokenResponse | AuthTwoFactorRequiredResponse
 
 
 class AuthTotpSetupResponse(BaseModel):
-    provisioning_uri: str
-    manual_setup_key: str
+    qr_code_data_url: str
     issuer: str
     account_name: str
 

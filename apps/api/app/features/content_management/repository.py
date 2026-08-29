@@ -23,7 +23,10 @@ def list_classified_social_contents(
     skip_reason: str | None = None,
     primary_topic: str | None = None,
     subtopic: str | None = None,
+    main_entity: str | None = None,
+    location: str | None = None,
     keyword: str | None = None,
+    author_username: str | None = None,
 ) -> dict[str, Any]:
     where_sql, params = _build_filter_clause(
         platform=platform,
@@ -33,7 +36,10 @@ def list_classified_social_contents(
         skip_reason=skip_reason,
         primary_topic=primary_topic,
         subtopic=subtopic,
+        main_entity=main_entity,
+        location=location,
         keyword=keyword,
+        author_username=author_username,
     )
     offset = (page - 1) * page_size
 
@@ -200,7 +206,10 @@ def _build_filter_clause(
     skip_reason: str | None,
     primary_topic: str | None,
     subtopic: str | None,
+    main_entity: str | None,
+    location: str | None,
     keyword: str | None,
+    author_username: str | None,
 ) -> tuple[str, list[Any]]:
     clauses = ["c.platform = %s"]
     params: list[Any] = [platform]
@@ -223,10 +232,23 @@ def _build_filter_clause(
     if subtopic:
         clauses.append("e.subtopic = %s")
         params.append(subtopic)
+    if main_entity:
+        clauses.append("e.main_entity = %s")
+        params.append(main_entity)
+    if location:
+        clauses.append("e.location = %s")
+        params.append(location)
     if keyword:
         keyword_param = f"%{keyword.strip()}%"
         clauses.append("(c.caption ilike %s or c.caption_clean ilike %s)")
         params.extend([keyword_param, keyword_param])
+    if author_username:
+        cleaned_author = author_username.strip().lstrip("@")
+        if cleaned_author.lower() in {"tidak diketahui", "unknown source"}:
+            clauses.append("nullif(trim(c.author_username), '') is null")
+        else:
+            clauses.append("lower(nullif(trim(c.author_username), '')) = lower(%s)")
+            params.append(cleaned_author)
 
     return f"where {' and '.join(clauses)}", params
 

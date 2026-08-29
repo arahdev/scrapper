@@ -125,6 +125,57 @@ deploy/env/portal.env
 
 `GOOGLE_OAUTH_CLIENT_ID` aman terlihat di browser karena ini public client identifier, bukan secret. Jangan pernah menaruh Google Client Secret di portal.
 
+## Local Development
+
+Saat menjalankan portal dengan `npm run dev`, app dilayani oleh Vite dev server, bukan Nginx production.
+Karena itu config di `apps/portal/nginx/default.conf` tidak dipakai.
+
+Vite development memakai:
+
+```text
+apps/portal/vite.config.ts
+```
+
+Runtime config lokal dibaca dari:
+
+```text
+apps/portal/env-config.js
+```
+
+Untuk development lokal, gunakan:
+
+```js
+window.__PORTAL_CONFIG__ = {
+  API_BASE_URL: "/api",
+  GOOGLE_CLIENT_ID: "569615189196-xxxx.apps.googleusercontent.com"
+};
+```
+
+Dengan `API_BASE_URL: "/api"`, request browser memang terlihat menuju URL dev server, misalnya:
+
+```text
+http://127.0.0.1:3000/api/auth/login
+```
+
+Itu normal. Vite akan meneruskan request `/api/*` ke target backend melalui `server.proxy`.
+Default target proxy portal adalah:
+
+```text
+https://api.socialintelligence.my.id
+```
+
+Vite proxy menghapus prefix `/api`, jadi `/api/auth/login` diteruskan ke `/auth/login` di target backend.
+
+Jika ingin memakai backend lokal, jalankan dev server dengan target eksplisit:
+
+```bash
+PORTAL_DEV_API_PROXY_TARGET=http://127.0.0.1:8000 npm run dev
+```
+
+Setiap perubahan `vite.config.ts` membutuhkan restart dev server. Jika nilai `env-config.js` tampak belum berubah di browser, lakukan hard refresh.
+
+Production Docker tidak memakai `server.proxy` Vite. Production tetap memakai Nginx dan `deploy/env/portal.env`; `apps/portal/env-config.js` hanya fallback image dan akan dioverwrite oleh `apps/portal/nginx/40-env-config.sh` saat container start.
+
 ## Backend Env
 
 Backend API juga harus memiliki Google Client ID yang sama:
@@ -420,6 +471,24 @@ Cek:
 - `POST /api/auth/google` berhasil
 - `GET /api/auth/me` mengembalikan user
 - backend `GOOGLE_OAUTH_CLIENT_ID` sama dengan portal
+
+### Dev server memanggil `127.0.0.1:3000/api/*`
+
+Ini normal jika `apps/portal/env-config.js` berisi:
+
+```js
+API_BASE_URL: "/api"
+```
+
+Browser mengirim request ke Vite dev server, lalu Vite meneruskan ke target `server.proxy` di `apps/portal/vite.config.ts`.
+Jangan arahkan `API_BASE_URL` lokal langsung ke domain API jika ingin menghindari CORS preflight saat development.
+
+Jika response data portal berisi `Token autentikasi wajib dikirim`, cek:
+
+- request dashboard dari aplikasi membawa header `Authorization: Bearer ...`
+- `portal_access_token` dan `portal_refresh_token` ada di localStorage setelah login
+- user sudah logout-login ulang setelah perubahan auth client
+- dev server sudah direstart setelah perubahan `vite.config.ts`
 
 ### Alembic tidak menjalankan migration baru
 

@@ -7,10 +7,12 @@ import re
 import time
 import warnings
 from dataclasses import dataclass, replace
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from hashlib import sha1
 from pathlib import Path
 from typing import Any
+
+from redis import Redis
 
 from app.clients.llm import (
     ChatMessage,
@@ -31,6 +33,7 @@ from app.repositories.issue_detection_repository import (
     apply_issue_assignment_results,
     assign_content_to_issue,
     claim_embedding_candidates,
+    count_social_issues as count_social_issue_rows,
     create_cluster_preview_run,
     create_issue,
     find_reusable_cluster_preview_run,
@@ -40,11 +43,14 @@ from app.repositories.issue_detection_repository import (
     has_do_not_merge_history,
     get_issue_detection_candidate_diagnostics,
     list_active_issues,
+    list_issue_metric_source_rows,
+    list_social_issues as list_social_issue_rows,
     list_assignment_candidates,
     list_cluster_candidates,
     list_cluster_member_fingerprint_statuses,
     list_cluster_preview_snapshots,
     list_issue_merge_backfill_candidates,
+    list_issues_by_ids,
     list_merge_candidate_issues,
     list_pending_clusters,
     list_recent_closed_issues,
@@ -53,15 +59,18 @@ from app.repositories.issue_detection_repository import (
     mark_cluster_low_confidence,
     mark_cluster_failed,
     mark_cluster_members,
+    record_cluster_assignment_decision,
     mark_embedding_failed,
     record_issue_merge_decision,
     refresh_issue_metadata,
     reopen_closed_issue,
     save_content_embeddings,
     SocialIssueNotFoundError,
+    social_issue_total_pages,
     update_cluster_preview_snapshot_status,
     update_cluster_preview_run_status,
     update_issue_lifecycle_statuses,
+    upsert_issue_metrics,
 )
 from app.services.embedding import EmbeddingServiceError, encode_texts as encode_embedding_texts
 
@@ -95,6 +104,7 @@ _AUTO_ACTION_CONFLICTS = {
     "event_tokens_mismatch",
     "location_mismatch",
     "event_date_far",
+    "specific_event_temporal_mismatch",
     "identifying_detail_mismatch",
 }
 _HARD_CASE_CONFLICT_COMBINATIONS = (
@@ -117,7 +127,7 @@ _SPECIFIC_EVENT_SCOPE = "SPECIFIC_EVENT"
 _CASE_ANCHOR_CONFLICTS = {
     "entity": {"main_entity_mismatch"},
     "location": {"location_mismatch"},
-    "event_date": {"event_date_far"},
+    "event_date": {"event_date_far", "specific_event_temporal_mismatch"},
     "event_context": {"event_tokens_mismatch"},
     "event_type": {"event_tokens_mismatch"},
     "identifying_detail": {"identifying_detail_mismatch"},
@@ -127,9 +137,281 @@ _MERGE_CONFLICT_PENALTIES = {
     "location_mismatch": 0.20,
     "event_tokens_mismatch": 0.22,
     "event_date_far": 0.18,
+    "specific_event_temporal_mismatch": 0.24,
     "identifying_detail_mismatch": 0.22,
     "subtopic_mismatch_penalty": 0.02,
 }
+
+
+def list_issue_summaries(
+    *,
+    platform: str,
+    assignment_version: str,
+    limit: int,
+    page: int = 1,
+    page_size: int | None = None,
+    sort: str = "recommended",
+    include_history: bool = False,
+    include_debug_scores: bool = False,
+    status: str | None = None,
+    rapid_growth: bool | None = None,
+    date_from: date | None = None,
+    date_to: date | None = None,
+    primary_topic: str | None = None,
+    search: str | None = None,
+) -> list[dict[str, Any]]:
+    safe_page = max(1, page)
+    safe_limit = max(1, min(page_size if page_size is not None else limit, 500))
+    offset = (safe_page - 1) * safe_limit if page_size is not None or safe_page > 1 else 0
+    rows = list_social_issue_rows(
+        platform=platform,
+        assignment_version=assignment_version,
+        limit=safe_limit,
+        offset=offset,
+        include_history=include_history,
+        sort=sort,
+        status=status,
+        rapid_growth=rapid_growth,
+        date_from=date_from,
+        date_to=date_to,
+        primary_topic=primary_topic,
+        search=search,
+    )
+    if include_debug_scores:
+        return rows
+    for item in rows:
+        item.pop("growth_score", None)
+        item.pop("volume_score", None)
+        item.pop("engagement_score", None)
+        item.pop("recency_score", None)
+        item.pop("current_window_engagement", None)
+    return rows
+
+
+def count_issue_summaries(
+    *,
+    platform: str,
+    assignment_version: str,
+    page_size: int,
+    include_history: bool = False,
+    status: str | None = None,
+    rapid_growth: bool | None = None,
+    date_from: date | None = None,
+    date_to: date | None = None,
+    primary_topic: str | None = None,
+    search: str | None = None,
+) -> dict[str, int]:
+    total_items = count_social_issue_rows(
+        platform=platform,
+        assignment_version=assignment_version,
+        include_history=include_history,
+        status=status,
+        rapid_growth=rapid_growth,
+        date_from=date_from,
+        date_to=date_to,
+        primary_topic=primary_topic,
+        search=search,
+    )
+    return {
+        "total_items": total_items,
+        "total_pages": social_issue_total_pages(total_items, page_size),
+    }
+
+
+def select_recent_issue_summaries(items: list[dict[str, Any]], *, limit: int) -> list[dict[str, Any]]:
+    safe_limit = max(1, min(limit, 500))
+    return sorted(
+        items,
+        key=lambda item: item.get("last_seen_at") or datetime.min.replace(tzinfo=UTC),
+        reverse=True,
+    )[:safe_limit]
+
+
+def select_top_issue_summaries(items: list[dict[str, Any]], *, limit: int) -> list[dict[str, Any]]:
+    safe_limit = max(1, min(limit, 500))
+    return sorted(
+        items,
+        key=lambda item: (
+            float(item.get("priority_score") or 0),
+            int(item.get("current_window_count") or 0),
+            int(item.get("content_count") or 0),
+        ),
+        reverse=True,
+    )[:safe_limit]
+
+
+def _score_issue_summary(row: dict[str, Any], *, metrics: dict[str, Any], now: datetime) -> dict[str, Any]:
+    current_count = int(metrics.get("current_window_count") or 0)
+    previous_count = int(metrics.get("previous_window_count") or 0)
+    absolute_growth = current_count - previous_count
+    growth_rate = absolute_growth / max(previous_count, settings.issue_growth_baseline_floor)
+    growth_level = _classify_issue_growth(
+        current_count=current_count,
+        absolute_growth=absolute_growth,
+        growth_rate=growth_rate,
+    )
+    engagement_value = int(metrics.get("current_window_engagement") or metrics.get("total_engagement") or 0)
+    growth_score = _growth_component_score(
+        current_count=current_count,
+        absolute_growth=absolute_growth,
+        growth_rate=growth_rate,
+    )
+    volume_score = _log_score(current_count or int(row.get("content_count") or 0), settings.issue_priority_volume_soft_cap)
+    engagement_score = _log_score(engagement_value, settings.issue_priority_engagement_soft_cap)
+    recency_score = _recency_score(metrics.get("latest_observed_at") or row.get("last_seen_at"), now=now)
+    priority_score = round(
+        (
+            (0.40 * growth_score)
+            + (0.30 * volume_score)
+            + (0.20 * engagement_score)
+            + (0.10 * recency_score)
+        )
+        * 100,
+        1,
+    )
+    return {
+        **row,
+        "growth_level": growth_level,
+        "growth_rate": round(growth_rate, 4),
+        "absolute_growth": absolute_growth,
+        "current_window_count": current_count,
+        "previous_window_count": previous_count,
+        "priority_score": priority_score,
+        "growth_score": round(growth_score, 4),
+        "volume_score": round(volume_score, 4),
+        "engagement_score": round(engagement_score, 4),
+        "recency_score": round(recency_score, 4),
+        "current_window_engagement": int(metrics.get("current_window_engagement") or 0),
+        "total_engagement": int(metrics.get("total_engagement") or 0),
+        "metrics_calculated_at": metrics.get("metrics_calculated_at") or now,
+    }
+
+
+def _classify_issue_growth(*, current_count: int, absolute_growth: int, growth_rate: float) -> str:
+    if (
+        current_count >= settings.issue_rapid_min_current_count
+        and absolute_growth >= settings.issue_rapid_min_absolute_growth
+        and growth_rate >= settings.issue_rapid_min_growth_rate
+    ):
+        return "RAPID"
+    if (
+        current_count >= settings.issue_rising_min_current_count
+        and growth_rate >= settings.issue_rising_min_growth_rate
+    ):
+        return "RISING"
+    if growth_rate < settings.issue_declining_max_growth_rate:
+        return "DECLINING"
+    return "STABLE"
+
+
+def _growth_component_score(*, current_count: int, absolute_growth: int, growth_rate: float) -> float:
+    rate_score = _bounded_ratio(max(growth_rate, 0.0), max(settings.issue_rapid_min_growth_rate, 0.01))
+    absolute_score = _bounded_ratio(
+        max(float(absolute_growth), 0.0),
+        max(float(settings.issue_rapid_min_absolute_growth), 1.0),
+    )
+    current_score = _bounded_ratio(
+        float(current_count),
+        max(float(settings.issue_rapid_min_current_count), 1.0),
+    )
+    return (0.50 * rate_score) + (0.30 * absolute_score) + (0.20 * current_score)
+
+
+def _bounded_ratio(value: float, soft_cap: float) -> float:
+    if value <= 0:
+        return 0.0
+    if soft_cap <= 0:
+        return 1.0
+    return min(value / soft_cap, 1.0)
+
+
+def _log_score(value: int | float, soft_cap: int | float) -> float:
+    bounded_value = max(float(value), 0.0)
+    bounded_cap = max(float(soft_cap), 1.0)
+    return min(math.log1p(bounded_value) / math.log1p(bounded_cap), 1.0)
+
+
+def _recency_score(value: Any, *, now: datetime) -> float:
+    observed_at = _coerce_datetime_utc(value)
+    if observed_at is None:
+        return 0.0
+    age_hours = max((now - observed_at).total_seconds() / 3600, 0.0)
+    half_life = max(float(settings.issue_priority_recency_half_life_hours), 0.1)
+    return 0.5 ** (age_hours / half_life)
+
+
+_issue_metrics_redis_client: Redis | None = None
+
+
+def _issue_metrics_redis() -> Redis:
+    global _issue_metrics_redis_client
+    if _issue_metrics_redis_client is None:
+        _issue_metrics_redis_client = Redis.from_url(settings.redis_url, decode_responses=True)
+    return _issue_metrics_redis_client
+
+
+def _issue_metrics_lock_key(platform: str) -> str:
+    return f"{settings.redis_key_prefix}issue-metrics-refresh:{platform}"
+
+
+def refresh_issue_metrics(payload: IssueDetectionRunRequest | None = None) -> IssueDetectionRunResponse:
+    request = payload or IssueDetectionRunRequest()
+    started_at = datetime.now(UTC)
+    lock = _issue_metrics_redis().lock(
+        _issue_metrics_lock_key(request.platform),
+        timeout=max(300, settings.issue_growth_window_hours * 3600),
+        blocking_timeout=0,
+    )
+    if not lock.acquire(blocking=False):
+        logger.warning("Issue metrics refresh skipped because another refresh is running: platform=%s", request.platform)
+        return IssueDetectionRunResponse(step="issue_metrics_refresh", skipped=1)
+    try:
+        rows = list_issue_metric_source_rows(
+            platform=request.platform,
+            assignment_version=settings.issue_detection_assignment_version,
+            window_hours=settings.issue_growth_window_hours,
+            now=started_at,
+        )
+        metrics = []
+        for row in rows:
+            scored = _score_issue_summary(row, metrics=row, now=started_at)
+            metrics.append(
+                {
+                    "issue_id": int(scored["id"]),
+                    "current_window_count": int(scored["current_window_count"]),
+                    "previous_window_count": int(scored["previous_window_count"]),
+                    "absolute_growth": int(scored["absolute_growth"]),
+                    "growth_rate": float(scored["growth_rate"]),
+                    "growth_level": str(scored["growth_level"]),
+                    "growth_score": float(scored["growth_score"]),
+                    "volume_score": float(scored["volume_score"]),
+                    "engagement_score": float(scored["engagement_score"]),
+                    "recency_score": float(scored["recency_score"]),
+                    "current_window_engagement": int(scored["current_window_engagement"]),
+                    "priority_score": float(scored["priority_score"]),
+                    "calculated_at": started_at,
+                }
+            )
+        upsert_issue_metrics(platform=request.platform, metrics=metrics)
+        logger.warning(
+            "Issue metrics refresh finished: platform=%s issues_scored=%s duration_seconds=%s",
+            request.platform,
+            len(metrics),
+            int((datetime.now(UTC) - started_at).total_seconds()),
+        )
+        return IssueDetectionRunResponse(
+            step="issue_metrics_refresh",
+            processed_issues=len(metrics),
+            issues_updated=len(metrics),
+            metrics_calculated_at=started_at,
+        )
+    finally:
+        try:
+            lock.release()
+        except Exception:
+            logger.exception("Issue metrics refresh lock release failed: platform=%s", request.platform)
+
+
 _REOPEN_HARD_CONFLICTS = {
     "main_entity_mismatch",
     "location_mismatch",
@@ -191,6 +473,7 @@ class IssueCluster:
     subtopic_distribution: dict[str, int] | None = None
     subtopic_consistency_ratio: float = 1.0
     preview_status: str = "PREVIEW"
+    source_type: str = "CLUSTER"
 
 
 _BOILERPLATE_PATTERNS = [
@@ -453,17 +736,52 @@ def generate_issues(
         clusters = _cluster_pending(payload)
         _replace_pending_cluster_members(payload, clusters)
 
+    if not payload.force_reprocess and len(clusters) < settings.issue_detection_max_clusters_per_run:
+        clustered_content_ids = {
+            int(member["id"])
+            for cluster in clusters
+            for member in cluster.members
+        }
+        clusters.extend(
+            _micro_clusters_from_pending(
+                payload,
+                excluded_content_ids=clustered_content_ids,
+                limit=settings.issue_detection_max_clusters_per_run - len(clusters),
+            )
+        )
+
+    # Normal Job 5 uses create-first reconciliation; see docs/issue-detection/job5-issue-generation-reconciliation.md.
+    preexisting_issue_ids = _capture_preexisting_issue_ids()
     if not clusters:
         logger.warning("Issue detection issue generation no clusters: platform=%s", payload.platform)
-        return IssueDetectionRunResponse(step="generate_issues")
+        preexisting_merged = detect_and_merge_existing_issues(
+            llm_client=llm_client,
+            eligible_issue_ids=preexisting_issue_ids,
+        )
+        return IssueDetectionRunResponse(step="generate_issues", issues_updated=preexisting_merged)
 
-    return _generate_issues_from_clusters(
+    new_issue_ids: list[int] = []
+    result = _generate_issues_from_clusters(
         payload=payload,
         clusters=clusters,
         response_step="generate_issues",
         llm_client=llm_client,
         job_id=job_id,
+        allow_existing_issue_reuse=False,
+        created_issue_ids=new_issue_ids,
     )
+    preexisting_merged = detect_and_merge_existing_issues(
+        llm_client=llm_client,
+        eligible_issue_ids=preexisting_issue_ids,
+    )
+    new_merged = _reconcile_new_issues_with_preexisting(
+        new_issue_ids=new_issue_ids,
+        preexisting_issue_ids=preexisting_issue_ids,
+        llm_client=llm_client,
+        job_id=job_id,
+    )
+    result.issues_updated = int(getattr(result, "issues_updated", 0)) + preexisting_merged + new_merged
+    return result
 
 
 def _replace_pending_cluster_members(
@@ -588,6 +906,8 @@ def _generate_issues_from_clusters(
     llm_client: LlmClient | None,
     job_id: Any | None,
     cluster_run_id: Any | None = None,
+    allow_existing_issue_reuse: bool = True,
+    created_issue_ids: list[int] | None = None,
 ) -> IssueDetectionRunResponse:
     client = llm_client
     if client is None:
@@ -629,6 +949,13 @@ def _generate_issues_from_clusters(
                 content_ids=content_ids,
                 assignment_version=settings.issue_detection_assignment_version,
             )
+            _record_cluster_assignment_decision_safely(
+                cluster_run_id=cluster_run_id,
+                cluster=cluster,
+                candidate_match=None,
+                final_issue_id=None,
+                decision="REJECTED",
+            )
             if cluster_run_id is not None:
                 update_cluster_preview_snapshot_status(
                     cluster_run_id=cluster_run_id,
@@ -652,6 +979,13 @@ def _generate_issues_from_clusters(
             mark_cluster_low_confidence(
                 content_ids=content_ids,
                 assignment_version=settings.issue_detection_assignment_version,
+            )
+            _record_cluster_assignment_decision_safely(
+                cluster_run_id=cluster_run_id,
+                cluster=cluster,
+                candidate_match=None,
+                final_issue_id=None,
+                decision="LOW_CONFIDENCE",
             )
             if cluster_run_id is not None:
                 update_cluster_preview_snapshot_status(
@@ -679,10 +1013,16 @@ def _generate_issues_from_clusters(
             issue_metadata=result,
         )
         assigned_members = [item for item in member_results if item["assignment_status"] == "ASSIGNED"]
-        existing_match = _best_cluster_issue_match(
-            cluster=cluster,
-            issue_metadata=result,
-            representation_embedding=issue_representation_embedding,
+        existing_match = (
+            _best_cluster_issue_match(
+                cluster=cluster,
+                issue_metadata=result,
+                representation_embedding=issue_representation_embedding,
+                platform=payload.platform,
+                source_type=cluster.source_type,
+            )
+            if allow_existing_issue_reuse
+            else None
         )
         existing_match_is_assignable = _is_existing_issue_match_assignable(existing_match)
         if existing_match is not None and existing_match_is_assignable:
@@ -705,6 +1045,14 @@ def _generate_issues_from_clusters(
                 cluster_id=cluster.cluster_id,
                 assignment_version=settings.issue_detection_assignment_version,
                 results=member_results_for_existing_issue,
+                force_reprocess=payload.force_reprocess,
+            )
+            _record_cluster_assignment_decision_safely(
+                cluster_run_id=cluster_run_id,
+                cluster=cluster,
+                candidate_match=existing_match,
+                final_issue_id=issue_id if persisted["assigned"] > 0 else None,
+                decision="REUSE_EXISTING",
             )
             if bool(existing_match.get("reopen_candidate")) and persisted["assigned"] > 0:
                 reopen_closed_issue(
@@ -758,6 +1106,27 @@ def _generate_issues_from_clusters(
                 existing_match.get("shared_case_anchors"),
                 existing_match.get("event_consistency_reasons"),
             )
+        if cluster.source_type == "MICRO_CLUSTER":
+            persisted = apply_issue_assignment_results(
+                issue_id=None,
+                cluster_id=cluster.cluster_id,
+                assignment_version=settings.issue_detection_assignment_version,
+                results=_results_without_issue_assignment(
+                    member_results,
+                    reason_prefix="micro_cluster_no_same_event_reuse",
+                ),
+                force_reprocess=False,
+            )
+            _record_cluster_assignment_decision_safely(
+                cluster_run_id=cluster_run_id,
+                cluster=cluster,
+                candidate_match=existing_match,
+                final_issue_id=None,
+                decision="LOW_CONFIDENCE",
+            )
+            low_confidence += persisted["low_confidence"]
+            pending += persisted["pending"]
+            continue
         if len(assigned_members) < settings.issue_detection_cluster_min_contents:
             rejection_reason = (
                 f"Assigned members {len(assigned_members)} di bawah minimum "
@@ -773,7 +1142,18 @@ def _generate_issues_from_clusters(
                 issue_id=None,
                 cluster_id=cluster.cluster_id,
                 assignment_version=settings.issue_detection_assignment_version,
-                results=member_results,
+                results=_results_without_issue_assignment(
+                    member_results,
+                    reason_prefix="cluster_rejected_before_issue_creation",
+                ),
+                force_reprocess=payload.force_reprocess,
+            )
+            _record_cluster_assignment_decision_safely(
+                cluster_run_id=cluster_run_id,
+                cluster=cluster,
+                candidate_match=existing_match,
+                final_issue_id=None,
+                decision="LOW_CONFIDENCE",
             )
             if cluster_run_id is not None:
                 update_cluster_preview_snapshot_status(
@@ -812,8 +1192,18 @@ def _generate_issues_from_clusters(
             cluster_id=cluster.cluster_id,
             assignment_version=settings.issue_detection_assignment_version,
             results=member_results,
+            force_reprocess=payload.force_reprocess,
         )
         if issue_id is not None:
+            if created_issue_ids is not None:
+                created_issue_ids.append(int(issue_id))
+            _record_cluster_assignment_decision_safely(
+                cluster_run_id=cluster_run_id,
+                cluster=cluster,
+                candidate_match=existing_match,
+                final_issue_id=issue_id,
+                decision="CREATE_NEW",
+            )
             refresh_issue_metadata(
                 issue_id=issue_id,
                 assignment_version=settings.issue_detection_assignment_version,
@@ -863,6 +1253,71 @@ def _generate_issues_from_clusters(
     )
 
 
+def _results_without_issue_assignment(
+    results: list[dict[str, Any]],
+    *,
+    reason_prefix: str,
+) -> list[dict[str, Any]]:
+    normalized: list[dict[str, Any]] = []
+    for item in results:
+        similarity = float(item.get("similarity") or 0.0)
+        if similarity >= settings.issue_detection_member_borderline_threshold:
+            status = "LOW_CONFIDENCE"
+            relation_type = "LOW_CONFIDENCE"
+        else:
+            status = "PENDING"
+            relation_type = "REJECTED"
+        normalized.append(
+            {
+                **item,
+                "assignment_status": status,
+                "relation_type": relation_type,
+                "assignment_reason": f"{reason_prefix}:{item.get('assignment_reason') or 'no_issue_selected'}",
+            }
+        )
+    return normalized
+
+
+def _record_cluster_assignment_decision_safely(
+    *,
+    cluster_run_id: Any | None,
+    cluster: IssueCluster,
+    candidate_match: dict[str, Any] | None,
+    final_issue_id: int | None,
+    decision: str,
+) -> None:
+    try:
+        record_cluster_assignment_decision(
+            cluster_run_id=cluster_run_id,
+            cluster_id=cluster.cluster_id,
+            cluster_source=cluster.source_type,
+            candidate_issue_id=int(candidate_match["issue_id"]) if candidate_match else None,
+            final_issue_id=final_issue_id,
+            decision=decision,
+            similarity=float(candidate_match["similarity"]) if candidate_match else None,
+            canonical_similarity=float(candidate_match["canonical_similarity"]) if candidate_match else None,
+            centroid_similarity=float(candidate_match["centroid_similarity"]) if candidate_match else None,
+            event_consistency_status=str(candidate_match.get("event_consistency_status"))
+            if candidate_match
+            and candidate_match.get("event_consistency_status") is not None
+            else None,
+            event_consistency_reasons=list(candidate_match.get("event_consistency_reasons") or [])
+            if candidate_match
+            else [],
+            shared_case_anchors=list(candidate_match.get("shared_case_anchors") or [])
+            if candidate_match
+            else [],
+            assignment_version=settings.issue_detection_assignment_version,
+        )
+    except Exception:
+        logger.exception(
+            "Issue detection cluster assignment audit failed: cluster_id=%s decision=%s final_issue_id=%s",
+            cluster.cluster_id,
+            decision,
+            final_issue_id,
+        )
+
+
 def run_issue_detection_pipeline(
     payload: IssueDetectionRunRequest,
     *,
@@ -877,20 +1332,18 @@ def run_issue_detection_pipeline(
     )
     embeddings = generate_pending_embeddings(payload)
     logger.warning("Issue detection pipeline step finished: step=%s result=%s", embeddings.step, embeddings.model_dump(mode="json"))
-    assignments = assign_existing_issues(payload)
-    logger.warning("Issue detection pipeline step finished: step=%s result=%s", assignments.step, assignments.model_dump(mode="json"))
     clustering = cluster_pending_contents(payload)
     logger.warning("Issue detection pipeline step finished: step=%s result=%s", clustering.step, clustering.model_dump(mode="json"))
     generated = generate_issues(payload, llm_client=llm_client, job_id=job_id)
     logger.warning("Issue detection pipeline step finished: step=%s result=%s", generated.step, generated.model_dump(mode="json"))
-    merged = detect_and_merge_existing_issues(llm_client=llm_client)
+    merged = int(getattr(generated, "issues_updated", 0) or 0)
     lifecycle = update_issue_lifecycle(payload)
     logger.warning("Issue detection pipeline step finished: step=%s result=%s", lifecycle.step, lifecycle.model_dump(mode="json"))
     logger.warning(
         "Issue detection pipeline finished: platform=%s processed=%s assigned=%s clusters=%s issues_created=%s merged=%s issues_updated=%s",
         payload.platform,
-        embeddings.processed + assignments.processed + generated.processed,
-        assignments.assigned + generated.assigned,
+        embeddings.processed + generated.processed,
+        generated.assigned,
         generated.clusters,
         generated.issues_created,
         merged,
@@ -898,11 +1351,11 @@ def run_issue_detection_pipeline(
     )
     return IssueDetectionRunResponse(
         step="run_issue_detection_pipeline",
-        processed=embeddings.processed + assignments.processed + generated.processed,
-        assigned=assignments.assigned + generated.assigned,
-        pending=assignments.pending + generated.pending,
+        processed=embeddings.processed + generated.processed,
+        assigned=generated.assigned,
+        pending=generated.pending,
         low_confidence=generated.low_confidence,
-        failed=embeddings.failed + assignments.failed + generated.failed,
+        failed=embeddings.failed + generated.failed,
         clusters=generated.clusters,
         issues_created=generated.issues_created,
         issues_updated=lifecycle.issues_updated + merged,
@@ -1269,18 +1722,49 @@ def update_issue_lifecycle(payload: IssueDetectionRunRequest | None = None) -> I
     )
 
 
-def detect_and_merge_existing_issues(*, llm_client: LlmClient | None = None) -> int:
+def detect_and_merge_existing_issues(
+    *,
+    llm_client: LlmClient | None = None,
+    eligible_issue_ids: set[int] | list[int] | tuple[int, ...] | None = None,
+) -> int:
     issues = list_merge_candidate_issues(
         window_days=settings.issue_detection_merge_window_days,
         limit=settings.issue_detection_max_clusters_per_run * 20,
     )
+    if eligible_issue_ids is not None:
+        eligible_ids = {int(issue_id) for issue_id in eligible_issue_ids}
+        issues = [issue for issue in issues if int(issue["id"]) in eligible_ids]
     merged_count = 0
+    evaluated_pair_count = 0
+    merge_candidate_count = 0
+    do_not_merge_count = 0
+    skipped_consumed_count = 0
+    skipped_guard_count = 0
+    skipped_after_merge_count = 0
     consumed: set[int] = set()
     for left_index, left in enumerate(issues):
-        if int(left["id"]) in consumed:
+        left_id = int(left["id"])
+        if left_id in consumed:
+            for skipped_right in issues[left_index + 1 :]:
+                skipped_right_id = int(skipped_right["id"])
+                if skipped_right_id == left_id:
+                    continue
+                skipped_consumed_count += 1
+                logger.warning(
+                    "Issue detection normal merge pair skipped: left_issue_id=%s right_issue_id=%s reason=left_consumed",
+                    left_id,
+                    skipped_right_id,
+                )
             continue
-        for right in issues[left_index + 1 :]:
-            if int(right["id"]) in consumed:
+        for right_index, right in enumerate(issues[left_index + 1 :], start=left_index + 1):
+            right_id = int(right["id"])
+            if right_id in consumed:
+                skipped_consumed_count += 1
+                logger.warning(
+                    "Issue detection normal merge pair skipped: left_issue_id=%s right_issue_id=%s reason=right_consumed",
+                    left_id,
+                    right_id,
+                )
                 continue
             outcome = _evaluate_issue_merge_pair(
                 left,
@@ -1291,11 +1775,235 @@ def detect_and_merge_existing_issues(*, llm_client: LlmClient | None = None) -> 
                 record_final_do_not_merge=False,
                 do_not_merge_reason="incremental_merge_do_not_merge",
             )
+            if outcome["action"] == "SKIPPED_HISTORY":
+                skipped_guard_count += 1
+                logger.warning(
+                    "Issue detection normal merge pair skipped: left_issue_id=%s right_issue_id=%s reason=guarded_by_previous_do_not_merge",
+                    left_id,
+                    right_id,
+                )
+                continue
+            evaluated_pair_count += 1
+            if outcome["action"] == "MERGE_CANDIDATE":
+                merge_candidate_count += 1
+            elif outcome["action"] == "DO_NOT_MERGE":
+                do_not_merge_count += 1
+            logger.warning(
+                "Issue detection normal merge pair evaluated: left_issue_id=%s right_issue_id=%s decision=%s merge_score=%s reason=%s shared_case_anchors=%s conflict_reasons=%s",
+                left_id,
+                right_id,
+                outcome["action"],
+                outcome.get("merge_score"),
+                outcome.get("reason"),
+                outcome.get("shared_case_anchors") or [],
+                outcome.get("conflict_reasons") or [],
+            )
             if outcome["action"] == "AUTO_MERGE":
                 consumed.add(int(outcome["source_issue_id"]))
                 merged_count += 1
+                remaining_right_ids = [int(issue["id"]) for issue in issues[right_index + 1 :]]
+                skipped_after_merge_count += len(remaining_right_ids)
+                for skipped_right_id in remaining_right_ids:
+                    logger.warning(
+                        "Issue detection normal merge pair skipped: left_issue_id=%s right_issue_id=%s reason=loop_break_after_merge merged_survivor_issue_id=%s merged_source_issue_id=%s",
+                        left_id,
+                        skipped_right_id,
+                        outcome["survivor_issue_id"],
+                        outcome["source_issue_id"],
+                    )
                 break
+    logger.warning(
+        "Issue detection normal merge reconciliation finished: eligible_issue_count=%s evaluated_pair_count=%s auto_merge_count=%s merge_candidate_count=%s do_not_merge_count=%s skipped_consumed_count=%s skipped_guard_count=%s skipped_after_merge_count=%s",
+        len(issues),
+        evaluated_pair_count,
+        merged_count,
+        merge_candidate_count,
+        do_not_merge_count,
+        skipped_consumed_count,
+        skipped_guard_count,
+        skipped_after_merge_count,
+    )
     return merged_count
+
+
+def _capture_preexisting_issue_ids() -> set[int]:
+    issues = list_merge_candidate_issues(
+        window_days=settings.issue_detection_merge_window_days,
+        limit=settings.issue_detection_max_clusters_per_run * 20,
+    )
+    issue_ids = {int(issue["id"]) for issue in issues}
+    logger.warning(
+        "Issue detection preexisting issue snapshot captured: preexisting_snapshot_count=%s",
+        len(issue_ids),
+    )
+    return issue_ids
+
+
+def _reconcile_new_issues_with_preexisting(
+    *,
+    new_issue_ids: list[int],
+    preexisting_issue_ids: set[int],
+    llm_client: LlmClient | None,
+    job_id: Any | None,
+) -> int:
+    normalized_new_ids = [int(issue_id) for issue_id in new_issue_ids]
+    normalized_preexisting_ids = {int(issue_id) for issue_id in preexisting_issue_ids}
+    if not normalized_new_ids or not normalized_preexisting_ids:
+        logger.warning(
+            "Issue detection new-preexisting reconciliation skipped: job_id=%s preexisting_snapshot_count=%s new_this_cycle_count=%s reason=empty_side",
+            job_id,
+            len(normalized_preexisting_ids),
+            len(normalized_new_ids),
+        )
+        return 0
+
+    loaded_issues = list_issues_by_ids(issue_ids=set(normalized_new_ids) | normalized_preexisting_ids)
+    issue_by_id = {int(issue["id"]): issue for issue in loaded_issues}
+    surviving_preexisting = [
+        issue_by_id[issue_id]
+        for issue_id in sorted(normalized_preexisting_ids)
+        if issue_id in issue_by_id
+    ]
+    merged_count = 0
+    candidate_pair_count = 0
+    evaluated_pair_count = 0
+    auto_merge_count = 0
+    merge_candidate_count = 0
+    do_not_merge_count = 0
+    skipped_count = 0
+    consumed_new_ids: set[int] = set()
+
+    for new_issue_id in normalized_new_ids:
+        if new_issue_id in consumed_new_ids:
+            skipped_count += 1
+            continue
+        new_issue = issue_by_id.get(new_issue_id)
+        if new_issue is None:
+            skipped_count += 1
+            logger.warning(
+                "Issue detection new-preexisting reconciliation skipped: job_id=%s new_issue_id=%s reason=new_issue_not_eligible",
+                job_id,
+                new_issue_id,
+            )
+            continue
+        ranked_candidates = _rank_preexisting_issue_candidates(
+            new_issue,
+            surviving_preexisting,
+            top_k=settings.issue_merge_backfill_top_k,
+        )
+        candidate_pair_count += len(ranked_candidates)
+        if not ranked_candidates:
+            skipped_count += 1
+            logger.warning(
+                "Issue detection new-preexisting reconciliation skipped: job_id=%s new_issue_id=%s reason=no_preexisting_candidates",
+                job_id,
+                new_issue_id,
+            )
+            continue
+        for preexisting_issue, candidate_similarity in ranked_candidates:
+            preexisting_issue_id = int(preexisting_issue["id"])
+            outcome = _evaluate_issue_merge_pair(
+                new_issue,
+                preexisting_issue,
+                llm_client=llm_client,
+                auto_merge_reason="job5_new_issue_merged_into_preexisting",
+                llm_auto_merge_reason="job5_llm_validated_new_issue_merged_into_preexisting",
+                record_final_do_not_merge=False,
+                do_not_merge_reason="job5_new_preexisting_do_not_merge",
+                preferred_survivor_issue_id=preexisting_issue_id,
+            )
+            if outcome["action"] == "SKIPPED_HISTORY":
+                skipped_count += 1
+                logger.warning(
+                    "Issue detection new-preexisting pair skipped: job_id=%s new_issue_id=%s preexisting_issue_id=%s reason=guarded_by_previous_do_not_merge",
+                    job_id,
+                    new_issue_id,
+                    preexisting_issue_id,
+                )
+                continue
+            evaluated_pair_count += 1
+            if outcome["action"] == "MERGE_CANDIDATE":
+                merge_candidate_count += 1
+            elif outcome["action"] == "DO_NOT_MERGE":
+                do_not_merge_count += 1
+            logger.warning(
+                "Issue detection new-preexisting pair evaluated: job_id=%s new_issue_id=%s preexisting_issue_id=%s new_issue_scope=%s preexisting_issue_scope=%s candidate_similarity=%.4f merge_score=%s decision=%s new_event_date=%s new_event_start_date=%s new_event_end_date=%s preexisting_event_date=%s preexisting_event_start_date=%s preexisting_event_end_date=%s temporal_relation=%s shared_case_anchors=%s conflict_reasons=%s reason=%s survivor_issue_id=%s source_issue_id=%s",
+                job_id,
+                new_issue_id,
+                preexisting_issue_id,
+                new_issue.get("issue_scope"),
+                preexisting_issue.get("issue_scope"),
+                candidate_similarity,
+                outcome.get("merge_score"),
+                outcome["action"],
+                new_issue.get("event_date"),
+                new_issue.get("event_start_date"),
+                new_issue.get("event_end_date"),
+                preexisting_issue.get("event_date"),
+                preexisting_issue.get("event_start_date"),
+                preexisting_issue.get("event_end_date"),
+                _specific_event_temporal_relation(new_issue, preexisting_issue),
+                outcome.get("shared_case_anchors") or [],
+                outcome.get("conflict_reasons") or [],
+                outcome.get("reason"),
+                outcome.get("survivor_issue_id"),
+                outcome.get("source_issue_id"),
+            )
+            if outcome["action"] == "AUTO_MERGE":
+                auto_merge_count += 1
+                merged_count += 1
+                consumed_new_ids.add(new_issue_id)
+                refreshed_survivor = list_issues_by_ids(issue_ids=[preexisting_issue_id])
+                if refreshed_survivor:
+                    issue_by_id[preexisting_issue_id] = refreshed_survivor[0]
+                    surviving_preexisting = [
+                        refreshed_survivor[0] if int(issue["id"]) == preexisting_issue_id else issue
+                        for issue in surviving_preexisting
+                    ]
+                break
+
+    logger.warning(
+        "Issue detection new-preexisting reconciliation finished: job_id=%s preexisting_snapshot_count=%s surviving_preexisting_count=%s new_this_cycle_count=%s candidate_pair_count=%s evaluated_pair_count=%s auto_merge_count=%s merge_candidate_count=%s do_not_merge_count=%s merged_count=%s skipped_count=%s",
+        job_id,
+        len(normalized_preexisting_ids),
+        len(surviving_preexisting),
+        len(normalized_new_ids),
+        candidate_pair_count,
+        evaluated_pair_count,
+        auto_merge_count,
+        merge_candidate_count,
+        do_not_merge_count,
+        merged_count,
+        skipped_count,
+    )
+    return merged_count
+
+
+def _rank_preexisting_issue_candidates(
+    new_issue: dict[str, Any],
+    preexisting_issues: list[dict[str, Any]],
+    *,
+    top_k: int,
+) -> list[tuple[dict[str, Any], float]]:
+    ranked: list[tuple[dict[str, Any], float]] = []
+    new_canonical = list(new_issue.get("canonical_embedding") or new_issue.get("centroid_embedding") or [])
+    new_centroid = list(new_issue.get("centroid_embedding") or new_canonical)
+    for candidate in preexisting_issues:
+        if int(candidate["id"]) == int(new_issue["id"]):
+            continue
+        if candidate.get("primary_topic") != new_issue.get("primary_topic"):
+            continue
+        candidate_canonical = list(candidate.get("canonical_embedding") or candidate.get("centroid_embedding") or [])
+        candidate_centroid = list(candidate.get("centroid_embedding") or candidate_canonical)
+        similarity = max(
+            _cosine(new_canonical, candidate_canonical),
+            _cosine(new_centroid, candidate_centroid),
+        )
+        if similarity < settings.issue_detection_member_borderline_threshold:
+            continue
+        ranked.append((candidate, float(similarity)))
+    ranked.sort(key=lambda item: item[1], reverse=True)
+    return ranked[: max(1, int(top_k))]
 
 
 def merge_issue_backfill(
@@ -1397,6 +2105,39 @@ def merge_issue_backfill(
     )
 
 
+def _merge_pair_outcome(
+    *,
+    action: str,
+    left_issue_id: int | None = None,
+    right_issue_id: int | None = None,
+    survivor_issue_id: int | None = None,
+    source_issue_id: int | None = None,
+    decision: dict[str, Any] | None = None,
+    reason: str | None = None,
+) -> dict[str, Any]:
+    outcome: dict[str, Any] = {"action": action}
+    if left_issue_id is not None:
+        outcome["left_issue_id"] = left_issue_id
+    if right_issue_id is not None:
+        outcome["right_issue_id"] = right_issue_id
+    if survivor_issue_id is not None:
+        outcome["survivor_issue_id"] = survivor_issue_id
+    if source_issue_id is not None:
+        outcome["source_issue_id"] = source_issue_id
+    if decision is not None:
+        outcome.update(
+            {
+                "merge_score": float(decision.get("merge_score") or 0.0),
+                "shared_case_anchors": list(decision.get("shared_case_anchors") or []),
+                "conflict_reasons": list(decision.get("conflict_reasons") or []),
+                "reason": reason or str(decision.get("reason") or ""),
+            }
+        )
+    elif reason is not None:
+        outcome["reason"] = reason
+    return outcome
+
+
 def _evaluate_issue_merge_pair(
     left: dict[str, Any],
     right: dict[str, Any],
@@ -1407,6 +2148,7 @@ def _evaluate_issue_merge_pair(
     record_final_do_not_merge: bool,
     do_not_merge_reason: str,
     blocked_source_issue_ids: set[int] | None = None,
+    preferred_survivor_issue_id: int | None = None,
 ) -> dict[str, Any]:
     left_id = int(left["id"])
     right_id = int(right["id"])
@@ -1416,7 +2158,12 @@ def _evaluate_issue_merge_pair(
             left_id,
             right_id,
         )
-        return {"action": "SKIPPED_HISTORY", "left_issue_id": left_id, "right_issue_id": right_id}
+        return _merge_pair_outcome(
+            action="SKIPPED_HISTORY",
+            left_issue_id=left_id,
+            right_issue_id=right_id,
+            reason="guarded_by_previous_do_not_merge",
+        )
     decision = _issue_merge_decision(left, right)
     logger.warning(
         "Issue detection merge candidate scored: left_issue_id=%s right_issue_id=%s merge_score=%.4f canonical_similarity=%.4f centroid_similarity=%.4f score_components=%s shared_case_anchors=%s conflict_reasons=%s decision=%s",
@@ -1432,17 +2179,22 @@ def _evaluate_issue_merge_pair(
     )
     if decision["decision"] == "AUTO_MERGE":
         survivor, source = _choose_merge_survivor(left, right)
+        if preferred_survivor_issue_id in {left_id, right_id}:
+            survivor = left if left_id == preferred_survivor_issue_id else right
+            source = right if left_id == preferred_survivor_issue_id else left
         if blocked_source_issue_ids and int(source["id"]) in blocked_source_issue_ids:
             logger.warning(
                 "Issue detection merge skipped to avoid inconsistent chain: survivor_issue_id=%s source_issue_id=%s",
                 survivor["id"],
                 source["id"],
             )
-            return {
-                "action": "SKIPPED_CHAIN",
-                "survivor_issue_id": int(survivor["id"]),
-                "source_issue_id": int(source["id"]),
-            }
+            return _merge_pair_outcome(
+                action="SKIPPED_CHAIN",
+                survivor_issue_id=int(survivor["id"]),
+                source_issue_id=int(source["id"]),
+                decision=decision,
+                reason="blocked_source_issue_id",
+            )
         merge_issues(
             survivor_issue_id=int(survivor["id"]),
             source_issue_id=int(source["id"]),
@@ -1452,11 +2204,13 @@ def _evaluate_issue_merge_pair(
             conflict_reasons=list(decision["conflict_reasons"]),
             reason=auto_merge_reason,
         )
-        return {
-            "action": "AUTO_MERGE",
-            "survivor_issue_id": int(survivor["id"]),
-            "source_issue_id": int(source["id"]),
-        }
+        return _merge_pair_outcome(
+            action="AUTO_MERGE",
+            survivor_issue_id=int(survivor["id"]),
+            source_issue_id=int(source["id"]),
+            decision=decision,
+            reason=auto_merge_reason,
+        )
     if decision["decision"] == "MERGE_CANDIDATE":
         validated_decision = _validate_ambiguous_merge_with_llm(
             left=left,
@@ -1476,19 +2230,30 @@ def _evaluate_issue_merge_pair(
                     conflict_reasons=list(decision["conflict_reasons"]),
                     reason=specific_event_guard_reason,
                 )
-                return {"action": "DO_NOT_MERGE", "left_issue_id": left_id, "right_issue_id": right_id}
+                return _merge_pair_outcome(
+                    action="DO_NOT_MERGE",
+                    left_issue_id=left_id,
+                    right_issue_id=right_id,
+                    decision=decision,
+                    reason=specific_event_guard_reason,
+                )
             survivor, source = _choose_merge_survivor(left, right)
+            if preferred_survivor_issue_id in {left_id, right_id}:
+                survivor = left if left_id == preferred_survivor_issue_id else right
+                source = right if left_id == preferred_survivor_issue_id else left
             if blocked_source_issue_ids and int(source["id"]) in blocked_source_issue_ids:
                 logger.warning(
                     "Issue detection merge skipped to avoid inconsistent chain: survivor_issue_id=%s source_issue_id=%s",
                     survivor["id"],
                     source["id"],
                 )
-                return {
-                    "action": "SKIPPED_CHAIN",
-                    "survivor_issue_id": int(survivor["id"]),
-                    "source_issue_id": int(source["id"]),
-                }
+                return _merge_pair_outcome(
+                    action="SKIPPED_CHAIN",
+                    survivor_issue_id=int(survivor["id"]),
+                    source_issue_id=int(source["id"]),
+                    decision=decision,
+                    reason="blocked_source_issue_id",
+                )
             merge_issues(
                 survivor_issue_id=int(survivor["id"]),
                 source_issue_id=int(source["id"]),
@@ -1498,11 +2263,13 @@ def _evaluate_issue_merge_pair(
                 conflict_reasons=list(decision["conflict_reasons"]),
                 reason=llm_auto_merge_reason,
             )
-            return {
-                "action": "AUTO_MERGE",
-                "survivor_issue_id": int(survivor["id"]),
-                "source_issue_id": int(source["id"]),
-            }
+            return _merge_pair_outcome(
+                action="AUTO_MERGE",
+                survivor_issue_id=int(survivor["id"]),
+                source_issue_id=int(source["id"]),
+                decision=decision,
+                reason=llm_auto_merge_reason,
+            )
         record_issue_merge_decision(
             left_issue_id=left_id,
             right_issue_id=right_id,
@@ -1514,11 +2281,15 @@ def _evaluate_issue_merge_pair(
             if validated_decision == "DO_NOT_MERGE"
             else "merge_candidate_llm_validation",
         )
-        return {
-            "action": "DO_NOT_MERGE" if validated_decision == "DO_NOT_MERGE" else "MERGE_CANDIDATE",
-            "left_issue_id": left_id,
-            "right_issue_id": right_id,
-        }
+        return _merge_pair_outcome(
+            action="DO_NOT_MERGE" if validated_decision == "DO_NOT_MERGE" else "MERGE_CANDIDATE",
+            left_issue_id=left_id,
+            right_issue_id=right_id,
+            decision=decision,
+            reason="llm_validated_do_not_merge"
+            if validated_decision == "DO_NOT_MERGE"
+            else "merge_candidate_llm_validation",
+        )
     if record_final_do_not_merge:
         record_issue_merge_decision(
             left_issue_id=left_id,
@@ -1529,8 +2300,20 @@ def _evaluate_issue_merge_pair(
             conflict_reasons=list(decision["conflict_reasons"]),
             reason=str(decision.get("reason") or do_not_merge_reason),
         )
-        return {"action": "DO_NOT_MERGE", "left_issue_id": left_id, "right_issue_id": right_id}
-    return {"action": "DO_NOT_MERGE", "left_issue_id": left_id, "right_issue_id": right_id}
+        return _merge_pair_outcome(
+            action="DO_NOT_MERGE",
+            left_issue_id=left_id,
+            right_issue_id=right_id,
+            decision=decision,
+            reason=str(decision.get("reason") or do_not_merge_reason),
+        )
+    return _merge_pair_outcome(
+        action="DO_NOT_MERGE",
+        left_issue_id=left_id,
+        right_issue_id=right_id,
+        decision=decision,
+        reason=str(decision.get("reason") or do_not_merge_reason),
+    )
 
 
 def _issue_merge_backfill_candidate_pairs(
@@ -1846,6 +2629,11 @@ def _issue_merge_decision(left: dict[str, Any], right: dict[str, Any]) -> dict[s
     consistency = _check_event_consistency(left_facts, right_facts)
     conflict_reasons = list(consistency["reasons"])
     raw_shared_case_anchors = _shared_case_anchors(left_facts, right_facts)
+    temporal_relation = _specific_event_temporal_relation(left, right)
+    if temporal_relation != "NOT_APPLICABLE" and temporal_relation != "STRONG":
+        raw_shared_case_anchors = [anchor for anchor in raw_shared_case_anchors if anchor != "event_date"]
+        if temporal_relation == "SEPARATED":
+            conflict_reasons.append("specific_event_temporal_mismatch")
     same_parent_event = _same_parent_event_compatible(
         left_facts,
         right_facts,
@@ -1901,7 +2689,11 @@ def _issue_merge_decision(left: dict[str, Any], right: dict[str, Any]) -> dict[s
         or _is_event_series_specific_event_pair(left, right)
         or bool(_specific_event_merge_guard_reason(left, right))
     )
-    if consistency["status"] == "INCONSISTENT" or _has_hard_case_conflict(blocking_conflicts):
+    if (
+        consistency["status"] == "INCONSISTENT"
+        or temporal_relation == "SEPARATED"
+        or _has_hard_case_conflict(blocking_conflicts)
+    ):
         decision = "DO_NOT_MERGE"
         reason = "hard_reject_different_case"
     elif (
@@ -2324,6 +3116,164 @@ def _score_issue_candidate(
     }
 
 
+def _cluster_same_event_reuse_decision(
+    *,
+    candidate_issue: dict[str, Any],
+    existing_issue: dict[str, Any],
+    candidate_match: dict[str, Any],
+    source_type: str,
+) -> dict[str, Any]:
+    left_facts = _issue_facts(candidate_issue)
+    right_facts = _issue_facts(existing_issue)
+    conflict_reasons = list(candidate_match.get("event_consistency_reasons") or [])
+    anchors = set(candidate_match.get("shared_case_anchors") or [])
+    same_parent_event = bool(candidate_match.get("same_parent_event"))
+    temporal_relation = _specific_event_temporal_relation(candidate_issue, existing_issue)
+    if temporal_relation != "NOT_APPLICABLE" and temporal_relation != "STRONG":
+        anchors.discard("event_date")
+        if temporal_relation == "SEPARATED" and "specific_event_temporal_mismatch" not in conflict_reasons:
+            conflict_reasons.append("specific_event_temporal_mismatch")
+        same_parent_event = _same_parent_event_compatible(
+            left_facts,
+            right_facts,
+            anchors,
+            conflict_reasons,
+        )
+    blocking_conflicts = _compatibility_conflicts(
+        conflict_reasons,
+        parent_event_compatible=same_parent_event,
+    )
+    semantic_similarity = float(candidate_match.get("similarity") or 0.0)
+    threshold = settings.issue_detection_existing_issue_threshold
+    if source_type == "MICRO_CLUSTER":
+        threshold = min(0.95, settings.issue_detection_existing_issue_threshold + 0.03)
+    has_strong_anchor = _has_sufficient_same_event_anchor(
+        left_facts=left_facts,
+        right_facts=right_facts,
+        shared_case_anchors=anchors,
+        same_parent_event=same_parent_event,
+        micro_cluster=source_type == "MICRO_CLUSTER",
+    )
+    localized_location_conflict = _has_localized_location_conflict(
+        left_facts=left_facts,
+        right_facts=right_facts,
+        conflict_reasons=blocking_conflicts,
+    )
+    topic_conflict = _has_strong_topic_conflict(candidate_issue, existing_issue, anchors)
+    specific_event_guard = _specific_event_merge_guard_reason(candidate_issue, existing_issue) is not None
+    hard_conflict = (
+        str(candidate_match.get("event_consistency_status") or "") == "INCONSISTENT"
+        or _has_hard_case_conflict(blocking_conflicts)
+        or localized_location_conflict
+        or topic_conflict
+        or specific_event_guard
+    )
+    if hard_conflict:
+        decision = "DIFFERENT_ISSUE"
+    elif semantic_similarity >= threshold and has_strong_anchor:
+        decision = "SAME_CASE_UPDATE" if same_parent_event or _is_case_update_scope_pair(candidate_issue, existing_issue) else "SAME_ISSUE"
+    elif anchors:
+        decision = "RELATED_CONTEXT"
+    else:
+        decision = "UNKNOWN"
+    return {
+        "issue_level_decision": decision,
+        "issue_reuse_allowed": decision in _ISSUE_REUSE_ALLOWED_DECISIONS,
+        "issue_level_merge_decision": decision,
+        "issue_level_merge_score": semantic_similarity,
+        "same_event_anchor_sufficient": has_strong_anchor,
+        "localized_location_conflict": localized_location_conflict,
+        "topic_conflict": topic_conflict,
+        "shared_case_anchors": list(anchors),
+        "event_consistency_reasons": conflict_reasons,
+        "same_parent_event": same_parent_event,
+    }
+
+
+def _has_sufficient_same_event_anchor(
+    *,
+    left_facts: dict[str, Any],
+    right_facts: dict[str, Any],
+    shared_case_anchors: set[str],
+    same_parent_event: bool,
+    micro_cluster: bool,
+) -> bool:
+    if same_parent_event:
+        return True
+    if "identifying_detail" in shared_case_anchors:
+        return True
+    if "location" in shared_case_anchors and (
+        "event_type" in shared_case_anchors
+        or "event_context" in shared_case_anchors
+        or "event_date" in shared_case_anchors
+    ):
+        return True
+    if "entity" in shared_case_anchors and (
+        "event_type" in shared_case_anchors
+        or "event_context" in shared_case_anchors
+        or (not micro_cluster and "event_date" in shared_case_anchors)
+    ):
+        return True
+    if not _facts_have_geographic_identity(left_facts, right_facts):
+        return "event_type" in shared_case_anchors and "event_context" in shared_case_anchors
+    return False
+
+
+def _facts_have_geographic_identity(left_facts: dict[str, Any], right_facts: dict[str, Any]) -> bool:
+    return bool(
+        _fact_values(left_facts, "location", "locations")
+        or _fact_values(right_facts, "location", "locations")
+    )
+
+
+def _has_localized_location_conflict(
+    *,
+    left_facts: dict[str, Any],
+    right_facts: dict[str, Any],
+    conflict_reasons: list[str],
+) -> bool:
+    if "location_mismatch" not in set(conflict_reasons):
+        return False
+    return _is_localized_event_facts(left_facts) or _is_localized_event_facts(right_facts)
+
+
+def _is_localized_event_facts(facts: dict[str, Any]) -> bool:
+    if not _fact_values(facts, "location", "locations"):
+        return False
+    localized_terms = {
+        "banjir",
+        "flood",
+        "kebakaran",
+        "fire",
+        "gempa",
+        "earthquake",
+        "longsor",
+        "landslide",
+        "kecelakaan",
+        "accident",
+        "ledakan",
+        "explosion",
+        "evakuasi",
+        "tsunami",
+    }
+    tokens = set(facts.get("event_tokens") or []) | set(_fact_tokens(facts.get("event_type")))
+    return bool(tokens & localized_terms)
+
+
+def _has_strong_topic_conflict(
+    candidate_issue: dict[str, Any],
+    existing_issue: dict[str, Any],
+    shared_case_anchors: set[str],
+) -> bool:
+    if candidate_issue.get("primary_topic") == existing_issue.get("primary_topic"):
+        return False
+    return not bool(shared_case_anchors & {"entity", "location", "event_context", "event_type", "identifying_detail"})
+
+
+def _is_case_update_scope_pair(left: dict[str, Any], right: dict[str, Any]) -> bool:
+    return bool(_issue_scope_pair(left, right) & _CASE_UPDATE_SCOPES)
+
+
 def _candidate_issue_payload(
     *,
     cluster: IssueCluster,
@@ -2440,18 +3390,25 @@ def _best_cluster_issue_match(
     cluster: IssueCluster,
     issue_metadata: dict[str, Any],
     representation_embedding: list[float],
+    platform: str | None = None,
+    source_type: str = "CLUSTER",
 ) -> dict[str, Any] | None:
     cluster_facts = _issue_facts(issue_metadata)
+    active_issues = list_active_issues(
+        primary_topic=None if platform else cluster.primary_topic,
+        window_days=settings.issue_detection_candidate_window_days,
+        platform=platform,
+        assignment_version=settings.issue_detection_assignment_version if platform else None,
+        limit=settings.issue_detection_max_clusters_per_run * 20 if platform else None,
+    )
     normal_match = _best_cluster_issue_match_from_candidates(
         cluster=cluster,
         issue_metadata=issue_metadata,
         representation_embedding=representation_embedding,
         cluster_facts=cluster_facts,
-        issues=list_active_issues(
-            primary_topic=cluster.primary_topic,
-            window_days=settings.issue_detection_candidate_window_days,
-        ),
+        issues=active_issues,
         reopen_closed=False,
+        source_type=source_type,
     )
     if _is_existing_issue_match_assignable(normal_match):
         return normal_match
@@ -2465,6 +3422,7 @@ def _best_cluster_issue_match(
             window_days=settings.issue_detection_reopen_window_days,
         ),
         reopen_closed=True,
+        source_type=source_type,
     )
     return closed_match or normal_match
 
@@ -2477,6 +3435,7 @@ def _best_cluster_issue_match_from_candidates(
     cluster_facts: dict[str, Any],
     issues: list[dict[str, Any]],
     reopen_closed: bool,
+    source_type: str,
 ) -> dict[str, Any] | None:
     best_match: dict[str, Any] | None = None
     best_valid_match: dict[str, Any] | None = None
@@ -2542,7 +3501,12 @@ def _best_cluster_issue_match_from_candidates(
                 subtopic_mismatch,
             )
         else:
-            issue_reuse_decision = _issue_level_reuse_decision(candidate_issue, issue)
+            issue_reuse_decision = _cluster_same_event_reuse_decision(
+                candidate_issue=candidate_issue,
+                existing_issue=issue,
+                candidate_match=candidate_match,
+                source_type=source_type,
+            )
             candidate_match = {**candidate_match, **issue_reuse_decision}
             logger.warning(
                 "Issue detection cluster existing issue candidate scored: cluster_id=%s issue_id=%s canonical_similarity=%.4f centroid_similarity=%.4f similarity=%.4f shared_case_anchors=%s conflict_reasons=%s relation_type=%s issue_level_decision=%s issue_reuse_allowed=%s subtopic_mismatch=%s",
@@ -2993,6 +3957,76 @@ def _cluster_from_stored(item: dict[str, Any]) -> IssueCluster:
         subtopic_distribution=_subtopic_distribution(members),
         subtopic_consistency_ratio=_subtopic_consistency_ratio(members),
     )
+
+
+def _micro_clusters_from_pending(
+    payload: IssueDetectionRunRequest,
+    *,
+    excluded_content_ids: set[int],
+    limit: int,
+) -> list[IssueCluster]:
+    if limit <= 0:
+        return []
+    candidates = [
+        item
+        for item in list_cluster_candidates(
+            platform=payload.platform,
+            embedding_model=settings.issue_detection_embedding_model,
+            embedding_version=settings.issue_detection_embedding_version,
+            assignment_version=settings.issue_detection_assignment_version,
+            backfill_days=settings.issue_detection_backfill_days if payload.backfill_mode else _cluster_window_days(payload),
+            limit=None,
+            force_reprocess=False,
+        )
+        if int(item["id"]) not in excluded_content_ids
+    ]
+    grouped = _group_cluster_candidates_by_window(candidates, payload=payload)
+    micro_clusters: list[IssueCluster] = []
+    for group_key, members in grouped.items():
+        if len(members) < 1 or len(members) >= settings.issue_detection_cluster_min_contents:
+            continue
+        topic, window_start, window_end = _parse_group_key(group_key)
+        vectors = [member["embedding"] for member in members]
+        metrics = _cluster_quality_metrics(vectors)
+        centroid = _centroid(vectors)
+        label = int(sha1(f"micro:{group_key}:{_ids_hash(members)}".encode("utf-8")).hexdigest()[:6], 16)
+        cluster = IssueCluster(
+            cluster_id=_build_cluster_id(
+                topic=topic,
+                subtopic=_dominant_subtopic(members),
+                window_start=window_start,
+                window_end=window_end,
+                label=label,
+                members=members,
+            ),
+            primary_topic=topic,
+            subtopic=_dominant_subtopic(members),
+            members=members,
+            centroid=centroid,
+            cohesion=metrics["mean_pairwise_similarity"],
+            mean_pairwise_similarity=metrics["mean_pairwise_similarity"],
+            min_pairwise_similarity=metrics["min_pairwise_similarity"],
+            p10_pairwise_similarity=metrics["p10_pairwise_similarity"],
+            cluster_diameter=metrics["cluster_diameter"],
+            detected_subcluster_count=1,
+            representative_content_ids=[int(item["id"]) for item in _representative_members(members, centroid)],
+            window_start=window_start,
+            window_end=window_end,
+            subtopic_distribution=_subtopic_distribution(members),
+            subtopic_consistency_ratio=_subtopic_consistency_ratio(members),
+            source_type="MICRO_CLUSTER",
+        )
+        micro_clusters.append(cluster)
+        if len(micro_clusters) >= limit:
+            break
+    if micro_clusters:
+        logger.warning(
+            "Issue detection micro clusters prepared: platform=%s micro_clusters=%s contents=%s",
+            payload.platform,
+            len(micro_clusters),
+            sum(len(cluster.members) for cluster in micro_clusters),
+        )
+    return micro_clusters
 
 
 def _refine_candidate_clusters(clusters: list[IssueCluster]) -> list[IssueCluster]:
@@ -4708,6 +5742,8 @@ def _issue_merge_blocking_conflicts(
 def _specific_event_merge_guard_reason(left: dict[str, Any], right: dict[str, Any]) -> str | None:
     if _issue_scope_pair(left, right) != {_SPECIFIC_EVENT_SCOPE}:
         return None
+    if _specific_event_temporal_relation(left, right) == "SEPARATED":
+        return "specific_event_temporal_mismatch"
     left_action_tokens = _primary_event_action_tokens(left)
     right_action_tokens = _primary_event_action_tokens(right)
     if not left_action_tokens or not right_action_tokens:
@@ -4716,6 +5752,39 @@ def _specific_event_merge_guard_reason(left: dict[str, Any], right: dict[str, An
     if overlap_count == 0 or overlap_ratio < 0.34:
         return "specific_event_primary_action_mismatch"
     return None
+
+
+def _specific_event_temporal_relation(left: dict[str, Any], right: dict[str, Any]) -> str:
+    if _issue_scope_pair(left, right) != {_SPECIFIC_EVENT_SCOPE}:
+        return "NOT_APPLICABLE"
+    left_range = _issue_temporal_range(left)
+    right_range = _issue_temporal_range(right)
+    if left_range is None or right_range is None:
+        return "UNKNOWN"
+    left_start, left_end = left_range
+    right_start, right_end = right_range
+    if left_start <= right_end and right_start <= left_end:
+        return "STRONG"
+    distance_days = min(abs((left_start - right_end).days), abs((right_start - left_end).days))
+    if distance_days <= 1:
+        return "NEAR"
+    return "SEPARATED"
+
+
+def _issue_temporal_range(issue: dict[str, Any]) -> tuple[date, date] | None:
+    event_date_value = _normalize_event_date(issue.get("event_date"))
+    start_value = _normalize_event_date(issue.get("event_start_date")) or event_date_value
+    end_value = _normalize_event_date(issue.get("event_end_date")) or event_date_value
+    if not start_value or not end_value:
+        return None
+    try:
+        start_date = datetime.fromisoformat(start_value).date()
+        end_date = datetime.fromisoformat(end_value).date()
+    except ValueError:
+        return None
+    if end_date < start_date:
+        start_date, end_date = end_date, start_date
+    return start_date, end_date
 
 
 def _primary_event_action_text(issue: dict[str, Any]) -> str:

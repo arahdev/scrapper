@@ -35,6 +35,7 @@ ADMIN_FUZZY_THRESHOLD = 0.78
 OSM_FUZZY_THRESHOLD = 0.72
 FUZZY_AMBIGUITY_GAP = 0.04
 WEAK_CONTEXT_BONUS = 0.05
+CONTEXT_ROOT_ADMIN_LEVELS = (1, 2, 3)
 
 
 class AdminRegionMatcher:
@@ -439,7 +440,8 @@ class GeoNormalizer:
             return self._normalize_osm_candidates(
                 feature_kinds,
                 parsed.entity,
-                [*parsed.context_parts, *explicit_context_parts],
+                parsed.context_parts,
+                explicit_context_parts,
                 parsed,
                 weak_context_match=weak_context_match,
             )
@@ -457,7 +459,8 @@ class GeoNormalizer:
         osm_result = self._normalize_osm_candidates(
             [GeoType.PLACE, GeoType.POI],
             parsed.entity,
-            [*parsed.context_parts, *explicit_context_parts],
+            parsed.context_parts,
+            explicit_context_parts,
             parsed,
             weak_context_match=weak_context_match,
         )
@@ -472,9 +475,7 @@ class GeoNormalizer:
         weak_context_match: AdminMatch | None,
     ) -> NormalizedGeoResult:
         parts = parsed.parts or [parsed.raw]
-        if explicit_context_parts:
-            parts = [parts[0], *parts[1:], *explicit_context_parts]
-        outcome = self._match_admin_parts(parts)
+        outcome = self._match_admin_parts(parts, explicit_context_parts=explicit_context_parts)
         if weak_context_match is not None:
             outcome = self._apply_weak_context_to_admin(outcome, weak_context_match)
         if outcome.status == GeoStatus.AMBIGUOUS:
@@ -497,16 +498,26 @@ class GeoNormalizer:
             )
         return self._result_from_admin_match(parsed.raw, GeoType.ADMIN, outcome.match)
 
-    def _match_admin_parts(self, parts: list[str]) -> AdminMatchOutcome:
-        if len(parts) <= 1:
+    def _match_admin_parts(
+        self,
+        parts: list[str],
+        *,
+        explicit_context_parts: list[str] | None = None,
+    ) -> AdminMatchOutcome:
+        primary_text = parts[0] if parts else ""
+        raw_context_parts = parts[1:]
+        explicit_context_parts = explicit_context_parts or []
+        if not raw_context_parts and not explicit_context_parts:
             primary_text = parts[0] if parts else ""
             return self.admin_matcher.match(
                 primary_text,
                 levels=_admin_levels_for_text(primary_text),
             )
 
-        context_outcome = self._resolve_context(parts[1:])
-        primary_text = parts[0]
+        context_outcome = self._resolve_context_by_priority(
+            raw_context_parts,
+            explicit_context_parts,
+        )
         primary_levels = _admin_levels_for_text(primary_text)
 
         parent_code = context_outcome.match.region.code if context_outcome.match else None
@@ -558,9 +569,16 @@ class GeoNormalizer:
         weak_context_match: AdminMatch | None,
     ) -> NormalizedGeoResult:
         street = normalize_street(parsed.raw)
-        context_parts = [*street.context_parts, *explicit_context_parts]
-        context_match = self._resolve_context(context_parts).match if context_parts else None
-        if context_match is None and not context_parts:
+        context_outcome = self._resolve_context_by_priority(
+            street.context_parts,
+            explicit_context_parts,
+        )
+        context_match = (
+            context_outcome.match
+            if context_outcome.status == GeoStatus.MATCHED
+            else None
+        )
+        if context_match is None and not street.context_parts and not explicit_context_parts:
             street, context_match = self._extract_trailing_street_context(street)
 
         outcome, result_context_match = self._match_osm_with_context_fallback(
@@ -612,15 +630,19 @@ class GeoNormalizer:
         self,
         feature_kinds: list[GeoType],
         entity: str,
-        context_parts: list[str],
+        raw_context_parts: list[str],
+        explicit_context_parts: list[str],
         parsed: ParsedLocation,
         *,
         weak_context_match: AdminMatch | None = None,
     ) -> NormalizedGeoResult:
-        context_outcome = self._resolve_context(context_parts) if context_parts else None
+        context_outcome = self._resolve_context_by_priority(
+            raw_context_parts,
+            explicit_context_parts,
+        )
         context_match = (
             context_outcome.match
-            if context_outcome and context_outcome.status == GeoStatus.MATCHED
+            if context_outcome.status == GeoStatus.MATCHED
             else None
         )
         ambiguous_result: NormalizedGeoResult | None = None
@@ -676,21 +698,6 @@ class GeoNormalizer:
                 entity,
                 context_match=context_match,
             )
-            if context_outcome.status != GeoStatus.UNRESOLVED:
-                return context_outcome, context_match
-
-            fallback_outcome = self.osm_matcher.match(
-                feature_kind,
-                entity,
-                weak_context_match=weak_context_match,
-            )
-            if fallback_outcome.status != GeoStatus.UNRESOLVED:
-                fallback_context = _result_context_match(
-                    None,
-                    weak_context_match,
-                    fallback_outcome.match.match_method if fallback_outcome.match else None,
-                )
-                return fallback_outcome, fallback_context
             return context_outcome, context_match
 
         outcome = self.osm_matcher.match(
@@ -705,15 +712,57 @@ class GeoNormalizer:
         )
         return outcome, result_context_match
 
-    def _resolve_context(self, context_parts: list[str]) -> AdminMatchOutcome:
-        context_match: AdminMatch | None = None
+    def _resolve_context_by_priority(
+        self,
+        raw_context_parts: list[str],
+        explicit_context_parts: list[str],
+    ) -> AdminMatchOutcome:
+        explicit_outcome = (
+            self._resolve_context(
+                explicit_context_parts,
+                root_levels=CONTEXT_ROOT_ADMIN_LEVELS,
+            )
+            if explicit_context_parts
+            else None
+        )
+        if explicit_outcome is not None and explicit_outcome.match is not None:
+            if raw_context_parts:
+                raw_outcome = self._resolve_context(
+                    raw_context_parts,
+                    initial_context_match=explicit_outcome.match,
+                )
+                if raw_outcome.status == GeoStatus.MATCHED and raw_outcome.match is not None:
+                    return raw_outcome
+            return explicit_outcome
+        if explicit_outcome is not None and explicit_outcome.status == GeoStatus.AMBIGUOUS:
+            return explicit_outcome
+        if raw_context_parts:
+            return self._resolve_context(
+                raw_context_parts,
+                root_levels=CONTEXT_ROOT_ADMIN_LEVELS,
+            )
+        return AdminMatchOutcome(status=GeoStatus.UNRESOLVED, match=None, candidates=[])
+
+    def _resolve_context(
+        self,
+        context_parts: list[str],
+        *,
+        initial_context_match: AdminMatch | None = None,
+        root_levels: Sequence[int] | None = None,
+    ) -> AdminMatchOutcome:
+        context_match = initial_context_match
         ambiguous: AdminMatchOutcome | None = None
 
         for part in reversed([part for part in context_parts if part.strip()]):
+            levels = _context_levels_for_part(
+                part,
+                has_parent=context_match is not None,
+                root_levels=root_levels,
+            )
             outcome = self.admin_matcher.match(
                 part,
                 parent_code=context_match.region.code if context_match else None,
-                levels=_admin_levels_for_text(part),
+                levels=levels,
             )
             if outcome.status == GeoStatus.AMBIGUOUS:
                 ambiguous = outcome
@@ -731,7 +780,7 @@ class GeoNormalizer:
         context_parts = _context_parts_from_geo_context(account_geo_context)
         if not context_parts:
             return None
-        outcome = self._resolve_context(context_parts)
+        outcome = self._resolve_context(context_parts, root_levels=CONTEXT_ROOT_ADMIN_LEVELS)
         return outcome.match if outcome.status == GeoStatus.MATCHED else None
 
     def _apply_weak_context_to_admin(
@@ -749,7 +798,7 @@ class GeoNormalizer:
                 confidence=round(min(0.96, match.confidence + 0.02), 3),
             )
             for match in outcome.candidates
-            if _region_inside_context(match.region.code, weak_context_match.region.code)
+            if _region_related_to_context(match.region.code, weak_context_match.region.code)
         ]
         if len(boosted) != 1:
             return outcome
@@ -984,6 +1033,20 @@ def _admin_levels_for_text(value: str) -> list[int] | None:
     return None
 
 
+def _context_levels_for_part(
+    value: str,
+    *,
+    has_parent: bool,
+    root_levels: Sequence[int] | None,
+) -> list[int] | None:
+    explicit_levels = _admin_levels_for_text(value)
+    if explicit_levels is not None:
+        return explicit_levels
+    if has_parent:
+        return None
+    return list(root_levels) if root_levels is not None else None
+
+
 def _dedupe_preserve_order(values: list[str]) -> list[str]:
     seen: set[str] = set()
     result: list[str] = []
@@ -1015,6 +1078,10 @@ def _constrain_admin_outcome_to_context(
 
 
 def _region_inside_context(region_code: str, context_code: str) -> bool:
+    return region_code == context_code or region_code.startswith(f"{context_code}.")
+
+
+def _region_related_to_context(region_code: str, context_code: str) -> bool:
     return (
         region_code == context_code
         or region_code.startswith(f"{context_code}.")

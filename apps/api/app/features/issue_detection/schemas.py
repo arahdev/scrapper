@@ -19,7 +19,10 @@ IssuePipelineStep = Literal[
     "run_cluster_preview_pipeline",
     "run_issue_detection_pipeline",
     "update_issue_lifecycle",
+    "issue_metrics_refresh",
 ]
+IssueGrowthLevel = Literal["RAPID", "RISING", "STABLE", "DECLINING"]
+IssueSort = Literal["recommended", "fastest_growth", "most_discussed", "most_engaged", "newest"]
 
 
 class IssueDetectionRunRequest(BaseModel):
@@ -51,10 +54,12 @@ class IssueDetectionRunResponse(BaseModel):
     issues_created: int = 0
     issues_updated: int = 0
     processed_issues: int = 0
+    skipped: int = 0
     candidate_pairs: int = 0
     auto_merged: int = 0
     do_not_merge: int = 0
     rejected_clusters: list[RejectedClusterSummary] = Field(default_factory=list)
+    metrics_calculated_at: datetime | None = None
 
 
 class IssueDetectionDispatchResponse(BaseModel):
@@ -148,6 +153,17 @@ class SocialIssueListItem(BaseModel):
     canonical_event_summary: str | None = None
     member_count: int = 0
     merged_into_issue_id: int | None = None
+    growth_level: IssueGrowthLevel = "STABLE"
+    growth_rate: float = 0.0
+    absolute_growth: int = 0
+    current_window_count: int = 0
+    previous_window_count: int = 0
+    priority_score: float = 0.0
+    metrics_calculated_at: datetime | None = None
+    growth_score: float | None = None
+    volume_score: float | None = None
+    engagement_score: float | None = None
+    recency_score: float | None = None
 
 
 class SocialIssueListResponse(BaseModel):
@@ -292,6 +308,17 @@ class SocialIssueDetailResponse(BaseModel):
     canonical_event_summary: str | None = None
     member_count: int = 0
     merged_into_issue_id: int | None = None
+    growth_level: IssueGrowthLevel = "STABLE"
+    growth_rate: float = 0.0
+    absolute_growth: int = 0
+    current_window_count: int = 0
+    previous_window_count: int = 0
+    priority_score: float = 0.0
+    metrics_calculated_at: datetime | None = None
+    growth_score: float | None = None
+    volume_score: float | None = None
+    engagement_score: float | None = None
+    recency_score: float | None = None
     contents: list[SocialIssueContentItem]
     cluster_view: SocialIssueClusterView | None = None
     cluster_diagnostics: SocialIssueClusterDiagnostics | None = None

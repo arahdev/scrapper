@@ -34,6 +34,7 @@ from app.services.pipeline.helpers import (
     stage3_progress,
     stage5_progress,
     stage6_progress,
+    stage7_progress,
 )
 
 DEFAULT_INCREMENTAL_EXISTING_LIMIT = 15
@@ -861,6 +862,46 @@ def try_finalize_comment_enrichment_cycle(
                     progress_percentage=0,
                     current_step="completed",
                     run_mode="AUTO",
+                )
+            ),
+            processed=0,
+            failed=1,
+            error_message=str(exc),
+            finished_at=finished_at,
+            duration=format_duration(started_at, finished_at),
+        )
+        raise
+    return summary
+
+
+def try_finalize_issue_metrics_cycle(cycle_id: UUID | None, platform: str) -> PipelineExecutionSummary | None:
+    if cycle_id is None:
+        return None
+    summary = pipeline_store.create_cycle_issue_metrics_execution(
+        cycle_id=cycle_id,
+        platform=platform,
+    )
+    if summary is None:
+        return None
+    from app.tasks.issue_detection import enqueue_pipeline_issue_metrics_refresh
+
+    try:
+        enqueue_pipeline_issue_metrics_refresh(
+            platform=platform,
+            cycle_id=str(cycle_id),
+            job_id=str(summary.job_id),
+        )
+    except Exception as exc:
+        finished_at = datetime.now(UTC)
+        started_at = summary.started_at or finished_at
+        pipeline_store.update_issue_metrics_execution(
+            job_id=summary.job_id,
+            status="failed",
+            stage_progress=PipelineStageProgress(
+                job_7=stage7_progress(
+                    processed_issues=0,
+                    skipped=0,
+                    failed=1,
                 )
             ),
             processed=0,

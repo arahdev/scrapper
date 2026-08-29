@@ -95,18 +95,17 @@ Auth:
 
 Behavior:
 
-- backend membuat TOTP secret jika belum ada
-- secret disimpan terenkripsi di database
-- response mengembalikan `provisioning_uri` untuk QR Code
-- response juga mengembalikan `manual_setup_key` hanya selama setup
-- `manual_setup_key` tidak dikembalikan lagi setelah Authenticator aktif
+- backend membuat pending TOTP secret baru untuk setiap request setup
+- secret disimpan terenkripsi AES-256-GCM di database
+- response mengembalikan `qr_code_data_url` untuk QR enrollment
+- response tidak mengembalikan manual setup key, provisioning URI text, atau ciphertext database
+- QR enrollment tetap membawa seed TOTP untuk aplikasi Authenticator dan hanya tersedia selama setup
 
 Response data:
 
 ```json
 {
-  "provisioning_uri": "otpauth://totp/...",
-  "manual_setup_key": "BASE32SECRET",
+  "qr_code_data_url": "data:image/png;base64,...",
   "issuer": "Analytics Console",
   "account_name": "admin@example.com"
 }
@@ -115,7 +114,6 @@ Response data:
 Frontend menampilkan:
 
 - QR Code
-- manual setup key
 - form kode OTP 6 digit
 
 ### 3. Verifikasi Setup Authenticator
@@ -279,11 +277,13 @@ Data user terkait TOTP:
 
 Catatan penyimpanan secret:
 
-- `totp_secret` disimpan terenkripsi
-- key enkripsi memakai `AUTH_TOTP_SECRET_ENCRYPTION_KEY` jika diisi
-- jika env tersebut kosong, backend memakai derivasi dari `AUTH_JWT_SECRET`
+- `totp_secret` disimpan sebagai ciphertext AES-256-GCM format `totp-v2`
+- key enkripsi memakai `TOTP_ENCRYPTION_KEY`
+- `AUTH_TOTP_SECRET_ENCRYPTION_KEY` hanya didukung sebagai fallback legacy saat transisi
 - secret tidak dikembalikan lewat API setelah setup selesai
+- encrypted secret tidak dikembalikan lewat API response
 - secret dan kode OTP tidak boleh ditulis ke log
+- migration `20260825_0075` mengubah plaintext atau ciphertext legacy di `app_users.totp_secret` menjadi format `totp-v2`
 
 Proteksi bypass:
 
@@ -381,7 +381,7 @@ Env wajib:
 Format:
 
 ```text
-http://localhost:5173,http://127.0.0.1:5173,https://socialintelligence.my.id
+http://localhost:3000,http://127.0.0.1:3000,http://localhost:4173,http://127.0.0.1:4173,https://socialintelligence.my.id,https://app.socialintelligence.my.id
 ```
 
 Aturan:
@@ -435,11 +435,12 @@ Env terkait:
 - `AUTH_TOTP_MAX_FAILURES`
 - `AUTH_TOTP_WINDOW_MINUTES`
 - `AUTH_TOTP_LOCKOUT_MINUTES`
-- `AUTH_TOTP_SECRET_ENCRYPTION_KEY`
+- `TOTP_ENCRYPTION_KEY`
 
 Rekomendasi:
 
-- production wajib memakai `AUTH_TOTP_SECRET_ENCRYPTION_KEY` acak dan panjang
+- production wajib memakai `TOTP_ENCRYPTION_KEY` acak, panjang, dan stabil antar restart
+- generate value dengan `openssl rand -base64 32`, lalu simpan value yang sama di runtime env
 - `AUTH_TOTP_VALID_WINDOW_STEPS` dijaga kecil, default `1`
 - issuer memakai nama aplikasi yang jelas agar mudah dikenali di Authenticator
 
@@ -449,9 +450,10 @@ Sebelum deploy:
 
 1. Jalankan migration terbaru, termasuk tabel `app_auth_login_throttles` dan kolom TOTP di `app_users`
 2. Ganti `AUTH_JWT_SECRET` dengan secret acak yang kuat
-3. Isi `AUTH_TOTP_SECRET_ENCRYPTION_KEY` dengan secret acak yang berbeda dari JWT secret
-4. Isi `API_CORS_ALLOWED_ORIGINS` sesuai origin frontend
-5. Pastikan setting cookie refresh sesuai environment
+3. Isi `TOTP_ENCRYPTION_KEY` dengan secret acak yang berbeda dari JWT secret, misalnya hasil `openssl rand -base64 32`, dan jangan diganti setelah user enroll
+4. Jika masih ada data `totp-v1`, biarkan `AUTH_TOTP_SECRET_ENCRYPTION_KEY` lama tersedia sampai migration selesai
+5. Isi `API_CORS_ALLOWED_ORIGINS` sesuai origin frontend
+6. Pastikan setting cookie refresh sesuai environment
 
 Checklist smoke test:
 

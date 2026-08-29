@@ -53,8 +53,7 @@ export type AuthTwoFactorRequiredResponse = {
 export type AuthLoginResponse = AuthTokenResponse | AuthTwoFactorRequiredResponse;
 
 export type AuthTotpSetupResponse = {
-  provisioning_uri: string;
-  manual_setup_key: string;
+  qr_code_data_url: string;
   issuer: string;
   account_name: string;
 };
@@ -396,6 +395,12 @@ export type PipelineStageProgress = {
     current_step?: string | null;
     run_mode?: string | null;
   } | null;
+  job_7?: {
+    processed_issues?: number | null;
+    skipped?: number | null;
+    failed?: number | null;
+    metrics_calculated_at?: string | null;
+  } | null;
 };
 
 export type PipelineExecutionSummary = {
@@ -584,7 +589,8 @@ export type IssueDetectionStep =
   | "merge_issue_backfill"
   | "run_cluster_preview_pipeline"
   | "run_issue_detection_pipeline"
-  | "update_issue_lifecycle";
+  | "update_issue_lifecycle"
+  | "issue_metrics_refresh";
 
 export type IssueDetectionRunPayload = {
   platform: PlatformName;
@@ -605,6 +611,8 @@ export type IssueDetectionRunResponse = {
   requested_batch_size: number;
   force_reprocess: boolean;
   backfill_mode: boolean;
+  skipped?: number;
+  metrics_calculated_at?: string | null;
 };
 
 export type IssueMergeBackfillResult = {
@@ -680,6 +688,9 @@ export type IssueDetectionStatus = {
   summary: IssueDetectionSummary;
 };
 
+export type IssueGrowthLevel = "RAPID" | "RISING" | "STABLE" | "DECLINING";
+export type IssueSort = "recommended" | "fastest_growth" | "most_discussed" | "most_engaged" | "newest";
+
 export type SocialIssueListItem = {
   id: number;
   issue_name: string;
@@ -696,6 +707,17 @@ export type SocialIssueListItem = {
   location: string | null;
   event_date: string | null;
   canonical_event_summary: string | null;
+  growth_level: IssueGrowthLevel;
+  growth_rate: number;
+  absolute_growth: number;
+  current_window_count: number;
+  previous_window_count: number;
+  priority_score: number;
+  metrics_calculated_at: string | null;
+  growth_score: number | null;
+  volume_score: number | null;
+  engagement_score: number | null;
+  recency_score: number | null;
 };
 
 export type SocialIssueListResponse = {
@@ -833,6 +855,17 @@ export type SocialIssueDetail = {
   location: string | null;
   event_date: string | null;
   canonical_event_summary: string | null;
+  growth_level: IssueGrowthLevel;
+  growth_rate: number;
+  absolute_growth: number;
+  current_window_count: number;
+  previous_window_count: number;
+  priority_score: number;
+  metrics_calculated_at: string | null;
+  growth_score: number | null;
+  volume_score: number | null;
+  engagement_score: number | null;
+  recency_score: number | null;
   contents: SocialIssueContentItem[];
   cluster_view: SocialIssueClusterView | null;
   cluster_diagnostics: SocialIssueClusterDiagnostics | null;
