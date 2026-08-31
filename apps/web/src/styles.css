@@ -849,6 +849,62 @@ textarea {
   background: linear-gradient(180deg, rgba(80, 36, 29, 0.88), rgba(34, 17, 17, 0.96));
 }
 
+.comment-analysis-bar-row {
+  display: grid;
+  gap: 8px;
+}
+
+.comment-analysis-metric-card .ant-statistic-content {
+  font-size: 1.35rem;
+  line-height: 1.18;
+  overflow-wrap: anywhere;
+}
+
+.comment-analysis-bar-track {
+  width: 100%;
+  height: 10px;
+  overflow: hidden;
+  border-radius: 999px;
+  background: var(--accent-soft);
+}
+
+.comment-analysis-bar-fill {
+  min-width: 3px;
+  height: 100%;
+  border-radius: inherit;
+  background: linear-gradient(90deg, var(--accent), color-mix(in srgb, var(--accent) 68%, var(--warn)));
+}
+
+.comment-analysis-top-comment {
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--soft-block-bg);
+}
+
+.comment-analysis-scatter {
+  position: relative;
+  min-height: 280px;
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  background:
+    linear-gradient(var(--line) 1px, transparent 1px),
+    linear-gradient(90deg, var(--line) 1px, transparent 1px),
+    var(--soft-block-bg);
+  background-size: 36px 36px;
+}
+
+.comment-analysis-scatter-point {
+  position: absolute;
+  width: 12px;
+  height: 12px;
+  border: 2px solid var(--panel-solid);
+  border-radius: 50%;
+  box-shadow: 0 4px 12px rgba(11, 20, 55, 0.18);
+  transform: translate(-50%, -50%);
+}
+
 .status-note {
   color: var(--muted);
 }

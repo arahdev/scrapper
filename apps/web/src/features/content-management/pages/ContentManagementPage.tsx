@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import {
+  BarChartOutlined,
   CalendarOutlined,
   EyeOutlined,
   FileTextOutlined,
@@ -33,12 +34,14 @@ import {
 import type { ColumnsType, TablePaginationConfig } from "antd/es/table";
 
 import {
+  getManagedSocialContentCommentAnalysis,
   getManagedSocialContentDetail,
   listManagedSocialContentComments,
   listManagedSocialContents,
   type CommentEnrichmentStepStatus,
   type ContentCommentEnrichmentStatus,
   type PlatformName,
+  type SocialContentCommentAnalysis,
   type SocialContentCommentItem,
   type SocialContentEnrichmentStatus,
   type SocialContentManagementDetail,
@@ -47,6 +50,7 @@ import {
 } from "../../../lib/api";
 import { buildApiUrl } from "../../../lib/api/client";
 import { formatDate, formatDateOnly, platformLabel } from "../../../lib/app-helpers";
+import CommentAnalysisDrawer from "./CommentAnalysisDrawer";
 
 const { Paragraph, Text, Title } = Typography;
 
@@ -238,12 +242,16 @@ export default function ContentManagementPage({
   const [commentsTotalItems, setCommentsTotalItems] = useState(0);
   const [filters, setFilters] = useState<FilterFormValues>({});
   const [selectedDetail, setSelectedDetail] = useState<SocialContentManagementDetail | null>(null);
+  const [commentAnalysis, setCommentAnalysis] = useState<SocialContentCommentAnalysis | null>(null);
   const [isCommentsDrawerOpen, setIsCommentsDrawerOpen] = useState(false);
+  const [isCommentAnalysisDrawerOpen, setIsCommentAnalysisDrawerOpen] = useState(false);
   const [isLoading, setIsLoading] = useState(false);
   const [isDetailLoading, setIsDetailLoading] = useState(false);
   const [isCommentsLoading, setIsCommentsLoading] = useState(false);
+  const [isCommentAnalysisLoading, setIsCommentAnalysisLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [commentsError, setCommentsError] = useState<string | null>(null);
+  const [commentAnalysisError, setCommentAnalysisError] = useState<string | null>(null);
 
   const optionFromValues = useCallback(
     (values: string[]) => values.map((value) => ({ label: value, value })),
@@ -277,15 +285,20 @@ export default function ContentManagementPage({
     setPage(1);
     setSelectedDetail(null);
     setIsCommentsDrawerOpen(false);
+    setIsCommentAnalysisDrawerOpen(false);
     setCommentItems([]);
+    setCommentAnalysis(null);
   }, [activePlatform]);
 
   async function openDetail(row: SocialContentManagementItem) {
     setIsDetailLoading(true);
     setError(null);
     setIsCommentsDrawerOpen(false);
+    setIsCommentAnalysisDrawerOpen(false);
     setCommentsError(null);
+    setCommentAnalysisError(null);
     setCommentItems([]);
+    setCommentAnalysis(null);
     try {
       setSelectedDetail(await getManagedSocialContentDetail(row.id, activePlatform));
     } catch (exc) {
@@ -298,8 +311,11 @@ export default function ContentManagementPage({
   function closeDetail() {
     setSelectedDetail(null);
     setIsCommentsDrawerOpen(false);
+    setIsCommentAnalysisDrawerOpen(false);
     setCommentsError(null);
+    setCommentAnalysisError(null);
     setCommentItems([]);
+    setCommentAnalysis(null);
   }
 
   async function loadComments(nextPage = commentsPage, nextPageSize = commentsPageSize) {
@@ -330,6 +346,22 @@ export default function ContentManagementPage({
     }
     setIsCommentsDrawerOpen(true);
     await loadComments(1, commentsPageSize);
+  }
+
+  async function openCommentAnalysis() {
+    if (!selectedDetail) {
+      return;
+    }
+    setIsCommentAnalysisDrawerOpen(true);
+    setIsCommentAnalysisLoading(true);
+    setCommentAnalysisError(null);
+    try {
+      setCommentAnalysis(await getManagedSocialContentCommentAnalysis(selectedDetail.id, selectedDetail.platform));
+    } catch (exc) {
+      setCommentAnalysisError(exc instanceof Error ? exc.message : "Gagal mengambil analisis komentar.");
+    } finally {
+      setIsCommentAnalysisLoading(false);
+    }
   }
 
   function handleFilterSubmit(values: FilterFormValues) {
@@ -831,13 +863,22 @@ export default function ContentManagementPage({
                 </Space>
               </Descriptions.Item>
               <Descriptions.Item label="List Comments">
-                <Button
-                  icon={<MessageOutlined />}
-                  disabled={selectedDetail.stored_comment_count <= 0}
-                  onClick={() => void openComments()}
-                >
-                  Lihat Komentar
-                </Button>
+                <Space size={8} wrap>
+                  <Button
+                    icon={<MessageOutlined />}
+                    disabled={selectedDetail.stored_comment_count <= 0}
+                    onClick={() => void openComments()}
+                  >
+                    Lihat Komentar
+                  </Button>
+                  <Button
+                    icon={<BarChartOutlined />}
+                    disabled={selectedDetail.analyzed_comment_count <= 0}
+                    onClick={() => void openCommentAnalysis()}
+                  >
+                    Analisis Komentar
+                  </Button>
+                </Space>
               </Descriptions.Item>
             </Descriptions>
 
@@ -877,6 +918,16 @@ export default function ContentManagementPage({
           </Flex>
         ) : null}
       </Drawer>
+
+      <CommentAnalysisDrawer
+        open={isCommentAnalysisDrawerOpen}
+        loading={isCommentAnalysisLoading}
+        error={commentAnalysisError}
+        analysis={commentAnalysis}
+        sourceLabel={selectedDetail?.author_username || "-"}
+        onClose={() => setIsCommentAnalysisDrawerOpen(false)}
+        onViewAllComments={() => void openComments()}
+      />
 
       <Drawer
         open={isCommentsDrawerOpen}

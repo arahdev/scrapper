@@ -1006,6 +1006,44 @@ export type SocialContentCommentList = {
   total_pages: number;
 };
 
+export type SocialContentCommentDistributionItem = {
+  label: string;
+  count: number;
+  percentage: number;
+};
+
+export type SocialContentCommentAnalysisTopComment = {
+  id: number;
+  username: string | null;
+  comment_text: string | null;
+  like_count: number | null;
+  sentiment: string | null;
+  emotion: string | null;
+};
+
+export type SocialContentCommentAnalysisClusterPoint = {
+  id: number;
+  username: string | null;
+  comment_text: string | null;
+  like_count: number | null;
+  sentiment: string | null;
+  emotion: string | null;
+  cluster: string | null;
+  x: number;
+  y: number;
+};
+
+export type SocialContentCommentAnalysis = {
+  total_comments: number;
+  analyzed_comments: number;
+  sentiment_distribution: SocialContentCommentDistributionItem[];
+  emotion_distribution: SocialContentCommentDistributionItem[];
+  dominant_emotion: string | null;
+  top_comments: SocialContentCommentAnalysisTopComment[];
+  clusters: SocialContentCommentAnalysisClusterPoint[];
+  comment_embeddings_available: boolean;
+};
+
 export type ExtractionJobDetail = {
   job_id: string;
   job_type: string;

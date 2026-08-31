@@ -242,6 +242,145 @@ def list_content_comments(
     }
 
 
+def get_content_comment_analysis(
+    *,
+    content_id: int,
+    platform: PlatformName,
+) -> dict[str, Any]:
+    with db_connection() as connection:
+        with connection.cursor() as cursor:
+            cursor.execute(
+                """
+                select
+                    count(*)::integer as total_comments,
+                    count(*) filter (
+                        where (
+                            sce.sentiment_status = 'DONE'
+                            and sce.sentiment is not null
+                        ) or (
+                            sce.emotion_status = 'DONE'
+                            and sce.emotion is not null
+                        )
+                    )::integer as analyzed_comments,
+                    exists (
+                        select 1
+                        from social_comments embedding_comment
+                        join social_comment_enrichments embedding_enrichment
+                          on embedding_enrichment.comment_id = embedding_comment.id
+                        where embedding_comment.content_id = %s
+                          and embedding_comment.platform = %s
+                          and embedding_comment.comment_text is not null
+                          and btrim(embedding_comment.comment_text) <> ''
+                          and embedding_enrichment.embedding_status = 'DONE'
+                          and embedding_enrichment.embedding is not null
+                        limit 1
+                    ) as comment_embeddings_available
+                from social_comments sc
+                left join social_comment_enrichments sce
+                  on sce.comment_id = sc.id
+                where sc.content_id = %s
+                  and sc.platform = %s
+                  and sc.comment_text is not null
+                  and btrim(sc.comment_text) <> ''
+                """,
+                (content_id, platform, content_id, platform),
+            )
+            summary_row = cursor.fetchone()
+            total_comments = int(summary_row[0] or 0) if summary_row else 0
+            analyzed_comments = int(summary_row[1] or 0) if summary_row else 0
+            comment_embeddings_available = bool(summary_row[2]) if summary_row else False
+
+            cursor.execute(
+                """
+                select
+                    sce.sentiment,
+                    count(*)::integer as count
+                from social_comments sc
+                join social_comment_enrichments sce
+                  on sce.comment_id = sc.id
+                where sc.content_id = %s
+                  and sc.platform = %s
+                  and sc.comment_text is not null
+                  and btrim(sc.comment_text) <> ''
+                  and sce.sentiment_status = 'DONE'
+                  and sce.sentiment is not null
+                group by sce.sentiment
+                order by case sce.sentiment
+                    when 'POSITIVE' then 1
+                    when 'NEGATIVE' then 2
+                    when 'NEUTRAL' then 3
+                    else 4
+                end, sce.sentiment
+                """,
+                (content_id, platform),
+            )
+            sentiment_rows = cursor.fetchall()
+
+            cursor.execute(
+                """
+                select
+                    sce.emotion,
+                    count(*)::integer as count
+                from social_comments sc
+                join social_comment_enrichments sce
+                  on sce.comment_id = sc.id
+                where sc.content_id = %s
+                  and sc.platform = %s
+                  and sc.comment_text is not null
+                  and btrim(sc.comment_text) <> ''
+                  and sce.emotion_status = 'DONE'
+                  and sce.emotion is not null
+                group by sce.emotion
+                order by count(*) desc, sce.emotion
+                """,
+                (content_id, platform),
+            )
+            emotion_rows = cursor.fetchall()
+
+            cursor.execute(
+                """
+                select
+                    sc.id,
+                    sc.username,
+                    sc.comment_text,
+                    sc.like_count,
+                    sce.sentiment,
+                    sce.emotion
+                from social_comments sc
+                join social_comment_enrichments sce
+                  on sce.comment_id = sc.id
+                where sc.content_id = %s
+                  and sc.platform = %s
+                  and sc.comment_text is not null
+                  and btrim(sc.comment_text) <> ''
+                  and (
+                    (
+                        sce.sentiment_status = 'DONE'
+                        and sce.sentiment is not null
+                    ) or (
+                        sce.emotion_status = 'DONE'
+                        and sce.emotion is not null
+                    )
+                  )
+                order by coalesce(sc.like_count, 0) desc, sc.id desc
+                limit 5
+                """,
+                (content_id, platform),
+            )
+            top_comment_rows = cursor.fetchall()
+
+    return {
+        "total_comments": total_comments,
+        "analyzed_comments": analyzed_comments,
+        "sentiment_distribution": _rows_to_distribution(sentiment_rows, denominator=analyzed_comments),
+        "emotion_distribution": _rows_to_distribution(emotion_rows, denominator=analyzed_comments),
+        "dominant_emotion": emotion_rows[0][0] if emotion_rows else None,
+        "top_comments": [_row_to_comment_analysis_top_comment(row) for row in top_comment_rows],
+        "clusters": [],
+        "comment_embeddings_available": comment_embeddings_available,
+    }
+
+
 def _base_from_sql(*, include_comment_metrics: bool = False) -> str:
     comment_metrics_sql = (
         """
@@ -514,4 +653,26 @@ def _row_to_comment_item(row: tuple[Any, ...]) -> dict[str, Any]:
         "enrichment_version": row[17],
         "processed_at": row[18],
         "updated_at": row[19],
+    }
+
+
+def _rows_to_distribution(rows: list[tuple[Any, ...]], *, denominator: int) -> list[dict[str, Any]]:
+    return [
+        {
+            "label": row[0],
+            "count": int(row[1] or 0),
+            "percentage": round((int(row[1] or 0) / denominator) * 100, 2) if denominator else 0.0,
+        }
+        for row in rows
+    ]
+
+
+def _row_to_comment_analysis_top_comment(row: tuple[Any, ...]) -> dict[str, Any]:
+    return {
+        "id": int(row[0]),
+        "username": row[1],
+        "comment_text": row[2],
+        "like_count": row[3],
+        "sentiment": row[4],
+        "emotion": row[5],
     }

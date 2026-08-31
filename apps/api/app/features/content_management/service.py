@@ -2,10 +2,12 @@ from __future__ import annotations
 
 from app.features.content_management.repository import (
     get_classified_social_content_detail,
+    get_content_comment_analysis,
     list_content_comments,
     list_classified_social_contents,
 )
 from app.features.content_management.schemas import (
+    SocialContentCommentAnalysisResponse,
     SocialContentCommentListResponse,
     SocialContentManagementDetail,
     SocialContentManagementFilters,
@@ -62,5 +64,18 @@ def list_social_content_comments(
             platform=filters.platform,
             page=page,
             page_size=page_size,
+        )
+    )
+
+
+def get_social_content_comment_analysis(
+    content_id: int,
+    filters: SocialContentManagementFilters,
+) -> SocialContentCommentAnalysisResponse:
+    get_classified_social_content_detail(content_id=content_id, platform=filters.platform)
+    return SocialContentCommentAnalysisResponse(
+        **get_content_comment_analysis(
+            content_id=content_id,
+            platform=filters.platform,
         )
     )

@@ -10,12 +10,14 @@ from fastapi.responses import Response
 from app.features.content_management.repository import SocialContentNotFoundError
 from app.features.content_management.schemas import (
     SkipReason,
+    SocialContentCommentAnalysisResponse,
     SocialContentCommentListResponse,
     SocialContentManagementDetail,
     SocialContentManagementFilters,
     SocialContentManagementListResponse,
 )
 from app.features.content_management.service import (
+    get_social_content_comment_analysis,
     get_social_content_detail,
     list_social_content_comments,
     list_social_contents,
@@ -152,6 +154,26 @@ def list_content_comments(
                 page_size=page_size,
             ),
             message="Daftar komentar konten berhasil diambil.",
+        )
+    except SocialContentNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
+@router.get(
+    "/contents/{content_id}/comment-analysis",
+    response_model=ApiSuccessResponse[SocialContentCommentAnalysisResponse],
+)
+def get_content_comment_analysis(
+    content_id: int,
+    platform: PlatformName = "instagram",
+):
+    try:
+        return success_response(
+            get_social_content_comment_analysis(
+                content_id,
+                SocialContentManagementFilters(platform=platform),
+            ),
+            message="Analisis komentar konten berhasil diambil.",
         )
     except SocialContentNotFoundError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc

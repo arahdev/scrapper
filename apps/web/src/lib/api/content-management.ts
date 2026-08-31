@@ -1,6 +1,7 @@
 import { request } from "./client";
 import type {
   PlatformName,
+  SocialContentCommentAnalysis,
   SocialContentCommentList,
   SocialContentManagementDetail,
   SocialContentManagementFilters,
@@ -49,5 +50,11 @@ export function listManagedSocialContentComments(
 
   return request<SocialContentCommentList>(
     `/content-management/contents/${contentId}/comments?${params.toString()}`,
+  );
+}
+
+export function getManagedSocialContentCommentAnalysis(contentId: number, platform: PlatformName) {
+  return request<SocialContentCommentAnalysis>(
+    `/content-management/contents/${contentId}/comment-analysis?platform=${encodeURIComponent(platform)}`,
   );
 }

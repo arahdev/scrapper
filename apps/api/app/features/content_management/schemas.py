@@ -129,3 +129,41 @@ class SocialContentCommentListResponse(BaseModel):
     page_size: int
     total_items: int
     total_pages: int
+
+
+class SocialContentCommentDistributionItem(BaseModel):
+    label: str
+    count: int
+    percentage: float
+
+
+class SocialContentCommentAnalysisTopComment(BaseModel):
+    id: int
+    username: str | None = None
+    comment_text: str | None = None
+    like_count: int | None = None
+    sentiment: str | None = None
+    emotion: str | None = None
+
+
+class SocialContentCommentAnalysisClusterPoint(BaseModel):
+    id: int
+    username: str | None = None
+    comment_text: str | None = None
+    like_count: int | None = None
+    sentiment: str | None = None
+    emotion: str | None = None
+    cluster: str | None = None
+    x: float
+    y: float
+
+
+class SocialContentCommentAnalysisResponse(BaseModel):
+    total_comments: int
+    analyzed_comments: int
+    sentiment_distribution: list[SocialContentCommentDistributionItem]
+    emotion_distribution: list[SocialContentCommentDistributionItem]
+    dominant_emotion: str | None = None
+    top_comments: list[SocialContentCommentAnalysisTopComment]
+    clusters: list[SocialContentCommentAnalysisClusterPoint] = Field(default_factory=list)
+    comment_embeddings_available: bool = False
