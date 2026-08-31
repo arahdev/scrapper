@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 from datetime import date
 from math import ceil
 from typing import Any
@@ -179,25 +180,33 @@ def list_content_comments(
     platform: PlatformName,
     page: int,
     page_size: int,
+    cluster_label: int | None = None,
+    clustering_version: str | None = None,
+    source_signature: str | None = None,
 ) -> dict[str, Any]:
     offset = (page - 1) * page_size
+    cluster_join_sql = _comment_cluster_join_sql(cluster_label=cluster_label)
+    cluster_where_sql = _comment_cluster_where_sql(cluster_label=cluster_label)
+    cluster_params = [clustering_version, source_signature] if cluster_label is not None else []
     with db_connection() as connection:
         with connection.cursor() as cursor:
             cursor.execute(
-                """
+                f"""
                 select count(*)
                 from social_comments sc
+                {cluster_join_sql}
                 where sc.content_id = %s
                   and sc.platform = %s
                   and sc.comment_text is not null
                   and btrim(sc.comment_text) <> ''
+                  {cluster_where_sql}
                 """,
-                (content_id, platform),
+                (*cluster_params, content_id, platform, *([cluster_label] if cluster_label is not None else [])),
             )
             total_items = int(cursor.fetchone()[0] or 0)
 
             cursor.execute(
-                """
+                f"""
                 select
                     sc.id,
                     sc.content_id,
@@ -220,16 +229,25 @@ def list_content_comments(
                     sce.processed_at,
                     sce.updated_at
                 from social_comments sc
+                {cluster_join_sql}
                 left join social_comment_enrichments sce
                   on sce.comment_id = sc.id
                 where sc.content_id = %s
                   and sc.platform = %s
                   and sc.comment_text is not null
                   and btrim(sc.comment_text) <> ''
+                  {cluster_where_sql}
                 order by sc.commented_at desc nulls last, sc.id desc
                 limit %s offset %s
                 """,
-                (content_id, platform, page_size, offset),
+                (
+                    *cluster_params,
+                    content_id,
+                    platform,
+                    *([cluster_label] if cluster_label is not None else []),
+                    page_size,
+                    offset,
+                ),
             )
             rows = cursor.fetchall()
 
@@ -378,6 +396,7 @@ def get_content_comment_analysis(
         "top_comments": [_row_to_comment_analysis_top_comment(row) for row in top_comment_rows],
         "clusters": [],
         "cluster_summary": {},
+        "cluster_groups": [],
         "comment_embeddings_available": comment_embeddings_available,
     }
 
@@ -487,7 +506,8 @@ def get_cached_comment_cluster_result(
                     clustered_comments,
                     noise_comments,
                     valid_embedding_count,
-                    embedding_dimension
+                    embedding_dimension,
+                    cluster_groups
                 from social_comment_cluster_runs
                 where content_id = %s
                   and platform = %s
@@ -532,9 +552,12 @@ def get_cached_comment_cluster_result(
             "cluster_count": int(run_row[1] or 0),
             "clustered_comments": int(run_row[2] or 0),
             "noise_comments": int(run_row[3] or 0),
+            "unclustered_comments": int(run_row[3] or 0),
+            "unclustered_percentage": _percentage(int(run_row[3] or 0), int(run_row[4] or 0)),
         },
         "valid_embedding_count": int(run_row[4] or 0),
         "embedding_dimension": int(run_row[5]) if run_row[5] is not None else None,
+        "cluster_groups": _json_list(run_row[6]),
         "clusters": [_row_to_comment_cluster_point(row) for row in point_rows],
     }
 
@@ -548,6 +571,7 @@ def save_comment_cluster_result(
     valid_embedding_count: int,
     embedding_dimension: int | None,
     cluster_summary: dict[str, int],
+    cluster_groups: list[dict[str, Any]],
     points: list[dict[str, Any]],
 ) -> None:
     with db_connection() as connection:
@@ -564,12 +588,13 @@ def save_comment_cluster_result(
                     cluster_count,
                     clustered_comments,
                     noise_comments,
+                    cluster_groups,
                     status,
                     error_message,
                     created_at,
                     updated_at
                 )
-                values (%s, %s, %s, %s, %s, %s, %s, %s, %s, 'SUCCEEDED', null, now(), now())
+                values (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s::jsonb, 'SUCCEEDED', null, now(), now())
                 on conflict (content_id, clustering_version, source_signature)
                 do update set
                     platform = excluded.platform,
@@ -578,6 +603,7 @@ def save_comment_cluster_result(
                     cluster_count = excluded.cluster_count,
                     clustered_comments = excluded.clustered_comments,
                     noise_comments = excluded.noise_comments,
+                    cluster_groups = excluded.cluster_groups,
                     status = 'SUCCEEDED',
                     error_message = null,
                     updated_at = now()
@@ -593,6 +619,7 @@ def save_comment_cluster_result(
                     int(cluster_summary.get("cluster_count", 0)),
                     int(cluster_summary.get("clustered_comments", 0)),
                     int(cluster_summary.get("noise_comments", 0)),
+                    json.dumps(cluster_groups, ensure_ascii=False),
                 ),
             )
             run_id = int(cursor.fetchone()[0])
@@ -717,6 +744,28 @@ def _comment_crawl_enabled_sql() -> str:
                         )
                     )
                     """
+
+
+def _comment_cluster_join_sql(*, cluster_label: int | None) -> str:
+    if cluster_label is None:
+        return ""
+    return """
+                join social_comment_cluster_runs ccr
+                  on ccr.content_id = sc.content_id
+                 and ccr.platform = sc.platform
+                 and ccr.clustering_version = %s
+                 and ccr.source_signature = %s
+                 and ccr.status = 'SUCCEEDED'
+                join social_comment_cluster_points ccp
+                  on ccp.run_id = ccr.id
+                 and ccp.comment_id = sc.id
+                """
+
+
+def _comment_cluster_where_sql(*, cluster_label: int | None) -> str:
+    if cluster_label is None:
+        return ""
+    return "and ccp.cluster_label = %s"
 
 
 def _build_filter_clause(
@@ -953,3 +1002,16 @@ def _row_to_comment_cluster_point(row: tuple[Any, ...]) -> dict[str, Any]:
         "x": float(row[7]),
         "y": float(row[8]),
     }
+
+
+def _percentage(numerator: int, denominator: int) -> float:
+    return round((numerator / denominator) * 100, 2) if denominator else 0.0
+
+
+def _json_list(value: Any) -> list[dict[str, Any]]:
+    if value is None:
+        return []
+    if isinstance(value, str):
+        parsed = json.loads(value)
+        return parsed if isinstance(parsed, list) else []
+    return value if isinstance(value, list) else []

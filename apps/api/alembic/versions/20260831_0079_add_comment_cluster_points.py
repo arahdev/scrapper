@@ -23,6 +23,7 @@ def upgrade() -> None:
             cluster_count integer not null default 0,
             clustered_comments integer not null default 0,
             noise_comments integer not null default 0,
+            cluster_groups jsonb not null default '[]'::jsonb,
             status varchar(20) not null default 'SUCCEEDED',
             error_message text null,
             created_at timestamptz not null default now(),

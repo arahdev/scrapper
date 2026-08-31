@@ -1033,10 +1033,34 @@ export type SocialContentCommentAnalysisClusterPoint = {
   y: number;
 };
 
+export type SocialContentCommentRepresentativeComment = {
+  comment_id: number;
+  username: string | null;
+  comment: string | null;
+  like_count: number | null;
+  sentiment: string | null;
+  emotion: string | null;
+  similarity: number | null;
+};
+
+export type SocialContentCommentClusterGroup = {
+  cluster_label: number;
+  name: string;
+  comment_count: number;
+  percentage: number;
+  dominant_sentiment: string | null;
+  dominant_emotion: string | null;
+  sentiment_distribution: Record<string, number>;
+  emotion_distribution: Record<string, number>;
+  representative_comments: SocialContentCommentRepresentativeComment[];
+};
+
 export type SocialContentCommentAnalysisClusterSummary = {
   cluster_count: number;
   clustered_comments: number;
   noise_comments: number;
+  unclustered_comments: number;
+  unclustered_percentage: number;
 };
 
 export type SocialContentCommentAnalysis = {
@@ -1048,6 +1072,7 @@ export type SocialContentCommentAnalysis = {
   top_comments: SocialContentCommentAnalysisTopComment[];
   clusters: SocialContentCommentAnalysisClusterPoint[];
   cluster_summary: SocialContentCommentAnalysisClusterSummary;
+  cluster_groups: SocialContentCommentClusterGroup[];
   comment_embeddings_available: boolean;
 };
 

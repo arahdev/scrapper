@@ -240,6 +240,7 @@ export default function ContentManagementPage({
   const [commentsPage, setCommentsPage] = useState(1);
   const [commentsPageSize, setCommentsPageSize] = useState(20);
   const [commentsTotalItems, setCommentsTotalItems] = useState(0);
+  const [commentsClusterLabel, setCommentsClusterLabel] = useState<number | null>(null);
   const [filters, setFilters] = useState<FilterFormValues>({});
   const [selectedDetail, setSelectedDetail] = useState<SocialContentManagementDetail | null>(null);
   const [commentAnalysis, setCommentAnalysis] = useState<SocialContentCommentAnalysis | null>(null);
@@ -287,6 +288,7 @@ export default function ContentManagementPage({
     setIsCommentsDrawerOpen(false);
     setIsCommentAnalysisDrawerOpen(false);
     setCommentItems([]);
+    setCommentsClusterLabel(null);
     setCommentAnalysis(null);
   }, [activePlatform]);
 
@@ -298,6 +300,7 @@ export default function ContentManagementPage({
     setCommentsError(null);
     setCommentAnalysisError(null);
     setCommentItems([]);
+    setCommentsClusterLabel(null);
     setCommentAnalysis(null);
     try {
       setSelectedDetail(await getManagedSocialContentDetail(row.id, activePlatform));
@@ -315,10 +318,15 @@ export default function ContentManagementPage({
     setCommentsError(null);
     setCommentAnalysisError(null);
     setCommentItems([]);
+    setCommentsClusterLabel(null);
     setCommentAnalysis(null);
   }
 
-  async function loadComments(nextPage = commentsPage, nextPageSize = commentsPageSize) {
+  async function loadComments(
+    nextPage = commentsPage,
+    nextPageSize = commentsPageSize,
+    clusterLabel: number | null = commentsClusterLabel,
+  ) {
     if (!selectedDetail) {
       return;
     }
@@ -328,6 +336,7 @@ export default function ContentManagementPage({
       const response = await listManagedSocialContentComments(selectedDetail.id, selectedDetail.platform, {
         page: nextPage,
         page_size: nextPageSize,
+        cluster_label: clusterLabel,
       });
       setCommentItems(response.items);
       setCommentsTotalItems(response.total_items);
@@ -340,12 +349,13 @@ export default function ContentManagementPage({
     }
   }
 
-  async function openComments() {
+  async function openComments(clusterLabel: number | null = null) {
     if (!selectedDetail) {
       return;
     }
+    setCommentsClusterLabel(clusterLabel);
     setIsCommentsDrawerOpen(true);
-    await loadComments(1, commentsPageSize);
+    await loadComments(1, commentsPageSize, clusterLabel);
   }
 
   async function openCommentAnalysis() {
@@ -926,7 +936,7 @@ export default function ContentManagementPage({
         analysis={commentAnalysis}
         sourceLabel={selectedDetail?.author_username || "-"}
         onClose={() => setIsCommentAnalysisDrawerOpen(false)}
-        onViewAllComments={() => void openComments()}
+        onViewAllComments={(clusterLabel) => void openComments(clusterLabel)}
       />
 
       <Drawer
@@ -934,7 +944,10 @@ export default function ContentManagementPage({
         title={
           <Flex vertical gap={2}>
             <Text className="eyebrow-text">Content Comments</Text>
-            <Text strong>{selectedDetail?.author_username || "-"}</Text>
+            <Text strong>
+              {selectedDetail?.author_username || "-"}
+              {commentsClusterLabel === null ? "" : ` · Cluster ${commentsClusterLabel + 1}`}
+            </Text>
           </Flex>
         }
         width="min(900px, 100vw)"

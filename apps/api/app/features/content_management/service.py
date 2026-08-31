@@ -73,14 +73,23 @@ def list_social_content_comments(
     *,
     page: int,
     page_size: int,
+    cluster_label: int | None = None,
 ) -> SocialContentCommentListResponse:
     get_classified_social_content_detail(content_id=content_id, platform=filters.platform)
+    source_signature = None
+    if cluster_label is not None:
+        source_signature = _comment_cluster_result_for_analysis(content_id=content_id, platform=filters.platform)[
+            "source_signature"
+        ]
     return SocialContentCommentListResponse(
         **list_content_comments(
             content_id=content_id,
             platform=filters.platform,
             page=page,
             page_size=page_size,
+            cluster_label=cluster_label,
+            clustering_version=COMMENT_CLUSTERING_VERSION if cluster_label is not None else None,
+            source_signature=source_signature,
         )
     )
 
@@ -98,6 +107,7 @@ def get_social_content_comment_analysis(
     cluster_result = _comment_cluster_result_for_analysis(content_id=content_id, platform=filters.platform)
     analysis["clusters"] = cluster_result["clusters"]
     analysis["cluster_summary"] = cluster_result["cluster_summary"]
+    analysis["cluster_groups"] = cluster_result["cluster_groups"]
     logger.warning(
         "Comment analysis loaded: content_id=%s platform=%s total_comments=%s valid_embeddings=%s embedding_dimension=%s cluster_count=%s clustered_comments=%s noise_comments=%s duration_ms=%s",
         content_id,
@@ -124,12 +134,14 @@ def _comment_cluster_result_for_analysis(*, content_id: int, platform: str) -> d
         source_signature=snapshot["source_signature"],
     )
     if cached is not None:
+        cached["source_signature"] = snapshot["source_signature"]
         return cached
 
     if int(snapshot["valid_embedding_count"]) < MIN_VALID_COMMENT_EMBEDDINGS:
         empty_result = build_empty_comment_cluster_result()
         empty_result["valid_embedding_count"] = int(snapshot["valid_embedding_count"])
         empty_result["embedding_dimension"] = snapshot["embedding_dimension"]
+        empty_result["source_signature"] = snapshot["source_signature"]
         save_comment_cluster_result(
             content_id=content_id,
             platform=platform,
@@ -138,6 +150,7 @@ def _comment_cluster_result_for_analysis(*, content_id: int, platform: str) -> d
             valid_embedding_count=empty_result["valid_embedding_count"],
             embedding_dimension=empty_result["embedding_dimension"],
             cluster_summary=empty_result["cluster_summary"],
+            cluster_groups=empty_result["cluster_groups"],
             points=[],
         )
         return empty_result
@@ -156,8 +169,10 @@ def _comment_cluster_result_for_analysis(*, content_id: int, platform: str) -> d
         failed_result = build_empty_comment_cluster_result()
         failed_result["valid_embedding_count"] = int(snapshot["valid_embedding_count"])
         failed_result["embedding_dimension"] = snapshot["embedding_dimension"]
+        failed_result["source_signature"] = snapshot["source_signature"]
         return failed_result
 
+    result["source_signature"] = snapshot["source_signature"]
     save_comment_cluster_result(
         content_id=content_id,
         platform=platform,
@@ -166,6 +181,7 @@ def _comment_cluster_result_for_analysis(*, content_id: int, platform: str) -> d
         valid_embedding_count=result["valid_embedding_count"],
         embedding_dimension=result["embedding_dimension"],
         cluster_summary=result["cluster_summary"],
+        cluster_groups=result["cluster_groups"],
         points=result["clusters"],
     )
     return result

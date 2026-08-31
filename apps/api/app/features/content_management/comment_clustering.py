@@ -25,7 +25,10 @@ def build_empty_comment_cluster_result() -> dict[str, Any]:
             "cluster_count": 0,
             "clustered_comments": 0,
             "noise_comments": 0,
+            "unclustered_comments": 0,
+            "unclustered_percentage": 0.0,
         },
+        "cluster_groups": [],
         "valid_embedding_count": 0,
         "embedding_dimension": None,
     }
@@ -55,7 +58,11 @@ def build_comment_cluster_result(
         raise CommentClusteringError(str(exc)) from exc
 
     points = []
+    labeled_items = []
     for item, label, coordinate in zip(valid_items, labels, coordinates, strict=True):
+        labeled_item = dict(item)
+        labeled_item["cluster_label"] = int(label)
+        labeled_items.append(labeled_item)
         points.append(
             {
                 "comment_id": int(item["comment_id"]),
@@ -73,6 +80,7 @@ def build_comment_cluster_result(
     clustered_comments = sum(1 for label in labels if int(label) != -1)
     noise_comments = len(labels) - clustered_comments
     cluster_count = len({int(label) for label in labels if int(label) != -1})
+    unclustered_percentage = round((noise_comments / len(labels)) * 100, 2) if labels else 0.0
     logger.warning(
         "Comment clustering built: valid_embeddings=%s embedding_dimension=%s cluster_count=%s clustered_comments=%s noise_comments=%s duration_ms=%s",
         len(valid_items),
@@ -88,7 +96,10 @@ def build_comment_cluster_result(
             "cluster_count": cluster_count,
             "clustered_comments": clustered_comments,
             "noise_comments": noise_comments,
+            "unclustered_comments": noise_comments,
+            "unclustered_percentage": unclustered_percentage,
         },
+        "cluster_groups": _cluster_groups(labeled_items, clustered_comments=clustered_comments),
         "valid_embedding_count": len(valid_items),
         "embedding_dimension": embedding_dimension,
     }
@@ -203,3 +214,71 @@ def _load_clustering_dependencies(
 
 def _coordinate_pair(value: Any) -> tuple[float, float]:
     return float(value[0]), float(value[1])
+
+
+def _cluster_groups(items: list[dict[str, Any]], *, clustered_comments: int) -> list[dict[str, Any]]:
+    groups = []
+    labels = sorted({int(item["cluster_label"]) for item in items if int(item["cluster_label"]) != -1})
+    for label in labels:
+        members = [item for item in items if int(item["cluster_label"]) == label]
+        sentiment_distribution = _distribution(members, "sentiment")
+        emotion_distribution = _distribution(members, "emotion")
+        groups.append(
+            {
+                "cluster_label": label,
+                "name": f"Cluster {label + 1}",
+                "comment_count": len(members),
+                "percentage": round((len(members) / clustered_comments) * 100, 2) if clustered_comments else 0.0,
+                "dominant_sentiment": _dominant_label(sentiment_distribution),
+                "dominant_emotion": _dominant_label(emotion_distribution),
+                "sentiment_distribution": sentiment_distribution,
+                "emotion_distribution": emotion_distribution,
+                "representative_comments": _representative_comments(members),
+            }
+        )
+    return sorted(groups, key=lambda group: (-int(group["comment_count"]), int(group["cluster_label"])))
+
+
+def _distribution(items: list[dict[str, Any]], key: str) -> dict[str, int]:
+    counts: Counter[str] = Counter(str(item[key]) for item in items if item.get(key))
+    return dict(sorted(counts.items(), key=lambda entry: (-entry[1], entry[0])))
+
+
+def _dominant_label(distribution: dict[str, int]) -> str | None:
+    if not distribution:
+        return None
+    return next(iter(distribution.keys()))
+
+
+def _representative_comments(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    if not items:
+        return []
+    centroid = _normalize_vector(
+        [
+            sum(float(item["embedding"][index]) for item in items) / len(items)
+            for index in range(len(items[0]["embedding"]))
+        ]
+    )
+    ranked = sorted(
+        items,
+        key=lambda item: (
+            -_cosine_similarity(item["embedding"], centroid),
+            int(item["comment_id"]),
+        ),
+    )
+    return [
+        {
+            "comment_id": int(item["comment_id"]),
+            "username": item.get("username"),
+            "comment": item.get("comment"),
+            "like_count": item.get("like_count"),
+            "sentiment": item.get("sentiment"),
+            "emotion": item.get("emotion"),
+            "similarity": round(_cosine_similarity(item["embedding"], centroid), 6),
+        }
+        for item in ranked[:3]
+    ]
+
+
+def _cosine_similarity(left: list[float], right: list[float]) -> float:
+    return sum(a * b for a, b in zip(left, right, strict=True))

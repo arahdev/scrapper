@@ -144,6 +144,7 @@ def list_content_comments(
     platform: PlatformName = "instagram",
     page: int = Query(default=1, ge=1),
     page_size: int = Query(default=20, ge=1, le=100),
+    cluster_label: int | None = None,
 ):
     try:
         return success_response(
@@ -152,6 +153,7 @@ def list_content_comments(
                 SocialContentManagementFilters(platform=platform),
                 page=page,
                 page_size=page_size,
+                cluster_label=cluster_label,
             ),
             message="Daftar komentar konten berhasil diambil.",
         )

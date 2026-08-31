@@ -158,10 +158,34 @@ class SocialContentCommentAnalysisClusterPoint(BaseModel):
     y: float
 
 
+class SocialContentCommentRepresentativeComment(BaseModel):
+    comment_id: int
+    username: str | None = None
+    comment: str | None = None
+    like_count: int | None = None
+    sentiment: str | None = None
+    emotion: str | None = None
+    similarity: float | None = None
+
+
+class SocialContentCommentClusterGroup(BaseModel):
+    cluster_label: int
+    name: str
+    comment_count: int
+    percentage: float
+    dominant_sentiment: str | None = None
+    dominant_emotion: str | None = None
+    sentiment_distribution: dict[str, int] = Field(default_factory=dict)
+    emotion_distribution: dict[str, int] = Field(default_factory=dict)
+    representative_comments: list[SocialContentCommentRepresentativeComment] = Field(default_factory=list)
+
+
 class SocialContentCommentAnalysisClusterSummary(BaseModel):
     cluster_count: int = 0
     clustered_comments: int = 0
     noise_comments: int = 0
+    unclustered_comments: int = 0
+    unclustered_percentage: float = 0.0
 
 
 class SocialContentCommentAnalysisResponse(BaseModel):
@@ -175,4 +199,5 @@ class SocialContentCommentAnalysisResponse(BaseModel):
     cluster_summary: SocialContentCommentAnalysisClusterSummary = Field(
         default_factory=SocialContentCommentAnalysisClusterSummary
     )
+    cluster_groups: list[SocialContentCommentClusterGroup] = Field(default_factory=list)
     comment_embeddings_available: bool = False

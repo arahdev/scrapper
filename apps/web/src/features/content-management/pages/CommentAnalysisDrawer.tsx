@@ -5,6 +5,7 @@ import { MessageOutlined } from "@ant-design/icons";
 import type {
   SocialContentCommentAnalysis,
   SocialContentCommentAnalysisClusterPoint,
+  SocialContentCommentClusterGroup,
   SocialContentCommentDistributionItem,
 } from "../../../lib/api";
 
@@ -18,7 +19,7 @@ type CommentAnalysisDrawerProps = {
   analysis: SocialContentCommentAnalysis | null;
   sourceLabel: string;
   onClose: () => void;
-  onViewAllComments: () => void;
+  onViewAllComments: (clusterLabel: number | null) => void;
 };
 
 const EMOTION_COLORS = ["blue", "green", "volcano", "gold", "cyan", "magenta", "purple", "geekblue"];
@@ -72,6 +73,23 @@ function clusterPoints(points: SocialContentCommentAnalysisClusterPoint[]) {
 
 function clusterDisplayLabel(label: number) {
   return label === -1 ? "Unclustered" : `Cluster ${label + 1}`;
+}
+
+function distributionRecordItems(distribution: Record<string, number>, denominator: number) {
+  return Object.entries(distribution).map(([label, count]) => ({
+    label,
+    count,
+    percentage: denominator ? (count / denominator) * 100 : 0,
+  }));
+}
+
+function clusterPointClassName(pointLabel: number, selectedLabel: number | null) {
+  if (selectedLabel === null) {
+    return "comment-analysis-scatter-point";
+  }
+  return pointLabel === selectedLabel
+    ? "comment-analysis-scatter-point is-selected"
+    : "comment-analysis-scatter-point is-muted";
 }
 
 function pointColor(
@@ -129,10 +147,14 @@ export default function CommentAnalysisDrawer({
   onViewAllComments,
 }: CommentAnalysisDrawerProps) {
   const [clusterColorMode, setClusterColorMode] = useState<CommentClusterColorMode>("cluster");
+  const [selectedClusterLabel, setSelectedClusterLabel] = useState<number | null>(null);
+  const [showAllClusterGroups, setShowAllClusterGroups] = useState(false);
   const positivePercentage = analysis ? distributionValue(analysis.sentiment_distribution, "POSITIVE") : 0;
   const negativePercentage = analysis ? distributionValue(analysis.sentiment_distribution, "NEGATIVE") : 0;
   const neutralPercentage = analysis ? distributionValue(analysis.sentiment_distribution, "NEUTRAL") : 0;
   const points = clusterPoints(analysis?.clusters ?? []);
+  const visibleClusterGroups = showAllClusterGroups ? analysis?.cluster_groups ?? [] : (analysis?.cluster_groups ?? []).slice(0, 3);
+  const selectedCluster = (analysis?.cluster_groups ?? []).find((group) => group.cluster_label === selectedClusterLabel) ?? null;
   const clusterColorByLabel = new Map(
     Array.from(new Set(points.map((point) => point.cluster_label).filter((label) => label !== -1))).map((label, index) => [
       label,
@@ -215,7 +237,7 @@ export default function CommentAnalysisDrawer({
                 className="panel-card"
                 title="Top Comments"
                 extra={
-                  <Button type="link" icon={<MessageOutlined />} onClick={onViewAllComments}>
+                  <Button type="link" icon={<MessageOutlined />} onClick={() => onViewAllComments(null)}>
                     View all comments
                   </Button>
                 }
@@ -251,26 +273,46 @@ export default function CommentAnalysisDrawer({
                       <Flex justify="space-between" align="center" gap={12} wrap>
                         <Space size={4} wrap>
                           <Tag>{analysis.cluster_summary.cluster_count} clusters</Tag>
-                          <Tag color="default">{analysis.cluster_summary.noise_comments} unclustered</Tag>
+                          <Tag color="success">{analysis.cluster_summary.clustered_comments} clustered</Tag>
+                          <Tag color="default">
+                            {analysis.cluster_summary.unclustered_comments} unclustered ·{" "}
+                            {metricPercent(analysis.cluster_summary.unclustered_percentage)}%
+                          </Tag>
                         </Space>
-                        <Select
-                          aria-label="Color comments by"
-                          value={clusterColorMode}
-                          style={{ width: 150 }}
-                          options={[
-                            { label: "Cluster", value: "cluster" },
-                            { label: "Sentiment", value: "sentiment" },
-                            { label: "Emotion", value: "emotion" },
-                          ]}
-                          onChange={setClusterColorMode}
-                        />
+                        <Space size={8}>
+                          {selectedClusterLabel !== null ? (
+                            <Button size="small" onClick={() => setSelectedClusterLabel(null)}>
+                              Clear selection
+                            </Button>
+                          ) : null}
+                          <Text type="secondary">Color by</Text>
+                          <Select
+                            aria-label="Color comments by"
+                            value={clusterColorMode}
+                            style={{ width: 150 }}
+                            options={[
+                              { label: "Cluster", value: "cluster" },
+                              { label: "Sentiment", value: "sentiment" },
+                              { label: "Emotion", value: "emotion" },
+                            ]}
+                            onChange={setClusterColorMode}
+                          />
+                        </Space>
                       </Flex>
                       <div className="comment-analysis-scatter">
                         {points.map((point) => (
                           <span
                             aria-label={`comment cluster point ${point.comment_id}`}
-                            className="comment-analysis-scatter-point"
+                            className={clusterPointClassName(point.cluster_label, selectedClusterLabel)}
                             key={point.comment_id}
+                            role="button"
+                            tabIndex={0}
+                            onClick={() => setSelectedClusterLabel(point.cluster_label)}
+                            onKeyDown={(event) => {
+                              if (event.key === "Enter" || event.key === " ") {
+                                setSelectedClusterLabel(point.cluster_label);
+                              }
+                            }}
                             style={{
                               backgroundColor: pointColor(
                                 point,
@@ -287,6 +329,17 @@ export default function CommentAnalysisDrawer({
                           />
                         ))}
                       </div>
+                      <ClusterGroups
+                        groups={visibleClusterGroups}
+                        totalGroupCount={analysis.cluster_groups.length}
+                        showAll={showAllClusterGroups}
+                        selectedClusterLabel={selectedClusterLabel}
+                        onSelectCluster={setSelectedClusterLabel}
+                        onToggleShowAll={() => setShowAllClusterGroups((value) => !value)}
+                      />
+                      {selectedCluster ? (
+                        <ClusterDetail group={selectedCluster} onClear={() => setSelectedClusterLabel(null)} onViewAll={onViewAllComments} />
+                      ) : null}
                     </Flex>
                   ) : (
                     <Empty description="Comment clustering belum tersedia karena cluster data belum tersedia." />
@@ -299,4 +352,137 @@ export default function CommentAnalysisDrawer({
       )}
     </Drawer>
   );
+}
+
+function ClusterGroups({
+  groups,
+  totalGroupCount,
+  showAll,
+  selectedClusterLabel,
+  onSelectCluster,
+  onToggleShowAll,
+}: {
+  groups: SocialContentCommentClusterGroup[];
+  totalGroupCount: number;
+  showAll: boolean;
+  selectedClusterLabel: number | null;
+  onSelectCluster: (clusterLabel: number) => void;
+  onToggleShowAll: () => void;
+}) {
+  if (!groups.length) {
+    return <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="Belum ada conversation group." />;
+  }
+
+  return (
+    <Flex vertical gap={10}>
+      <Flex justify="space-between" align="center" gap={12} wrap>
+        <Text strong>Top Conversation Groups</Text>
+        {totalGroupCount > 3 ? (
+          <Button size="small" type="link" onClick={onToggleShowAll}>
+            {showAll ? "Show top 3" : "View all clusters"}
+          </Button>
+        ) : null}
+      </Flex>
+      {groups.map((group) => (
+        <button
+          className={`comment-analysis-cluster-group${
+            selectedClusterLabel === group.cluster_label ? " is-selected" : ""
+          }`}
+          key={group.cluster_label}
+          type="button"
+          onClick={() => onSelectCluster(group.cluster_label)}
+        >
+          <Flex justify="space-between" align="start" gap={12} wrap>
+            <Text strong>{group.name}</Text>
+            <Text type="secondary">
+              {group.comment_count} comments · {metricPercent(group.percentage)}%
+            </Text>
+          </Flex>
+          <Space size={4} wrap>
+            {group.dominant_sentiment ? (
+              <Tag color={sentimentTagColor(group.dominant_sentiment)}>
+                {dominantPercentageText(group.dominant_sentiment, group.sentiment_distribution, group.comment_count)}
+              </Tag>
+            ) : null}
+            {group.dominant_emotion ? <Tag>{group.dominant_emotion}</Tag> : null}
+          </Space>
+        </button>
+      ))}
+    </Flex>
+  );
+}
+
+function ClusterDetail({
+  group,
+  onClear,
+  onViewAll,
+}: {
+  group: SocialContentCommentClusterGroup;
+  onClear: () => void;
+  onViewAll: (clusterLabel: number) => void;
+}) {
+  const sentimentItems = distributionRecordItems(group.sentiment_distribution, group.comment_count);
+  const emotionItems = distributionRecordItems(group.emotion_distribution, group.comment_count);
+
+  return (
+    <div className="comment-analysis-cluster-detail">
+      <Flex justify="space-between" align="start" gap={12} wrap>
+        <div>
+          <Text strong>{group.name}</Text>
+          <Paragraph type="secondary" style={{ marginBottom: 0 }}>
+            {group.comment_count} comments
+          </Paragraph>
+        </div>
+        <Space size={8} wrap>
+          <Button size="small" onClick={onClear}>
+            Clear selection
+          </Button>
+          <Button size="small" icon={<MessageOutlined />} onClick={() => onViewAll(group.cluster_label)}>
+            View all {group.comment_count} comments
+          </Button>
+        </Space>
+      </Flex>
+
+      <Row gutter={[12, 12]} style={{ marginTop: 12 }}>
+        <Col xs={24} md={12}>
+          <Text className="eyebrow-text">Sentiment</Text>
+          <DistributionBars items={sentimentItems} colorForLabel={sentimentTagColor} />
+        </Col>
+        <Col xs={24} md={12}>
+          <Text className="eyebrow-text">Dominant Emotion</Text>
+          <div style={{ margin: "4px 0 8px" }}>
+            <Text strong>{group.dominant_emotion || "-"}</Text>
+          </div>
+          <DistributionBars
+            items={emotionItems}
+            colorForLabel={(_, index) => EMOTION_COLORS[index % EMOTION_COLORS.length]}
+          />
+        </Col>
+      </Row>
+
+      <Flex vertical gap={10} style={{ marginTop: 14 }}>
+        <Text strong>Representative Comments</Text>
+        {group.representative_comments.map((comment) => (
+          <div className="comment-analysis-representative-comment" key={comment.comment_id}>
+            <Flex justify="space-between" align="start" gap={12} wrap>
+              <Text strong>{comment.username || "-"}</Text>
+              <Text type="secondary">{comment.like_count ?? 0} likes</Text>
+            </Flex>
+            <Paragraph ellipsis={{ rows: 2, expandable: true }} style={{ margin: "6px 0" }}>
+              {comment.comment || "-"}
+            </Paragraph>
+            <Space size={4} wrap>
+              {comment.sentiment ? <Tag color={sentimentTagColor(comment.sentiment)}>{comment.sentiment}</Tag> : null}
+              {comment.emotion ? <Tag>{comment.emotion}</Tag> : null}
+            </Space>
+          </div>
+        ))}
+      </Flex>
+    </div>
+  );
+}
+
+function dominantPercentageText(label: string, distribution: Record<string, number>, denominator: number) {
+  const percentage = denominator ? ((distribution[label] || 0) / denominator) * 100 : 0;
+  return `${metricPercent(percentage)}% ${label}`;
 }

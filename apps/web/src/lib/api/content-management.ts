@@ -41,12 +41,13 @@ export function getManagedSocialContentDetail(contentId: number, platform: Platf
 export function listManagedSocialContentComments(
   contentId: number,
   platform: PlatformName,
-  pagination: { page?: number; page_size?: number } = {},
+  pagination: { page?: number; page_size?: number; cluster_label?: number | null } = {},
 ) {
   const params = new URLSearchParams();
   appendQueryParam(params, "platform", platform);
   appendQueryParam(params, "page", pagination.page);
   appendQueryParam(params, "page_size", pagination.page_size);
+  appendQueryParam(params, "cluster_label", pagination.cluster_label);
 
   return request<SocialContentCommentList>(
     `/content-management/contents/${contentId}/comments?${params.toString()}`,

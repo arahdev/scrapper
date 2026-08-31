@@ -6,7 +6,8 @@ from app.features.content_management.comment_clustering import (
     build_comment_cluster_result,
 )
 from app.features.content_management.repository import get_content_comment_analysis
-from app.features.content_management.service import _comment_cluster_result_for_analysis
+from app.features.content_management.schemas import SocialContentManagementFilters
+from app.features.content_management.service import _comment_cluster_result_for_analysis, list_social_content_comments
 
 
 class FakeUMAP:
@@ -26,6 +27,7 @@ class FakeUMAP:
 
 class FakeHDBSCAN:
     instances = []
+    labels = [0, 0, 1, 1, -1]
 
     def __init__(self, **kwargs) -> None:
         self.kwargs = kwargs
@@ -34,7 +36,7 @@ class FakeHDBSCAN:
 
     def fit_predict(self, vectors):
         self.input_vectors = vectors
-        return [0, 0, 1, 1, -1][: len(vectors)]
+        return self.labels[: len(vectors)]
 
 
 def _candidate(comment_id: int, embedding) -> dict:
@@ -86,6 +88,7 @@ class ContentManagementCommentClusteringTests(unittest.TestCase):
     def setUp(self) -> None:
         FakeUMAP.instances = []
         FakeHDBSCAN.instances = []
+        FakeHDBSCAN.labels = [0, 0, 1, 1, -1]
 
     def test_valid_embeddings_generate_labels_and_coordinates(self) -> None:
         result = build_comment_cluster_result(
@@ -105,6 +108,34 @@ class ContentManagementCommentClusteringTests(unittest.TestCase):
         self.assertEqual(FakeUMAP.instances[0].kwargs["n_components"], 3)
         self.assertEqual(FakeUMAP.instances[1].kwargs["n_components"], 2)
         self.assertEqual(len(FakeHDBSCAN.instances[0].input_vectors[0]), 3)
+
+    def test_cluster_groups_include_distribution_and_representatives(self) -> None:
+        FakeHDBSCAN.labels = [0, 0, 0, 1, 1, -1]
+        result = build_comment_cluster_result(
+            [
+                _candidate(1, [1.0, 0.0, 0.0]),
+                _candidate(2, [0.95, 0.05, 0.0]),
+                {**_candidate(3, [0.9, 0.1, 0.0]), "sentiment": "NEGATIVE", "emotion": "ANGER"},
+                _candidate(4, [0.0, 1.0, 0.0]),
+                {**_candidate(5, [0.0, 0.95, 0.05]), "emotion": "ANGER"},
+                _candidate(6, [0.0, 0.0, 1.0]),
+            ],
+            umap_cls=FakeUMAP,
+            hdbscan_cls=FakeHDBSCAN,
+        )
+
+        groups = result["cluster_groups"]
+        self.assertEqual([group["cluster_label"] for group in groups], [0, 1])
+        self.assertEqual(groups[0]["comment_count"], 3)
+        self.assertEqual(groups[0]["sentiment_distribution"], {"POSITIVE": 2, "NEGATIVE": 1})
+        self.assertEqual(groups[0]["emotion_distribution"], {"JOY": 2, "ANGER": 1})
+        self.assertEqual(groups[0]["dominant_sentiment"], "POSITIVE")
+        self.assertEqual(groups[0]["dominant_emotion"], "JOY")
+        self.assertLessEqual(len(groups[0]["representative_comments"]), 3)
+        self.assertIn(groups[0]["representative_comments"][0]["comment_id"], {1, 2, 3})
+        self.assertNotIn("embedding", groups[0]["representative_comments"][0])
+        self.assertEqual(result["cluster_summary"]["unclustered_comments"], 1)
+        self.assertEqual(result["cluster_summary"]["unclustered_percentage"], 16.67)
 
     def test_malformed_and_inconsistent_embeddings_are_skipped(self) -> None:
         candidates = [
@@ -189,6 +220,39 @@ class ContentManagementCommentClusteringTests(unittest.TestCase):
         self.assertEqual(result["cluster_summary"]["cluster_count"], 0)
         self.assertEqual(result["valid_embedding_count"], 5)
         logger.exception.assert_called_once()
+
+
+class ContentManagementCommentListServiceTests(unittest.TestCase):
+    @patch("app.features.content_management.service.list_content_comments")
+    @patch("app.features.content_management.service._comment_cluster_result_for_analysis")
+    @patch("app.features.content_management.service.get_classified_social_content_detail")
+    def test_cluster_label_filter_uses_current_cluster_signature(
+        self,
+        get_detail,
+        get_cluster_result,
+        list_comments,
+    ) -> None:
+        get_detail.return_value = {}
+        get_cluster_result.return_value = {
+            "source_signature": "sig",
+            "clusters": [],
+            "cluster_groups": [],
+            "cluster_summary": {"cluster_count": 0, "clustered_comments": 0, "noise_comments": 0},
+            "valid_embedding_count": 5,
+            "embedding_dimension": 3,
+        }
+        list_comments.return_value = {"items": [], "page": 1, "page_size": 20, "total_items": 0, "total_pages": 0}
+
+        list_social_content_comments(
+            42,
+            SocialContentManagementFilters(platform="instagram"),
+            page=1,
+            page_size=20,
+            cluster_label=2,
+        )
+
+        self.assertEqual(list_comments.call_args.kwargs["cluster_label"], 2)
+        self.assertEqual(list_comments.call_args.kwargs["source_signature"], "sig")
 
 
 if __name__ == "__main__":
