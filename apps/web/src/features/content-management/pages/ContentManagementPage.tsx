@@ -34,8 +34,12 @@ import type { ColumnsType, TablePaginationConfig } from "antd/es/table";
 
 import {
   getManagedSocialContentDetail,
+  listManagedSocialContentComments,
   listManagedSocialContents,
+  type CommentEnrichmentStepStatus,
+  type ContentCommentEnrichmentStatus,
   type PlatformName,
+  type SocialContentCommentItem,
   type SocialContentEnrichmentStatus,
   type SocialContentManagementDetail,
   type SocialContentManagementItem,
@@ -116,6 +120,7 @@ type FilterFormValues = {
   skip_reason?: string;
   primary_topic?: string;
   subtopic?: string;
+  comment_crawl_enabled?: boolean;
 };
 
 function formatEventDate(value: string | null | undefined) {
@@ -159,6 +164,32 @@ function issueAssignmentColor(status: string | null | undefined) {
   return "default";
 }
 
+function commentEnrichmentColor(status: ContentCommentEnrichmentStatus) {
+  if (status === "DONE") {
+    return "success";
+  }
+  if (status === "PARTIAL") {
+    return "processing";
+  }
+  if (status === "PENDING" || status === "NOT_CRAWLED") {
+    return "warning";
+  }
+  return "default";
+}
+
+function commentStepColor(status: CommentEnrichmentStepStatus) {
+  if (status === "DONE") {
+    return "success";
+  }
+  if (status === "PROCESSING") {
+    return "processing";
+  }
+  if (status === "FAILED") {
+    return "error";
+  }
+  return "warning";
+}
+
 function formatNumber(value: number | null | undefined) {
   return value === null || value === undefined ? "-" : value.toLocaleString("id-ID");
 }
@@ -191,14 +222,21 @@ export default function ContentManagementPage({
 }: ContentManagementPageProps) {
   const [form] = Form.useForm<FilterFormValues>();
   const [items, setItems] = useState<SocialContentManagementItem[]>([]);
+  const [commentItems, setCommentItems] = useState<SocialContentCommentItem[]>([]);
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(20);
   const [totalItems, setTotalItems] = useState(0);
+  const [commentsPage, setCommentsPage] = useState(1);
+  const [commentsPageSize, setCommentsPageSize] = useState(20);
+  const [commentsTotalItems, setCommentsTotalItems] = useState(0);
   const [filters, setFilters] = useState<FilterFormValues>({});
   const [selectedDetail, setSelectedDetail] = useState<SocialContentManagementDetail | null>(null);
+  const [isCommentsDrawerOpen, setIsCommentsDrawerOpen] = useState(false);
   const [isLoading, setIsLoading] = useState(false);
   const [isDetailLoading, setIsDetailLoading] = useState(false);
+  const [isCommentsLoading, setIsCommentsLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [commentsError, setCommentsError] = useState<string | null>(null);
 
   const optionFromValues = useCallback(
     (values: string[]) => values.map((value) => ({ label: value, value })),
@@ -231,11 +269,16 @@ export default function ContentManagementPage({
   useEffect(() => {
     setPage(1);
     setSelectedDetail(null);
+    setIsCommentsDrawerOpen(false);
+    setCommentItems([]);
   }, [activePlatform]);
 
   async function openDetail(row: SocialContentManagementItem) {
     setIsDetailLoading(true);
     setError(null);
+    setIsCommentsDrawerOpen(false);
+    setCommentsError(null);
+    setCommentItems([]);
     try {
       setSelectedDetail(await getManagedSocialContentDetail(row.id, activePlatform));
     } catch (exc) {
@@ -243,6 +286,43 @@ export default function ContentManagementPage({
     } finally {
       setIsDetailLoading(false);
     }
+  }
+
+  function closeDetail() {
+    setSelectedDetail(null);
+    setIsCommentsDrawerOpen(false);
+    setCommentsError(null);
+    setCommentItems([]);
+  }
+
+  async function loadComments(nextPage = commentsPage, nextPageSize = commentsPageSize) {
+    if (!selectedDetail) {
+      return;
+    }
+    setIsCommentsLoading(true);
+    setCommentsError(null);
+    try {
+      const response = await listManagedSocialContentComments(selectedDetail.id, selectedDetail.platform, {
+        page: nextPage,
+        page_size: nextPageSize,
+      });
+      setCommentItems(response.items);
+      setCommentsTotalItems(response.total_items);
+      setCommentsPage(response.page);
+      setCommentsPageSize(response.page_size);
+    } catch (exc) {
+      setCommentsError(exc instanceof Error ? exc.message : "Gagal mengambil komentar.");
+    } finally {
+      setIsCommentsLoading(false);
+    }
+  }
+
+  async function openComments() {
+    if (!selectedDetail) {
+      return;
+    }
+    setIsCommentsDrawerOpen(true);
+    await loadComments(1, commentsPageSize);
   }
 
   function handleFilterSubmit(values: FilterFormValues) {
@@ -325,6 +405,41 @@ export default function ContentManagementPage({
         render: (value: SocialContentEnrichmentStatus) => <Tag color={statusColor(value)}>{value}</Tag>,
       },
       {
+        title: "Comment Crawl",
+        key: "comment_crawl",
+        width: 190,
+        render: (_, row) => (
+          <Space direction="vertical" size={2}>
+            <Space size={4} wrap>
+              <Tag color={row.comment_crawl_enabled ? "blue" : "default"}>
+                {row.comment_crawl_enabled ? "ON" : "OFF"}
+              </Tag>
+              {row.comment_crawl_status ? <Tag>{row.comment_crawl_status}</Tag> : null}
+            </Space>
+            <Text type="secondary">
+              {row.target_comments_crawl_mode === "MIN_COMMENT_COUNT"
+                ? `Min ${formatNumber(row.target_comments_min_count ?? 500)}`
+                : row.target_comments_crawl_mode || "-"}
+            </Text>
+          </Space>
+        ),
+      },
+      {
+        title: "Comment AI",
+        key: "comment_ai",
+        width: 170,
+        render: (_, row) => (
+          <Space direction="vertical" size={2}>
+            <Tag color={commentEnrichmentColor(row.comment_enrichment_status)}>
+              {row.comment_enrichment_status}
+            </Tag>
+            <Text type="secondary">
+              {formatNumber(row.analyzed_comment_count)} / {formatNumber(row.stored_comment_count)}
+            </Text>
+          </Space>
+        ),
+      },
+      {
         title: "Issue",
         key: "issue",
         width: 260,
@@ -359,6 +474,72 @@ export default function ContentManagementPage({
       },
     ],
     [activePlatform, platforms],
+  );
+
+  const commentColumns: ColumnsType<SocialContentCommentItem> = useMemo(
+    () => [
+      {
+        title: "User",
+        dataIndex: "username",
+        key: "username",
+        width: 160,
+        render: (value: string | null) => value || "-",
+      },
+      {
+        title: "Comment",
+        dataIndex: "comment_text",
+        key: "comment_text",
+        render: (value: string | null) => (
+          <Paragraph ellipsis={{ rows: 3, expandable: true }} style={{ marginBottom: 0 }}>
+            {value || "-"}
+          </Paragraph>
+        ),
+      },
+      {
+        title: "Sentiment",
+        key: "sentiment",
+        width: 150,
+        render: (_, row) => (
+          <Space size={4} wrap>
+            <Tag color={commentStepColor(row.sentiment_status)}>{row.sentiment_status}</Tag>
+            {row.sentiment ? <Tag>{row.sentiment}</Tag> : null}
+          </Space>
+        ),
+      },
+      {
+        title: "Emotion",
+        key: "emotion",
+        width: 150,
+        render: (_, row) => (
+          <Space size={4} wrap>
+            <Tag color={commentStepColor(row.emotion_status)}>{row.emotion_status}</Tag>
+            {row.emotion ? <Tag>{row.emotion}</Tag> : null}
+          </Space>
+        ),
+      },
+      {
+        title: "Embedding",
+        dataIndex: "embedding_status",
+        key: "embedding_status",
+        width: 120,
+        render: (value: CommentEnrichmentStepStatus) => <Tag color={commentStepColor(value)}>{value}</Tag>,
+      },
+      {
+        title: "Likes",
+        dataIndex: "like_count",
+        key: "like_count",
+        width: 90,
+        render: (value: number | null) => formatNumber(value),
+      },
+      {
+        title: "Commented",
+        dataIndex: "commented_at",
+        key: "commented_at",
+        width: 170,
+        render: (value: string | null) => formatDate(value),
+      },
+    ],
+    [],
   );
 
   return (
@@ -408,6 +589,15 @@ export default function ContentManagementPage({
             <Form.Item label="Subtopic" name="subtopic" style={{ minWidth: 220 }}>
               <Select allowClear showSearch options={optionFromValues(SUBTOPIC_OPTIONS)} />
             </Form.Item>
+            <Form.Item label="Comment Crawl" name="comment_crawl_enabled" style={{ minWidth: 160 }}>
+              <Select
+                allowClear
+                options={[
+                  { label: "true", value: true },
+                  { label: "false", value: false },
+                ]}
+              />
+            </Form.Item>
             <Form.Item>
               <Space>
                 <Button type="primary" htmlType="submit" icon={<SearchOutlined />}>
@@ -447,7 +637,7 @@ export default function ContentManagementPage({
             setPage(pagination.current || 1);
             setPageSize(pagination.pageSize || 20);
           }}
-          scroll={{ x: 1300 }}
+          scroll={{ x: 1600 }}
         />
       </Card>
 
@@ -472,7 +662,7 @@ export default function ContentManagementPage({
             </Button>
           ) : null
         }
-        onClose={() => setSelectedDetail(null)}
+        onClose={closeDetail}
       >
         {isDetailLoading && !selectedDetail ? <Skeleton active paragraph={{ rows: 10 }} /> : null}
         {selectedDetail ? (
@@ -598,6 +788,52 @@ export default function ContentManagementPage({
               </Descriptions.Item>
             </Descriptions>
 
+            <Descriptions bordered column={1} size="small" title="Komentar">
+              <Descriptions.Item label="Comment Crawl">
+                <Space size={4} wrap>
+                  <Tag color={selectedDetail.comment_crawl_enabled ? "blue" : "default"}>
+                    {selectedDetail.comment_crawl_enabled ? "true" : "false"}
+                  </Tag>
+                  {selectedDetail.comment_crawl_status ? <Tag>{selectedDetail.comment_crawl_status}</Tag> : null}
+                  {selectedDetail.comment_status_reason ? <Tag>{selectedDetail.comment_status_reason}</Tag> : null}
+                </Space>
+              </Descriptions.Item>
+              <Descriptions.Item label="Rule">
+                {selectedDetail.target_comments_enabled === false ? (
+                  <Tag>target comments disabled</Tag>
+                ) : selectedDetail.target_comments_crawl_mode === "MIN_COMMENT_COUNT" ? (
+                  <Text>
+                    MIN_COMMENT_COUNT &gt;= {formatNumber(selectedDetail.target_comments_min_count ?? 500)}
+                  </Text>
+                ) : (
+                  <Text>{selectedDetail.target_comments_crawl_mode || "-"}</Text>
+                )}
+              </Descriptions.Item>
+              <Descriptions.Item label="Collected">
+                Reported {formatNumber(selectedDetail.comment_count)} · Saved {formatNumber(selectedDetail.stored_comment_count)} · Last{" "}
+                {formatDate(selectedDetail.last_comment_crawled_at)}
+              </Descriptions.Item>
+              <Descriptions.Item label="Comment Enrichment">
+                <Space size={4} wrap>
+                  <Tag color={commentEnrichmentColor(selectedDetail.comment_enrichment_status)}>
+                    {selectedDetail.comment_enrichment_status}
+                  </Tag>
+                  <Text>
+                    {formatNumber(selectedDetail.analyzed_comment_count)} / {formatNumber(selectedDetail.stored_comment_count)} analyzed
+                  </Text>
+                </Space>
+              </Descriptions.Item>
+              <Descriptions.Item label="List Comments">
+                <Button
+                  icon={<MessageOutlined />}
+                  disabled={selectedDetail.stored_comment_count <= 0}
+                  onClick={() => void openComments()}
+                >
+                  Lihat Komentar
+                </Button>
+              </Descriptions.Item>
+            </Descriptions>
+
             <Descriptions bordered column={1} size="small" title="Metadata">
               <Descriptions.Item label="Author">
                 {detailValue(selectedDetail.author_username)}
@@ -633,6 +869,36 @@ export default function ContentManagementPage({
             </Descriptions>
           </Flex>
         ) : null}
+      </Drawer>
+
+      <Drawer
+        open={isCommentsDrawerOpen}
+        title={
+          <Flex vertical gap={2}>
+            <Text className="eyebrow-text">Content Comments</Text>
+            <Text strong>{selectedDetail?.author_username || "-"}</Text>
+          </Flex>
+        }
+        width="min(900px, 100vw)"
+        onClose={() => setIsCommentsDrawerOpen(false)}
+      >
+        {commentsError ? <Alert type="error" showIcon message={commentsError} style={{ marginBottom: 16 }} /> : null}
+        <Table
+          rowKey="id"
+          loading={isCommentsLoading}
+          columns={commentColumns}
+          dataSource={commentItems}
+          pagination={{
+            current: commentsPage,
+            pageSize: commentsPageSize,
+            total: commentsTotalItems,
+            showSizeChanger: true,
+          }}
+          onChange={(pagination: TablePaginationConfig) => {
+            void loadComments(pagination.current || 1, pagination.pageSize || 20);
+          }}
+          scroll={{ x: 980 }}
+        />
       </Drawer>
     </div>
   );

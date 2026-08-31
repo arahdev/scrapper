@@ -23,6 +23,7 @@ def list_classified_social_contents(
     skip_reason: str | None = None,
     primary_topic: str | None = None,
     subtopic: str | None = None,
+    comment_crawl_enabled: bool | None = None,
     main_entity: str | None = None,
     location: str | None = None,
     keyword: str | None = None,
@@ -36,6 +37,7 @@ def list_classified_social_contents(
         skip_reason=skip_reason,
         primary_topic=primary_topic,
         subtopic=subtopic,
+        comment_crawl_enabled=comment_crawl_enabled,
         main_entity=main_entity,
         location=location,
         keyword=keyword,
@@ -69,8 +71,20 @@ def list_classified_social_contents(
                     si.name as issue_name,
                     si.issue_scope,
                     si.status as issue_status,
-                    ass.assignment_status
-                { _base_from_sql() }
+                    ass.assignment_status,
+                    c.comment_count,
+                    c.comment_status,
+                    coalesce(c.comments_collected_count, 0),
+                    c.last_comment_crawled_at,
+                    c.next_comment_crawl_at,
+                    c.comment_status_reason,
+                    coalesce(ta.comments_enabled, false),
+                    ta.comments_crawl_mode,
+                    ta.comments_min_count,
+                    { _comment_crawl_enabled_sql() },
+                    coalesce(comment_stats.stored_comment_count, 0),
+                    coalesce(comment_stats.analyzed_comment_count, 0)
+                { _base_from_sql(include_comment_metrics=True) }
                 {where_sql}
                 order by c.published_at desc nulls last, c.id desc
                 limit %s offset %s
@@ -134,8 +148,19 @@ def get_classified_social_content_detail(
                     e.processed_at,
                     e.input_token_count,
                     e.output_token_count,
-                    to_jsonb(c) -> 'raw_data' as raw_data
-                { _base_from_sql() }
+                    to_jsonb(c) -> 'raw_data' as raw_data,
+                    c.comment_status,
+                    coalesce(c.comments_collected_count, 0),
+                    c.last_comment_crawled_at,
+                    c.next_comment_crawl_at,
+                    c.comment_status_reason,
+                    coalesce(ta.comments_enabled, false),
+                    ta.comments_crawl_mode,
+                    ta.comments_min_count,
+                    { _comment_crawl_enabled_sql() },
+                    coalesce(comment_stats.stored_comment_count, 0),
+                    coalesce(comment_stats.analyzed_comment_count, 0)
+                { _base_from_sql(include_comment_metrics=True) }
                 where c.platform = %s
                   and c.id = %s
                 """,
@@ -148,8 +173,98 @@ def get_classified_social_content_detail(
     return _row_to_detail(row)
 
 
-def _base_from_sql() -> str:
-    return """
+def list_content_comments(
+    *,
+    content_id: int,
+    platform: PlatformName,
+    page: int,
+    page_size: int,
+) -> dict[str, Any]:
+    offset = (page - 1) * page_size
+    with db_connection() as connection:
+        with connection.cursor() as cursor:
+            cursor.execute(
+                """
+                select count(*)
+                from social_comments sc
+                where sc.content_id = %s
+                  and sc.platform = %s
+                  and sc.comment_text is not null
+                  and btrim(sc.comment_text) <> ''
+                """,
+                (content_id, platform),
+            )
+            total_items = int(cursor.fetchone()[0] or 0)
+
+            cursor.execute(
+                """
+                select
+                    sc.id,
+                    sc.content_id,
+                    sc.username,
+                    sc.comment_text,
+                    sc.like_count,
+                    sc.reply_count,
+                    sc.commented_at,
+                    sce.sentiment,
+                    sce.sentiment_score,
+                    coalesce(sce.sentiment_status, 'PENDING') as sentiment_status,
+                    sce.sentiment_error_message,
+                    sce.emotion,
+                    sce.emotion_score,
+                    coalesce(sce.emotion_status, 'PENDING') as emotion_status,
+                    sce.emotion_error_message,
+                    coalesce(sce.embedding_status, 'PENDING') as embedding_status,
+                    sce.embedding_error_message,
+                    sce.enrichment_version,
+                    sce.processed_at,
+                    sce.updated_at
+                from social_comments sc
+                left join social_comment_enrichments sce
+                  on sce.comment_id = sc.id
+                where sc.content_id = %s
+                  and sc.platform = %s
+                  and sc.comment_text is not null
+                  and btrim(sc.comment_text) <> ''
+                order by sc.commented_at desc nulls last, sc.id desc
+                limit %s offset %s
+                """,
+                (content_id, platform, page_size, offset),
+            )
+            rows = cursor.fetchall()
+
+    return {
+        "items": [_row_to_comment_item(row) for row in rows],
+        "page": page,
+        "page_size": page_size,
+        "total_items": total_items,
+        "total_pages": ceil(total_items / page_size) if total_items else 0,
+    }
+
+
+def _base_from_sql(*, include_comment_metrics: bool = False) -> str:
+    comment_metrics_sql = (
+        """
+    left join lateral (
+        select
+            count(*)::integer as stored_comment_count,
+            count(*) filter (
+                where sce.sentiment_status = 'DONE'
+                   or sce.emotion_status = 'DONE'
+            )::integer as analyzed_comment_count
+        from social_comments sc
+        left join social_comment_enrichments sce
+          on sce.comment_id = sc.id
+        where sc.content_id = c.id
+          and sc.platform = c.platform
+          and sc.comment_text is not null
+          and btrim(sc.comment_text) <> ''
+    ) comment_stats on true
+    """
+        if include_comment_metrics
+        else ""
+    )
+    return f"""
     from social_contents c
     join lateral (
         select
@@ -194,7 +309,25 @@ def _base_from_sql() -> str:
     left join social_issues si
       on si.id = ass.issue_id
      and si.status <> 'DELETED'
+    left join social_target_accounts ta
+      on ta.id = c.target_account_id
+     and ta.platform = c.platform
+    {comment_metrics_sql}
     """
+
+
+def _comment_crawl_enabled_sql() -> str:
+    return """
+                    (
+                        ta.id is not null
+                        and coalesce(ta.comments_enabled, true)
+                        and coalesce(c.comment_count, 0) > 0
+                        and (
+                            coalesce(ta.comments_crawl_mode, 'MIN_COMMENT_COUNT') <> 'MIN_COMMENT_COUNT'
+                            or coalesce(c.comment_count, 0) >= coalesce(ta.comments_min_count, 500)
+                        )
+                    )
+                    """
 
 
 def _build_filter_clause(
@@ -206,6 +339,7 @@ def _build_filter_clause(
     skip_reason: str | None,
     primary_topic: str | None,
     subtopic: str | None,
+    comment_crawl_enabled: bool | None,
     main_entity: str | None,
     location: str | None,
     keyword: str | None,
@@ -232,6 +366,9 @@ def _build_filter_clause(
     if subtopic:
         clauses.append("e.subtopic = %s")
         params.append(subtopic)
+    if comment_crawl_enabled is not None:
+        clauses.append(f"{_comment_crawl_enabled_sql()} = %s")
+        params.append(comment_crawl_enabled)
     if main_entity:
         clauses.append("e.main_entity = %s")
         params.append(main_entity)
@@ -254,6 +391,9 @@ def _build_filter_clause(
 
 
 def _row_to_list_item(row: tuple[Any, ...]) -> dict[str, Any]:
+    comment_crawl_enabled = bool(row[28])
+    stored_comment_count = int(row[29] or 0)
+    analyzed_comment_count = int(row[30] or 0)
     return {
         "id": int(row[0]),
         "platform": row[1],
@@ -274,11 +414,44 @@ def _row_to_list_item(row: tuple[Any, ...]) -> dict[str, Any]:
         "issue_scope": row[16],
         "issue_status": row[17],
         "issue_assignment_status": row[18],
+        "comment_count": row[19],
+        "comment_crawl_status": row[20],
+        "comments_collected_count": int(row[21] or 0),
+        "last_comment_crawled_at": row[22],
+        "next_comment_crawl_at": row[23],
+        "comment_status_reason": row[24],
+        "target_comments_enabled": row[25],
+        "target_comments_crawl_mode": row[26],
+        "target_comments_min_count": row[27],
+        "comment_crawl_enabled": comment_crawl_enabled,
+        "stored_comment_count": stored_comment_count,
+        "analyzed_comment_count": analyzed_comment_count,
+        "comment_enrichment_status": _comment_enrichment_status(
+            comment_crawl_enabled=comment_crawl_enabled,
+            stored_comment_count=stored_comment_count,
+            analyzed_comment_count=analyzed_comment_count,
+        ),
     }
 
 
 def _row_to_detail(row: tuple[Any, ...]) -> dict[str, Any]:
-    item = _row_to_list_item(row[:19])
+    item = _row_to_list_item(
+        (
+            *row[:19],
+            row[24],
+            row[37],
+            row[38],
+            row[39],
+            row[40],
+            row[41],
+            row[42],
+            row[43],
+            row[44],
+            row[45],
+            row[46],
+            row[47],
+        )
+    )
     item.update(
         {
             "content_url": row[19],
@@ -302,3 +475,43 @@ def _row_to_detail(row: tuple[Any, ...]) -> dict[str, Any]:
         }
     )
     return item
+
+
+def _comment_enrichment_status(
+    *,
+    comment_crawl_enabled: bool,
+    stored_comment_count: int,
+    analyzed_comment_count: int,
+) -> str:
+    if stored_comment_count <= 0:
+        return "NOT_CRAWLED" if comment_crawl_enabled else "DISABLED"
+    if analyzed_comment_count <= 0:
+        return "PENDING"
+    if analyzed_comment_count < stored_comment_count:
+        return "PARTIAL"
+    return "DONE"
+
+
+def _row_to_comment_item(row: tuple[Any, ...]) -> dict[str, Any]:
+    return {
+        "id": int(row[0]),
+        "content_id": int(row[1]),
+        "username": row[2],
+        "comment_text": row[3],
+        "like_count": row[4],
+        "reply_count": row[5],
+        "commented_at": row[6],
+        "sentiment": row[7],
+        "sentiment_score": float(row[8]) if row[8] is not None else None,
+        "sentiment_status": row[9],
+        "sentiment_error_message": row[10],
+        "emotion": row[11],
+        "emotion_score": float(row[12]) if row[12] is not None else None,
+        "emotion_status": row[13],
+        "emotion_error_message": row[14],
+        "embedding_status": row[15],
+        "embedding_error_message": row[16],
+        "enrichment_version": row[17],
+        "processed_at": row[18],
+        "updated_at": row[19],
+    }
