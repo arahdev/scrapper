@@ -49,7 +49,7 @@ import {
   type SocialPlatform,
 } from "../../../lib/api";
 import { buildApiUrl } from "../../../lib/api/client";
-import { formatDate, formatDateOnly, platformLabel } from "../../../lib/app-helpers";
+import { formatDate, formatDateOnly, maskUsername, platformLabel } from "../../../lib/app-helpers";
 import CommentAnalysisDrawer from "./CommentAnalysisDrawer";
 
 const { Paragraph, Text, Title } = Typography;
@@ -399,7 +399,7 @@ export default function ContentManagementPage({
         dataIndex: "author_username",
         key: "author_username",
         width: 160,
-        render: (value: string | null) => value || "-",
+        render: (value: string | null) => maskUsername(value),
       },
       {
         title: "Caption",
@@ -532,7 +532,7 @@ export default function ContentManagementPage({
         dataIndex: "username",
         key: "username",
         width: 160,
-        render: (value: string | null) => value || "-",
+        render: (value: string | null) => maskUsername(value),
       },
       {
         title: "Comment",
@@ -695,7 +695,7 @@ export default function ContentManagementPage({
         title={
           <Flex vertical gap={2}>
             <Text className="eyebrow-text">Content Detail</Text>
-            <Text strong>{selectedDetail?.author_username || "Memuat konten"}</Text>
+            <Text strong>{selectedDetail ? maskUsername(selectedDetail.author_username) : "Memuat konten"}</Text>
           </Flex>
         }
         width="min(760px, 100vw)"
@@ -894,7 +894,7 @@ export default function ContentManagementPage({
 
             <Descriptions bordered column={1} size="small" title="Metadata">
               <Descriptions.Item label="Author">
-                {detailValue(selectedDetail.author_username)}
+                {maskUsername(selectedDetail.author_username)}
               </Descriptions.Item>
               <Descriptions.Item label="Content Type">
                 {detailValue(selectedDetail.content_type)}
@@ -934,7 +934,7 @@ export default function ContentManagementPage({
         loading={isCommentAnalysisLoading}
         error={commentAnalysisError}
         analysis={commentAnalysis}
-        sourceLabel={selectedDetail?.author_username || "-"}
+        sourceLabel={maskUsername(selectedDetail?.author_username)}
         onClose={() => setIsCommentAnalysisDrawerOpen(false)}
         onViewAllComments={(clusterLabel) => void openComments(clusterLabel)}
       />
@@ -945,7 +945,7 @@ export default function ContentManagementPage({
           <Flex vertical gap={2}>
             <Text className="eyebrow-text">Content Comments</Text>
             <Text strong>
-              {selectedDetail?.author_username || "-"}
+              {maskUsername(selectedDetail?.author_username)}
               {commentsClusterLabel === null ? "" : ` · Cluster ${commentsClusterLabel + 1}`}
             </Text>
           </Flex>

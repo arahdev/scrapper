@@ -28,6 +28,7 @@ from app.features.content_management.schemas import (
     SocialContentManagementFilters,
     SocialContentManagementListResponse,
 )
+from app.features.shared.privacy import mask_username, mask_username_fields
 
 logger = logging.getLogger(__name__)
 
@@ -38,33 +39,31 @@ def list_social_contents(
     page: int,
     page_size: int,
 ) -> SocialContentManagementListResponse:
-    return SocialContentManagementListResponse(
-        **list_classified_social_contents(
-            platform=filters.platform,
-            page=page,
-            page_size=page_size,
-            published_from=filters.published_from,
-            published_to=filters.published_to,
-            should_enrich=filters.should_enrich,
-            skip_reason=filters.skip_reason,
-            primary_topic=filters.primary_topic,
-            subtopic=filters.subtopic,
-            comment_crawl_enabled=filters.comment_crawl_enabled,
-            main_entity=filters.main_entity,
-            location=filters.location,
-            keyword=filters.keyword,
-            author_username=filters.author_username,
-        )
+    result = list_classified_social_contents(
+        platform=filters.platform,
+        page=page,
+        page_size=page_size,
+        published_from=filters.published_from,
+        published_to=filters.published_to,
+        should_enrich=filters.should_enrich,
+        skip_reason=filters.skip_reason,
+        primary_topic=filters.primary_topic,
+        subtopic=filters.subtopic,
+        comment_crawl_enabled=filters.comment_crawl_enabled,
+        main_entity=filters.main_entity,
+        location=filters.location,
+        keyword=filters.keyword,
+        author_username=filters.author_username,
     )
+    return SocialContentManagementListResponse(**_mask_content_list_response(result))
 
 
 def get_social_content_detail(content_id: int, filters: SocialContentManagementFilters) -> SocialContentManagementDetail:
-    return SocialContentManagementDetail(
-        **get_classified_social_content_detail(
-            content_id=content_id,
-            platform=filters.platform,
-        )
+    result = get_classified_social_content_detail(
+        content_id=content_id,
+        platform=filters.platform,
     )
+    return SocialContentManagementDetail(**_mask_content_author(result))
 
 
 def list_social_content_comments(
@@ -81,17 +80,16 @@ def list_social_content_comments(
         source_signature = _comment_cluster_result_for_analysis(content_id=content_id, platform=filters.platform)[
             "source_signature"
         ]
-    return SocialContentCommentListResponse(
-        **list_content_comments(
-            content_id=content_id,
-            platform=filters.platform,
-            page=page,
-            page_size=page_size,
-            cluster_label=cluster_label,
-            clustering_version=COMMENT_CLUSTERING_VERSION if cluster_label is not None else None,
-            source_signature=source_signature,
-        )
+    result = list_content_comments(
+        content_id=content_id,
+        platform=filters.platform,
+        page=page,
+        page_size=page_size,
+        cluster_label=cluster_label,
+        clustering_version=COMMENT_CLUSTERING_VERSION if cluster_label is not None else None,
+        source_signature=source_signature,
     )
+    return SocialContentCommentListResponse(**_mask_comment_list_response(result))
 
 
 def get_social_content_comment_analysis(
@@ -120,9 +118,7 @@ def get_social_content_comment_analysis(
         cluster_result["cluster_summary"]["noise_comments"],
         round((time.monotonic() - started_at) * 1000),
     )
-    return SocialContentCommentAnalysisResponse(
-        **analysis
-    )
+    return SocialContentCommentAnalysisResponse(**_mask_comment_analysis_response(analysis))
 
 
 def _comment_cluster_result_for_analysis(*, content_id: int, platform: str) -> dict[str, Any]:
@@ -191,3 +187,52 @@ def _cached_comment_cluster_result_is_complete(cached: dict[str, Any]) -> bool:
     summary = cached.get("cluster_summary") or {}
     cluster_count = int(summary.get("cluster_count") or 0)
     return cluster_count <= 0 or bool(cached.get("cluster_groups"))
+
+
+def _mask_content_list_response(response: dict[str, Any]) -> dict[str, Any]:
+    return {
+        **response,
+        "items": [_mask_content_author(item) for item in response.get("items", [])],
+    }
+
+
+def _mask_content_author(item: dict[str, Any]) -> dict[str, Any]:
+    masked = {
+        **item,
+        "author_username": mask_username(item.get("author_username")),
+    }
+    if "raw_data" in masked:
+        masked["raw_data"] = mask_username_fields(masked["raw_data"])
+    return masked
+
+
+def _mask_comment_list_response(response: dict[str, Any]) -> dict[str, Any]:
+    return {
+        **response,
+        "items": [_mask_comment_username(item) for item in response.get("items", [])],
+    }
+
+
+def _mask_comment_username(item: dict[str, Any]) -> dict[str, Any]:
+    return {
+        **item,
+        "username": mask_username(item.get("username")),
+    }
+
+
+def _mask_comment_analysis_response(response: dict[str, Any]) -> dict[str, Any]:
+    return {
+        **response,
+        "top_comments": [_mask_comment_username(item) for item in response.get("top_comments", [])],
+        "clusters": [_mask_comment_username(item) for item in response.get("clusters", [])],
+        "cluster_groups": [_mask_cluster_group(group) for group in response.get("cluster_groups", [])],
+    }
+
+
+def _mask_cluster_group(group: dict[str, Any]) -> dict[str, Any]:
+    return {
+        **group,
+        "representative_comments": [
+            _mask_comment_username(comment) for comment in group.get("representative_comments", [])
+        ],
+    }

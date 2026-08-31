@@ -8,6 +8,7 @@ import type {
   SocialContentCommentClusterGroup,
   SocialContentCommentDistributionItem,
 } from "../../../lib/api";
+import { maskUsername } from "../../../lib/app-helpers";
 
 const { Paragraph, Text } = Typography;
 type CommentClusterColorMode = "cluster" | "sentiment" | "emotion";
@@ -267,7 +268,7 @@ export default function CommentAnalysisDrawer({
                       {analysis.top_comments.map((comment) => (
                         <div className="comment-analysis-top-comment" key={comment.id}>
                           <Flex justify="space-between" align="start" gap={12} wrap>
-                            <Text strong>{comment.username || "-"}</Text>
+                            <Text strong>{maskUsername(comment.username)}</Text>
                             <Text type="secondary">{comment.like_count ?? 0} likes</Text>
                           </Flex>
                           <Paragraph ellipsis={{ rows: 2, expandable: true }} style={{ margin: "6px 0" }}>
@@ -349,7 +350,7 @@ export default function CommentAnalysisDrawer({
                                 left: point.left,
                                 top: point.top,
                               }}
-                              title={`${point.username || "-"}: ${point.comment || "-"} | ${point.sentiment || "-"} | ${
+                              title={`${maskUsername(point.username)}: ${point.comment || "-"} | ${point.sentiment || "-"} | ${
                                 point.emotion || "-"
                               } | ${point.like_count ?? 0} likes | ${clusterDisplayLabel(point.cluster_label)}`}
                             />
@@ -578,7 +579,7 @@ function ClusterDetail({
         {group.representative_comments.map((comment) => (
           <div className="comment-analysis-representative-comment" key={comment.comment_id}>
             <Flex justify="space-between" align="start" gap={12} wrap>
-              <Text strong>{comment.username || "-"}</Text>
+              <Text strong>{maskUsername(comment.username)}</Text>
               <Text type="secondary">{comment.like_count ?? 0} likes</Text>
             </Flex>
             <Paragraph ellipsis={{ rows: 2, expandable: true }} style={{ margin: "6px 0" }}>

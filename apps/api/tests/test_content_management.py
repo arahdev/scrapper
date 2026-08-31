@@ -7,7 +7,14 @@ from app.features.content_management.comment_clustering import (
 )
 from app.features.content_management.repository import get_content_comment_analysis
 from app.features.content_management.schemas import SocialContentManagementFilters
-from app.features.content_management.service import _comment_cluster_result_for_analysis, list_social_content_comments
+from app.features.content_management.service import (
+    _comment_cluster_result_for_analysis,
+    get_social_content_detail,
+    get_social_content_comment_analysis,
+    list_social_content_comments,
+    list_social_contents,
+)
+from app.features.shared.privacy import mask_username, mask_username_fields
 
 
 class FakeUMAP:
@@ -49,6 +56,88 @@ def _candidate(comment_id: int, embedding) -> dict:
         "emotion": "JOY",
         "embedding": embedding,
     }
+
+
+class ContentManagementUsernamePrivacyTests(unittest.TestCase):
+    def test_mask_username_handles_expected_shapes(self) -> None:
+        self.assertEqual(mask_username("ridwan_hafidz12"), "rid***12")
+        self.assertEqual(mask_username("bayurizkifaoji.official"), "bay***al")
+        self.assertEqual(mask_username("lordwhitemanegara"), "lor***ra")
+        self.assertEqual(mask_username("abcdef"), "abc***ef")
+        self.assertEqual(mask_username("a"), "a***")
+        self.assertEqual(mask_username("ab"), "a***")
+        self.assertEqual(mask_username("abc"), "a***c")
+        self.assertEqual(mask_username(None), "-")
+        self.assertEqual(mask_username(""), "-")
+        self.assertEqual(mask_username("   "), "-")
+        self.assertEqual(mask_username("polaroid.bapra"), "pol***ra")
+        self.assertEqual(mask_username("ab_cd.12!"), "ab_***2!")
+
+    def test_mask_username_keeps_masked_values_stable(self) -> None:
+        self.assertEqual(mask_username("rid***12"), "rid***12")
+        self.assertEqual(mask_username("a***"), "a***")
+        self.assertEqual(mask_username("abc***secret"), "abc***et")
+
+    def test_mask_username_fields_masks_nested_payloads(self) -> None:
+        result = mask_username_fields(
+            {
+                "username": "ridwan_hafidz12",
+                "caption": "tetap utuh",
+                "items": [{"author_username": "polaroid.bapra"}],
+            }
+        )
+
+        self.assertEqual(result["username"], "rid***12")
+        self.assertEqual(result["caption"], "tetap utuh")
+        self.assertEqual(result["items"][0]["author_username"], "pol***ra")
+
+    @patch("app.features.content_management.service.list_classified_social_contents")
+    def test_content_list_response_masks_author_username(self, list_contents) -> None:
+        list_contents.return_value = {
+            "items": [
+                {
+                    "id": 42,
+                    "platform": "instagram",
+                    "author_username": "ridwan_hafidz12",
+                    "enrichment_status": "DONE",
+                }
+            ],
+            "page": 1,
+            "page_size": 20,
+            "total_items": 1,
+            "total_pages": 1,
+        }
+
+        result = list_social_contents(
+            SocialContentManagementFilters(platform="instagram"),
+            page=1,
+            page_size=20,
+        )
+
+        self.assertEqual(result.items[0].author_username, "rid***12")
+
+    @patch("app.features.content_management.service.get_classified_social_content_detail")
+    def test_content_detail_response_masks_author_username(self, get_detail) -> None:
+        get_detail.return_value = {
+            "id": 42,
+            "platform": "instagram",
+            "author_username": "polaroid.bapra",
+            "enrichment_status": "DONE",
+            "content_url": "https://example.test/post/42",
+            "raw_data": {
+                "username": "ridwan_hafidz12",
+                "nested": {"author_username": "lordwhitemanegara"},
+            },
+        }
+
+        result = get_social_content_detail(
+            42,
+            SocialContentManagementFilters(platform="instagram"),
+        )
+
+        self.assertEqual(result.author_username, "pol***ra")
+        self.assertEqual(result.raw_data["username"], "rid***12")
+        self.assertEqual(result.raw_data["nested"]["author_username"], "lor***ra")
 
 
 class ContentManagementCommentAnalysisRepositoryTests(unittest.TestCase):
@@ -263,6 +352,139 @@ class ContentManagementCommentClusteringTests(unittest.TestCase):
 
 
 class ContentManagementCommentListServiceTests(unittest.TestCase):
+    @patch("app.features.content_management.service.list_content_comments")
+    @patch("app.features.content_management.service.get_classified_social_content_detail")
+    def test_comment_list_response_masks_usernames(self, get_detail, list_comments) -> None:
+        get_detail.return_value = {}
+        list_comments.return_value = {
+            "items": [
+                {
+                    "id": 1,
+                    "content_id": 42,
+                    "username": "ridwan_hafidz12",
+                    "comment_text": "setuju",
+                    "like_count": 4,
+                    "reply_count": 0,
+                    "commented_at": None,
+                    "sentiment": "POSITIVE",
+                    "sentiment_score": 0.9,
+                    "sentiment_status": "DONE",
+                    "sentiment_error_message": None,
+                    "emotion": "JOY",
+                    "emotion_score": 0.8,
+                    "emotion_status": "DONE",
+                    "emotion_error_message": None,
+                    "embedding_status": "DONE",
+                    "embedding_error_message": None,
+                    "enrichment_version": "v1",
+                    "processed_at": None,
+                    "updated_at": None,
+                }
+            ],
+            "page": 1,
+            "page_size": 20,
+            "total_items": 1,
+            "total_pages": 1,
+        }
+
+        result = list_social_content_comments(
+            42,
+            SocialContentManagementFilters(platform="instagram"),
+            page=1,
+            page_size=20,
+        )
+
+        self.assertEqual(result.items[0].username, "rid***12")
+
+    @patch("app.features.content_management.service._comment_cluster_result_for_analysis")
+    @patch("app.features.content_management.service.get_content_comment_analysis")
+    @patch("app.features.content_management.service.get_classified_social_content_detail")
+    def test_comment_analysis_response_masks_usernames(
+        self,
+        get_detail,
+        get_analysis,
+        get_cluster_result,
+    ) -> None:
+        get_detail.return_value = {}
+        get_analysis.return_value = {
+            "total_comments": 3,
+            "analyzed_comments": 3,
+            "sentiment_distribution": [],
+            "emotion_distribution": [],
+            "dominant_emotion": "JOY",
+            "top_comments": [
+                {
+                    "id": 1,
+                    "username": "polaroid.bapra",
+                    "comment_text": "setuju",
+                    "like_count": 10,
+                    "sentiment": "POSITIVE",
+                    "emotion": "JOY",
+                }
+            ],
+            "clusters": [],
+            "cluster_summary": {},
+            "cluster_groups": [],
+            "comment_embeddings_available": True,
+        }
+        get_cluster_result.return_value = {
+            "source_signature": "sig",
+            "valid_embedding_count": 3,
+            "embedding_dimension": 3,
+            "clusters": [
+                {
+                    "comment_id": 1,
+                    "username": "bayurizkifaoji.official",
+                    "comment": "setuju",
+                    "like_count": 10,
+                    "sentiment": "POSITIVE",
+                    "emotion": "JOY",
+                    "cluster_label": 0,
+                    "x": 0.1,
+                    "y": 0.2,
+                }
+            ],
+            "cluster_summary": {
+                "cluster_count": 1,
+                "clustered_comments": 3,
+                "noise_comments": 0,
+                "unclustered_comments": 0,
+                "unclustered_percentage": 0.0,
+            },
+            "cluster_groups": [
+                {
+                    "cluster_label": 0,
+                    "name": "Conversation Group 1",
+                    "comment_count": 3,
+                    "percentage": 100.0,
+                    "dominant_sentiment": "POSITIVE",
+                    "dominant_emotion": "JOY",
+                    "sentiment_distribution": {"POSITIVE": 3},
+                    "emotion_distribution": {"JOY": 3},
+                    "representative_comments": [
+                        {
+                            "comment_id": 1,
+                            "username": "lordwhitemanegara",
+                            "comment": "setuju",
+                            "like_count": 10,
+                            "sentiment": "POSITIVE",
+                            "emotion": "JOY",
+                            "similarity": 0.95,
+                        }
+                    ],
+                }
+            ],
+        }
+
+        result = get_social_content_comment_analysis(
+            42,
+            SocialContentManagementFilters(platform="instagram"),
+        )
+
+        self.assertEqual(result.top_comments[0].username, "pol***ra")
+        self.assertEqual(result.clusters[0].username, "bay***al")
+        self.assertEqual(result.cluster_groups[0].representative_comments[0].username, "lor***ra")
+
     @patch("app.features.content_management.service.list_content_comments")
     @patch("app.features.content_management.service._comment_cluster_result_for_analysis")
     @patch("app.features.content_management.service.get_classified_social_content_detail")
