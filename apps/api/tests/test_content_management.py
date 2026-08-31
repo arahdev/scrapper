@@ -190,9 +190,9 @@ class ContentManagementCommentAnalysisRepositoryTests(unittest.TestCase):
     def test_build_comment_word_cloud_removes_social_noise_and_limits_results(self) -> None:
         result = build_comment_word_cloud(
             [
-                "Mereka bisa apa? Hutan hutan sawit banget bgt gak!",
+                "Mereka bisa apa? Hutan hutan sawit banget bgt gak kalo nih!",
                 "https://example.test @akun #Sawit harus dijaga, bukan dirusak 😭🔥",
-                "kalian banyak tidak hanya ngomong, hutan butuh aksi",
+                "kalian banyak tidak hanya ngomong, hutan butuh aksi min info sdh emang dulu",
             ],
             limit=4,
         )

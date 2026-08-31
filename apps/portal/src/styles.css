@@ -3439,10 +3439,11 @@ button {
 .si-comment-word-cloud svg {
   display: block;
   width: 100%;
-  height: 240px;
+  height: clamp(210px, 38vw, 280px);
 }
 
 .si-comment-word-cloud-token {
+  cursor: default;
   paint-order: stroke;
   stroke: color-mix(in srgb, var(--surface) 88%, transparent);
   stroke-width: 4px;

@@ -899,10 +899,11 @@ textarea {
 .comment-analysis-word-cloud svg {
   display: block;
   width: 100%;
-  height: 240px;
+  height: clamp(210px, 38vw, 280px);
 }
 
 .comment-analysis-word-cloud-token {
+  cursor: default;
   paint-order: stroke;
   stroke: color-mix(in srgb, var(--panel-solid) 86%, transparent);
   stroke-width: 4px;

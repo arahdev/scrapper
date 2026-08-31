@@ -1,6 +1,7 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Alert, Button, Card, Col, Drawer, Empty, Flex, Modal, Row, Select, Skeleton, Space, Statistic, Tag, Typography } from "antd";
 import { MessageOutlined } from "@ant-design/icons";
+import cloud from "d3-cloud";
 
 import type {
   SocialContentCommentAnalysis,
@@ -14,11 +15,22 @@ import { maskUsername } from "../../../lib/app-helpers";
 const { Paragraph, Text } = Typography;
 type CommentClusterColorMode = "cluster" | "sentiment" | "emotion";
 type CommentWordCloudItem = {
+  text: string;
+  value: number;
   x: number;
   y: number;
   rotate: number;
-  fontSize: number;
+  size: number;
   color: string;
+};
+type CommentWordCloudLayoutInput = {
+  text: string;
+  value: number;
+  size: number;
+  rotate: number;
+  color: string;
+  x?: number;
+  y?: number;
 };
 
 type CommentAnalysisDrawerProps = {
@@ -38,7 +50,18 @@ const SENTIMENT_COLORS: Record<string, string> = {
   NEGATIVE: "#ef4444",
   NEUTRAL: "#7f89b0",
 };
-const WORD_CLOUD_COLORS = ["#24388d", "#3d5afe", "#12b76a", "#f59e0b", "#14b8a6", "#a855f7", "#ef4444"];
+const WORD_CLOUD_COLORS = [
+  "var(--accent-ink)",
+  "var(--accent)",
+  "var(--danger)",
+  "var(--warn)",
+  "#14b8a6",
+  "#a855f7",
+  "#12b76a",
+];
+const WORD_CLOUD_MAX_WORDS = 40;
+const WORD_CLOUD_MIN_FONT = 14;
+const WORD_CLOUD_MAX_FONT = 52;
 
 function sentimentTagColor(label: string) {
   if (label === "POSITIVE") {
@@ -147,65 +170,154 @@ function DistributionBars({
   );
 }
 
-function wordCloudLayout(items: SocialContentCommentWordCloudItem[]): CommentWordCloudItem[] {
-  const limitedItems = items.slice(0, 50);
-  const counts = limitedItems.map((item) => item.count);
-  const maxCount = Math.max(...counts, 1);
-  const minCount = Math.min(...counts, maxCount);
-  const range = maxCount - minCount || 1;
-
-  return limitedItems.map((item, index) => {
-    const ring = Math.ceil(Math.sqrt(index));
-    const angle = (index * 137.508 * Math.PI) / 180;
-    const radius = index === 0 ? 0 : 18 + ring * 21;
-    const fontSize = 14 + ((item.count - minCount) / range) * 34;
-    const x = Math.min(Math.max(320 + Math.cos(angle) * radius * 1.95, 48), 592);
-    const y = Math.min(Math.max(122 + Math.sin(angle) * radius * 0.9, 34), 210);
-    const rotate = index % 9 === 0 ? -18 : index % 7 === 0 ? 18 : 0;
-
-    return {
-      x,
-      y,
-      rotate,
-      fontSize,
-      color: WORD_CLOUD_COLORS[index % WORD_CLOUD_COLORS.length],
-    };
-  });
-}
-
 function CommentWordCloud({ items }: { items?: SocialContentCommentWordCloudItem[] }) {
+  const containerRef = useRef<HTMLDivElement | null>(null);
   const cloudItems = items ?? [];
-  const layout = wordCloudLayout(cloudItems);
-  if (!layout.length) {
+  const [containerWidth, setContainerWidth] = useState(640);
+  const [layout, setLayout] = useState<CommentWordCloudItem[]>([]);
+  const height = wordCloudHeight(containerWidth);
+
+  useEffect(() => {
+    const element = containerRef.current;
+    if (!element) {
+      return;
+    }
+
+    function updateWidth() {
+      setContainerWidth(Math.max(320, Math.round(element?.clientWidth || 640)));
+    }
+
+    updateWidth();
+    if (typeof ResizeObserver === "undefined") {
+      return;
+    }
+
+    const observer = new ResizeObserver((entries) => {
+      const nextWidth = entries[0]?.contentRect.width ?? element.clientWidth;
+      setContainerWidth(Math.max(320, Math.round(nextWidth)));
+    });
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, []);
+
+  useEffect(() => {
+    const words = wordCloudInput(items ?? []);
+    if (!words.length) {
+      setLayout([]);
+      return;
+    }
+
+    let cancelled = false;
+    const layoutEngine = cloud<CommentWordCloudLayoutInput>()
+      .size([containerWidth, height])
+      .words(words)
+      .padding(2)
+      .rotate((word) => word.rotate)
+      .font("Plus Jakarta Sans")
+      .fontSize((word) => word.size)
+      .spiral("archimedean")
+      .random(seededRandom(wordCloudSeed(words)))
+      .on("end", (placedWords) => {
+        if (cancelled) {
+          return;
+        }
+        setLayout(
+          placedWords
+            .filter((word) => typeof word.x === "number" && typeof word.y === "number")
+            .map((word) => ({
+              color: word.color,
+              rotate: word.rotate,
+              size: word.size,
+              text: word.text,
+              value: word.value,
+              x: word.x ?? 0,
+              y: word.y ?? 0,
+            })),
+        );
+      });
+
+    layoutEngine.start();
+    return () => {
+      cancelled = true;
+      layoutEngine.stop();
+    };
+  }, [items, containerWidth, height]);
+
+  if (!cloudItems.length) {
     return <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="Belum ada kata dominan." />;
   }
 
   return (
-    <div className="comment-analysis-word-cloud">
-      <svg aria-label="Comment word cloud" role="img" viewBox="0 0 640 240">
-        {cloudItems.slice(0, 50).map((item, index) => {
-          const position = layout[index];
-          return (
-            <text
-              className="comment-analysis-word-cloud-token"
-              dominantBaseline="middle"
-              fill={position.color}
-              fontSize={position.fontSize}
-              fontWeight={index < 5 ? 900 : 760}
-              key={item.word}
-              textAnchor="middle"
-              transform={`rotate(${position.rotate} ${position.x} ${position.y})`}
-              x={position.x}
-              y={position.y}
-            >
-              <title>{`${item.word}: ${item.count} mentions`}</title>
-              {item.word}
-            </text>
-          );
-        })}
-      </svg>
+    <div className="comment-analysis-word-cloud" ref={containerRef}>
+      {layout.length ? (
+        <svg aria-label="Comment word cloud" role="img" viewBox={`0 0 ${containerWidth} ${height}`}>
+          <g transform={`translate(${containerWidth / 2}, ${height / 2})`}>
+            {layout.map((item) => (
+              <text
+                className="comment-analysis-word-cloud-token"
+                dominantBaseline="middle"
+                fill={item.color}
+                fontSize={item.size}
+                fontWeight={item.size >= 34 ? 900 : 760}
+                key={item.text}
+                textAnchor="middle"
+                transform={`translate(${item.x}, ${item.y}) rotate(${item.rotate})`}
+              >
+                <title>{`${item.text}: ${item.value} mentions`}</title>
+                {item.text}
+              </text>
+            ))}
+          </g>
+        </svg>
+      ) : (
+        <Skeleton active paragraph={{ rows: 3 }} />
+      )}
     </div>
   );
+}
+
+function wordCloudInput(items: SocialContentCommentWordCloudItem[]): CommentWordCloudLayoutInput[] {
+  const limitedItems = items.slice(0, WORD_CLOUD_MAX_WORDS);
+  const counts = limitedItems.map((item) => item.count);
+  const maxCount = Math.max(...counts, 1);
+  const minCount = Math.min(...counts, maxCount);
+  const range = Math.sqrt(maxCount) - Math.sqrt(minCount) || 1;
+
+  return limitedItems.map((item, index) => {
+    const normalized = (Math.sqrt(item.count) - Math.sqrt(minCount)) / range;
+    return {
+      color: WORD_CLOUD_COLORS[index % WORD_CLOUD_COLORS.length],
+      rotate: index > 0 && index % 13 === 0 ? 8 : 0,
+      size: Math.round(WORD_CLOUD_MIN_FONT + normalized * (WORD_CLOUD_MAX_FONT - WORD_CLOUD_MIN_FONT)),
+      text: item.word,
+      value: item.count,
+    };
+  });
+}
+
+function wordCloudHeight(width: number) {
+  return Math.min(280, Math.max(210, Math.round(width * 0.38)));
+}
+
+function wordCloudSeed(words: CommentWordCloudLayoutInput[]) {
+  return words.reduce((hash, word) => {
+    let nextHash = hash;
+    for (const character of word.text) {
+      nextHash = (nextHash * 31 + character.charCodeAt(0)) >>> 0;
+    }
+    return (nextHash + word.value) >>> 0;
+  }, 2166136261);
+}
+
+function seededRandom(seed: number) {
+  let value = seed % 2147483647;
+  if (value <= 0) {
+    value += 2147483646;
+  }
+  return () => {
+    value = (value * 16807) % 2147483647;
+    return (value - 1) / 2147483646;
+  };
 }
 
 export default function CommentAnalysisDrawer({
