@@ -15,6 +15,7 @@ from app.features.portal import service
 from app.features.portal.dependencies import require_portal_user
 from app.features.portal.schemas import (
     PortalContentCommentResponse,
+    PortalContentCommentAnalysisResponse,
     PortalContentDetail,
     PortalContentListResponse,
     PortalGeoGrowthResponse,
@@ -275,10 +276,33 @@ def get_portal_content(content_id: int, platform: PlatformName = "instagram"):
 
 
 @router.get("/contents/{content_id}/comments", response_model=ApiSuccessResponse[PortalContentCommentResponse])
-def get_portal_content_comments(content_id: int, platform: PlatformName = "instagram"):
+def get_portal_content_comments(
+    content_id: int,
+    platform: PlatformName = "instagram",
+    page: int = Query(default=1, ge=1),
+    page_size: int = Query(default=20, ge=1, le=100),
+    cluster_label: int | None = None,
+):
     return success_response(
-        service.get_content_comments(content_id=content_id, platform=platform),
+        service.get_content_comments(
+            content_id=content_id,
+            platform=platform,
+            page=page,
+            page_size=page_size,
+            cluster_label=cluster_label,
+        ),
         message="Komentar konten portal berhasil diambil.",
+    )
+
+
+@router.get(
+    "/contents/{content_id}/comment-analysis",
+    response_model=ApiSuccessResponse[PortalContentCommentAnalysisResponse],
+)
+def get_portal_content_comment_analysis(content_id: int, platform: PlatformName = "instagram"):
+    return success_response(
+        service.get_content_comment_analysis(content_id=content_id, platform=platform),
+        message="Analisis komentar konten portal berhasil diambil.",
     )
 
 

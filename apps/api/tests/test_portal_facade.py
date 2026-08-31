@@ -34,6 +34,7 @@ class PortalRouteContractTests(unittest.TestCase):
             "/portal/contents",
             "/portal/contents/{content_id}",
             "/portal/contents/{content_id}/comments",
+            "/portal/contents/{content_id}/comment-analysis",
             "/portal/contents/high-engagement",
             "/portal/comment-coverage",
             "/portal/geo/summary",
@@ -111,6 +112,7 @@ class PortalServiceContractTests(unittest.TestCase):
             date_from=date(2026, 8, 20),
             date_to=date(2026, 8, 26),
             primary_topic=None,
+            search=None,
         )
         count_issue_summaries_mock.assert_called_once_with(
             platform="instagram",
@@ -122,14 +124,31 @@ class PortalServiceContractTests(unittest.TestCase):
             date_from=date(2026, 8, 20),
             date_to=date(2026, 8, 26),
             primary_topic=None,
+            search=None,
         )
         self.assertEqual(response.page, 2)
         self.assertEqual(response.page_size, 20)
         self.assertEqual(response.total_items, 42)
         self.assertEqual(response.total_pages, 3)
 
+    @patch("app.features.portal.service.comment_analytics_service.get_issue_comments")
     @patch("app.features.portal.service.issue_service.get_issue_detail_with_cluster_view")
-    def test_issue_detail_hides_similarity_diagnostics(self, issue_detail_mock) -> None:
+    def test_issue_detail_hides_similarity_diagnostics(self, issue_detail_mock, get_issue_comments_mock) -> None:
+        get_issue_comments_mock.return_value = type(
+            "CommentSummary",
+            (),
+            {
+                "available": False,
+                "status": "unavailable",
+                "reason": "No comments",
+                "issue_id": 10,
+                "total_comments": 0,
+                "analyzed_comment_count": 0,
+                "sentiment_distribution": {},
+                "emotion_distribution": {},
+                "representative_comments": [],
+            },
+        )()
         now = datetime(2026, 8, 25, 4, 0, tzinfo=UTC)
         issue_detail_mock.return_value = {
             "id": 10,
@@ -163,6 +182,7 @@ class PortalServiceContractTests(unittest.TestCase):
         self.assertNotIn("cluster_diagnostics", payload)
         self.assertNotIn("similarity", payload["contents"][0])
         self.assertEqual(payload["contents"][0]["media_url"], "https://example.test/media/22.jpg")
+        self.assertEqual(payload["contents"][0]["author_username"], "-")
         self.assertFalse(payload["conversation"]["available"])
 
     @patch("app.features.portal.service.content_management_service.list_social_contents")
@@ -193,6 +213,151 @@ class PortalServiceContractTests(unittest.TestCase):
         self.assertEqual(filters.main_entity, "Merapi")
         self.assertEqual(filters.location, "Yogyakarta")
         self.assertEqual(filters.author_username, "@merapi_uncover")
+
+    @patch("app.features.portal.service.content_management_service.get_social_content_comment_analysis")
+    def test_content_comment_analysis_reuses_shared_service(self, get_comment_analysis_mock) -> None:
+        get_comment_analysis_mock.return_value = type(
+            "CommentAnalysis",
+            (),
+            {
+                "model_dump": lambda self: {
+                    "total_comments": 1,
+                    "analyzed_comments": 1,
+                    "sentiment_distribution": [],
+                    "emotion_distribution": [],
+                    "dominant_emotion": "JOY",
+                    "top_comments": [
+                        {
+                            "id": 1,
+                            "username": "ridwan_hafidz12",
+                            "comment_text": "Setuju",
+                            "like_count": 5,
+                            "sentiment": "POSITIVE",
+                            "emotion": "JOY",
+                        }
+                    ],
+                    "clusters": [
+                        {
+                            "comment_id": 1,
+                            "username": "polaroid.bapra",
+                            "comment": "Setuju juga",
+                            "like_count": 2,
+                            "sentiment": "POSITIVE",
+                            "emotion": "JOY",
+                            "cluster_label": 0,
+                            "x": 0.1,
+                            "y": 0.2,
+                        }
+                    ],
+                    "cluster_summary": {
+                        "cluster_count": 0,
+                        "clustered_comments": 0,
+                        "noise_comments": 0,
+                        "unclustered_comments": 0,
+                        "unclustered_percentage": 0.0,
+                    },
+                    "cluster_groups": [
+                        {
+                            "cluster_label": 0,
+                            "name": "Supportive",
+                            "comment_count": 1,
+                            "percentage": 100.0,
+                            "dominant_sentiment": "POSITIVE",
+                            "dominant_emotion": "JOY",
+                            "sentiment_distribution": {"POSITIVE": 1},
+                            "emotion_distribution": {"JOY": 1},
+                            "representative_comments": [
+                                {
+                                    "comment_id": 1,
+                                    "username": "bayurizkifaoji.official",
+                                    "comment": "Setuju",
+                                    "like_count": 5,
+                                    "sentiment": "POSITIVE",
+                                    "emotion": "JOY",
+                                    "similarity": 0.98,
+                                }
+                            ],
+                        }
+                    ],
+                    "comment_embeddings_available": False,
+                }
+            },
+        )()
+
+        response = service.get_content_comment_analysis(content_id=42, platform="instagram")
+
+        self.assertEqual(response.top_comments[0].username, "rid***12")
+        self.assertEqual(response.clusters[0].username, "pol***ra")
+        self.assertEqual(response.cluster_groups[0].representative_comments[0].username, "bay***al")
+        filters = get_comment_analysis_mock.call_args.args[1]
+        self.assertEqual(filters.platform, "instagram")
+
+    @patch("app.features.portal.service.comment_analytics_service.get_content_comments")
+    @patch("app.features.portal.service.content_management_service.list_social_content_comments")
+    @patch("app.features.portal.service.get_content")
+    def test_content_comments_uses_paginated_shared_comment_list(
+        self,
+        get_content_mock,
+        list_comments_mock,
+        get_comment_summary_mock,
+    ) -> None:
+        get_content_mock.return_value = object()
+        list_comments_mock.return_value = type(
+            "CommentList",
+            (),
+            {
+                "items": [
+                    type(
+                        "Comment",
+                        (),
+                        {
+                            "model_dump": lambda self: {
+                                "id": 7,
+                                "content_id": 42,
+                                "username": "rid***12",
+                                "comment_text": "Setuju",
+                                "like_count": 3,
+                                "commented_at": None,
+                                "sentiment": "POSITIVE",
+                                "emotion": "JOY",
+                            }
+                        },
+                    )()
+                ],
+                "page": 2,
+                "page_size": 10,
+                "total_items": 21,
+                "total_pages": 3,
+            },
+        )()
+        get_comment_summary_mock.return_value = type(
+            "CommentSummary",
+            (),
+            {
+                "available": True,
+                "status": "available",
+                "reason": None,
+                "content_id": 42,
+                "total_comments": 100,
+                "analyzed_comment_count": 80,
+                "sentiment_distribution": {"POSITIVE": 60, "NEGATIVE": 20},
+                "emotion_distribution": {"JOY": 55, "ANGER": 25},
+            },
+        )()
+
+        response = service.get_content_comments(
+            content_id=42,
+            platform="instagram",
+            page=2,
+            page_size=10,
+            cluster_label=3,
+        )
+
+        self.assertEqual(response.items[0].username, "rid***12")
+        self.assertEqual(response.items[0].text, "Setuju")
+        self.assertEqual(response.page, 2)
+        self.assertEqual(response.total_items, 21)
+        self.assertEqual(list_comments_mock.call_args.kwargs["cluster_label"], 3)
 
 
 class PortalAnalyticsRepositoryContractTests(unittest.TestCase):
