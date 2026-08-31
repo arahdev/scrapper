@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, type CSSProperties } from "react";
 import { Alert, Button, Card, Col, Drawer, Empty, Flex, Modal, Row, Select, Skeleton, Space, Statistic, Tag, Typography } from "antd";
 import { MessageOutlined } from "@ant-design/icons";
 
@@ -12,6 +12,15 @@ import { maskUsername } from "../../../lib/app-helpers";
 
 const { Paragraph, Text } = Typography;
 type CommentClusterColorMode = "cluster" | "sentiment" | "emotion";
+type CommentWordCloudItem = {
+  word: string;
+  count: number;
+  weight: number;
+};
+type CommentWordCloudStyle = CSSProperties & {
+  "--word-weight": number;
+  "--word-delay": string;
+};
 
 type CommentAnalysisDrawerProps = {
   open: boolean;
@@ -30,6 +39,49 @@ const SENTIMENT_COLORS: Record<string, string> = {
   NEGATIVE: "#ef4444",
   NEUTRAL: "#7f89b0",
 };
+const COMMENT_WORD_STOPWORDS = new Set([
+  "ada",
+  "aja",
+  "akan",
+  "aku",
+  "atau",
+  "bagi",
+  "buat",
+  "dan",
+  "dari",
+  "dengan",
+  "di",
+  "dia",
+  "ini",
+  "itu",
+  "jadi",
+  "juga",
+  "kalo",
+  "kalau",
+  "karena",
+  "ke",
+  "kita",
+  "kok",
+  "lagi",
+  "lebih",
+  "mau",
+  "nya",
+  "orang",
+  "pada",
+  "pun",
+  "saja",
+  "sama",
+  "saya",
+  "sebagai",
+  "semua",
+  "sih",
+  "sudah",
+  "the",
+  "to",
+  "untuk",
+  "yang",
+  "you",
+]);
 
 function sentimentTagColor(label: string) {
   if (label === "POSITIVE") {
@@ -138,6 +190,68 @@ function DistributionBars({
   );
 }
 
+function buildCommentWordCloud(analysis: SocialContentCommentAnalysis): CommentWordCloudItem[] {
+  const fallbackTexts = [
+    ...analysis.top_comments.map((comment) => comment.comment_text),
+    ...analysis.cluster_groups.flatMap((group) => group.representative_comments.map((comment) => comment.comment)),
+  ];
+  const texts = analysis.clusters.length ? analysis.clusters.map((point) => point.comment) : fallbackTexts;
+  const counts = new Map<string, number>();
+
+  texts.forEach((text) => {
+    const tokens = (text || "")
+      .toLowerCase()
+      .replace(/https?:\/\/\S+/g, " ")
+      .replace(/[@#][\p{L}\p{N}_.-]+/gu, " ")
+      .match(/[\p{L}\p{N}][\p{L}\p{N}_'-]*/gu);
+
+    tokens?.forEach((token) => {
+      const word = token.replace(/^[_'-]+|[_'-]+$/g, "");
+      if (word.length < 3 || /^\d+$/.test(word) || COMMENT_WORD_STOPWORDS.has(word)) {
+        return;
+      }
+      counts.set(word, (counts.get(word) || 0) + 1);
+    });
+  });
+
+  const ranked = Array.from(counts.entries())
+    .sort((left, right) => right[1] - left[1] || left[0].localeCompare(right[0]))
+    .slice(0, 32);
+  const maxCount = ranked[0]?.[1] || 1;
+
+  return ranked.map(([word, count]) => ({
+    word,
+    count,
+    weight: 0.75 + (count / maxCount) * 1.6,
+  }));
+}
+
+function CommentWordCloud({ items }: { items: CommentWordCloudItem[] }) {
+  if (!items.length) {
+    return <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="Belum ada kata dominan." />;
+  }
+
+  return (
+    <div className="comment-analysis-word-cloud" aria-label="Comment word cloud">
+      {items.map((item, index) => (
+        <span
+          className="comment-analysis-word-cloud-token"
+          key={item.word}
+          style={
+            {
+              "--word-delay": `${index * 24}ms`,
+              "--word-weight": item.weight,
+            } as CommentWordCloudStyle
+          }
+          title={`${item.word}: ${item.count} mentions`}
+        >
+          {item.word}
+        </span>
+      ))}
+    </div>
+  );
+}
+
 export default function CommentAnalysisDrawer({
   open,
   loading,
@@ -157,6 +271,7 @@ export default function CommentAnalysisDrawer({
   const clusterGroups = analysis?.cluster_groups ?? [];
   const visibleClusterGroups = clusterGroups.slice(0, 3);
   const detailCluster = clusterGroups.find((group) => group.cluster_label === detailClusterLabel) ?? null;
+  const wordCloudItems = analysis ? buildCommentWordCloud(analysis) : [];
   const clusterColorByLabel = new Map(
     Array.from(new Set(points.map((point) => point.cluster_label).filter((label) => label !== -1))).map((label, index) => [
       label,
@@ -248,6 +363,11 @@ export default function CommentAnalysisDrawer({
                     items={analysis.emotion_distribution}
                     colorForLabel={(_, index) => EMOTION_COLORS[index % EMOTION_COLORS.length]}
                   />
+                </Card>
+              </Col>
+              <Col xs={24}>
+                <Card className="panel-card" title="Comment Word Cloud">
+                  <CommentWordCloud items={wordCloudItems} />
                 </Card>
               </Col>
             </Row>

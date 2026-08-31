@@ -1,4 +1,14 @@
-import { useCallback, useEffect, useMemo, useState, type Dispatch, type KeyboardEvent, type ReactNode, type SetStateAction } from "react";
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useState,
+  type CSSProperties,
+  type Dispatch,
+  type KeyboardEvent,
+  type ReactNode,
+  type SetStateAction,
+} from "react";
 import {
   Alert,
   Button,
@@ -100,6 +110,15 @@ import {
 type PortalData = ReturnType<typeof usePortalIntelligence>;
 type OpenableContent = HighEngagementContentItem | SocialContentManagementItem | SocialIssueContentItem;
 type ContentDrawerTab = "overview" | "comments" | "conversation";
+type CommentWordCloudItem = {
+  word: string;
+  count: number;
+  weight: number;
+};
+type CommentWordCloudStyle = CSSProperties & {
+  "--word-weight": number;
+  "--word-delay": string;
+};
 
 const COMMENT_CLUSTER_COLORS = ["#2563eb", "#16a34a", "#f97316", "#dc2626", "#0891b2", "#9333ea", "#ca8a04", "#0d9488"];
 const COMMENT_SENTIMENT_COLORS: Record<string, string> = {
@@ -107,6 +126,49 @@ const COMMENT_SENTIMENT_COLORS: Record<string, string> = {
   NEGATIVE: "red",
   NEUTRAL: "default",
 };
+const COMMENT_WORD_STOPWORDS = new Set([
+  "ada",
+  "aja",
+  "akan",
+  "aku",
+  "atau",
+  "bagi",
+  "buat",
+  "dan",
+  "dari",
+  "dengan",
+  "di",
+  "dia",
+  "ini",
+  "itu",
+  "jadi",
+  "juga",
+  "kalo",
+  "kalau",
+  "karena",
+  "ke",
+  "kita",
+  "kok",
+  "lagi",
+  "lebih",
+  "mau",
+  "nya",
+  "orang",
+  "pada",
+  "pun",
+  "saja",
+  "sama",
+  "saya",
+  "sebagai",
+  "semua",
+  "sih",
+  "sudah",
+  "the",
+  "to",
+  "untuk",
+  "yang",
+  "you",
+]);
 
 export function AnalyticsContent({
   activePath,
@@ -2282,6 +2344,7 @@ function ContentConversationPanel({
   onOpenClusterMembers: (clusterLabel: number | null) => void;
 }) {
   const points = normalizeCommentClusterPoints(analysis?.clusters ?? []);
+  const wordCloudItems = analysis ? buildCommentWordCloud(analysis) : [];
 
   if (loading) {
     return <Skeleton active paragraph={{ rows: 8 }} />;
@@ -2318,6 +2381,10 @@ function ContentConversationPanel({
             <MiniDistribution title="Emotion" items={analysis.emotion_distribution} />
           </Col>
         </Row>
+      </Card>
+
+      <Card className="si-subpanel" title="Comment Word Cloud">
+        <CommentWordCloud items={wordCloudItems} />
       </Card>
 
       <Card className="si-subpanel" title="Conversation Map">
@@ -2526,6 +2593,68 @@ function CommentClusterDetailModal({
         </div>
       ) : null}
     </Modal>
+  );
+}
+
+function buildCommentWordCloud(analysis: SocialContentCommentAnalysis): CommentWordCloudItem[] {
+  const fallbackTexts = [
+    ...analysis.top_comments.map((comment) => comment.comment_text),
+    ...analysis.cluster_groups.flatMap((group) => group.representative_comments.map((comment) => comment.comment)),
+  ];
+  const texts = analysis.clusters.length ? analysis.clusters.map((point) => point.comment) : fallbackTexts;
+  const counts = new Map<string, number>();
+
+  texts.forEach((text) => {
+    const tokens = (text || "")
+      .toLowerCase()
+      .replace(/https?:\/\/\S+/g, " ")
+      .replace(/[@#][\p{L}\p{N}_.-]+/gu, " ")
+      .match(/[\p{L}\p{N}][\p{L}\p{N}_'-]*/gu);
+
+    tokens?.forEach((token) => {
+      const word = token.replace(/^[_'-]+|[_'-]+$/g, "");
+      if (word.length < 3 || /^\d+$/.test(word) || COMMENT_WORD_STOPWORDS.has(word)) {
+        return;
+      }
+      counts.set(word, (counts.get(word) || 0) + 1);
+    });
+  });
+
+  const ranked = Array.from(counts.entries())
+    .sort((left, right) => right[1] - left[1] || left[0].localeCompare(right[0]))
+    .slice(0, 32);
+  const maxCount = ranked[0]?.[1] || 1;
+
+  return ranked.map(([word, count]) => ({
+    word,
+    count,
+    weight: 0.75 + (count / maxCount) * 1.6,
+  }));
+}
+
+function CommentWordCloud({ items }: { items: CommentWordCloudItem[] }) {
+  if (!items.length) {
+    return <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="Belum ada kata dominan." />;
+  }
+
+  return (
+    <div className="si-comment-word-cloud" aria-label="Comment word cloud">
+      {items.map((item, index) => (
+        <span
+          className="si-comment-word-cloud-token"
+          key={item.word}
+          style={
+            {
+              "--word-delay": `${index * 24}ms`,
+              "--word-weight": item.weight,
+            } as CommentWordCloudStyle
+          }
+          title={`${item.word}: ${item.count} mentions`}
+        >
+          {item.word}
+        </span>
+      ))}
+    </div>
   );
 }
 
