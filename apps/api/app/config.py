@@ -74,7 +74,7 @@ class Settings(BaseSettings):
     content_enrichment_max_text_tokens_per_item: int = 600
     content_enrichment_output_base_tokens: int = 1000
     content_enrichment_output_tokens_per_item: int = 300
-    content_enrichment_max_output_tokens: int = 5000
+    content_enrichment_max_output_tokens: int = 10000
     content_enrichment_token_safety_margin: int = 1000
     content_enrichment_max_retries: int = 2
     content_enrichment_timeout_max_attempts: int = 1
