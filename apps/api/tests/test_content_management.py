@@ -195,6 +195,46 @@ class ContentManagementCommentClusteringTests(unittest.TestCase):
         list_candidates.assert_not_called()
         save_result.assert_not_called()
 
+    @patch("app.features.content_management.service.build_comment_cluster_result")
+    @patch("app.features.content_management.service.list_comment_clustering_candidates")
+    @patch("app.features.content_management.service.save_comment_cluster_result")
+    @patch("app.features.content_management.service.get_cached_comment_cluster_result")
+    @patch("app.features.content_management.service.get_comment_clustering_source_snapshot")
+    def test_stale_cached_cluster_result_without_groups_is_recomputed(
+        self,
+        get_snapshot,
+        get_cached,
+        save_result,
+        list_candidates,
+        build_result,
+    ) -> None:
+        get_snapshot.return_value = {
+            "valid_embedding_count": 5,
+            "embedding_dimension": 3,
+            "source_signature": "sig",
+        }
+        get_cached.return_value = {
+            "clusters": [{"comment_id": 1, "cluster_label": 0, "x": 0.0, "y": 1.0}],
+            "cluster_summary": {"cluster_count": 1, "clustered_comments": 1, "noise_comments": 0},
+            "cluster_groups": [],
+            "valid_embedding_count": 5,
+            "embedding_dimension": 3,
+        }
+        list_candidates.return_value = [_candidate(index, [float(index), 1.0, 0.25]) for index in range(1, 6)]
+        build_result.return_value = {
+            "clusters": [{"comment_id": 1, "cluster_label": 0, "x": 0.0, "y": 1.0}],
+            "cluster_summary": {"cluster_count": 1, "clustered_comments": 1, "noise_comments": 0},
+            "cluster_groups": [{"cluster_label": 0, "name": "Conversation Group 1", "comment_count": 1}],
+            "valid_embedding_count": 5,
+            "embedding_dimension": 3,
+        }
+
+        result = _comment_cluster_result_for_analysis(content_id=42, platform="instagram")
+
+        self.assertEqual(result["cluster_groups"][0]["cluster_label"], 0)
+        list_candidates.assert_called_once()
+        save_result.assert_called_once()
+
     @patch("app.features.content_management.service.logger")
     @patch("app.features.content_management.service.build_comment_cluster_result", side_effect=CommentClusteringError("boom"))
     @patch("app.features.content_management.service.list_comment_clustering_candidates", return_value=[])

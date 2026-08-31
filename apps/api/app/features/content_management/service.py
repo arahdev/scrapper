@@ -133,7 +133,7 @@ def _comment_cluster_result_for_analysis(*, content_id: int, platform: str) -> d
         clustering_version=COMMENT_CLUSTERING_VERSION,
         source_signature=snapshot["source_signature"],
     )
-    if cached is not None:
+    if cached is not None and _cached_comment_cluster_result_is_complete(cached):
         cached["source_signature"] = snapshot["source_signature"]
         return cached
 
@@ -185,3 +185,9 @@ def _comment_cluster_result_for_analysis(*, content_id: int, platform: str) -> d
         points=result["clusters"],
     )
     return result
+
+
+def _cached_comment_cluster_result_is_complete(cached: dict[str, Any]) -> bool:
+    summary = cached.get("cluster_summary") or {}
+    cluster_count = int(summary.get("cluster_count") or 0)
+    return cluster_count <= 0 or bool(cached.get("cluster_groups"))
