@@ -5,6 +5,7 @@ from app.features.content_management.comment_clustering import (
     CommentClusteringError,
     build_comment_cluster_result,
 )
+from app.features.content_management.comment_word_cloud import build_comment_word_cloud
 from app.features.content_management.repository import get_content_comment_analysis
 from app.features.content_management.schemas import SocialContentManagementFilters
 from app.features.content_management.service import (
@@ -152,11 +153,15 @@ class ContentManagementCommentAnalysisRepositoryTests(unittest.TestCase):
             [("POSITIVE", 4), ("NEGATIVE", 3), ("NEUTRAL", 1)],
             [("ANGER", 5), ("JOY", 2)],
             [(101, "nara", "Setuju", 9, "POSITIVE", "JOY")],
+            [
+                ("Hutan sawit sawit rusak banget!!!",),
+                ("Mereka bisa apa? hutan harus dijaga, bukan sawit.",),
+            ],
         ]
 
         result = get_content_comment_analysis(content_id=42, platform="instagram")
 
-        self.assertEqual(cursor.execute.call_count, 4)
+        self.assertEqual(cursor.execute.call_count, 5)
         self.assertEqual(result["total_comments"], 10)
         self.assertEqual(result["analyzed_comments"], 8)
         self.assertEqual(
@@ -169,8 +174,38 @@ class ContentManagementCommentAnalysisRepositoryTests(unittest.TestCase):
         )
         self.assertEqual(result["dominant_emotion"], "ANGER")
         self.assertEqual(result["top_comments"][0]["username"], "nara")
+        self.assertEqual(
+            result["word_cloud"],
+            [
+                {"word": "sawit", "count": 3},
+                {"word": "hutan", "count": 2},
+                {"word": "bukan", "count": 1},
+                {"word": "dijaga", "count": 1},
+                {"word": "rusak", "count": 1},
+            ],
+        )
         self.assertEqual(result["clusters"], [])
         self.assertTrue(result["comment_embeddings_available"])
+
+    def test_build_comment_word_cloud_removes_social_noise_and_limits_results(self) -> None:
+        result = build_comment_word_cloud(
+            [
+                "Mereka bisa apa? Hutan hutan sawit banget bgt gak!",
+                "https://example.test @akun #Sawit harus dijaga, bukan dirusak 😭🔥",
+                "kalian banyak tidak hanya ngomong, hutan butuh aksi",
+            ],
+            limit=4,
+        )
+
+        self.assertEqual(
+            result,
+            [
+                {"word": "hutan", "count": 3},
+                {"word": "sawit", "count": 2},
+                {"word": "aksi", "count": 1},
+                {"word": "bukan", "count": 1},
+            ],
+        )
 
 
 class ContentManagementCommentClusteringTests(unittest.TestCase):
@@ -425,6 +460,7 @@ class ContentManagementCommentListServiceTests(unittest.TestCase):
             "clusters": [],
             "cluster_summary": {},
             "cluster_groups": [],
+            "word_cloud": [{"word": "setuju", "count": 3}],
             "comment_embeddings_available": True,
         }
         get_cluster_result.return_value = {

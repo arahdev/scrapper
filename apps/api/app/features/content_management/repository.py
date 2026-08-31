@@ -6,6 +6,7 @@ from math import ceil
 from typing import Any
 
 from app.db import db_connection
+from app.features.content_management.comment_word_cloud import build_comment_word_cloud
 from app.features.shared.platforms import PlatformName
 
 
@@ -387,6 +388,19 @@ def get_content_comment_analysis(
             )
             top_comment_rows = cursor.fetchall()
 
+            cursor.execute(
+                """
+                select sc.comment_text
+                from social_comments sc
+                where sc.content_id = %s
+                  and sc.platform = %s
+                  and sc.comment_text is not null
+                  and btrim(sc.comment_text) <> ''
+                """,
+                (content_id, platform),
+            )
+            word_cloud_rows = cursor.fetchall()
+
     return {
         "total_comments": total_comments,
         "analyzed_comments": analyzed_comments,
@@ -397,6 +411,7 @@ def get_content_comment_analysis(
         "clusters": [],
         "cluster_summary": {},
         "cluster_groups": [],
+        "word_cloud": build_comment_word_cloud(row[0] for row in word_cloud_rows),
         "comment_embeddings_available": comment_embeddings_available,
     }
 

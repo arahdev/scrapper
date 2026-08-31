@@ -883,14 +883,11 @@ textarea {
 }
 
 .comment-analysis-word-cloud {
-  display: flex;
+  position: relative;
+  display: block;
   min-height: 150px;
-  align-content: center;
-  align-items: center;
-  justify-content: center;
-  flex-wrap: wrap;
-  gap: 10px 12px;
-  padding: 18px;
+  overflow: hidden;
+  padding: 8px;
   border: 1px solid var(--line);
   border-radius: 18px;
   background:
@@ -899,29 +896,24 @@ textarea {
     var(--soft-block-bg);
 }
 
+.comment-analysis-word-cloud svg {
+  display: block;
+  width: 100%;
+  height: 240px;
+}
+
 .comment-analysis-word-cloud-token {
-  display: inline-flex;
-  align-items: center;
-  min-height: 30px;
-  padding: 5px 10px;
-  color: color-mix(in srgb, var(--accent-ink) 86%, var(--text));
-  font-size: calc(0.76rem + (var(--word-weight) * 0.34rem));
-  font-weight: 850;
-  line-height: 1;
-  letter-spacing: -0.02em;
-  border: 1px solid color-mix(in srgb, var(--accent) 16%, var(--line));
-  border-radius: 999px;
-  background: color-mix(in srgb, var(--accent-soft) 58%, var(--panel-solid));
+  paint-order: stroke;
+  stroke: color-mix(in srgb, var(--panel-solid) 86%, transparent);
+  stroke-width: 4px;
+  stroke-linejoin: round;
   transition:
-    border-color 160ms ease,
-    box-shadow 160ms ease,
+    opacity 160ms ease,
     transform 160ms ease;
 }
 
 .comment-analysis-word-cloud-token:hover {
-  border-color: color-mix(in srgb, var(--accent) 44%, var(--line));
-  box-shadow: 0 8px 18px rgba(61, 90, 254, 0.14);
-  transform: translateY(-1px);
+  opacity: 0.82;
 }
 
 .comment-analysis-cluster-group {

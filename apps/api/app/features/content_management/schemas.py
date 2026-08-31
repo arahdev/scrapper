@@ -137,6 +137,11 @@ class SocialContentCommentDistributionItem(BaseModel):
     percentage: float
 
 
+class SocialContentCommentWordCloudItem(BaseModel):
+    word: str
+    count: int
+
+
 class SocialContentCommentAnalysisTopComment(BaseModel):
     id: int
     username: str | None = None
@@ -200,4 +205,5 @@ class SocialContentCommentAnalysisResponse(BaseModel):
         default_factory=SocialContentCommentAnalysisClusterSummary
     )
     cluster_groups: list[SocialContentCommentClusterGroup] = Field(default_factory=list)
+    word_cloud: list[SocialContentCommentWordCloudItem] = Field(default_factory=list)
     comment_embeddings_available: bool = False

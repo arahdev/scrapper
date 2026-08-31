@@ -524,6 +524,11 @@ export type SocialContentCommentDistributionItem = {
   percentage: number;
 };
 
+export type SocialContentCommentWordCloudItem = {
+  word: string;
+  count: number;
+};
+
 export type SocialContentCommentAnalysisTopComment = {
   id: number;
   username: string | null;
@@ -585,6 +590,7 @@ export type SocialContentCommentAnalysis = {
   clusters: SocialContentCommentAnalysisClusterPoint[];
   cluster_summary: SocialContentCommentAnalysisClusterSummary;
   cluster_groups: SocialContentCommentClusterGroup[];
+  word_cloud: SocialContentCommentWordCloudItem[];
   comment_embeddings_available: boolean;
 };
 
