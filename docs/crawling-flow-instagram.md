@@ -49,11 +49,12 @@ Untuk content baru:
 
 - insert row baru ke `social_contents`
 - `detail_status = 'WAITING'`
-- `comment_status = 'WAITING'`
+- `comment_status = 'SKIPPED'`
+- `comment_status_reason = 'comment_count_unavailable'`
 - `first_discovered_at = now()`
 - `last_seen_at = now()`
 - `next_detail_crawl_at = now() + interval '6 hours'`
-- `next_comment_crawl_at = now() + interval '6 hours'`
+- `next_comment_crawl_at = null`
 
 Untuk content existing:
 
@@ -123,7 +124,7 @@ Jika request manual memakai `specific_target`, backend juga menambahkan filter `
 - `platform = 'instagram'`
 - `detail_status IN ('DONE', 'PARTIAL')`
 - `maturity_status = 'MATURE'`
-- `comment_status IN ('WAITING', 'PENDING', 'PARTIAL')`
+- `comment_status IN ('WAITING', 'PENDING', 'PARTIAL', 'SKIPPED')`
 - `comment_count > 0`
 - `next_comment_crawl_at <= NOW()`
 
@@ -135,7 +136,7 @@ FROM social_contents
 WHERE platform = 'instagram'
   AND detail_status IN ('DONE', 'PARTIAL')
   AND maturity_status = 'MATURE'
-  AND comment_status IN ('WAITING', 'PENDING', 'PARTIAL')
+  AND comment_status IN ('WAITING', 'PENDING', 'PARTIAL', 'SKIPPED')
   AND comment_count > 0
   AND next_comment_crawl_at <= NOW()
 ORDER BY next_comment_crawl_at ASC
@@ -143,6 +144,8 @@ LIMIT ...;
 ```
 
 Jika request manual memakai `specific_target`, backend juga menambahkan filter `target_account_id`.
+
+`SKIPPED` tetap masuk filter Job 3 supaya row bisa dievaluasi ulang. Contohnya, content yang sebelumnya `SKIPPED` karena `comments_enabled = false` atau `comment_count < comments_min_count` bisa dicrawl pada run berikutnya jika target comment crawl dinyalakan atau jumlah komentar sudah memenuhi threshold.
 
 ## Scheduling Setelah Job 2
 

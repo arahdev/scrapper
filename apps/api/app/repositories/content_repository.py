@@ -17,12 +17,16 @@ from app.repositories.platform_repository import require_social_platform
 
 DETAIL_RETRY_STATUSES = ("WAITING", "PENDING", "PARTIAL", "FAILED")
 COMMENT_DETAIL_READY_STATUSES = ("DONE", "PARTIAL")
-COMMENT_PENDING_STATUSES = ("WAITING", "PENDING", "PARTIAL")
+COMMENT_PENDING_STATUSES = ("WAITING", "PENDING", "PARTIAL", "SKIPPED")
 MATURE_READY_STATUS = "MATURE"
 COMMENT_TARGET_TOLERANCE_RATIO = 0.7
 COMMENT_TARGET_TOLERANCE_MIN_TARGET = 250
 COMMENT_NO_PROGRESS_LIMIT = 2
 DETAIL_FAILURE_RETRY_MINUTES = 30
+COMMENT_CRAWL_DISABLED_REASON = "comment_crawl_disabled"
+COMMENT_CRAWL_BELOW_MIN_REASON = "below_min_comment_count"
+COMMENT_COUNT_UNAVAILABLE_REASON = "comment_count_unavailable"
+COMMENT_TARGET_MISSING_REASON = "target_account_missing"
 
 
 def _clean(value: Any) -> str:
@@ -88,6 +92,80 @@ def _build_comment_external_id(
     if normalized_comment_external_id.startswith(prefix):
         return normalized_comment_external_id
     return f"{prefix}{normalized_comment_external_id}"
+
+
+def _fetch_target_comment_rule(
+    cursor,
+    *,
+    platform: PlatformName,
+    target_account_id: int | None,
+) -> dict[str, Any]:
+    if target_account_id is None:
+        return {
+            "target_exists": False,
+            "comments_enabled": False,
+            "comments_crawl_mode": "MIN_COMMENT_COUNT",
+            "comments_min_count": 500,
+        }
+
+    cursor.execute(
+        """
+        select
+            true as target_exists,
+            coalesce(comments_enabled, true) as comments_enabled,
+            coalesce(comments_crawl_mode, 'MIN_COMMENT_COUNT') as comments_crawl_mode,
+            coalesce(comments_min_count, 500) as comments_min_count
+        from social_target_accounts
+        where id = %s
+          and platform = %s
+        """,
+        (target_account_id, platform),
+    )
+    row = cursor.fetchone()
+    if row is None:
+        return {
+            "target_exists": False,
+            "comments_enabled": False,
+            "comments_crawl_mode": "MIN_COMMENT_COUNT",
+            "comments_min_count": 500,
+        }
+    return {
+        "target_exists": bool(row[0]),
+        "comments_enabled": bool(row[1]),
+        "comments_crawl_mode": str(row[2] or "MIN_COMMENT_COUNT").strip().upper(),
+        "comments_min_count": int(row[3] or 500),
+    }
+
+
+def _comment_crawl_state_for_count(
+    *,
+    comment_count: int | None,
+    target_rule: dict[str, Any],
+    published_at: datetime | None,
+    first_discovered_at: datetime | None,
+    now: datetime,
+) -> tuple[str, str | None, datetime | None]:
+    if comment_count == 0:
+        return "DONE", "no_comments", None
+
+    next_comment_crawl_at = _calculate_next_comment_crawl_at(
+        published_at,
+        first_discovered_at,
+        now,
+    )
+    if comment_count is None:
+        return "SKIPPED", COMMENT_COUNT_UNAVAILABLE_REASON, next_comment_crawl_at
+    if not target_rule["target_exists"]:
+        return "SKIPPED", COMMENT_TARGET_MISSING_REASON, next_comment_crawl_at
+    if not target_rule["comments_enabled"]:
+        return "SKIPPED", COMMENT_CRAWL_DISABLED_REASON, next_comment_crawl_at
+
+    comments_crawl_mode = str(target_rule["comments_crawl_mode"] or "MIN_COMMENT_COUNT").strip().upper()
+    comments_min_count = int(target_rule["comments_min_count"] or 500)
+    if comments_crawl_mode == "MIN_COMMENT_COUNT" and comment_count < comments_min_count:
+        return "SKIPPED", COMMENT_CRAWL_BELOW_MIN_REASON, next_comment_crawl_at
+
+    return "WAITING", None, next_comment_crawl_at
 
 
 def _upsert_social_user(
@@ -243,7 +321,11 @@ def upsert_discovered_posts(
                             author_username = coalesce(nullif(%s, ''), author_username),
                             media_url = coalesce(nullif(%s, ''), media_url),
                             detail_status = coalesce(detail_status, 'WAITING'),
-                            comment_status = coalesce(comment_status, 'WAITING'),
+                            comment_status_reason = case
+                                when comment_status is null then coalesce(comment_status_reason, 'comment_count_unavailable')
+                                else comment_status_reason
+                            end,
+                            comment_status = coalesce(comment_status, 'SKIPPED'),
                             maturity_status = coalesce(nullif(maturity_status, ''), 'UNKNOWN'),
                             last_seen_at = %s,
                             updated_at = %s
@@ -277,13 +359,13 @@ def upsert_discovered_posts(
                     insert into social_contents (
                         platform, target_account_id, external_id, shortcode, content_url, content_type,
                         media_type, author_username, media_url, detail_status, comment_status,
-                        maturity_status, mature_at, next_detail_crawl_at, next_comment_crawl_at,
+                        comment_status_reason, maturity_status, mature_at, next_detail_crawl_at, next_comment_crawl_at,
                         first_discovered_at, last_seen_at, created_at, updated_at
                     ) values (
                         %s, %s, %s, %s, %s, %s,
                         %s, %s, %s, %s, %s,
                         %s, %s, %s, %s, %s, %s,
-                        %s, %s
+                        %s, %s, %s
                     )
                     """,
                     (
@@ -297,7 +379,8 @@ def upsert_discovered_posts(
                         _clean(row.get("username")) or None,
                         stored_media_url,
                         "WAITING",
-                        "WAITING",
+                        "SKIPPED",
+                        COMMENT_COUNT_UNAVAILABLE_REASON,
                         "UNKNOWN",
                         None,
                         now,
@@ -342,7 +425,8 @@ def upsert_post_details(
             cursor.execute(
                 """
                 select first_discovered_at, published_at, comment_status,
-                       last_comment_crawled_at, next_comment_crawl_at, comment_status_reason
+                       last_comment_crawled_at, next_comment_crawl_at, comment_status_reason,
+                       target_account_id, comment_count
                 from social_contents
                 where platform = %s and external_id = %s
                 """,
@@ -355,6 +439,9 @@ def upsert_post_details(
             existing_last_comment_crawled_at = existing[3] if existing else None
             existing_next_comment_crawl_at = existing[4] if existing else None
             existing_comment_status_reason = existing[5] if existing else None
+            existing_target_account_id = existing[6] if existing else None
+            existing_comment_count = existing[7] if existing else None
+            effective_target_account_id = target_account_id or existing_target_account_id
             maturity_status = _calculate_maturity_status(effective_published_at, now)
             mature_at = _calculate_mature_at(effective_published_at)
             next_detail_crawl_at, scheduled_is_engagement_final = _schedule_next_detail_crawl(
@@ -362,21 +449,36 @@ def upsert_post_details(
                 first_discovered_at=first_discovered_at,
                 now=now,
             )
+            effective_comment_count = (
+                parsed_comment_count
+                if parsed_comment_count is not None
+                else existing_comment_count
+            )
             next_comment_crawl_at = existing_next_comment_crawl_at
-            if parsed_comment_count == 0:
-                comment_status = "DONE"
-                comment_status_reason = "no_comments"
-                next_comment_crawl_at = None
-            elif existing_last_comment_crawled_at is None and (
+            if existing_last_comment_crawled_at is None and (
                 existing_comment_status not in {"PARTIAL", "DONE"}
                 or existing_comment_status_reason == "no_comments"
             ):
-                comment_status = "WAITING"
-                comment_status_reason = None
-                next_comment_crawl_at = _calculate_next_comment_crawl_at(
-                    effective_published_at,
-                    first_discovered_at,
-                    now,
+                target_rule = (
+                    {
+                        "target_exists": True,
+                        "comments_enabled": True,
+                        "comments_crawl_mode": "ALL",
+                        "comments_min_count": 500,
+                    }
+                    if effective_comment_count == 0
+                    else _fetch_target_comment_rule(
+                        cursor,
+                        platform=platform,
+                        target_account_id=effective_target_account_id,
+                    )
+                )
+                comment_status, comment_status_reason, next_comment_crawl_at = _comment_crawl_state_for_count(
+                    comment_count=effective_comment_count,
+                    target_rule=target_rule,
+                    published_at=effective_published_at,
+                    first_discovered_at=first_discovered_at,
+                    now=now,
                 )
             else:
                 comment_status = existing_comment_status or "WAITING"
@@ -419,15 +521,21 @@ def upsert_post_details(
                     comment_status = case
                         when excluded.comment_count = 0 then 'DONE'
                         when social_contents.last_comment_crawled_at is null
-                             and coalesce(social_contents.comment_status_reason, '') = 'no_comments'
-                        then 'WAITING'
-                        else coalesce(social_contents.comment_status, 'WAITING')
+                             and (
+                                 coalesce(social_contents.comment_status, 'SKIPPED') not in ('PARTIAL', 'DONE')
+                                 or coalesce(social_contents.comment_status_reason, '') = 'no_comments'
+                             )
+                        then excluded.comment_status
+                        else coalesce(social_contents.comment_status, excluded.comment_status, 'SKIPPED')
                     end,
                     comment_status_reason = case
                         when excluded.comment_count = 0 then 'no_comments'
                         when social_contents.last_comment_crawled_at is null
-                             and coalesce(social_contents.comment_status_reason, '') = 'no_comments'
-                        then null
+                             and (
+                                 coalesce(social_contents.comment_status, 'SKIPPED') not in ('PARTIAL', 'DONE')
+                                 or coalesce(social_contents.comment_status_reason, '') = 'no_comments'
+                             )
+                        then excluded.comment_status_reason
                         else social_contents.comment_status_reason
                     end,
                     comment_no_progress_runs = case

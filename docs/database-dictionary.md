@@ -334,6 +334,8 @@ Data utama:
 - Comment progress: `comments_collected_count`, `comment_no_progress_runs`, `is_engagement_final`.
 - Maturity: `maturity_status`, `mature_at`.
 
+Catatan `comment_status`: `SKIPPED` dipakai untuk content yang belum eligible comment crawl, misalnya `comments_enabled = false`, `comment_count` belum tersedia, atau `comment_count` masih di bawah `comments_min_count`. Status ini bukan final permanen; Job 3 masih bisa mengevaluasi ulang row tersebut jika rule target berubah atau jumlah komentar sudah memenuhi syarat.
+
 Relasi:
 
 - `target_account_id` mengarah ke `social_target_accounts(id)`.
