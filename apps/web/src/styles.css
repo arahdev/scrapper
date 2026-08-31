@@ -907,6 +907,74 @@ textarea {
   outline: none;
 }
 
+.comment-analysis-cluster-group-preview {
+  display: -webkit-box;
+  margin: 0;
+  overflow: hidden;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.45;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+
+.comment-analysis-cluster-modal .ant-modal-content {
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: 24px;
+  background:
+    radial-gradient(circle at top right, color-mix(in srgb, var(--accent) 14%, transparent), transparent 34%),
+    var(--panel-solid);
+}
+
+.comment-analysis-cluster-modal-body {
+  display: grid;
+  grid-template-columns: minmax(190px, 240px) minmax(0, 1fr);
+  gap: 16px;
+  min-height: 520px;
+}
+
+.comment-analysis-cluster-modal-nav {
+  max-height: 68vh;
+  overflow-y: auto;
+  padding: 14px;
+  border: 1px solid var(--line);
+  border-radius: 18px;
+  background: var(--soft-block-bg);
+}
+
+.comment-analysis-cluster-modal-nav-item {
+  display: grid;
+  width: 100%;
+  gap: 4px;
+  padding: 10px 12px;
+  color: var(--text);
+  text-align: left;
+  border: 1px solid transparent;
+  border-radius: 14px;
+  background: transparent;
+  cursor: pointer;
+  transition:
+    border-color 160ms ease,
+    background 160ms ease,
+    transform 160ms ease;
+}
+
+.comment-analysis-cluster-modal-nav-item:hover,
+.comment-analysis-cluster-modal-nav-item:focus-visible,
+.comment-analysis-cluster-modal-nav-item.is-selected {
+  border-color: color-mix(in srgb, var(--accent) 38%, var(--line));
+  background: var(--panel-solid);
+  outline: none;
+  transform: translateX(2px);
+}
+
+.comment-analysis-cluster-modal-content {
+  min-width: 0;
+  max-height: 68vh;
+  overflow-y: auto;
+}
+
 .comment-analysis-cluster-detail {
   padding: 14px;
   border: 1px solid var(--line);
@@ -959,6 +1027,21 @@ textarea {
 
 .comment-analysis-scatter-point.is-muted {
   opacity: 0.2;
+}
+
+@media (max-width: 720px) {
+  .comment-analysis-cluster-modal-body {
+    grid-template-columns: 1fr;
+    min-height: auto;
+  }
+
+  .comment-analysis-cluster-modal-nav {
+    max-height: 220px;
+  }
+
+  .comment-analysis-cluster-modal-content {
+    max-height: none;
+  }
 }
 
 .status-note {
