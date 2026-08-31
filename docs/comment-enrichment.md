@@ -16,6 +16,8 @@ Job 3 Crawl Comment
 
 Job 3 keeps responsibility for comment crawl eligibility such as `comments_enabled`, minimum comment count, and max crawl target. It also skips rows whose `comment_text` is empty, null, or whitespace-only. Job 6 only processes existing comments with non-empty `comment_text`.
 
+For the Admin `Content Management` dashboard mapping of `Comment Crawl` and `Comment AI` labels, see `docs/content-ai-issue-data.md`, section `Kolom comment di Content Management`.
+
 ## Auto Pipeline
 
 When `PIPELINE_COMMENT_ENRICHMENT_ENABLED=true`, automatic cycles dispatch Job 6 after Job 5 succeeds:

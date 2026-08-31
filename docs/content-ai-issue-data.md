@@ -918,6 +918,72 @@ order by c.id desc
 limit 50;
 ```
 
+### Kolom comment di Content Management
+
+Admin web dashboard `Content Management` menampilkan dua kolom observability comment:
+
+```text
+Comment Crawl = comment_crawl_enabled + comment_status + comments_crawl_mode/min_count
+Comment AI    = comment_enrichment_status + analyzed_comment_count/stored_comment_count
+```
+
+Nilai `Comment Crawl` ditentukan per content dari konfigurasi target account dan metadata content saat ini:
+
+```sql
+comment_crawl_enabled =
+    target account ditemukan
+    and social_target_accounts.comments_enabled = true
+    and social_contents.comment_count > 0
+    and (
+        social_target_accounts.comments_crawl_mode <> 'MIN_COMMENT_COUNT'
+        or social_contents.comment_count >= coalesce(social_target_accounts.comments_min_count, 500)
+    )
+```
+
+Makna label UI:
+
+| Bagian UI | Sumber data | Makna |
+| --- | --- | --- |
+| `ON` / `OFF` | `comment_crawl_enabled` hasil kalkulasi backend | Apakah content ini eligible untuk comment crawl berdasarkan rule target account dan jumlah komentar. |
+| `WAITING`, `PENDING`, `DONE`, `FAILED` | `social_contents.comment_status` | Status operasional crawl comment untuk content tersebut. |
+| `ALL` | `social_target_accounts.comments_crawl_mode` | Target account diset untuk crawl comment semua content yang punya `comment_count > 0`. |
+| `Min 500` | `comments_crawl_mode = MIN_COMMENT_COUNT` dan `comments_min_count` | Content hanya eligible jika `comment_count >= comments_min_count`; default threshold `500`. |
+
+Catatan penting: `OFF` di dashboard bukan berarti Job 3 global sedang nonaktif. `OFF` berarti content tersebut tidak eligible menurut rule per target/content saat dashboard dibuka. Status global pipeline tidak disimpan sebagai flag per content.
+
+Nilai `Comment AI` dihitung dari komentar yang benar-benar tersimpan di `social_comments` dan hasil Job 6 di `social_comment_enrichments`:
+
+```sql
+stored_comment_count =
+    count(social_comments.id)
+    where comment_text is not null
+      and btrim(comment_text) <> ''
+
+analyzed_comment_count =
+    count(social_comments.id)
+    where sentiment_status = 'DONE'
+       or emotion_status = 'DONE'
+```
+
+Mapping `comment_enrichment_status`:
+
+| Status UI | Kondisi |
+| --- | --- |
+| `DISABLED` | `stored_comment_count = 0` dan `comment_crawl_enabled = false`. |
+| `NOT_CRAWLED` | `stored_comment_count = 0` dan `comment_crawl_enabled = true`. |
+| `PENDING` | Ada komentar tersimpan, tetapi belum ada yang selesai dianalisis Job 6. |
+| `PARTIAL` | Sebagian komentar tersimpan sudah selesai dianalisis Job 6. |
+| `DONE` | Semua komentar tersimpan sudah selesai dianalisis Job 6. |
+
+Contoh tampilan:
+
+```text
+Comment Crawl: OFF WAITING ALL
+Comment AI:    DISABLED 0 / 0
+```
+
+Artinya: content tidak eligible untuk crawl comment menurut rule saat ini, status crawl comment di row content masih `WAITING`, mode target account adalah `ALL`, dan belum ada komentar non-empty yang tersimpan ataupun dianalisis.
+
 ### Melihat content yang sudah jadi issue
 
 ```sql
