@@ -190,6 +190,13 @@ function commentStepColor(status: CommentEnrichmentStepStatus) {
   return "warning";
 }
 
+function renderCommentStepStatus(status: CommentEnrichmentStepStatus) {
+  if (status === "DONE") {
+    return null;
+  }
+  return <Tag color={commentStepColor(status)}>{status}</Tag>;
+}
+
 function formatNumber(value: number | null | undefined) {
   return value === null || value === undefined ? "-" : value.toLocaleString("id-ID");
 }
@@ -501,7 +508,7 @@ export default function ContentManagementPage({
         width: 150,
         render: (_, row) => (
           <Space size={4} wrap>
-            <Tag color={commentStepColor(row.sentiment_status)}>{row.sentiment_status}</Tag>
+            {renderCommentStepStatus(row.sentiment_status)}
             {row.sentiment ? <Tag>{row.sentiment}</Tag> : null}
           </Space>
         ),
@@ -512,7 +519,7 @@ export default function ContentManagementPage({
         width: 150,
         render: (_, row) => (
           <Space size={4} wrap>
-            <Tag color={commentStepColor(row.emotion_status)}>{row.emotion_status}</Tag>
+            {renderCommentStepStatus(row.emotion_status)}
             {row.emotion ? <Tag>{row.emotion}</Tag> : null}
           </Space>
         ),
@@ -522,7 +529,7 @@ export default function ContentManagementPage({
         dataIndex: "embedding_status",
         key: "embedding_status",
         width: 120,
-        render: (value: CommentEnrichmentStepStatus) => <Tag color={commentStepColor(value)}>{value}</Tag>,
+        render: (value: CommentEnrichmentStepStatus) => renderCommentStepStatus(value) ?? "-",
       },
       {
         title: "Likes",
