@@ -1,4 +1,5 @@
-import { Alert, Button, Card, Col, Drawer, Empty, Flex, Row, Skeleton, Space, Statistic, Tag, Typography } from "antd";
+import { useState } from "react";
+import { Alert, Button, Card, Col, Drawer, Empty, Flex, Row, Select, Skeleton, Space, Statistic, Tag, Typography } from "antd";
 import { MessageOutlined } from "@ant-design/icons";
 
 import type {
@@ -8,6 +9,7 @@ import type {
 } from "../../../lib/api";
 
 const { Paragraph, Text } = Typography;
+type CommentClusterColorMode = "cluster" | "sentiment" | "emotion";
 
 type CommentAnalysisDrawerProps = {
   open: boolean;
@@ -20,6 +22,12 @@ type CommentAnalysisDrawerProps = {
 };
 
 const EMOTION_COLORS = ["blue", "green", "volcano", "gold", "cyan", "magenta", "purple", "geekblue"];
+const CLUSTER_COLORS = ["#3d5afe", "#12b76a", "#f59e0b", "#ef4444", "#14b8a6", "#a855f7", "#06b6d4", "#f97316"];
+const SENTIMENT_COLORS: Record<string, string> = {
+  POSITIVE: "#12b76a",
+  NEGATIVE: "#ef4444",
+  NEUTRAL: "#7f89b0",
+};
 
 function sentimentTagColor(label: string) {
   if (label === "POSITIVE") {
@@ -55,12 +63,30 @@ function clusterPoints(points: SocialContentCommentAnalysisClusterPoint[]) {
   const spanX = maxX - minX || 1;
   const spanY = maxY - minY || 1;
 
-  return points.map((point, index) => ({
+  return points.map((point) => ({
     ...point,
-    color: `hsl(${(index * 57) % 360} 68% 48%)`,
     left: `${((point.x - minX) / spanX) * 92 + 4}%`,
     top: `${100 - (((point.y - minY) / spanY) * 92 + 4)}%`,
   }));
+}
+
+function clusterDisplayLabel(label: number) {
+  return label === -1 ? "Unclustered" : `Cluster ${label + 1}`;
+}
+
+function pointColor(
+  point: SocialContentCommentAnalysisClusterPoint,
+  mode: CommentClusterColorMode,
+  clusterColorByLabel: Map<number, string>,
+  emotionColorByLabel: Map<string, string>,
+) {
+  if (mode === "sentiment") {
+    return SENTIMENT_COLORS[point.sentiment || ""] || "#3d5afe";
+  }
+  if (mode === "emotion") {
+    return emotionColorByLabel.get(point.emotion || "") || "#3d5afe";
+  }
+  return point.cluster_label === -1 ? "#a3aed0" : clusterColorByLabel.get(point.cluster_label) || "#3d5afe";
 }
 
 function DistributionBars({
@@ -102,10 +128,22 @@ export default function CommentAnalysisDrawer({
   onClose,
   onViewAllComments,
 }: CommentAnalysisDrawerProps) {
+  const [clusterColorMode, setClusterColorMode] = useState<CommentClusterColorMode>("cluster");
   const positivePercentage = analysis ? distributionValue(analysis.sentiment_distribution, "POSITIVE") : 0;
   const negativePercentage = analysis ? distributionValue(analysis.sentiment_distribution, "NEGATIVE") : 0;
   const neutralPercentage = analysis ? distributionValue(analysis.sentiment_distribution, "NEUTRAL") : 0;
   const points = clusterPoints(analysis?.clusters ?? []);
+  const clusterColorByLabel = new Map(
+    Array.from(new Set(points.map((point) => point.cluster_label).filter((label) => label !== -1))).map((label, index) => [
+      label,
+      CLUSTER_COLORS[index % CLUSTER_COLORS.length],
+    ]),
+  );
+  const emotionColorByLabel = new Map(
+    Array.from(new Set(points.map((point) => point.emotion).filter((label): label is string => Boolean(label)))).map(
+      (label, index) => [label, CLUSTER_COLORS[(index + 2) % CLUSTER_COLORS.length]],
+    ),
+  );
 
   return (
     <Drawer
@@ -209,19 +247,47 @@ export default function CommentAnalysisDrawer({
               <Col xs={24} xl={12}>
                 <Card className="panel-card" title="Comment Clusters">
                   {points.length ? (
-                    <div className="comment-analysis-scatter">
-                      {points.map((point) => (
-                        <span
-                          aria-label={`comment cluster point ${point.id}`}
-                          className="comment-analysis-scatter-point"
-                          key={point.id}
-                          style={{ backgroundColor: point.color, left: point.left, top: point.top }}
-                          title={`${point.username || "-"}: ${point.comment_text || "-"} | ${point.sentiment || "-"} | ${
-                            point.emotion || "-"
-                          } | ${point.like_count ?? 0} likes`}
+                    <Flex vertical gap={12}>
+                      <Flex justify="space-between" align="center" gap={12} wrap>
+                        <Space size={4} wrap>
+                          <Tag>{analysis.cluster_summary.cluster_count} clusters</Tag>
+                          <Tag color="default">{analysis.cluster_summary.noise_comments} unclustered</Tag>
+                        </Space>
+                        <Select
+                          aria-label="Color comments by"
+                          value={clusterColorMode}
+                          style={{ width: 150 }}
+                          options={[
+                            { label: "Cluster", value: "cluster" },
+                            { label: "Sentiment", value: "sentiment" },
+                            { label: "Emotion", value: "emotion" },
+                          ]}
+                          onChange={setClusterColorMode}
                         />
-                      ))}
-                    </div>
+                      </Flex>
+                      <div className="comment-analysis-scatter">
+                        {points.map((point) => (
+                          <span
+                            aria-label={`comment cluster point ${point.comment_id}`}
+                            className="comment-analysis-scatter-point"
+                            key={point.comment_id}
+                            style={{
+                              backgroundColor: pointColor(
+                                point,
+                                clusterColorMode,
+                                clusterColorByLabel,
+                                emotionColorByLabel,
+                              ),
+                              left: point.left,
+                              top: point.top,
+                            }}
+                            title={`${point.username || "-"}: ${point.comment || "-"} | ${point.sentiment || "-"} | ${
+                              point.emotion || "-"
+                            } | ${point.like_count ?? 0} likes | ${clusterDisplayLabel(point.cluster_label)}`}
+                          />
+                        ))}
+                      </div>
+                    </Flex>
                   ) : (
                     <Empty description="Comment clustering belum tersedia karena cluster data belum tersedia." />
                   )}

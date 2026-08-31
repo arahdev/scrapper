@@ -377,8 +377,258 @@ def get_content_comment_analysis(
         "dominant_emotion": emotion_rows[0][0] if emotion_rows else None,
         "top_comments": [_row_to_comment_analysis_top_comment(row) for row in top_comment_rows],
         "clusters": [],
+        "cluster_summary": {},
         "comment_embeddings_available": comment_embeddings_available,
     }
+
+
+def get_comment_clustering_source_snapshot(*, content_id: int, platform: PlatformName) -> dict[str, Any]:
+    with db_connection() as connection:
+        with connection.cursor() as cursor:
+            cursor.execute(
+                """
+                with valid_embeddings as (
+                    select
+                        sc.id,
+                        sce.updated_at,
+                        cardinality(sce.embedding) as embedding_dimension
+                    from social_comments sc
+                    join social_comment_enrichments sce
+                      on sce.comment_id = sc.id
+                    where sc.content_id = %s
+                      and sc.platform = %s
+                      and sc.comment_text is not null
+                      and btrim(sc.comment_text) <> ''
+                      and sce.embedding_status = 'DONE'
+                      and sce.embedding is not null
+                      and cardinality(sce.embedding) > 0
+                )
+                select
+                    count(*)::integer,
+                    min(embedding_dimension)::integer,
+                    max(embedding_dimension)::integer,
+                    max(updated_at),
+                    md5(coalesce(
+                        string_agg(
+                            id::text || ':' ||
+                            coalesce(extract(epoch from updated_at)::text, '') || ':' ||
+                            embedding_dimension::text,
+                            ','
+                            order by id
+                        ),
+                        'empty'
+                    ))
+                from valid_embeddings
+                """,
+                (content_id, platform),
+            )
+            row = cursor.fetchone()
+
+    valid_embedding_count = int(row[0] or 0) if row else 0
+    min_dimension = int(row[1]) if row and row[1] is not None else None
+    max_dimension = int(row[2]) if row and row[2] is not None else None
+    return {
+        "valid_embedding_count": valid_embedding_count,
+        "embedding_dimension": min_dimension if min_dimension == max_dimension else None,
+        "min_embedding_dimension": min_dimension,
+        "max_embedding_dimension": max_dimension,
+        "latest_embedding_updated_at": row[3] if row else None,
+        "source_signature": row[4] if row else "empty",
+    }
+
+
+def list_comment_clustering_candidates(*, content_id: int, platform: PlatformName) -> list[dict[str, Any]]:
+    with db_connection() as connection:
+        with connection.cursor() as cursor:
+            cursor.execute(
+                """
+                select
+                    sc.id,
+                    sc.username,
+                    sc.comment_text,
+                    sc.like_count,
+                    sce.sentiment,
+                    sce.emotion,
+                    sce.embedding,
+                    sce.updated_at
+                from social_comments sc
+                join social_comment_enrichments sce
+                  on sce.comment_id = sc.id
+                where sc.content_id = %s
+                  and sc.platform = %s
+                  and sc.comment_text is not null
+                  and btrim(sc.comment_text) <> ''
+                  and sce.embedding_status = 'DONE'
+                  and sce.embedding is not null
+                  and cardinality(sce.embedding) > 0
+                order by sc.id
+                """,
+                (content_id, platform),
+            )
+            rows = cursor.fetchall()
+
+    return [_row_to_comment_clustering_candidate(row) for row in rows]
+
+
+def get_cached_comment_cluster_result(
+    *,
+    content_id: int,
+    platform: PlatformName,
+    clustering_version: str,
+    source_signature: str,
+) -> dict[str, Any] | None:
+    with db_connection() as connection:
+        with connection.cursor() as cursor:
+            cursor.execute(
+                """
+                select
+                    id,
+                    cluster_count,
+                    clustered_comments,
+                    noise_comments,
+                    valid_embedding_count,
+                    embedding_dimension
+                from social_comment_cluster_runs
+                where content_id = %s
+                  and platform = %s
+                  and clustering_version = %s
+                  and source_signature = %s
+                  and status = 'SUCCEEDED'
+                order by updated_at desc, id desc
+                limit 1
+                """,
+                (content_id, platform, clustering_version, source_signature),
+            )
+            run_row = cursor.fetchone()
+            if run_row is None:
+                return None
+
+            cursor.execute(
+                """
+                select
+                    p.comment_id,
+                    sc.username,
+                    sc.comment_text,
+                    sc.like_count,
+                    sce.sentiment,
+                    sce.emotion,
+                    p.cluster_label,
+                    p.x,
+                    p.y
+                from social_comment_cluster_points p
+                join social_comments sc
+                  on sc.id = p.comment_id
+                left join social_comment_enrichments sce
+                  on sce.comment_id = sc.id
+                where p.run_id = %s
+                order by p.cluster_label, p.comment_id
+                """,
+                (int(run_row[0]),),
+            )
+            point_rows = cursor.fetchall()
+
+    return {
+        "cluster_summary": {
+            "cluster_count": int(run_row[1] or 0),
+            "clustered_comments": int(run_row[2] or 0),
+            "noise_comments": int(run_row[3] or 0),
+        },
+        "valid_embedding_count": int(run_row[4] or 0),
+        "embedding_dimension": int(run_row[5]) if run_row[5] is not None else None,
+        "clusters": [_row_to_comment_cluster_point(row) for row in point_rows],
+    }
+
+
+def save_comment_cluster_result(
+    *,
+    content_id: int,
+    platform: PlatformName,
+    clustering_version: str,
+    source_signature: str,
+    valid_embedding_count: int,
+    embedding_dimension: int | None,
+    cluster_summary: dict[str, int],
+    points: list[dict[str, Any]],
+) -> None:
+    with db_connection() as connection:
+        with connection.cursor() as cursor:
+            cursor.execute(
+                """
+                insert into social_comment_cluster_runs (
+                    content_id,
+                    platform,
+                    clustering_version,
+                    source_signature,
+                    valid_embedding_count,
+                    embedding_dimension,
+                    cluster_count,
+                    clustered_comments,
+                    noise_comments,
+                    status,
+                    error_message,
+                    created_at,
+                    updated_at
+                )
+                values (%s, %s, %s, %s, %s, %s, %s, %s, %s, 'SUCCEEDED', null, now(), now())
+                on conflict (content_id, clustering_version, source_signature)
+                do update set
+                    platform = excluded.platform,
+                    valid_embedding_count = excluded.valid_embedding_count,
+                    embedding_dimension = excluded.embedding_dimension,
+                    cluster_count = excluded.cluster_count,
+                    clustered_comments = excluded.clustered_comments,
+                    noise_comments = excluded.noise_comments,
+                    status = 'SUCCEEDED',
+                    error_message = null,
+                    updated_at = now()
+                returning id
+                """,
+                (
+                    content_id,
+                    platform,
+                    clustering_version,
+                    source_signature,
+                    valid_embedding_count,
+                    embedding_dimension,
+                    int(cluster_summary.get("cluster_count", 0)),
+                    int(cluster_summary.get("clustered_comments", 0)),
+                    int(cluster_summary.get("noise_comments", 0)),
+                ),
+            )
+            run_id = int(cursor.fetchone()[0])
+            cursor.execute("delete from social_comment_cluster_points where run_id = %s", (run_id,))
+            if points:
+                cursor.executemany(
+                    """
+                    insert into social_comment_cluster_points (
+                        run_id,
+                        content_id,
+                        comment_id,
+                        cluster_label,
+                        x,
+                        y,
+                        created_at
+                    )
+                    values (%s, %s, %s, %s, %s, %s, now())
+                    on conflict (run_id, comment_id)
+                    do update set
+                        cluster_label = excluded.cluster_label,
+                        x = excluded.x,
+                        y = excluded.y
+                    """,
+                    [
+                        (
+                            run_id,
+                            content_id,
+                            int(point["comment_id"]),
+                            int(point["cluster_label"]),
+                            float(point["x"]),
+                            float(point["y"]),
+                        )
+                        for point in points
+                    ],
+                )
+        connection.commit()
 
 
 def _base_from_sql(*, include_comment_metrics: bool = False) -> str:
@@ -675,4 +925,31 @@ def _row_to_comment_analysis_top_comment(row: tuple[Any, ...]) -> dict[str, Any]
         "like_count": row[3],
         "sentiment": row[4],
         "emotion": row[5],
+    }
+
+
+def _row_to_comment_clustering_candidate(row: tuple[Any, ...]) -> dict[str, Any]:
+    return {
+        "comment_id": int(row[0]),
+        "username": row[1],
+        "comment": row[2],
+        "like_count": row[3],
+        "sentiment": row[4],
+        "emotion": row[5],
+        "embedding": row[6],
+        "embedding_updated_at": row[7],
+    }
+
+
+def _row_to_comment_cluster_point(row: tuple[Any, ...]) -> dict[str, Any]:
+    return {
+        "comment_id": int(row[0]),
+        "username": row[1],
+        "comment": row[2],
+        "like_count": row[3],
+        "sentiment": row[4],
+        "emotion": row[5],
+        "cluster_label": int(row[6]),
+        "x": float(row[7]),
+        "y": float(row[8]),
     }

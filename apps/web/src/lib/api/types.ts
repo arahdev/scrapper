@@ -1022,15 +1022,21 @@ export type SocialContentCommentAnalysisTopComment = {
 };
 
 export type SocialContentCommentAnalysisClusterPoint = {
-  id: number;
+  comment_id: number;
   username: string | null;
-  comment_text: string | null;
+  comment: string | null;
   like_count: number | null;
   sentiment: string | null;
   emotion: string | null;
-  cluster: string | null;
+  cluster_label: number;
   x: number;
   y: number;
+};
+
+export type SocialContentCommentAnalysisClusterSummary = {
+  cluster_count: number;
+  clustered_comments: number;
+  noise_comments: number;
 };
 
 export type SocialContentCommentAnalysis = {
@@ -1041,6 +1047,7 @@ export type SocialContentCommentAnalysis = {
   dominant_emotion: string | null;
   top_comments: SocialContentCommentAnalysisTopComment[];
   clusters: SocialContentCommentAnalysisClusterPoint[];
+  cluster_summary: SocialContentCommentAnalysisClusterSummary;
   comment_embeddings_available: boolean;
 };
 

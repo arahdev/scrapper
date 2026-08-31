@@ -1,10 +1,25 @@
 from __future__ import annotations
 
+import logging
+import time
+from typing import Any
+
+from app.features.content_management.comment_clustering import (
+    COMMENT_CLUSTERING_VERSION,
+    MIN_VALID_COMMENT_EMBEDDINGS,
+    CommentClusteringError,
+    build_comment_cluster_result,
+    build_empty_comment_cluster_result,
+)
 from app.features.content_management.repository import (
     get_classified_social_content_detail,
+    get_cached_comment_cluster_result,
+    get_comment_clustering_source_snapshot,
     get_content_comment_analysis,
+    list_comment_clustering_candidates,
     list_content_comments,
     list_classified_social_contents,
+    save_comment_cluster_result,
 )
 from app.features.content_management.schemas import (
     SocialContentCommentAnalysisResponse,
@@ -13,6 +28,8 @@ from app.features.content_management.schemas import (
     SocialContentManagementFilters,
     SocialContentManagementListResponse,
 )
+
+logger = logging.getLogger(__name__)
 
 
 def list_social_contents(
@@ -73,9 +90,82 @@ def get_social_content_comment_analysis(
     filters: SocialContentManagementFilters,
 ) -> SocialContentCommentAnalysisResponse:
     get_classified_social_content_detail(content_id=content_id, platform=filters.platform)
-    return SocialContentCommentAnalysisResponse(
-        **get_content_comment_analysis(
-            content_id=content_id,
-            platform=filters.platform,
-        )
+    started_at = time.monotonic()
+    analysis = get_content_comment_analysis(
+        content_id=content_id,
+        platform=filters.platform,
     )
+    cluster_result = _comment_cluster_result_for_analysis(content_id=content_id, platform=filters.platform)
+    analysis["clusters"] = cluster_result["clusters"]
+    analysis["cluster_summary"] = cluster_result["cluster_summary"]
+    logger.warning(
+        "Comment analysis loaded: content_id=%s platform=%s total_comments=%s valid_embeddings=%s embedding_dimension=%s cluster_count=%s clustered_comments=%s noise_comments=%s duration_ms=%s",
+        content_id,
+        filters.platform,
+        analysis["total_comments"],
+        cluster_result["valid_embedding_count"],
+        cluster_result["embedding_dimension"],
+        cluster_result["cluster_summary"]["cluster_count"],
+        cluster_result["cluster_summary"]["clustered_comments"],
+        cluster_result["cluster_summary"]["noise_comments"],
+        round((time.monotonic() - started_at) * 1000),
+    )
+    return SocialContentCommentAnalysisResponse(
+        **analysis
+    )
+
+
+def _comment_cluster_result_for_analysis(*, content_id: int, platform: str) -> dict[str, Any]:
+    snapshot = get_comment_clustering_source_snapshot(content_id=content_id, platform=platform)
+    cached = get_cached_comment_cluster_result(
+        content_id=content_id,
+        platform=platform,
+        clustering_version=COMMENT_CLUSTERING_VERSION,
+        source_signature=snapshot["source_signature"],
+    )
+    if cached is not None:
+        return cached
+
+    if int(snapshot["valid_embedding_count"]) < MIN_VALID_COMMENT_EMBEDDINGS:
+        empty_result = build_empty_comment_cluster_result()
+        empty_result["valid_embedding_count"] = int(snapshot["valid_embedding_count"])
+        empty_result["embedding_dimension"] = snapshot["embedding_dimension"]
+        save_comment_cluster_result(
+            content_id=content_id,
+            platform=platform,
+            clustering_version=COMMENT_CLUSTERING_VERSION,
+            source_signature=snapshot["source_signature"],
+            valid_embedding_count=empty_result["valid_embedding_count"],
+            embedding_dimension=empty_result["embedding_dimension"],
+            cluster_summary=empty_result["cluster_summary"],
+            points=[],
+        )
+        return empty_result
+
+    candidates = list_comment_clustering_candidates(content_id=content_id, platform=platform)
+    try:
+        result = build_comment_cluster_result(candidates)
+    except CommentClusteringError:
+        logger.exception(
+            "Comment clustering failed: content_id=%s platform=%s valid_embedding_count=%s source_signature=%s",
+            content_id,
+            platform,
+            snapshot["valid_embedding_count"],
+            snapshot["source_signature"],
+        )
+        failed_result = build_empty_comment_cluster_result()
+        failed_result["valid_embedding_count"] = int(snapshot["valid_embedding_count"])
+        failed_result["embedding_dimension"] = snapshot["embedding_dimension"]
+        return failed_result
+
+    save_comment_cluster_result(
+        content_id=content_id,
+        platform=platform,
+        clustering_version=COMMENT_CLUSTERING_VERSION,
+        source_signature=snapshot["source_signature"],
+        valid_embedding_count=result["valid_embedding_count"],
+        embedding_dimension=result["embedding_dimension"],
+        cluster_summary=result["cluster_summary"],
+        points=result["clusters"],
+    )
+    return result

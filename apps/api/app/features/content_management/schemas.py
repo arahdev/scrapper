@@ -147,15 +147,21 @@ class SocialContentCommentAnalysisTopComment(BaseModel):
 
 
 class SocialContentCommentAnalysisClusterPoint(BaseModel):
-    id: int
+    comment_id: int
     username: str | None = None
-    comment_text: str | None = None
+    comment: str | None = None
     like_count: int | None = None
     sentiment: str | None = None
     emotion: str | None = None
-    cluster: str | None = None
+    cluster_label: int
     x: float
     y: float
+
+
+class SocialContentCommentAnalysisClusterSummary(BaseModel):
+    cluster_count: int = 0
+    clustered_comments: int = 0
+    noise_comments: int = 0
 
 
 class SocialContentCommentAnalysisResponse(BaseModel):
@@ -166,4 +172,7 @@ class SocialContentCommentAnalysisResponse(BaseModel):
     dominant_emotion: str | None = None
     top_comments: list[SocialContentCommentAnalysisTopComment]
     clusters: list[SocialContentCommentAnalysisClusterPoint] = Field(default_factory=list)
+    cluster_summary: SocialContentCommentAnalysisClusterSummary = Field(
+        default_factory=SocialContentCommentAnalysisClusterSummary
+    )
     comment_embeddings_available: bool = False
