@@ -217,7 +217,12 @@ export type GeoPointsResponse = {
   limit: number;
 };
 
-export type GeoContentItem = SocialContentManagementItem & {
+export type GeoContentItem = {
+  id: number;
+  platform: PlatformName;
+  author_username: string | null;
+  caption: string | null;
+  published_at: string | null;
   content_url: string;
   content_type: string | null;
   media_type: string | null;
@@ -227,6 +232,17 @@ export type GeoContentItem = SocialContentManagementItem & {
   share_count: number | null;
   view_count: number | null;
   repost_count: number | null;
+  primary_topic: string | null;
+  subtopic: string | null;
+  main_entity: string | null;
+  main_event: string | null;
+  event_date: string | null;
+  enrichment_status: SocialContentEnrichmentStatus;
+  issue_id: number | null;
+  issue_name: string | null;
+  issue_scope: string | null;
+  issue_status: string | null;
+  issue_assignment_status: string | null;
   geo_status: GeoRegionalStatus;
 };
 
