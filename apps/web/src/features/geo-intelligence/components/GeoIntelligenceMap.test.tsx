@@ -8,6 +8,8 @@ import GeoIntelligenceMap from "./GeoIntelligenceMap";
 const leafletMock = vi.hoisted(() => {
   const handlers: Record<string, () => void> = {};
   const fakeMap = {
+    fitBounds: vi.fn(),
+    flyTo: vi.fn(),
     getBounds: vi.fn(() => ({
       getNorth: () => -5,
       getSouth: () => -7,
@@ -50,6 +52,7 @@ vi.mock("react-leaflet", () => ({
   ),
   Popup: ({ children }: { children: React.ReactNode }) => <div data-testid="popup">{children}</div>,
   Tooltip: ({ children }: { children: React.ReactNode }) => <div data-testid="tooltip">{children}</div>,
+  useMap: () => leafletMock.fakeMap,
   useMapEvents: (handlers: Record<string, () => void>) => {
     leafletMock.handlers.moveend = handlers.moveend;
     leafletMock.handlers.zoomend = handlers.zoomend;
@@ -87,10 +90,12 @@ const point: GeoPointItem = {
 
 describe("GeoIntelligenceMap", () => {
   beforeEach(() => {
+    leafletMock.fakeMap.fitBounds.mockClear();
+    leafletMock.fakeMap.flyTo.mockClear();
     leafletMock.fakeMap.getZoom.mockReturnValue(8);
   });
 
-  it("renders region bubbles and detail points when zoom is close enough", async () => {
+  it("renders region bubbles and detail points", async () => {
     const onViewportChange = vi.fn();
 
     render(
@@ -134,7 +139,7 @@ describe("GeoIntelligenceMap", () => {
       <GeoIntelligenceMap regions={[region]} points={[]} level="province" pointsLoading />,
     );
 
-    expect(screen.getByText("Memuat titik detail...")).toBeInTheDocument();
+    expect(screen.getByText("Memuat titik lokasi content...")).toBeInTheDocument();
 
     rerender(
       <GeoIntelligenceMap
@@ -146,6 +151,22 @@ describe("GeoIntelligenceMap", () => {
     );
 
     expect(screen.getByText("Gagal mengambil titik geo intelligence.")).toBeInTheDocument();
+  });
+
+  it("moves the viewport to the selected focus region", async () => {
+    render(
+      <GeoIntelligenceMap
+        focusRegion={{ ...region, boundary_geojson: null }}
+        focusRegionLevel="regency"
+        regions={[region]}
+        points={[]}
+        level="district"
+      />,
+    );
+
+    await waitFor(() => {
+      expect(leafletMock.fakeMap.flyTo).toHaveBeenCalledWith([-6.9, 107.6], 10, { duration: 0.8 });
+    });
   });
 
   it("notifies selected regions from boundary and bubble clicks", () => {

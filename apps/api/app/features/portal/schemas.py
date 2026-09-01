@@ -49,6 +49,8 @@ class PortalUnavailableMetric(BaseModel):
 class PortalGrowthMetric(PortalUnavailableMetric):
     issue_id: int | None = None
     region_code: str | None = None
+    region_name: str | None = None
+    parent_code: str | None = None
     current_value: int | float | None = None
     previous_value: int | float | None = None
     absolute_growth: int | float | None = None
@@ -316,6 +318,9 @@ class PortalGeoRegionIssuesResponse(BaseModel):
     region_code: str
     items: list[PortalIssueListItem]
     total_items: int
+    page: int = 1
+    page_size: int = 20
+    total_pages: int = 0
 
 
 class PortalGeoGrowthResponse(BaseModel):

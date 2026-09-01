@@ -84,8 +84,8 @@ def get_fastest_growing_region(
     filters: GeoAnalyticsFilters,
     level: str,
 ) -> GeoGrowthMetric | None:
-    items = list_region_growth(filters=filters, level=level, limit=1)
-    return items[0] if items else None
+    items = list_region_growth(filters=filters, level=level, limit=MAX_REGION_GROWTH_LIMIT)
+    return next((item for item in items if item.available and (item.absolute_growth or 0) > 0), None)
 
 
 def get_top_issue_by_region(
@@ -108,21 +108,25 @@ def list_region_issues(
     filters: GeoAnalyticsFilters,
     level: str,
     region_code: str,
-    limit: int,
+    page: int,
+    page_size: int,
     assignment_version: str | None = None,
-) -> list[dict[str, Any]]:
+) -> dict[str, Any]:
     clean_region_code = region_code.strip()
     if not clean_region_code:
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
             detail="region_code wajib diisi.",
         )
+    safe_page = max(int(page), 1)
+    safe_page_size = min(max(int(page_size), 1), 100)
     return repository.list_geo_region_issues(
         filters=filters,
         level=level,
         region_code=clean_region_code,
         assignment_version=assignment_version or settings.issue_detection_assignment_version,
-        limit=min(max(int(limit), 1), 100),
+        page=safe_page,
+        page_size=safe_page_size,
     )
 
 
@@ -151,8 +155,9 @@ def empty_growth_metric(
 ) -> GeoGrowthMetric:
     period = _resolve_period(filters or GeoAnalyticsFilters())
     return GeoGrowthMetric(
-        available=True,
-        status="available",
+        available=False,
+        status="unavailable",
+        reason="Growth data unavailable",
         region_code=region_code,
         region_name=region_name,
         parent_code=parent_code,
@@ -190,9 +195,11 @@ def _growth_metric(*, row: dict[str, Any], period: dict[str, datetime]) -> GeoGr
     previous_value = int(row.get("previous_value") or 0)
     absolute_growth = current_value - previous_value
     growth_percent = _growth_percent(current_value, previous_value)
+    available = previous_value > 0
     return GeoGrowthMetric(
-        available=True,
-        status="available",
+        available=available,
+        status="available" if available else "unavailable",
+        reason=None if available else "Growth data unavailable",
         region_code=str(row["region_code"]),
         region_name=row.get("region_name"),
         parent_code=row.get("parent_code"),
@@ -213,17 +220,17 @@ def _growth_metric(*, row: dict[str, Any], period: dict[str, datetime]) -> GeoGr
     )
 
 
-def _growth_percent(current_value: int, previous_value: int) -> float:
+def _growth_percent(current_value: int, previous_value: int) -> float | None:
     if previous_value == 0:
-        return 100.0 if current_value > 0 else 0.0
+        return None
     return round(((current_value - previous_value) / previous_value) * 100, 1)
 
 
-def _fast_growth_signal(*, current_value: int, previous_value: int, growth_percent: float) -> str | None:
+def _fast_growth_signal(*, current_value: int, previous_value: int, growth_percent: float | None) -> str | None:
     if current_value < FAST_GROWTH_MIN_CURRENT:
         return None
-    if previous_value == 0 and current_value > 0:
-        return "FAST_GROWING_REGION"
+    if previous_value <= 0 or growth_percent is None:
+        return None
     if growth_percent >= FAST_GROWTH_PERCENT:
         return "FAST_GROWING_REGION"
     return None

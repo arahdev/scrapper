@@ -56,7 +56,12 @@ import {
   listManagedSocialContents,
 } from "@/lib/api/content-management";
 import { getAnalyticsSources, getPortalTopicDetail, getPortalTopics, type AnalyticsQuery } from "@/lib/api/analytics";
-import { getGeoIntelligencePoints } from "@/lib/api/geo-intelligence";
+import {
+  getGeoIntelligenceContents,
+  getGeoIntelligencePoints,
+  getGeoIntelligenceRegions,
+  getGeoIntelligenceRegionIssues,
+} from "@/lib/api/geo-intelligence";
 import {
   getSocialIssueAudience,
   getSocialIssueCommentWordCloudSvg,
@@ -69,6 +74,8 @@ import { LEAFLET_TILE_ATTRIBUTION, LEAFLET_TILE_URL } from "@/lib/map-config";
 import type {
   AnalyticsOverview,
   ConversationListItem,
+  GeoContentsResponse,
+  GeoRegionIssuesResponse,
   GeoPointItem,
   GeoRegionItem,
   GeoRegionLevel,
@@ -97,10 +104,7 @@ import { lineOption } from "../charts/options";
 import { type VolumeMetric, volumeMetricColors } from "../constants";
 import { formatLabel } from "../formatters";
 import type { usePortalIntelligence } from "../hooks/usePortalIntelligence";
-import PortalGeoIntelligenceMap, {
-  DETAIL_ZOOM_THRESHOLD,
-  type GeoMapViewport,
-} from "./PortalGeoIntelligenceMap";
+import PortalGeoIntelligenceMap, { type GeoMapViewport } from "./PortalGeoIntelligenceMap";
 import {
   buildIssueImportanceSummary,
   buildDateWindow,
@@ -116,7 +120,6 @@ import {
   issueLocation,
   lifecycleLabel,
   lifecycleTone,
-  matchIssuesForRegion,
   newestIssueTimestamp,
   sectionFromPath,
   timeAgo,
@@ -124,9 +127,15 @@ import {
 import { ConversationsPage } from "./ConversationsPage";
 
 type PortalData = ReturnType<typeof usePortalIntelligence>;
-type OpenableContent = HighEngagementContentItem | SocialContentManagementItem | SocialIssueContentItem | ConversationListItem;
+type OpenableContent =
+  | HighEngagementContentItem
+  | SocialContentManagementItem
+  | SocialIssueContentItem
+  | ConversationListItem
+  | { id: number; platform: string };
 type ContentDrawerTab = "overview" | "comments" | "conversation";
 type IssueDrawerTab = "overview" | "audience" | "geographic";
+type RegionInsightTab = "issues" | "contents";
 type IssueTrendMode = "share" | "volume";
 type CommentClusterColorMode = "cluster" | "sentiment" | "emotion";
 
@@ -154,16 +163,20 @@ const COMMENT_SCATTER_EMOTION_COLORS: Record<string, string> = {
 
 export function AnalyticsContent({
   activePath,
+  geoFocusRegion,
   geoRegionLevel,
   navigate,
+  onGeoFocusRegionChange,
   onGeoRegionLevelChange,
   overview,
   portalData,
   query,
 }: {
   activePath: string;
+  geoFocusRegion: GeoRegionItem | null;
   geoRegionLevel: GeoRegionLevel;
   navigate: (path: string, options?: { replace?: boolean }) => void;
+  onGeoFocusRegionChange: (region: GeoRegionItem | null) => void;
   onGeoRegionLevelChange: (level: GeoRegionLevel) => void;
   overview: AnalyticsOverview;
   portalData: PortalData;
@@ -213,9 +226,13 @@ export function AnalyticsContent({
 
       {section === "geographic" ? (
         <GeographicPage
-          issues={portalData.issues}
+          geoFocusRegion={geoFocusRegion}
           geoRegionLevel={geoRegionLevel}
-          onOpenIssue={openIssue}
+          onGeoFocusRegionChange={(region) => {
+            setSelectedRegion(null);
+            onGeoFocusRegionChange(region);
+          }}
+          onOpenContent={openContent}
           onOpenRegion={setSelectedRegion}
           onRegionLevelChange={handleGeoRegionLevelChange}
           portalData={portalData}
@@ -235,10 +252,13 @@ export function AnalyticsContent({
       />
       <ContentDrawer content={selectedContent} onClose={() => setSelectedContent(null)} />
       <RegionInsightDrawer
-        issues={portalData.issues}
+        geoRegionLevel={section === "geographic" ? geoRegionLevel : "province"}
         onClose={() => setSelectedRegion(null)}
+        onOpenContent={openContent}
         onOpenIssue={openIssue}
         open={Boolean(selectedRegion)}
+        platform={portalData.platform}
+        query={query}
         region={selectedRegion}
       />
       <SourceDetailDrawer
@@ -1145,6 +1165,52 @@ const overviewDateFilters = [
   { label: "30 Days", value: "30" },
 ] as const;
 
+function dateRangeLabel(dateRange: string) {
+  if (dateRange === "1") {
+    return "Today";
+  }
+  if (dateRange === "30") {
+    return "Last 30 days";
+  }
+  return "Last 7 days";
+}
+
+function geoRegionLevelLabel(level: GeoRegionLevel) {
+  if (level === "province") {
+    return "Province";
+  }
+  if (level === "regency") {
+    return "Regency";
+  }
+  if (level === "district") {
+    return "District";
+  }
+  return "Village";
+}
+
+function geoFocusLevel(level: GeoRegionLevel): GeoRegionLevel | null {
+  if (level === "regency") {
+    return "province";
+  }
+  if (level === "district") {
+    return "regency";
+  }
+  if (level === "village") {
+    return "district";
+  }
+  return null;
+}
+
+function geoFocusPlaceholder(level: GeoRegionLevel) {
+  if (level === "regency") {
+    return "Search province";
+  }
+  if (level === "district") {
+    return "Search regency/city";
+  }
+  return "Search district";
+}
+
 function IssuesPage({
   onOpenIssue,
   portalData,
@@ -1355,18 +1421,20 @@ function isSameViewport(current: GeoMapViewport | null, next: GeoMapViewport) {
 }
 
 function GeographicPage({
+  geoFocusRegion,
   geoRegionLevel,
-  issues,
-  onOpenIssue,
+  onGeoFocusRegionChange,
+  onOpenContent,
   onOpenRegion,
   onRegionLevelChange,
   portalData,
   query,
   selectedRegion,
 }: {
+  geoFocusRegion: GeoRegionItem | null;
   geoRegionLevel: GeoRegionLevel;
-  issues: SocialIssueListItem[];
-  onOpenIssue: (issue: SocialIssueListItem) => void;
+  onGeoFocusRegionChange: (region: GeoRegionItem | null) => void;
+  onOpenContent: (content: OpenableContent) => void;
   onOpenRegion: (region: GeoRegionItem) => void;
   onRegionLevelChange: (level: GeoRegionLevel) => void;
   portalData: PortalData;
@@ -1377,16 +1445,87 @@ function GeographicPage({
   const [mapViewport, setMapViewport] = useState<GeoMapViewport | null>(null);
   const [isPointsLoading, setIsPointsLoading] = useState(false);
   const [pointsError, setPointsError] = useState<string | null>(null);
+  const [focusSearch, setFocusSearch] = useState("");
+  const [focusOptions, setFocusOptions] = useState<GeoRegionItem[]>([]);
+  const [focusLoading, setFocusLoading] = useState(false);
   const topRegion = portalData.geoSummary?.top_province ?? portalData.geoRegions[0] ?? null;
-  const fastestRegion = portalData.geoRegions[0] ?? null;
+  const fastestGrowth = portalData.geoSummary?.fastest_growing_region ?? null;
+  const fastestGrowthAvailable = Boolean(fastestGrowth?.available && fastestGrowth.region_name);
   const dateWindow = useMemo(() => buildDateWindow(query), [query.dateRange]);
+  const activeRangeLabel = dateRangeLabel(query.dateRange);
+  const scopedIssue = query.issueId ? portalData.issues.find((issue) => issue.id === query.issueId) ?? null : null;
+  const geoScopeLabel = query.issueId ? `Issue: ${scopedIssue?.issue_name ?? `#${query.issueId}`}` : "All issues";
+  const focusLevel = geoFocusLevel(geoRegionLevel);
+  const focusSelectOptions = useMemo(() => {
+    const byCode = new Map<string, GeoRegionItem>();
+    if (geoFocusRegion) {
+      byCode.set(geoFocusRegion.region_code, geoFocusRegion);
+    }
+    focusOptions.forEach((region) => byCode.set(region.region_code, region));
+    return Array.from(byCode.values());
+  }, [focusOptions, geoFocusRegion]);
   const handleViewportChange = useCallback((viewport: GeoMapViewport) => {
     const nextViewport = normalizeViewport(viewport);
     setMapViewport((current) => (isSameViewport(current, nextViewport) ? current : nextViewport));
   }, []);
 
   useEffect(() => {
-    if (!mapViewport || mapViewport.zoom < DETAIL_ZOOM_THRESHOLD) {
+    setFocusSearch("");
+    setFocusOptions([]);
+    setFocusLoading(false);
+  }, [focusLevel]);
+
+  useEffect(() => {
+    setPoints([]);
+    setPointsError(null);
+  }, [geoFocusRegion?.region_code]);
+
+  useEffect(() => {
+    const normalizedSearch = focusSearch.trim();
+    if (!focusLevel || normalizedSearch.length < 2) {
+      setFocusOptions([]);
+      setFocusLoading(false);
+      return;
+    }
+
+    let cancelled = false;
+    setFocusLoading(true);
+    const timer = window.setTimeout(() => {
+      getGeoIntelligenceRegions({
+        end_date: dateWindow.dateTo,
+        issue_id: query.issueId ?? null,
+        level: focusLevel,
+        limit: 20,
+        platform: portalData.platform,
+        primary_topic: query.topic || null,
+        search: normalizedSearch,
+        start_date: dateWindow.dateFrom,
+      })
+        .then((response) => {
+          if (!cancelled) {
+            setFocusOptions(response.items);
+          }
+        })
+        .catch(() => {
+          if (!cancelled) {
+            setFocusOptions([]);
+          }
+        })
+        .finally(() => {
+          if (!cancelled) {
+            setFocusLoading(false);
+          }
+        });
+    }, 250);
+
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [dateWindow.dateFrom, dateWindow.dateTo, focusLevel, focusSearch, portalData.platform, query.issueId, query.topic]);
+
+  useEffect(() => {
+    if (!mapViewport) {
       setPoints([]);
       setPointsError(null);
       setIsPointsLoading(false);
@@ -1396,10 +1535,12 @@ function GeographicPage({
     let cancelled = false;
     setIsPointsLoading(true);
     setPointsError(null);
+    setPoints([]);
 
     void getGeoIntelligencePoints({
       east: mapViewport.east,
       end_date: dateWindow.dateTo,
+      issue_id: query.issueId ?? null,
       limit: 500,
       north: mapViewport.north,
       platform: portalData.platform,
@@ -1428,7 +1569,7 @@ function GeographicPage({
     return () => {
       cancelled = true;
     };
-  }, [dateWindow.dateFrom, dateWindow.dateTo, mapViewport, portalData.platform, query.topic]);
+  }, [dateWindow.dateFrom, dateWindow.dateTo, mapViewport, portalData.platform, query.issueId, query.topic]);
 
   return (
     <div className="si-page-stack">
@@ -1437,7 +1578,7 @@ function GeographicPage({
           <div>
             <Typography.Title level={3}>Geographic Intelligence</Typography.Title>
             <Typography.Text type="secondary">
-              Data through {formatTimeOnly(new Date().toISOString())}. Default view is all issues unless an issue is selected.
+              Data through {formatTimeOnly(new Date().toISOString())} · {activeRangeLabel} · {geoScopeLabel}
             </Typography.Text>
           </div>
         </Flex>
@@ -1445,16 +1586,42 @@ function GeographicPage({
 
       <Row gutter={[14, 14]}>
         <Col xs={24} sm={12} xl={6}>
-          <PortalKpiCard icon={<GlobalOutlined />} label="Regions Detected" value={formatNumber(portalData.geoSummary?.region_count ?? 0)} note="Province hierarchy" />
+          <PortalKpiCard
+            icon={<GlobalOutlined />}
+            label="Regions Detected"
+            value={portalData.loading ? "Loading" : formatNumber(portalData.geoSummary?.region_count ?? 0)}
+            note={`${geoRegionLevelLabel(geoRegionLevel)} hierarchy · ${activeRangeLabel}`}
+          />
         </Col>
         <Col xs={24} sm={12} xl={6}>
-          <PortalKpiCard icon={<FileTextOutlined />} label="Geo-linked Contents" value={formatCompact(portalData.geoSummary?.total_geocoded_content ?? 0)} note="Matched or partial matched geography." />
+          <PortalKpiCard
+            icon={<FileTextOutlined />}
+            label="Geo-linked Contents"
+            value={portalData.loading ? "Loading" : formatCompact(portalData.geoSummary?.total_geocoded_content ?? 0)}
+            note={`Matched or partial matched · ${activeRangeLabel}`}
+          />
         </Col>
         <Col xs={24} sm={12} xl={6}>
-          <PortalKpiCard icon={<EnvironmentOutlined />} label="Top Province" value={topRegion?.region_name ?? "-"} note={topRegion ? `${formatCompact(topRegion.content_count)} contents` : "No region data."} />
+          <PortalKpiCard
+            icon={<EnvironmentOutlined />}
+            label="Top Province"
+            value={portalData.loading ? "Loading" : topRegion?.region_name ?? "-"}
+            note={topRegion ? `${formatCompact(topRegion.content_count)} contents · ${activeRangeLabel}` : "No region data."}
+          />
         </Col>
         <Col xs={24} sm={12} xl={6}>
-          <PortalKpiCard icon={<LineChartOutlined />} label="Fastest Growing Region" value={fastestRegion?.region_name ?? "-"} note={growthUnavailableLabel()} />
+          <PortalKpiCard
+            icon={<LineChartOutlined />}
+            label="Fastest Growing Region"
+            value={portalData.loading ? "Loading" : fastestGrowthAvailable ? fastestGrowth?.region_name ?? "-" : "-"}
+            note={
+              fastestGrowthAvailable
+                ? `${formatCompact(fastestGrowth?.current_value)} vs ${formatCompact(fastestGrowth?.previous_value)} · ${formatPercent(
+                    fastestGrowth?.growth_percent,
+                  )}`
+                : growthUnavailableLabel()
+            }
+          />
         </Col>
       </Row>
 
@@ -1476,13 +1643,46 @@ function GeographicPage({
                     { label: "Village", value: "village" },
                   ]}
                 />
-                <Tag>{isPointsLoading ? "loading detail points" : `${formatNumber(points.length)} viewport points`}</Tag>
+                {focusLevel ? (
+                  <Select
+                    allowClear
+                    className="portal-geo-focus-select"
+                    filterOption={false}
+                    loading={focusLoading}
+                    notFoundContent={
+                      focusLoading
+                        ? "Loading..."
+                        : focusSearch.trim().length < 2
+                          ? "Type at least 2 characters"
+                          : "No area found"
+                    }
+                    optionFilterProp="label"
+                    options={focusSelectOptions.map((region) => ({
+                      label: region.region_name,
+                      value: region.region_code,
+                    }))}
+                    placeholder={geoFocusPlaceholder(geoRegionLevel)}
+                    showSearch
+                    size="small"
+                    value={geoFocusRegion?.region_code}
+                    onChange={(regionCode) => {
+                      const selectedFocus = focusSelectOptions.find((region) => region.region_code === regionCode) ?? null;
+                      onGeoFocusRegionChange(selectedFocus);
+                    }}
+                    onClear={() => onGeoFocusRegionChange(null)}
+                    onSearch={setFocusSearch}
+                  />
+                ) : null}
+                <Tag>{isPointsLoading ? "loading location points" : `${formatNumber(points.length)} content location points`}</Tag>
               </Flex>
             }
           >
             <PortalGeoIntelligenceMap
               level={geoRegionLevel}
+              focusRegion={geoFocusRegion}
+              focusRegionLevel={focusLevel}
               loading={portalData.loading}
+              onPointSelect={(point) => onOpenContent({ id: point.social_content_id, platform: portalData.platform })}
               onRegionSelect={onOpenRegion}
               onViewportChange={handleViewportChange}
               points={points}
@@ -1500,9 +1700,7 @@ function GeographicPage({
               className="si-region-list"
               dataSource={portalData.geoRegions.slice(0, 10)}
               locale={{ emptyText: <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="No geographic data available." /> }}
-              renderItem={(region, index) => {
-                const relatedIssues = matchIssuesForRegion(issues, region);
-                return (
+              renderItem={(region, index) => (
                   <List.Item className="si-region-row" onClick={() => onOpenRegion(region)}>
                     <span className="si-rank">{index + 1}</span>
                     <div>
@@ -1512,17 +1710,8 @@ function GeographicPage({
                       </Typography.Text>
                     </div>
                     <Button type="text" icon={<ArrowRightOutlined />} onClick={() => onOpenRegion(region)} />
-                    {relatedIssues[0] ? (
-                      <Button className="si-region-issue-link" type="link" onClick={(event) => {
-                        event.stopPropagation();
-                        onOpenIssue(relatedIssues[0]);
-                      }}>
-                        {relatedIssues[0].issue_name}
-                      </Button>
-                    ) : null}
                   </List.Item>
-                );
-              }}
+              )}
             />
           </Card>
         </Col>
@@ -2943,39 +3132,42 @@ function ContentConversationPanel({
             </Flex>
             <div className="si-comment-scatter">
               {points.map((point) => (
-                <span
-                  aria-label={`comment cluster point ${point.comment_id}`}
-                  className={`si-comment-scatter-point${
-                    selectedClusterLabel !== null && selectedClusterLabel !== point.cluster_label ? " is-muted" : ""
-                  }${selectedClusterLabel === point.cluster_label ? " is-selected" : ""}`}
+                <Tooltip
                   key={point.comment_id}
-                  role="button"
-                  tabIndex={0}
-                  onClick={() => {
-                    if (point.cluster_label === -1) {
-                      onOpenClusterMembers(-1);
-                      return;
-                    }
-                    onOpenCluster(point.cluster_label);
-                  }}
-                  onKeyDown={(event) => {
-                    if (event.key === "Enter" || event.key === " ") {
+                  overlayClassName="si-comment-scatter-tooltip"
+                  title={commentScatterTooltip(point)}
+                >
+                  <span
+                    aria-label={`comment cluster point ${point.comment_id}`}
+                    className={`si-comment-scatter-point${
+                      selectedClusterLabel !== null && selectedClusterLabel !== point.cluster_label ? " is-muted" : ""
+                    }${selectedClusterLabel === point.cluster_label ? " is-selected" : ""}`}
+                    role="button"
+                    tabIndex={0}
+                    onClick={() => {
                       if (point.cluster_label === -1) {
                         onOpenClusterMembers(-1);
                         return;
                       }
                       onOpenCluster(point.cluster_label);
-                    }
-                  }}
-                  style={{
-                    backgroundColor: commentScatterPointColor(point, clusterColorMode),
-                    left: point.left,
-                    top: point.top,
-                  }}
-                  title={`${point.username || "-"} | ${point.sentiment || "-"} | ${
-                    point.emotion || "-"
-                  } | ${commentClusterLabel(point.cluster_label)}`}
-                />
+                    }}
+                    onKeyDown={(event) => {
+                      if (event.key === "Enter" || event.key === " ") {
+                        event.preventDefault();
+                        if (point.cluster_label === -1) {
+                          onOpenClusterMembers(-1);
+                          return;
+                        }
+                        onOpenCluster(point.cluster_label);
+                      }
+                    }}
+                    style={{
+                      backgroundColor: commentScatterPointColor(point, clusterColorMode),
+                      left: point.left,
+                      top: point.top,
+                    }}
+                  />
+                </Tooltip>
               ))}
             </div>
           </Flex>
@@ -3403,6 +3595,20 @@ function commentScatterPointColor(
   return commentClusterColor(point.cluster_label);
 }
 
+function commentScatterTooltip(point: SocialContentCommentAnalysisClusterPoint) {
+  return (
+    <div className="si-comment-scatter-tooltip-content">
+      <Typography.Text className="si-comment-scatter-tooltip-comment">
+        {point.comment || "No comment text."}
+      </Typography.Text>
+      <Typography.Text className="si-comment-scatter-tooltip-meta">
+        {point.username || "-"} | {point.sentiment || "-"} | {point.emotion || "-"} |{" "}
+        {commentClusterLabel(point.cluster_label)}
+      </Typography.Text>
+    </div>
+  );
+}
+
 function normalizeCommentSignal(value: string | null | undefined) {
   return (value ?? "").trim().toUpperCase();
 }
@@ -3470,19 +3676,164 @@ function isVideoMedia(
 }
 
 function RegionInsightDrawer({
-  issues,
+  geoRegionLevel,
   onClose,
+  onOpenContent,
   onOpenIssue,
   open,
+  platform,
+  query,
   region,
 }: {
-  issues: SocialIssueListItem[];
+  geoRegionLevel: GeoRegionLevel;
   onClose: () => void;
+  onOpenContent: (content: OpenableContent) => void;
   onOpenIssue: (issue: SocialIssueListItem) => void;
   open: boolean;
+  platform: string;
+  query: AnalyticsQuery;
   region: GeoRegionItem | null;
 }) {
-  const relatedIssues = region ? matchIssuesForRegion(issues, region) : [];
+  const [relatedIssues, setRelatedIssues] = useState<GeoRegionIssuesResponse | null>(null);
+  const [regionContents, setRegionContents] = useState<GeoContentsResponse | null>(null);
+  const [issuesLoading, setIssuesLoading] = useState(false);
+  const [contentsLoading, setContentsLoading] = useState(false);
+  const [issuesError, setIssuesError] = useState<string | null>(null);
+  const [contentsError, setContentsError] = useState<string | null>(null);
+  const [activeRegionTab, setActiveRegionTab] = useState<RegionInsightTab>("issues");
+  const [issuesExpanded, setIssuesExpanded] = useState(false);
+  const [contentsExpanded, setContentsExpanded] = useState(false);
+  const [issuesPage, setIssuesPage] = useState(1);
+  const [contentsPage, setContentsPage] = useState(1);
+  const dateWindow = useMemo(() => buildDateWindow(query), [query.dateRange]);
+  const issuePageSize = issuesExpanded ? 10 : 5;
+  const contentPageSize = contentsExpanded ? 10 : 5;
+  const growth = region?.growth;
+  const growthValue = growth?.available && growth.growth_percent !== null && growth.growth_percent !== undefined
+    ? `${formatPercent(growth.growth_percent)}`
+    : growthUnavailableLabel();
+
+  useEffect(() => {
+    if (!open || !region) {
+      setRelatedIssues(null);
+      setRegionContents(null);
+      setIssuesError(null);
+      setContentsError(null);
+      setIssuesLoading(false);
+      setContentsLoading(false);
+      setActiveRegionTab("issues");
+      setIssuesExpanded(false);
+      setContentsExpanded(false);
+      setIssuesPage(1);
+      setContentsPage(1);
+      return;
+    }
+  }, [open, region]);
+
+  useEffect(() => {
+    if (!open || !region || activeRegionTab !== "issues") {
+      return;
+    }
+    let cancelled = false;
+    setIssuesLoading(true);
+    setIssuesError(null);
+    setRelatedIssues(null);
+    getGeoIntelligenceRegionIssues({
+      end_date: dateWindow.dateTo,
+      issue_id: query.issueId ?? null,
+      level: geoRegionLevel,
+      page: issuesExpanded ? issuesPage : 1,
+      page_size: issuePageSize,
+      platform,
+      primary_topic: query.topic || null,
+      region_code: region.region_code,
+      start_date: dateWindow.dateFrom,
+    })
+      .then((response) => {
+        if (!cancelled) {
+          setRelatedIssues(response);
+        }
+      })
+      .catch((regionIssueError) => {
+        if (!cancelled) {
+          setIssuesError(regionIssueError instanceof Error ? regionIssueError.message : "Issue wilayah gagal dimuat.");
+        }
+      })
+      .finally(() => {
+        if (!cancelled) {
+          setIssuesLoading(false);
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    activeRegionTab,
+    dateWindow.dateFrom,
+    dateWindow.dateTo,
+    geoRegionLevel,
+    issuePageSize,
+    issuesExpanded,
+    issuesPage,
+    open,
+    platform,
+    query.issueId,
+    query.topic,
+    region,
+  ]);
+
+  useEffect(() => {
+    if (!open || !region || activeRegionTab !== "contents") {
+      return;
+    }
+    let cancelled = false;
+    setContentsLoading(true);
+    setContentsError(null);
+    setRegionContents(null);
+    getGeoIntelligenceContents({
+      end_date: dateWindow.dateTo,
+      issue_id: query.issueId ?? null,
+      level: geoRegionLevel,
+      page: contentsExpanded ? contentsPage : 1,
+      page_size: contentPageSize,
+      platform,
+      primary_topic: query.topic || null,
+      region_code: region.region_code,
+      start_date: dateWindow.dateFrom,
+    })
+      .then((response) => {
+        if (!cancelled) {
+          setRegionContents(response);
+        }
+      })
+      .catch((regionContentError) => {
+        if (!cancelled) {
+          setContentsError(regionContentError instanceof Error ? regionContentError.message : "Konten wilayah gagal dimuat.");
+        }
+      })
+      .finally(() => {
+        if (!cancelled) {
+          setContentsLoading(false);
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    activeRegionTab,
+    contentPageSize,
+    contentsExpanded,
+    contentsPage,
+    dateWindow.dateFrom,
+    dateWindow.dateTo,
+    geoRegionLevel,
+    open,
+    platform,
+    query.issueId,
+    query.topic,
+    region,
+  ]);
+
   return (
     <Drawer className="si-drawer" width={500} title="Regional Insight" open={open} onClose={onClose} destroyOnClose>
       {region ? (
@@ -3500,27 +3851,162 @@ function RegionInsightDrawer({
               <MetricBlock label="Active Issues" value={formatNumber(region.issue_count)} />
             </Col>
             <Col xs={24} sm={12}>
-              <MetricBlock label="Growth" value={growthUnavailableLabel()} />
+              <MetricBlock label="Growth" value={growthValue} />
             </Col>
             <Col xs={24} sm={12}>
               <MetricBlock label="Matched" value={formatCompact(region.matched_count)} />
             </Col>
           </Row>
-          <Card className="si-subpanel" title="Top Issues in Region">
-            <List
-              dataSource={relatedIssues}
-              locale={{ emptyText: <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="No issue has an explicit location match for this region yet." /> }}
-              renderItem={(issue) => (
-                <List.Item onClick={() => onOpenIssue(issue)}>
-                  <Typography.Text strong>{issue.issue_name}</Typography.Text>
-                  <Button type="text" icon={<ArrowRightOutlined />} />
-                </List.Item>
-              )}
-            />
-          </Card>
+          <Segmented
+            block
+            value={activeRegionTab}
+            onChange={(value) => {
+              setActiveRegionTab(value as RegionInsightTab);
+              setIssuesPage(1);
+              setContentsPage(1);
+            }}
+            options={[
+              { label: "Top Issues", value: "issues" },
+              { label: "Top Contents", value: "contents" },
+            ]}
+          />
+          {activeRegionTab === "issues" ? (
+            <Card
+              className="si-subpanel"
+              title="Top Issues in Region"
+              extra={
+                region.issue_count > 5 ? (
+                  <Button
+                    size="small"
+                    type="link"
+                    onClick={() => {
+                      setIssuesExpanded((current) => !current);
+                      setIssuesPage(1);
+                    }}
+                  >
+                    {issuesExpanded ? "Show top 5" : "View all"}
+                  </Button>
+                ) : null
+              }
+            >
+              {issuesError ? <Alert type="warning" showIcon message={issuesError} /> : null}
+              {issuesLoading ? <Skeleton active paragraph={{ rows: 4 }} /> : null}
+              <List
+                dataSource={issuesLoading ? [] : relatedIssues?.items ?? []}
+                locale={{ emptyText: <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="No issue is linked to this region in the selected date range." /> }}
+                renderItem={(issue) => (
+                  <List.Item className="si-region-issue-row" onClick={() => onOpenIssue(issue)}>
+                    <div>
+                      <Typography.Text strong>{issue.issue_name}</Typography.Text>
+                      <Typography.Text type="secondary">
+                        {formatCompact(issue.content_count)} contents · {lifecycleLabel(issue.status)}
+                      </Typography.Text>
+                    </div>
+                    <Button
+                      type="text"
+                      icon={<ArrowRightOutlined />}
+                      onClick={(event) => {
+                        event.stopPropagation();
+                        onOpenIssue(issue);
+                      }}
+                    />
+                  </List.Item>
+                )}
+              />
+              {issuesExpanded && relatedIssues && relatedIssues.total_items > relatedIssues.page_size ? (
+                <Flex className="si-comment-pagination" justify="flex-end">
+                  <Pagination
+                    current={relatedIssues.page}
+                    pageSize={relatedIssues.page_size}
+                    showSizeChanger={false}
+                    size="small"
+                    total={relatedIssues.total_items}
+                    onChange={setIssuesPage}
+                  />
+                </Flex>
+              ) : null}
+            </Card>
+          ) : null}
+          {activeRegionTab === "contents" ? (
+            <Card
+              className="si-subpanel"
+              title="Top Contents in Region"
+              extra={
+                region.content_count > 5 ? (
+                  <Button
+                    size="small"
+                    type="link"
+                    onClick={() => {
+                      setContentsExpanded((current) => !current);
+                      setContentsPage(1);
+                    }}
+                  >
+                    {contentsExpanded ? "Show top 5" : "View all"}
+                  </Button>
+                ) : null
+              }
+            >
+              {contentsError ? <Alert type="warning" showIcon message={contentsError} /> : null}
+              {contentsLoading ? <Skeleton active paragraph={{ rows: 4 }} /> : null}
+              <List
+                dataSource={contentsLoading ? [] : regionContents?.items ?? []}
+                locale={{ emptyText: <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="No content is linked to this region in the selected date range." /> }}
+                renderItem={(content) => (
+                  <List.Item className="si-region-content-row" onClick={() => onOpenContent(content)}>
+                    <RegionContentThumbnail content={content} />
+                    <div>
+                      <Typography.Text className="platform">{content.author_username || "Source account unavailable"}</Typography.Text>
+                      <Typography.Paragraph ellipsis={{ rows: 2 }}>{content.caption || "No caption available."}</Typography.Paragraph>
+                      <Typography.Text type="secondary">
+                        {formatDateTime(content.published_at)} · {content.location || content.primary_topic || "-"}
+                      </Typography.Text>
+                    </div>
+                    <Button
+                      type="text"
+                      icon={<ArrowRightOutlined />}
+                      onClick={(event) => {
+                        event.stopPropagation();
+                        onOpenContent(content);
+                      }}
+                    />
+                  </List.Item>
+                )}
+              />
+              {contentsExpanded && regionContents && regionContents.total_items > regionContents.page_size ? (
+                <Flex className="si-comment-pagination" justify="flex-end">
+                  <Pagination
+                    current={regionContents.page}
+                    pageSize={regionContents.page_size}
+                    showSizeChanger={false}
+                    size="small"
+                    total={regionContents.total_items}
+                    onChange={setContentsPage}
+                  />
+                </Flex>
+              ) : null}
+            </Card>
+          ) : null}
         </Space>
       ) : null}
     </Drawer>
+  );
+}
+
+function RegionContentThumbnail({ content }: { content: GeoContentsResponse["items"][number] }) {
+  if (!content.media_url) {
+    return <div className="si-thumb" />;
+  }
+
+  const mediaUrl = contentMediaDisplayUrl(content.media_url);
+
+  return (
+    <div className="si-thumb media">
+      {isVideoMedia(content.media_type, content.content_type, content.media_url) ? (
+        <video muted playsInline preload="metadata" src={mediaUrl} />
+      ) : (
+        <img alt={content.caption || "Content media"} loading="lazy" src={mediaUrl} />
+      )}
+    </div>
   );
 }
 

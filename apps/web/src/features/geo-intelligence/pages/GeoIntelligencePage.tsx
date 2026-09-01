@@ -55,7 +55,6 @@ import {
 import { buildApiUrl } from "../../../lib/api/client";
 import { formatDate, formatDateOnly, platformLabel } from "../../../lib/app-helpers";
 import GeoIntelligenceMap, {
-  DETAIL_ZOOM_THRESHOLD,
   type GeoMapViewport,
 } from "../components/GeoIntelligenceMap";
 
@@ -144,6 +143,29 @@ function regionLevelLabel(level: GeoRegionLevel) {
   return "Village";
 }
 
+function geoFocusLevel(level: GeoRegionLevel): GeoRegionLevel | null {
+  if (level === "regency") {
+    return "province";
+  }
+  if (level === "district") {
+    return "regency";
+  }
+  if (level === "village") {
+    return "district";
+  }
+  return null;
+}
+
+function geoFocusPlaceholder(level: GeoRegionLevel) {
+  if (level === "regency") {
+    return "Search province";
+  }
+  if (level === "district") {
+    return "Search regency/city";
+  }
+  return "Search district";
+}
+
 function compactCaption(value: string | null | undefined) {
   const text = value?.trim();
   if (!text) {
@@ -206,6 +228,10 @@ export default function GeoIntelligencePage({
     compactQuery(defaultFilterValues(activePlatform)),
   );
   const [regionLevel, setRegionLevel] = useState<GeoRegionLevel>("province");
+  const [focusRegion, setFocusRegion] = useState<GeoRegionItem | null>(null);
+  const [focusSearch, setFocusSearch] = useState("");
+  const [focusOptions, setFocusOptions] = useState<GeoRegionItem[]>([]);
+  const [isFocusLoading, setIsFocusLoading] = useState(false);
   const [summary, setSummary] = useState<GeoIntelligenceSummary | null>(null);
   const [regions, setRegions] = useState<GeoRegionItem[]>([]);
   const [points, setPoints] = useState<GeoPointItem[]>([]);
@@ -224,6 +250,15 @@ export default function GeoIntelligencePage({
   const [isPointsLoading, setIsPointsLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [pointsError, setPointsError] = useState<string | null>(null);
+  const focusLevel = geoFocusLevel(regionLevel);
+  const focusSelectOptions = useMemo(() => {
+    const byCode = new Map<string, GeoRegionItem>();
+    if (focusRegion) {
+      byCode.set(focusRegion.region_code, focusRegion);
+    }
+    focusOptions.forEach((region) => byCode.set(region.region_code, region));
+    return Array.from(byCode.values());
+  }, [focusOptions, focusRegion]);
 
   const loadGeoIntelligence = useCallback(async () => {
     setIsLoading(true);
@@ -231,7 +266,12 @@ export default function GeoIntelligencePage({
     try {
       const [summaryResponse, regionResponse] = await Promise.all([
         getGeoIntelligenceSummary(filters),
-        getGeoIntelligenceRegions({ ...filters, level: regionLevel, limit: 50 }),
+        getGeoIntelligenceRegions({
+          ...filters,
+          level: regionLevel,
+          limit: 50,
+          parent_code: focusRegion?.region_code ?? null,
+        }),
       ]);
       setSummary(summaryResponse);
       setRegions(regionResponse.items);
@@ -240,7 +280,7 @@ export default function GeoIntelligencePage({
     } finally {
       setIsLoading(false);
     }
-  }, [filters, regionLevel]);
+  }, [filters, focusRegion?.region_code, regionLevel]);
 
   useEffect(() => {
     form.setFieldsValue({ platform: activePlatform });
@@ -250,6 +290,7 @@ export default function GeoIntelligencePage({
       }
       return { ...current, platform: activePlatform };
     });
+    setFocusRegion(null);
     setRegionContentPage(1);
   }, [activePlatform, form]);
 
@@ -258,7 +299,7 @@ export default function GeoIntelligencePage({
   }, [loadGeoIntelligence, refreshTick]);
 
   useEffect(() => {
-    if (!mapViewport || mapViewport.zoom < DETAIL_ZOOM_THRESHOLD) {
+    if (!mapViewport) {
       setPoints([]);
       setPointsError(null);
       setIsPointsLoading(false);
@@ -298,6 +339,57 @@ export default function GeoIntelligencePage({
       isCancelled = true;
     };
   }, [filters, mapViewport, refreshTick]);
+
+  useEffect(() => {
+    setFocusSearch("");
+    setFocusOptions([]);
+    setIsFocusLoading(false);
+  }, [focusLevel]);
+
+  useEffect(() => {
+    setPoints([]);
+    setPointsError(null);
+  }, [focusRegion?.region_code]);
+
+  useEffect(() => {
+    const normalizedSearch = focusSearch.trim();
+    if (!focusLevel || normalizedSearch.length < 2) {
+      setFocusOptions([]);
+      setIsFocusLoading(false);
+      return;
+    }
+
+    let isCancelled = false;
+    setIsFocusLoading(true);
+    const timer = window.setTimeout(() => {
+      getGeoIntelligenceRegions({
+        ...filters,
+        level: focusLevel,
+        limit: 20,
+        search: normalizedSearch,
+      })
+        .then((response) => {
+          if (!isCancelled) {
+            setFocusOptions(response.items);
+          }
+        })
+        .catch(() => {
+          if (!isCancelled) {
+            setFocusOptions([]);
+          }
+        })
+        .finally(() => {
+          if (!isCancelled) {
+            setIsFocusLoading(false);
+          }
+        });
+    }, 250);
+
+    return () => {
+      isCancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [filters, focusLevel, focusSearch]);
 
   useEffect(() => {
     if (!isRegionDrawerOpen || !selectedRegion) {
@@ -351,6 +443,7 @@ export default function GeoIntelligencePage({
 
   function handleFilterSubmit(values: FilterFormValues) {
     setFilters(compactQuery(values));
+    setFocusRegion(null);
     setRegionContentPage(1);
   }
 
@@ -360,6 +453,7 @@ export default function GeoIntelligencePage({
     form.setFieldsValue(nextValues);
     setQuickDateFilter("7d");
     setFilters(compactQuery(nextValues));
+    setFocusRegion(null);
     setRegionContentPage(1);
   }
 
@@ -374,11 +468,13 @@ export default function GeoIntelligencePage({
     };
     form.setFieldsValue(nextValues);
     setFilters(compactQuery(nextValues));
+    setFocusRegion(null);
     setRegionContentPage(1);
   }
 
   function handleRegionLevelChange(value: GeoRegionLevel) {
     setRegionLevel(value);
+    setFocusRegion(null);
     setSelectedRegion(null);
     setIsRegionDrawerOpen(false);
     setRegionContents([]);
@@ -391,6 +487,17 @@ export default function GeoIntelligencePage({
     setSelectedRegion({ level: regionLevel, region });
     setIsRegionDrawerOpen(true);
     setRegionContentPage(1);
+  }
+
+  function handleFocusRegionChange(regionCode: string | undefined) {
+    const selectedFocus = focusSelectOptions.find((region) => region.region_code === regionCode) ?? null;
+    setFocusRegion(selectedFocus);
+    setSelectedRegion(null);
+    setIsRegionDrawerOpen(false);
+    setRegionContents([]);
+    setRegionContentTotal(0);
+    setRegionContentPage(1);
+    setRegionContentError(null);
   }
 
   function handleCloseRegionDrawer() {
@@ -610,12 +717,41 @@ export default function GeoIntelligencePage({
           ]}
         />
         <Space size={8} wrap>
+          {focusLevel ? (
+            <Select
+              allowClear
+              className="geo-focus-select"
+              filterOption={false}
+              loading={isFocusLoading}
+              notFoundContent={
+                isFocusLoading
+                  ? "Loading..."
+                  : focusSearch.trim().length < 2
+                    ? "Type at least 2 characters"
+                    : "No area found"
+              }
+              optionFilterProp="label"
+              options={focusSelectOptions.map((region) => ({
+                label: region.region_name,
+                value: region.region_code,
+              }))}
+              placeholder={geoFocusPlaceholder(regionLevel)}
+              showSearch
+              size="small"
+              value={focusRegion?.region_code}
+              onChange={handleFocusRegionChange}
+              onClear={() => handleFocusRegionChange(undefined)}
+              onSearch={setFocusSearch}
+            />
+          ) : null}
           <Tag icon={<AimOutlined />}>{formatNumber(regions.length)} regions</Tag>
-          <Tag>{isPointsLoading ? "loading detail points" : `${formatNumber(points.length)} viewport points`}</Tag>
+          <Tag>{isPointsLoading ? "loading location points" : `${formatNumber(points.length)} content location points`}</Tag>
         </Space>
       </Flex>
 
       <GeoIntelligenceMap
+        focusRegion={focusRegion}
+        focusRegionLevel={focusLevel}
         regions={regions}
         points={points}
         level={regionLevel}

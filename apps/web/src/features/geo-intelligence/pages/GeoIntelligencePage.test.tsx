@@ -83,7 +83,6 @@ vi.mock("../components/GeoIntelligenceMap", () => ({
       {regions.length === 0 ? <span>empty regions</span> : null}
     </section>
   ),
-  DETAIL_ZOOM_THRESHOLD: 7,
 }));
 
 const platforms: SocialPlatform[] = [

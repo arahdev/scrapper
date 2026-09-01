@@ -103,10 +103,12 @@ def list_regions(
     *,
     level: str,
     limit: int,
+    parent_code: str | None = None,
+    search: str | None = None,
 ) -> list[dict[str, Any]]:
     with db_connection() as connection:
         with connection.cursor() as cursor:
-            return _fetch_regions(cursor, filters, level, limit=limit)
+            return _fetch_regions(cursor, filters, level, limit=limit, parent_code=parent_code, search=search)
 
 
 def list_points(
@@ -277,12 +279,22 @@ def _fetch_regions(
     level: str,
     *,
     limit: int,
+    parent_code: str | None = None,
+    search: str | None = None,
 ) -> list[dict[str, Any]]:
     fields = REGION_FIELDS[level]
     code_field = fields["code"]
     name_field = fields["name"]
     parent_field = fields["parent"]
     cte, params = _filtered_geo_cte(filters)
+    where_clauses = [f"{code_field} is not null"]
+    if parent_code:
+        where_clauses.append(f"{parent_field} = %s")
+        params.append(parent_code)
+    if search:
+        search_fields = _region_search_fields(level)
+        where_clauses.append("(" + " or ".join(f"{field} ilike %s" for field in search_fields) + ")")
+        params.extend([f"%{search}%"] * len(search_fields))
     params.append(limit)
     cursor.execute(
         cte
@@ -297,7 +309,7 @@ def _fetch_regions(
             count(*) filter (where status = 'PARTIAL_MATCH')::integer as partial_match_count,
             count(*) filter (where status = 'AMBIGUOUS')::integer as ambiguous_count
         from filtered_geo
-        where {code_field} is not null
+        where {" and ".join(where_clauses)}
         group by {code_field}, {parent_field}
         order by content_count desc, issue_count desc, region_name asc
         limit %s
@@ -305,6 +317,16 @@ def _fetch_regions(
         params,
     )
     return _attach_boundary_payload([_region_from_row(row) for row in cursor.fetchall()])
+
+
+def _region_search_fields(level: str) -> list[str]:
+    if level == "province":
+        return ["province"]
+    if level == "regency":
+        return ["province", "regency"]
+    if level == "district":
+        return ["province", "regency", "district"]
+    return ["province", "regency", "district", "village"]
 
 
 def _filtered_geo_cte(filters: GeoIntelligenceFilterParams) -> tuple[str, list[Any]]:

@@ -2,6 +2,7 @@ import type { AnalyticsQuery } from "@/lib/api/analytics";
 
 export const defaultAnalyticsQuery: AnalyticsQuery = {
   dateRange: "7",
+  issueId: null,
   platform: "",
   topic: "",
   entity: "",
@@ -30,4 +31,3 @@ export const engagementMetricOptions = [
 ] as const;
 
 export type EngagementMetric = (typeof engagementMetricOptions)[number]["value"];
-

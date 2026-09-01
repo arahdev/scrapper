@@ -85,6 +85,8 @@ export type PortalGrowthMetric = {
   reason?: string | null;
   issue_id?: number | null;
   region_code?: string | null;
+  region_name?: string | null;
+  parent_code?: string | null;
   current_value?: number | null;
   previous_value?: number | null;
   absolute_growth?: number | null;
@@ -527,6 +529,16 @@ export type GeoRegionsResponse = {
   filters: GeoIntelligenceFilters;
   level: GeoRegionLevel;
   items: GeoRegionItem[];
+};
+
+export type GeoRegionIssuesResponse = {
+  level: GeoRegionLevel;
+  region_code: string;
+  items: SocialIssueListItem[];
+  total_items: number;
+  page: number;
+  page_size: number;
+  total_pages: number;
 };
 
 export type GeoPointItem = {

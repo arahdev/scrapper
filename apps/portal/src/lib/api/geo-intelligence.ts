@@ -4,6 +4,7 @@ import type {
   GeoIntelligenceQuery,
   GeoIntelligenceSummary,
   GeoPointsResponse,
+  GeoRegionIssuesResponse,
   GeoRegionLevel,
   GeoRegionsResponse,
 } from "./types";
@@ -11,6 +12,8 @@ import type {
 export type GeoRegionsQuery = GeoIntelligenceQuery & {
   level?: GeoRegionLevel;
   limit?: number;
+  parent_code?: string | null;
+  search?: string | null;
 };
 
 export type GeoPointsQuery = GeoIntelligenceQuery & {
@@ -46,6 +49,13 @@ export function getGeoIntelligenceContents(query: GeoContentsQuery) {
   const { page = 1, page_size = 20, region_code, ...filters } = query;
   return request<GeoContentsResponse>(
     `/portal/geo/regions/${encodeURIComponent(region_code)}/contents${toPortalQueryString({ ...filters, page, page_size })}`,
+  );
+}
+
+export function getGeoIntelligenceRegionIssues(query: GeoContentsQuery) {
+  const { page = 1, page_size = 20, region_code, ...filters } = query;
+  return request<GeoRegionIssuesResponse>(
+    `/portal/geo/regions/${encodeURIComponent(region_code)}/issues${toPortalQueryString({ ...filters, page, page_size })}`,
   );
 }
 

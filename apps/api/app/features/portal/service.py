@@ -495,8 +495,16 @@ def list_geo_regions(
     *,
     level: GeoRegionLevel = "province",
     limit: int = 50,
+    parent_code: str | None = None,
+    search: str | None = None,
 ) -> PortalGeoRegionsResponse:
-    payload = geo_service.list_regions(_geo_filters(query), level=level, limit=limit)
+    payload = geo_service.list_regions(
+        _geo_filters(query),
+        level=level,
+        limit=limit,
+        parent_code=parent_code,
+        search=search,
+    )
     return PortalGeoRegionsResponse(
         filters=payload["filters"],
         level=payload["level"],
@@ -522,20 +530,25 @@ def get_geo_region_issues(
     *,
     level: GeoRegionLevel,
     region_code: str,
+    page: int = 1,
     page_size: int = 100,
 ) -> PortalGeoRegionIssuesResponse:
-    issue_rows = geo_analytics_service.list_region_issues(
+    response = geo_analytics_service.list_region_issues(
         filters=_geo_analytics_filters(query),
         level=level,
         region_code=region_code,
-        limit=page_size,
+        page=page,
+        page_size=page_size,
     )
-    issues = [_issue_payload(item) for item in issue_rows]
+    issues = [_issue_payload(item) for item in response["items"]]
     return PortalGeoRegionIssuesResponse(
         level=level,
         region_code=region_code,
         items=issues,
-        total_items=len(issues),
+        total_items=response["total_items"],
+        page=response["page"],
+        page_size=response["page_size"],
+        total_pages=response["total_pages"],
     )
 
 
@@ -827,6 +840,7 @@ def _count_metric(value: int) -> PortalCountMetric:
 
 
 def _issue_conversation_payload(summary: CommentAnalyticsSummary) -> PortalIssueConversationResponse:
+    sentiment_trend = getattr(summary, "sentiment_trend", [])
     return PortalIssueConversationResponse(
         available=summary.available,
         status=summary.status,
@@ -834,14 +848,14 @@ def _issue_conversation_payload(summary: CommentAnalyticsSummary) -> PortalIssue
         issue_id=int(summary.issue_id or 0),
         total_comments=summary.total_comments,
         analyzed_comment_count=summary.analyzed_comment_count,
-        analyzed_content_count=summary.analyzed_content_count,
-        negative_sentiment_percentage=summary.negative_sentiment_percentage,
-        dominant_emotion=summary.dominant_emotion,
+        analyzed_content_count=getattr(summary, "analyzed_content_count", 0),
+        negative_sentiment_percentage=getattr(summary, "negative_sentiment_percentage", 0.0) or 0.0,
+        dominant_emotion=getattr(summary, "dominant_emotion", None),
         sentiment_distribution=summary.sentiment_distribution,
         emotion_distribution=summary.emotion_distribution,
         sentiment_trend=[
             item.model_dump() if hasattr(item, "model_dump") else dict(item)
-            for item in summary.sentiment_trend
+            for item in sentiment_trend
         ],
         representative_comments=[
             _representative_comment_payload(item)

@@ -9,6 +9,7 @@ import type {
 
 export type AnalyticsQuery = {
   dateRange: string;
+  issueId?: number | null;
   platform: string;
   topic: string;
   entity: string;
@@ -33,6 +34,7 @@ export function buildAnalyticsParams(query: AnalyticsQuery) {
 
   [
     ["platform", query.platform],
+    ["issue_id", query.issueId ? String(query.issueId) : ""],
     ["topic", query.topic],
     ["entity", query.entity],
     ["location", query.location],
