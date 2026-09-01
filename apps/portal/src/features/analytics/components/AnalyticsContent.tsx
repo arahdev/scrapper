@@ -197,6 +197,7 @@ export function AnalyticsContent({
           onOpenContent={openContent}
           onOpenIssue={openIssue}
           onOpenRegion={setSelectedRegion}
+          onViewConversations={() => navigate("/portal/conversations")}
           onViewGeographic={() => navigate("/analytics/geographic")}
           onViewAllIssues={() => navigate("/analytics/issues")}
           onViewSource={setSelectedSource}
@@ -258,6 +259,7 @@ function OverviewPage({
   onOpenContent,
   onOpenIssue,
   onOpenRegion,
+  onViewConversations,
   onViewGeographic,
   onViewSource,
   onViewAllIssues,
@@ -268,6 +270,7 @@ function OverviewPage({
   onOpenContent: (content: HighEngagementContentItem) => void;
   onOpenIssue: (issue: SocialIssueListItem, tab?: IssueDrawerTab) => void;
   onOpenRegion: (region: GeoRegionItem) => void;
+  onViewConversations: () => void;
   onViewGeographic: () => void;
   onViewSource: (source: SourceAccountItem) => void;
   onViewAllIssues: () => void;
@@ -367,7 +370,7 @@ function OverviewPage({
             label="Comments Analyzed"
             value={formatCompact(portalData.commentStats?.summary.processed ?? 0)}
             note="Fetched and enriched comments only."
-            onClick={() => navigate("/portal/conversations")}
+            onClick={onViewConversations}
           />
         </Col>
       </Row>
