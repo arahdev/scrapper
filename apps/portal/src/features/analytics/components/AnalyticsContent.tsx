@@ -56,7 +56,7 @@ import {
   listManagedSocialContents,
 } from "@/lib/api/content-management";
 import { getAnalyticsSources, getPortalTopicDetail, getPortalTopics, type AnalyticsQuery } from "@/lib/api/analytics";
-import { getGeoIntelligencePoints } from "@/lib/api/geo-intelligence";
+import { getGeoIntelligencePoints, getGeoIntelligenceRegionIssues } from "@/lib/api/geo-intelligence";
 import {
   getSocialIssueAudience,
   getSocialIssueCommentWordCloudSvg,
@@ -69,6 +69,7 @@ import { LEAFLET_TILE_ATTRIBUTION, LEAFLET_TILE_URL } from "@/lib/map-config";
 import type {
   AnalyticsOverview,
   ConversationListItem,
+  GeoRegionIssuesResponse,
   GeoPointItem,
   GeoRegionItem,
   GeoRegionLevel,
@@ -116,7 +117,6 @@ import {
   issueLocation,
   lifecycleLabel,
   lifecycleTone,
-  matchIssuesForRegion,
   newestIssueTimestamp,
   sectionFromPath,
   timeAgo,
@@ -213,7 +213,6 @@ export function AnalyticsContent({
 
       {section === "geographic" ? (
         <GeographicPage
-          issues={portalData.issues}
           geoRegionLevel={geoRegionLevel}
           onOpenIssue={openIssue}
           onOpenRegion={setSelectedRegion}
@@ -235,10 +234,12 @@ export function AnalyticsContent({
       />
       <ContentDrawer content={selectedContent} onClose={() => setSelectedContent(null)} />
       <RegionInsightDrawer
-        issues={portalData.issues}
+        geoRegionLevel={section === "geographic" ? geoRegionLevel : "province"}
         onClose={() => setSelectedRegion(null)}
         onOpenIssue={openIssue}
         open={Boolean(selectedRegion)}
+        platform={portalData.platform}
+        query={query}
         region={selectedRegion}
       />
       <SourceDetailDrawer
@@ -1145,6 +1146,29 @@ const overviewDateFilters = [
   { label: "30 Days", value: "30" },
 ] as const;
 
+function dateRangeLabel(dateRange: string) {
+  if (dateRange === "1") {
+    return "Today";
+  }
+  if (dateRange === "30") {
+    return "Last 30 days";
+  }
+  return "Last 7 days";
+}
+
+function geoRegionLevelLabel(level: GeoRegionLevel) {
+  if (level === "province") {
+    return "Province";
+  }
+  if (level === "regency") {
+    return "Regency";
+  }
+  if (level === "district") {
+    return "District";
+  }
+  return "Village";
+}
+
 function IssuesPage({
   onOpenIssue,
   portalData,
@@ -1356,7 +1380,6 @@ function isSameViewport(current: GeoMapViewport | null, next: GeoMapViewport) {
 
 function GeographicPage({
   geoRegionLevel,
-  issues,
   onOpenIssue,
   onOpenRegion,
   onRegionLevelChange,
@@ -1365,7 +1388,6 @@ function GeographicPage({
   selectedRegion,
 }: {
   geoRegionLevel: GeoRegionLevel;
-  issues: SocialIssueListItem[];
   onOpenIssue: (issue: SocialIssueListItem) => void;
   onOpenRegion: (region: GeoRegionItem) => void;
   onRegionLevelChange: (level: GeoRegionLevel) => void;
@@ -1378,8 +1400,12 @@ function GeographicPage({
   const [isPointsLoading, setIsPointsLoading] = useState(false);
   const [pointsError, setPointsError] = useState<string | null>(null);
   const topRegion = portalData.geoSummary?.top_province ?? portalData.geoRegions[0] ?? null;
-  const fastestRegion = portalData.geoRegions[0] ?? null;
+  const fastestGrowth = portalData.geoSummary?.fastest_growing_region ?? null;
+  const fastestGrowthAvailable = Boolean(fastestGrowth?.available && fastestGrowth.region_name);
   const dateWindow = useMemo(() => buildDateWindow(query), [query.dateRange]);
+  const activeRangeLabel = dateRangeLabel(query.dateRange);
+  const scopedIssue = query.issueId ? portalData.issues.find((issue) => issue.id === query.issueId) ?? null : null;
+  const geoScopeLabel = query.issueId ? `Issue: ${scopedIssue?.issue_name ?? `#${query.issueId}`}` : "All issues";
   const handleViewportChange = useCallback((viewport: GeoMapViewport) => {
     const nextViewport = normalizeViewport(viewport);
     setMapViewport((current) => (isSameViewport(current, nextViewport) ? current : nextViewport));
@@ -1396,10 +1422,12 @@ function GeographicPage({
     let cancelled = false;
     setIsPointsLoading(true);
     setPointsError(null);
+    setPoints([]);
 
     void getGeoIntelligencePoints({
       east: mapViewport.east,
       end_date: dateWindow.dateTo,
+      issue_id: query.issueId ?? null,
       limit: 500,
       north: mapViewport.north,
       platform: portalData.platform,
@@ -1428,7 +1456,7 @@ function GeographicPage({
     return () => {
       cancelled = true;
     };
-  }, [dateWindow.dateFrom, dateWindow.dateTo, mapViewport, portalData.platform, query.topic]);
+  }, [dateWindow.dateFrom, dateWindow.dateTo, mapViewport, portalData.platform, query.issueId, query.topic]);
 
   return (
     <div className="si-page-stack">
@@ -1437,7 +1465,7 @@ function GeographicPage({
           <div>
             <Typography.Title level={3}>Geographic Intelligence</Typography.Title>
             <Typography.Text type="secondary">
-              Data through {formatTimeOnly(new Date().toISOString())}. Default view is all issues unless an issue is selected.
+              Data through {formatTimeOnly(new Date().toISOString())} · {activeRangeLabel} · {geoScopeLabel}
             </Typography.Text>
           </div>
         </Flex>
@@ -1445,16 +1473,42 @@ function GeographicPage({
 
       <Row gutter={[14, 14]}>
         <Col xs={24} sm={12} xl={6}>
-          <PortalKpiCard icon={<GlobalOutlined />} label="Regions Detected" value={formatNumber(portalData.geoSummary?.region_count ?? 0)} note="Province hierarchy" />
+          <PortalKpiCard
+            icon={<GlobalOutlined />}
+            label="Regions Detected"
+            value={portalData.loading ? "Loading" : formatNumber(portalData.geoSummary?.region_count ?? 0)}
+            note={`${geoRegionLevelLabel(geoRegionLevel)} hierarchy · ${activeRangeLabel}`}
+          />
         </Col>
         <Col xs={24} sm={12} xl={6}>
-          <PortalKpiCard icon={<FileTextOutlined />} label="Geo-linked Contents" value={formatCompact(portalData.geoSummary?.total_geocoded_content ?? 0)} note="Matched or partial matched geography." />
+          <PortalKpiCard
+            icon={<FileTextOutlined />}
+            label="Geo-linked Contents"
+            value={portalData.loading ? "Loading" : formatCompact(portalData.geoSummary?.total_geocoded_content ?? 0)}
+            note={`Matched or partial matched · ${activeRangeLabel}`}
+          />
         </Col>
         <Col xs={24} sm={12} xl={6}>
-          <PortalKpiCard icon={<EnvironmentOutlined />} label="Top Province" value={topRegion?.region_name ?? "-"} note={topRegion ? `${formatCompact(topRegion.content_count)} contents` : "No region data."} />
+          <PortalKpiCard
+            icon={<EnvironmentOutlined />}
+            label="Top Province"
+            value={portalData.loading ? "Loading" : topRegion?.region_name ?? "-"}
+            note={topRegion ? `${formatCompact(topRegion.content_count)} contents · ${activeRangeLabel}` : "No region data."}
+          />
         </Col>
         <Col xs={24} sm={12} xl={6}>
-          <PortalKpiCard icon={<LineChartOutlined />} label="Fastest Growing Region" value={fastestRegion?.region_name ?? "-"} note={growthUnavailableLabel()} />
+          <PortalKpiCard
+            icon={<LineChartOutlined />}
+            label="Fastest Growing Region"
+            value={portalData.loading ? "Loading" : fastestGrowthAvailable ? fastestGrowth?.region_name ?? "-" : "-"}
+            note={
+              fastestGrowthAvailable
+                ? `${formatCompact(fastestGrowth?.current_value)} vs ${formatCompact(fastestGrowth?.previous_value)} · ${formatPercent(
+                    fastestGrowth?.growth_percent,
+                  )}`
+                : growthUnavailableLabel()
+            }
+          />
         </Col>
       </Row>
 
@@ -1500,9 +1554,7 @@ function GeographicPage({
               className="si-region-list"
               dataSource={portalData.geoRegions.slice(0, 10)}
               locale={{ emptyText: <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="No geographic data available." /> }}
-              renderItem={(region, index) => {
-                const relatedIssues = matchIssuesForRegion(issues, region);
-                return (
+              renderItem={(region, index) => (
                   <List.Item className="si-region-row" onClick={() => onOpenRegion(region)}>
                     <span className="si-rank">{index + 1}</span>
                     <div>
@@ -1512,17 +1564,16 @@ function GeographicPage({
                       </Typography.Text>
                     </div>
                     <Button type="text" icon={<ArrowRightOutlined />} onClick={() => onOpenRegion(region)} />
-                    {relatedIssues[0] ? (
+                    {region.top_issue ? (
                       <Button className="si-region-issue-link" type="link" onClick={(event) => {
                         event.stopPropagation();
-                        onOpenIssue(relatedIssues[0]);
+                        onOpenIssue(region.top_issue as SocialIssueListItem);
                       }}>
-                        {relatedIssues[0].issue_name}
+                        {region.top_issue.issue_name}
                       </Button>
                     ) : null}
                   </List.Item>
-                );
-              }}
+              )}
             />
           </Card>
         </Col>
@@ -3470,19 +3521,72 @@ function isVideoMedia(
 }
 
 function RegionInsightDrawer({
-  issues,
+  geoRegionLevel,
   onClose,
   onOpenIssue,
   open,
+  platform,
+  query,
   region,
 }: {
-  issues: SocialIssueListItem[];
+  geoRegionLevel: GeoRegionLevel;
   onClose: () => void;
   onOpenIssue: (issue: SocialIssueListItem) => void;
   open: boolean;
+  platform: string;
+  query: AnalyticsQuery;
   region: GeoRegionItem | null;
 }) {
-  const relatedIssues = region ? matchIssuesForRegion(issues, region) : [];
+  const [relatedIssues, setRelatedIssues] = useState<GeoRegionIssuesResponse | null>(null);
+  const [issuesLoading, setIssuesLoading] = useState(false);
+  const [issuesError, setIssuesError] = useState<string | null>(null);
+  const dateWindow = useMemo(() => buildDateWindow(query), [query.dateRange]);
+  const growth = region?.growth;
+  const growthValue = growth?.available && growth.growth_percent !== null && growth.growth_percent !== undefined
+    ? `${formatPercent(growth.growth_percent)}`
+    : growthUnavailableLabel();
+
+  useEffect(() => {
+    if (!open || !region) {
+      setRelatedIssues(null);
+      setIssuesError(null);
+      setIssuesLoading(false);
+      return;
+    }
+    let cancelled = false;
+    setIssuesLoading(true);
+    setIssuesError(null);
+    setRelatedIssues(null);
+    getGeoIntelligenceRegionIssues({
+      end_date: dateWindow.dateTo,
+      issue_id: query.issueId ?? null,
+      level: geoRegionLevel,
+      page_size: 10,
+      platform,
+      primary_topic: query.topic || null,
+      region_code: region.region_code,
+      start_date: dateWindow.dateFrom,
+    })
+      .then((response) => {
+        if (!cancelled) {
+          setRelatedIssues(response);
+        }
+      })
+      .catch((regionIssueError) => {
+        if (!cancelled) {
+          setIssuesError(regionIssueError instanceof Error ? regionIssueError.message : "Issue wilayah gagal dimuat.");
+        }
+      })
+      .finally(() => {
+        if (!cancelled) {
+          setIssuesLoading(false);
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [dateWindow.dateFrom, dateWindow.dateTo, geoRegionLevel, open, platform, query.issueId, query.topic, region]);
+
   return (
     <Drawer className="si-drawer" width={500} title="Regional Insight" open={open} onClose={onClose} destroyOnClose>
       {region ? (
@@ -3500,19 +3604,26 @@ function RegionInsightDrawer({
               <MetricBlock label="Active Issues" value={formatNumber(region.issue_count)} />
             </Col>
             <Col xs={24} sm={12}>
-              <MetricBlock label="Growth" value={growthUnavailableLabel()} />
+              <MetricBlock label="Growth" value={growthValue} />
             </Col>
             <Col xs={24} sm={12}>
               <MetricBlock label="Matched" value={formatCompact(region.matched_count)} />
             </Col>
           </Row>
           <Card className="si-subpanel" title="Top Issues in Region">
+            {issuesError ? <Alert type="warning" showIcon message={issuesError} /> : null}
+            {issuesLoading ? <Skeleton active paragraph={{ rows: 4 }} /> : null}
             <List
-              dataSource={relatedIssues}
-              locale={{ emptyText: <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="No issue has an explicit location match for this region yet." /> }}
+              dataSource={issuesLoading ? [] : relatedIssues?.items ?? []}
+              locale={{ emptyText: <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="No issue is linked to this region in the selected date range." /> }}
               renderItem={(issue) => (
                 <List.Item onClick={() => onOpenIssue(issue)}>
-                  <Typography.Text strong>{issue.issue_name}</Typography.Text>
+                  <div>
+                    <Typography.Text strong>{issue.issue_name}</Typography.Text>
+                    <Typography.Text type="secondary">
+                      {formatCompact(issue.content_count)} contents · {lifecycleLabel(issue.status)}
+                    </Typography.Text>
+                  </div>
                   <Button type="text" icon={<ArrowRightOutlined />} />
                 </List.Item>
               )}

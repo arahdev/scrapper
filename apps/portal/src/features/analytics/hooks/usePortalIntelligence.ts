@@ -39,12 +39,14 @@ const emptyContents: HighEngagementContentList = {
 
 export function usePortalIntelligence({
   geoIssueId,
+  isGeographicPage = false,
   optionsPlatforms,
   overview,
   query,
   regionLevel,
 }: {
   geoIssueId: number | null;
+  isGeographicPage?: boolean;
   optionsPlatforms?: string[];
   overview: AnalyticsOverview | null;
   query: AnalyticsQuery;
@@ -76,14 +78,14 @@ export function usePortalIntelligence({
     }
 
     const baseState = buildStateFromOverview(overview, platform);
-    const needsGeoRefresh = geoIssueId !== null || regionLevel !== "province";
+    const needsGeoRefresh = isGeographicPage || geoIssueId !== null || regionLevel !== "province";
     if (!needsGeoRefresh) {
       setState(baseState);
       return;
     }
 
     const { dateFrom, dateTo } = buildDateWindow(query);
-    setState({ ...baseState, error: null, loading: true });
+    setState({ ...baseState, error: null, geoRegions: [], geoSummary: null, loading: true });
 
     const [geoSummaryResult, geoRegionsResult] = await Promise.allSettled([
       getGeoIntelligenceSummary({
@@ -115,7 +117,7 @@ export function usePortalIntelligence({
       geoSummary: geoSummaryResult.status === "fulfilled" ? geoSummaryResult.value : null,
       loading: false,
     });
-  }, [geoIssueId, optionsPlatforms, overview, query, regionLevel]);
+  }, [geoIssueId, isGeographicPage, optionsPlatforms, overview, query, regionLevel]);
 
   useEffect(() => {
     void load();
