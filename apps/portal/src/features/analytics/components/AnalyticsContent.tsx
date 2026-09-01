@@ -103,10 +103,7 @@ import { lineOption } from "../charts/options";
 import { type VolumeMetric, volumeMetricColors } from "../constants";
 import { formatLabel } from "../formatters";
 import type { usePortalIntelligence } from "../hooks/usePortalIntelligence";
-import PortalGeoIntelligenceMap, {
-  DETAIL_ZOOM_THRESHOLD,
-  type GeoMapViewport,
-} from "./PortalGeoIntelligenceMap";
+import PortalGeoIntelligenceMap, { type GeoMapViewport } from "./PortalGeoIntelligenceMap";
 import {
   buildIssueImportanceSummary,
   buildDateWindow,
@@ -1424,7 +1421,7 @@ function GeographicPage({
   }, []);
 
   useEffect(() => {
-    if (!mapViewport || mapViewport.zoom < DETAIL_ZOOM_THRESHOLD) {
+    if (!mapViewport) {
       setPoints([]);
       setPointsError(null);
       setIsPointsLoading(false);
@@ -1542,7 +1539,7 @@ function GeographicPage({
                     { label: "Village", value: "village" },
                   ]}
                 />
-                <Tag>{isPointsLoading ? "loading detail points" : `${formatNumber(points.length)} viewport points`}</Tag>
+                <Tag>{isPointsLoading ? "loading location points" : `${formatNumber(points.length)} content location points`}</Tag>
               </Flex>
             }
           >

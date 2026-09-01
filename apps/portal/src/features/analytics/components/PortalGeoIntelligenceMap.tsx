@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo } from "react";
 import { Tag, Typography } from "antd";
 import { CircleMarker, GeoJSON, MapContainer, Popup, TileLayer, Tooltip, useMapEvents } from "react-leaflet";
 import "leaflet/dist/leaflet.css";
@@ -23,8 +23,6 @@ type PortalGeoIntelligenceMapProps = {
   selectedRegionCode?: string | null;
 };
 
-export const DETAIL_ZOOM_THRESHOLD = 7;
-
 export type GeoMapViewport = {
   north: number;
   south: number;
@@ -46,31 +44,25 @@ function emitViewport(map: LeafletMap, onViewportChange?: (viewport: GeoMapViewp
     east: bounds.getEast(),
     west: bounds.getWest(),
     zoom,
-    canShowDetails: zoom >= DETAIL_ZOOM_THRESHOLD,
+    canShowDetails: true,
   });
 }
 
-function ViewportTracker({
-  onViewportChange,
-  onZoomChange,
-}: {
+function ViewportTracker({ onViewportChange }: {
   onViewportChange?: (viewport: GeoMapViewport) => void;
-  onZoomChange: (zoom: number) => void;
 }) {
   const map = useMapEvents({
     moveend() {
       emitViewport(map, onViewportChange);
     },
     zoomend() {
-      onZoomChange(map.getZoom());
       emitViewport(map, onViewportChange);
     },
   });
 
   useEffect(() => {
-    onZoomChange(map.getZoom());
     emitViewport(map, onViewportChange);
-  }, [map, onViewportChange, onZoomChange]);
+  }, [map, onViewportChange]);
 
   return null;
 }
@@ -132,7 +124,6 @@ export default function PortalGeoIntelligenceMap({
   regions,
   selectedRegionCode = null,
 }: PortalGeoIntelligenceMapProps) {
-  const [zoom, setZoom] = useState(5);
   const visibleRegions = regions.filter((region) => region.latitude !== null && region.longitude !== null);
   const boundaryRegions = useMemo(
     () =>
@@ -142,21 +133,18 @@ export default function PortalGeoIntelligenceMap({
     [regions],
   );
   const maxRegionContent = Math.max(1, ...regions.map((region) => region.content_count));
-  const showDetailPoints = zoom >= DETAIL_ZOOM_THRESHOLD;
-  const visiblePoints = showDetailPoints ? points : [];
+  const visiblePoints = points;
   const mapStatus = loading
     ? "Memuat peta geo intelligence..."
     : pointsError
       ? pointsError
       : pointsLoading
-        ? "Memuat titik detail..."
+        ? "Memuat titik lokasi content..."
         : boundaryRegions.length === 0 && visibleRegions.length === 0 && points.length === 0
           ? "Belum ada koordinat geo yang bisa ditampilkan."
-          : showDetailPoints && visiblePoints.length === 0
-            ? "Tidak ada titik detail pada area ini."
-            : !showDetailPoints
-              ? `Zoom ke level ${DETAIL_ZOOM_THRESHOLD}+ untuk melihat titik detail.`
-              : null;
+          : visiblePoints.length === 0
+            ? "Tidak ada titik lokasi content pada area ini."
+            : null;
 
   return (
     <div className="portal-geo-map-shell">
@@ -173,7 +161,7 @@ export default function PortalGeoIntelligenceMap({
         className="portal-geo-leaflet-map"
       >
         <TileLayer attribution={LEAFLET_TILE_ATTRIBUTION} url={LEAFLET_TILE_URL} />
-        <ViewportTracker onViewportChange={onViewportChange} onZoomChange={setZoom} />
+        <ViewportTracker onViewportChange={onViewportChange} />
 
         {boundaryRegions.map(({ region, boundary }) => (
           <GeoJSON
