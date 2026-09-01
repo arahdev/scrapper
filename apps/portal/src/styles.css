@@ -3571,6 +3571,20 @@ button {
   padding: 14px;
 }
 
+.si-conversation-loading {
+  background:
+    linear-gradient(135deg, rgba(49, 87, 213, 0.05), transparent 42%),
+    var(--surface);
+}
+
+.si-conversation-loading .ant-typography {
+  margin-bottom: 0;
+}
+
+.si-conversation-loading .ant-spin {
+  flex: 0 0 auto;
+}
+
 .si-subpanel .si-topic-bar-row {
   grid-template-columns: minmax(0, 1fr);
   gap: 8px;

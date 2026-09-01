@@ -26,6 +26,7 @@ import {
   Select,
   Skeleton,
   Space,
+  Spin,
   Tag,
   Tooltip,
   Typography,
@@ -3057,7 +3058,7 @@ function ContentConversationPanel({
   const points = normalizeCommentClusterPoints(analysis?.clusters ?? []);
 
   if (loading) {
-    return <Skeleton active paragraph={{ rows: 8 }} />;
+    return <ContentConversationLoadingPanel />;
   }
 
   if (error) {
@@ -3244,6 +3245,25 @@ function ContentConversationPanel({
         />
       </Card>
     </Space>
+  );
+}
+
+function ContentConversationLoadingPanel() {
+  return (
+    <Card className="si-subpanel si-conversation-loading">
+      <Flex vertical gap={14}>
+        <Flex align="center" gap={12}>
+          <Spin size="small" />
+          <div>
+            <Typography.Text strong>Conversation sedang diproses</Typography.Text>
+            <Typography.Paragraph type="secondary">
+              Sistem sedang menyiapkan analisis komentar, conversation map, dan top conversation groups.
+            </Typography.Paragraph>
+          </div>
+        </Flex>
+        <Skeleton active paragraph={{ rows: 7 }} title={false} />
+      </Flex>
+    </Card>
   );
 }
 
