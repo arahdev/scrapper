@@ -3132,39 +3132,42 @@ function ContentConversationPanel({
             </Flex>
             <div className="si-comment-scatter">
               {points.map((point) => (
-                <span
-                  aria-label={`comment cluster point ${point.comment_id}`}
-                  className={`si-comment-scatter-point${
-                    selectedClusterLabel !== null && selectedClusterLabel !== point.cluster_label ? " is-muted" : ""
-                  }${selectedClusterLabel === point.cluster_label ? " is-selected" : ""}`}
+                <Tooltip
                   key={point.comment_id}
-                  role="button"
-                  tabIndex={0}
-                  onClick={() => {
-                    if (point.cluster_label === -1) {
-                      onOpenClusterMembers(-1);
-                      return;
-                    }
-                    onOpenCluster(point.cluster_label);
-                  }}
-                  onKeyDown={(event) => {
-                    if (event.key === "Enter" || event.key === " ") {
+                  overlayClassName="si-comment-scatter-tooltip"
+                  title={commentScatterTooltip(point)}
+                >
+                  <span
+                    aria-label={`comment cluster point ${point.comment_id}`}
+                    className={`si-comment-scatter-point${
+                      selectedClusterLabel !== null && selectedClusterLabel !== point.cluster_label ? " is-muted" : ""
+                    }${selectedClusterLabel === point.cluster_label ? " is-selected" : ""}`}
+                    role="button"
+                    tabIndex={0}
+                    onClick={() => {
                       if (point.cluster_label === -1) {
                         onOpenClusterMembers(-1);
                         return;
                       }
                       onOpenCluster(point.cluster_label);
-                    }
-                  }}
-                  style={{
-                    backgroundColor: commentScatterPointColor(point, clusterColorMode),
-                    left: point.left,
-                    top: point.top,
-                  }}
-                  title={`${point.username || "-"} | ${point.sentiment || "-"} | ${
-                    point.emotion || "-"
-                  } | ${commentClusterLabel(point.cluster_label)}`}
-                />
+                    }}
+                    onKeyDown={(event) => {
+                      if (event.key === "Enter" || event.key === " ") {
+                        event.preventDefault();
+                        if (point.cluster_label === -1) {
+                          onOpenClusterMembers(-1);
+                          return;
+                        }
+                        onOpenCluster(point.cluster_label);
+                      }
+                    }}
+                    style={{
+                      backgroundColor: commentScatterPointColor(point, clusterColorMode),
+                      left: point.left,
+                      top: point.top,
+                    }}
+                  />
+                </Tooltip>
               ))}
             </div>
           </Flex>
@@ -3590,6 +3593,20 @@ function commentScatterPointColor(
     return COMMENT_SCATTER_EMOTION_COLORS[normalizeCommentSignal(point.emotion)] ?? "#3157d5";
   }
   return commentClusterColor(point.cluster_label);
+}
+
+function commentScatterTooltip(point: SocialContentCommentAnalysisClusterPoint) {
+  return (
+    <div className="si-comment-scatter-tooltip-content">
+      <Typography.Text className="si-comment-scatter-tooltip-comment">
+        {point.comment || "No comment text."}
+      </Typography.Text>
+      <Typography.Text className="si-comment-scatter-tooltip-meta">
+        {point.username || "-"} | {point.sentiment || "-"} | {point.emotion || "-"} |{" "}
+        {commentClusterLabel(point.cluster_label)}
+      </Typography.Text>
+    </div>
+  );
 }
 
 function normalizeCommentSignal(value: string | null | undefined) {

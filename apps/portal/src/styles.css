@@ -3769,6 +3769,31 @@ button {
   opacity: 0.22;
 }
 
+.si-comment-scatter-tooltip,
+.si-comment-scatter-tooltip .ant-tooltip-inner {
+  max-width: min(420px, calc(100vw - 32px));
+}
+
+.si-comment-scatter-tooltip-content {
+  display: grid;
+  gap: 6px;
+}
+
+.si-comment-scatter-tooltip-comment {
+  color: #ffffff !important;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  line-height: 1.35;
+}
+
+.si-comment-scatter-tooltip-meta {
+  color: rgba(255, 255, 255, 0.74) !important;
+  border-top: 1px solid rgba(255, 255, 255, 0.16);
+  padding-top: 6px;
+  font-size: 11px;
+  line-height: 1.25;
+}
+
 .si-cluster-group-list .ant-list-item {
   padding: 0 !important;
   border-block-end: 1px solid var(--line-soft) !important;
