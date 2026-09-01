@@ -81,6 +81,25 @@ export function formatDateOnly(value: string | null | undefined) {
   }).format(date);
 }
 
+export function maskUsername(username: string | null | undefined) {
+  const trimmed = username?.trim();
+  if (!trimmed) {
+    return "-";
+  }
+  if (/^[^*]{1,3}\*\*\*[^*]{0,2}$/.test(trimmed)) {
+    return trimmed;
+  }
+
+  if (trimmed.length <= 2) {
+    return `${trimmed.slice(0, 1)}***`;
+  }
+  if (trimmed.length === 3) {
+    return `${trimmed.slice(0, 1)}***${trimmed.slice(-1)}`;
+  }
+
+  return `${trimmed.slice(0, 3)}***${trimmed.slice(-2)}`;
+}
+
 export function platformLabel(platform: PlatformName, platforms: SocialPlatform[]) {
   return platforms.find((item) => item.name === platform)?.display_name || platform;
 }

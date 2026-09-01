@@ -385,13 +385,19 @@ def claim_comment_enrichment_candidates(
                 select c.id, c.content_id, c.comment_text, e.id,
                        e.sentiment_status, e.emotion_status, e.embedding_status, e.updated_at
                 from social_comments c
+                join social_contents content
+                  on content.id = c.content_id
+                 and content.platform = c.platform
                 left join social_comment_enrichments e
                   on e.comment_id = c.id
                 where c.platform = %s
                   and c.comment_text is not null
                   and btrim(c.comment_text) <> ''
                   and ({where_clause})
-                order by c.id asc
+                order by coalesce(content.published_at, content.created_at) desc nulls last,
+                         content.id desc,
+                         c.commented_at asc nulls last,
+                         c.id asc
                 limit %s
                 for update of c skip locked
                 """,

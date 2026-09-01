@@ -440,6 +440,10 @@ class ContentEnrichmentServiceTests(unittest.TestCase):
             self.assertEqual(_requested_output_tokens(1), 280)
             self.assertEqual(_requested_output_tokens(5), 300)
 
+    def test_requested_output_tokens_default_cap_matches_job_4_batch_size(self) -> None:
+        with patch("app.features.content_enrichment.service.settings.content_enrichment_max_output_tokens", 10000):
+            self.assertEqual(_requested_output_tokens(30), 10000)
+
     def test_batch_token_counts_are_estimated_per_item(self) -> None:
         batch = _build_llm_batch(
             [

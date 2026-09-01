@@ -1,6 +1,8 @@
-import { buildApiUrl, request } from "./client";
+import { buildApiUrl, request, requestBlob } from "./client";
 import type {
+  PortalContentCommentResponse,
   PlatformName,
+  SocialContentCommentAnalysis,
   SocialContentManagementDetail,
   SocialContentManagementFilters,
   SocialContentManagementList,
@@ -46,5 +48,34 @@ export function listManagedSocialContents(filters: SocialContentManagementFilter
 export function getManagedSocialContentDetail(contentId: number, platform: PlatformName) {
   return request<SocialContentManagementDetail>(
     `/portal/contents/${contentId}?platform=${encodeURIComponent(platform)}`,
+  );
+}
+
+export function listManagedSocialContentComments(
+  contentId: number,
+  platform: PlatformName,
+  options: { page?: number; page_size?: number; cluster_label?: number | null } = {},
+) {
+  const params = new URLSearchParams();
+  params.set("platform", platform);
+  params.set("page", String(options.page ?? 1));
+  params.set("page_size", String(options.page_size ?? 20));
+  if (options.cluster_label !== null && options.cluster_label !== undefined) {
+    params.set("cluster_label", String(options.cluster_label));
+  }
+  return request<PortalContentCommentResponse>(
+    `/portal/contents/${contentId}/comments?${params.toString()}`,
+  );
+}
+
+export function getManagedSocialContentCommentAnalysis(contentId: number, platform: PlatformName) {
+  return request<SocialContentCommentAnalysis>(
+    `/portal/contents/${contentId}/comment-analysis?platform=${encodeURIComponent(platform)}`,
+  );
+}
+
+export function getManagedSocialContentCommentWordCloudSvg(contentId: number, platform: PlatformName) {
+  return requestBlob(
+    `/portal/contents/${contentId}/comment-wordcloud.svg?platform=${encodeURIComponent(platform)}`,
   );
 }

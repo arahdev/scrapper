@@ -1,6 +1,8 @@
-import { request } from "./client";
+import { request, requestBlob } from "./client";
 import type {
   PlatformName,
+  SocialContentCommentAnalysis,
+  SocialContentCommentList,
   SocialContentManagementDetail,
   SocialContentManagementFilters,
   SocialContentManagementList,
@@ -24,6 +26,7 @@ export function listManagedSocialContents(filters: SocialContentManagementFilter
   appendQueryParam(params, "skip_reason", filters.skip_reason);
   appendQueryParam(params, "primary_topic", filters.primary_topic);
   appendQueryParam(params, "subtopic", filters.subtopic);
+  appendQueryParam(params, "comment_crawl_enabled", filters.comment_crawl_enabled);
   appendQueryParam(params, "keyword", filters.keyword?.trim());
 
   return request<SocialContentManagementList>(`/content-management/contents?${params.toString()}`);
@@ -32,5 +35,33 @@ export function listManagedSocialContents(filters: SocialContentManagementFilter
 export function getManagedSocialContentDetail(contentId: number, platform: PlatformName) {
   return request<SocialContentManagementDetail>(
     `/content-management/contents/${contentId}?platform=${encodeURIComponent(platform)}`,
+  );
+}
+
+export function listManagedSocialContentComments(
+  contentId: number,
+  platform: PlatformName,
+  pagination: { page?: number; page_size?: number; cluster_label?: number | null } = {},
+) {
+  const params = new URLSearchParams();
+  appendQueryParam(params, "platform", platform);
+  appendQueryParam(params, "page", pagination.page);
+  appendQueryParam(params, "page_size", pagination.page_size);
+  appendQueryParam(params, "cluster_label", pagination.cluster_label);
+
+  return request<SocialContentCommentList>(
+    `/content-management/contents/${contentId}/comments?${params.toString()}`,
+  );
+}
+
+export function getManagedSocialContentCommentAnalysis(contentId: number, platform: PlatformName) {
+  return request<SocialContentCommentAnalysis>(
+    `/content-management/contents/${contentId}/comment-analysis?platform=${encodeURIComponent(platform)}`,
+  );
+}
+
+export function getManagedSocialContentCommentWordCloudSvg(contentId: number, platform: PlatformName) {
+  return requestBlob(
+    `/content-management/contents/${contentId}/comment-wordcloud.svg?platform=${encodeURIComponent(platform)}`,
   );
 }

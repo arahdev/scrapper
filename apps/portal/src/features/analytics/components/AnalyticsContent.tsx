@@ -1,4 +1,13 @@
-import { useCallback, useEffect, useMemo, useState, type Dispatch, type KeyboardEvent, type ReactNode, type SetStateAction } from "react";
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useState,
+  type Dispatch,
+  type KeyboardEvent,
+  type ReactNode,
+  type SetStateAction,
+} from "react";
 import {
   Alert,
   Button,
@@ -10,9 +19,11 @@ import {
   Flex,
   Input,
   List,
+  Modal,
   Pagination,
   Row,
   Segmented,
+  Select,
   Skeleton,
   Space,
   Tag,
@@ -37,7 +48,10 @@ import ReactECharts from "echarts-for-react";
 
 import {
   contentMediaDisplayUrl,
+  getManagedSocialContentCommentAnalysis,
+  getManagedSocialContentCommentWordCloudSvg,
   getManagedSocialContentDetail,
+  listManagedSocialContentComments,
   listManagedSocialContents,
 } from "@/lib/api/content-management";
 import { getAnalyticsSources, getPortalTopicDetail, getPortalTopics, type AnalyticsQuery } from "@/lib/api/analytics";
@@ -50,8 +64,13 @@ import type {
   GeoRegionLevel,
   HighEngagementContentItem,
   IssueQuickFilter,
+  PortalContentCommentResponse,
   SocialContentManagementDetail,
   SocialContentManagementItem,
+  SocialContentCommentAnalysis,
+  SocialContentCommentAnalysisClusterPoint,
+  SocialContentCommentClusterGroup,
+  SocialContentCommentDistributionItem,
   SocialIssueContentItem,
   SocialIssueDetail,
   SocialIssueListItem,
@@ -91,6 +110,30 @@ import {
 
 type PortalData = ReturnType<typeof usePortalIntelligence>;
 type OpenableContent = HighEngagementContentItem | SocialContentManagementItem | SocialIssueContentItem;
+type ContentDrawerTab = "overview" | "comments" | "conversation";
+type CommentClusterColorMode = "cluster" | "sentiment" | "emotion";
+
+const COMMENT_CLUSTER_COLORS = ["#2563eb", "#16a34a", "#f97316", "#dc2626", "#0891b2", "#9333ea", "#ca8a04", "#0d9488"];
+const COMMENT_SENTIMENT_COLORS: Record<string, string> = {
+  POSITIVE: "green",
+  NEGATIVE: "red",
+  NEUTRAL: "default",
+};
+const COMMENT_SCATTER_SENTIMENT_COLORS: Record<string, string> = {
+  POSITIVE: "#16a34a",
+  NEGATIVE: "#dc2626",
+  NEUTRAL: "#64748b",
+};
+const COMMENT_SCATTER_EMOTION_COLORS: Record<string, string> = {
+  ANGER: "#dc2626",
+  DISGUST: "#7c3aed",
+  FEAR: "#9333ea",
+  JOY: "#f59e0b",
+  LOVE: "#ec4899",
+  NEUTRAL: "#64748b",
+  SADNESS: "#2563eb",
+  SURPRISE: "#0d9488",
+};
 
 export function AnalyticsContent({
   activePath,
@@ -1915,17 +1958,47 @@ function ContentDrawer({
   content: { id: number; platform: string } | null;
   onClose: () => void;
 }) {
+  const [activeTab, setActiveTab] = useState<ContentDrawerTab>("overview");
   const [detail, setDetail] = useState<SocialContentManagementDetail | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [comments, setComments] = useState<PortalContentCommentResponse | null>(null);
+  const [commentsLoading, setCommentsLoading] = useState(false);
+  const [commentsError, setCommentsError] = useState<string | null>(null);
+  const [commentsPage, setCommentsPage] = useState(1);
+  const [commentsClusterLabel, setCommentsClusterLabel] = useState<number | null>(null);
+  const [analysis, setAnalysis] = useState<SocialContentCommentAnalysis | null>(null);
+  const [analysisLoading, setAnalysisLoading] = useState(false);
+  const [analysisError, setAnalysisError] = useState<string | null>(null);
+  const [selectedClusterLabel, setSelectedClusterLabel] = useState<number | null>(null);
+  const [clusterDetailLabel, setClusterDetailLabel] = useState<number | null>(null);
+  const commentPageSize = 10;
 
   useEffect(() => {
     if (!content) {
+      setActiveTab("overview");
       setDetail(null);
       setError(null);
+      setComments(null);
+      setCommentsError(null);
+      setCommentsClusterLabel(null);
+      setCommentsPage(1);
+      setAnalysis(null);
+      setAnalysisError(null);
+      setSelectedClusterLabel(null);
+      setClusterDetailLabel(null);
       return;
     }
     let cancelled = false;
+    setActiveTab("overview");
+    setComments(null);
+    setCommentsError(null);
+    setCommentsClusterLabel(null);
+    setCommentsPage(1);
+    setAnalysis(null);
+    setAnalysisError(null);
+    setSelectedClusterLabel(null);
+    setClusterDetailLabel(null);
     setLoading(true);
     setError(null);
     getManagedSocialContentDetail(content.id, content.platform)
@@ -1949,8 +2022,89 @@ function ContentDrawer({
     };
   }, [content]);
 
+  useEffect(() => {
+    if (!content || activeTab !== "comments") {
+      return;
+    }
+    let cancelled = false;
+    setCommentsLoading(true);
+    setCommentsError(null);
+    listManagedSocialContentComments(content.id, content.platform, {
+      page: commentsPage,
+      page_size: commentPageSize,
+      cluster_label: commentsClusterLabel,
+    })
+      .then((response) => {
+        if (!cancelled) {
+          setComments(response);
+        }
+      })
+      .catch((commentError) => {
+        if (!cancelled) {
+          setCommentsError(commentError instanceof Error ? commentError.message : "Komentar konten gagal dimuat.");
+          setComments(null);
+        }
+      })
+      .finally(() => {
+        if (!cancelled) {
+          setCommentsLoading(false);
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [activeTab, content, commentsClusterLabel, commentsPage]);
+
+  useEffect(() => {
+    if (!content || activeTab !== "conversation") {
+      return;
+    }
+    let cancelled = false;
+    setAnalysisLoading(true);
+    setAnalysisError(null);
+    getManagedSocialContentCommentAnalysis(content.id, content.platform)
+      .then((response) => {
+        if (!cancelled) {
+          setAnalysis(response);
+        }
+      })
+      .catch((commentError) => {
+        if (!cancelled) {
+          setAnalysisError(commentError instanceof Error ? commentError.message : "Analisis komentar gagal dimuat.");
+          setAnalysis(null);
+        }
+      })
+      .finally(() => {
+        if (!cancelled) {
+          setAnalysisLoading(false);
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [activeTab, content]);
+
+  const clusterDetail = analysis?.cluster_groups.find((group) => group.cluster_label === clusterDetailLabel) ?? null;
+
+  function openClusterDetail(clusterLabel: number) {
+    setSelectedClusterLabel(clusterLabel);
+    setClusterDetailLabel(clusterLabel);
+  }
+
+  function openClusterMembers(clusterLabel: number | null) {
+    setClusterDetailLabel(null);
+    setCommentsClusterLabel(clusterLabel);
+    setCommentsPage(1);
+    setActiveTab("comments");
+  }
+
+  function clearClusterSelection() {
+    setSelectedClusterLabel(null);
+    setClusterDetailLabel(null);
+  }
+
   return (
-    <Drawer className="si-drawer" width={520} title="Content Drawer" open={Boolean(content)} onClose={onClose} destroyOnClose>
+    <Drawer className="si-drawer" width={620} title="Content Drawer" open={Boolean(content)} onClose={onClose} destroyOnClose>
       {loading ? <Skeleton active paragraph={{ rows: 8 }} /> : null}
       {error ? <Alert type="warning" showIcon message={error} /> : null}
       {detail ? (
@@ -1962,43 +2116,677 @@ function ContentDrawer({
             </Typography.Paragraph>
             <Typography.Text type="secondary">{formatDateTime(detail.published_at)}</Typography.Text>
           </div>
-          <ContentMediaPreview detail={detail} />
-          <Descriptions className="si-descriptions" size="small" column={1} bordered>
-            <Descriptions.Item label="Associated Issue">{detail.issue_name || "-"}</Descriptions.Item>
-            <Descriptions.Item label="Flag Topic">{detail.primary_topic || "-"}</Descriptions.Item>
-            <Descriptions.Item label="Sub Topic">{detail.subtopic || "-"}</Descriptions.Item>
-            <Descriptions.Item label="Location">{detail.location || "-"}</Descriptions.Item>
-            <Descriptions.Item label="Entity">{detail.main_entity || "-"}</Descriptions.Item>
-            <Descriptions.Item label="Source URL">
-              <a href={detail.content_url} target="_blank" rel="noreferrer">
-                Open source
-              </a>
-            </Descriptions.Item>
-          </Descriptions>
-          <Row gutter={[10, 10]}>
-            <Col xs={24} sm={12}>
-              <MetricBlock label="Views" value={formatCompact(detail.view_count)} />
-            </Col>
-            <Col xs={24} sm={12}>
-              <MetricBlock label="Likes / Reactions" value={formatCompact(detail.like_count)} />
-            </Col>
-            <Col xs={24} sm={12}>
-              <MetricBlock label="Reported Comments" value={formatCompact(detail.comment_count)} />
-            </Col>
-            <Col xs={24} sm={12}>
-              <MetricBlock label="Analyzed Comments" value="Unavailable" />
-            </Col>
-          </Row>
-          <Alert
-            type="info"
-            showIcon
-            message="Reported comments are source-platform counts."
-            description="Analyzed comments require a content-level fetched/enriched comment endpoint, which is not exposed to the portal yet."
+          <Segmented
+            block
+            value={activeTab}
+            onChange={(value) => setActiveTab(value as ContentDrawerTab)}
+            options={[
+              { label: "Overview", value: "overview" },
+              { label: "Comments", value: "comments" },
+              { label: "Conversation", value: "conversation" },
+            ]}
           />
+          {activeTab === "overview" ? (
+            <ContentOverviewPanel
+              detail={detail}
+              onOpenComments={() => openClusterMembers(null)}
+              onOpenConversation={() => setActiveTab("conversation")}
+            />
+          ) : null}
+          {activeTab === "comments" ? (
+            <ContentCommentsPanel
+              comments={comments}
+              clusterLabel={commentsClusterLabel}
+              error={commentsError}
+              loading={commentsLoading}
+              onClearCluster={() => openClusterMembers(null)}
+              onPageChange={setCommentsPage}
+            />
+          ) : null}
+          {activeTab === "conversation" ? (
+            <ContentConversationPanel
+              analysis={analysis}
+              content={content}
+              error={analysisError}
+              loading={analysisLoading}
+              selectedClusterLabel={selectedClusterLabel}
+              onClearClusterSelection={clearClusterSelection}
+              onOpenCluster={openClusterDetail}
+              onOpenClusterMembers={openClusterMembers}
+            />
+          ) : null}
         </Space>
       ) : null}
+      <CommentClusterDetailModal
+        group={clusterDetail}
+        groups={analysis?.cluster_groups ?? []}
+        selectedClusterLabel={clusterDetailLabel}
+        onClose={() => setClusterDetailLabel(null)}
+        onOpenMembers={openClusterMembers}
+        onSelectCluster={openClusterDetail}
+      />
     </Drawer>
   );
+}
+
+function ContentOverviewPanel({
+  detail,
+  onOpenComments,
+  onOpenConversation,
+}: {
+  detail: SocialContentManagementDetail;
+  onOpenComments: () => void;
+  onOpenConversation: () => void;
+}) {
+  return (
+    <Space direction="vertical" size={16} className="full-width">
+      <ContentMediaPreview detail={detail} />
+      <Descriptions className="si-descriptions" size="small" column={1} bordered>
+        <Descriptions.Item label="Associated Issue">{detail.issue_name || "-"}</Descriptions.Item>
+        <Descriptions.Item label="Flag Topic">{detail.primary_topic || "-"}</Descriptions.Item>
+        <Descriptions.Item label="Sub Topic">{detail.subtopic || "-"}</Descriptions.Item>
+        <Descriptions.Item label="Location">{detail.location || "-"}</Descriptions.Item>
+        <Descriptions.Item label="Entity">{detail.main_entity || "-"}</Descriptions.Item>
+        <Descriptions.Item label="Source URL">
+          <a href={detail.content_url} target="_blank" rel="noreferrer">
+            Open source
+          </a>
+        </Descriptions.Item>
+      </Descriptions>
+      <Row gutter={[10, 10]}>
+        <Col xs={24} sm={12}>
+          <MetricBlock label="Views" value={formatCompact(detail.view_count)} />
+        </Col>
+        <Col xs={24} sm={12}>
+          <MetricBlock label="Likes / Reactions" value={formatCompact(detail.like_count)} />
+        </Col>
+        <Col xs={24} sm={12}>
+          <MetricBlock label="Reported Comments" value={formatCompact(detail.comment_count)} />
+        </Col>
+        <Col xs={24} sm={12}>
+          <MetricBlock label="Analyzed Comments" value="Open Conversation" />
+        </Col>
+      </Row>
+      <Card className="si-subpanel">
+        <Flex gap={10} wrap justify="space-between" align="center">
+          <Typography.Text type="secondary">
+            Explore fetched comments and audience conversation patterns for this content.
+          </Typography.Text>
+          <Space wrap>
+            <Button onClick={onOpenComments}>View Comments</Button>
+            <Button type="primary" onClick={onOpenConversation}>
+              Analyze Conversation
+            </Button>
+          </Space>
+        </Flex>
+      </Card>
+    </Space>
+  );
+}
+
+function ContentCommentsPanel({
+  comments,
+  clusterLabel,
+  error,
+  loading,
+  onClearCluster,
+  onPageChange,
+}: {
+  comments: PortalContentCommentResponse | null;
+  clusterLabel: number | null;
+  error: string | null;
+  loading: boolean;
+  onClearCluster: () => void;
+  onPageChange: (page: number) => void;
+}) {
+  return (
+    <Space direction="vertical" size={14} className="full-width">
+      {error ? <Alert type="warning" showIcon message={error} /> : null}
+      <Card
+        className="si-subpanel"
+        title={clusterLabel === null ? "Latest Comments" : `${commentClusterLabel(clusterLabel)} Members`}
+        extra={
+          clusterLabel === null ? null : (
+            <Button size="small" onClick={onClearCluster}>
+              Show all
+            </Button>
+          )
+        }
+      >
+        {loading ? <Skeleton active paragraph={{ rows: 5 }} /> : null}
+        {!loading ? (
+          <List
+            className="si-comment-list"
+            dataSource={comments?.items ?? []}
+            locale={{ emptyText: <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="No comments available." /> }}
+            renderItem={(comment) => (
+              <List.Item className="si-comment-item">
+                <div className="si-comment-card">
+                  <Flex justify="space-between" gap={10} wrap>
+                    <Typography.Text strong>{comment.username || "-"}</Typography.Text>
+                    <Typography.Text type="secondary">
+                      {formatCompact(comment.like_count)} likes
+                    </Typography.Text>
+                  </Flex>
+                  <Typography.Paragraph ellipsis={{ rows: 3, expandable: true }}>
+                    {comment.text || "No comment text."}
+                  </Typography.Paragraph>
+                  <Flex justify="space-between" align="center" gap={8} wrap>
+                    <Space size={6} wrap>
+                      {comment.sentiment ? <Tag color={commentSentimentColor(comment.sentiment)}>{comment.sentiment}</Tag> : null}
+                      {comment.emotion ? <Tag>{comment.emotion}</Tag> : null}
+                    </Space>
+                    <Typography.Text type="secondary">{formatDateTime(comment.commented_at || null)}</Typography.Text>
+                  </Flex>
+                </div>
+              </List.Item>
+            )}
+          />
+        ) : null}
+        {!loading && comments && comments.total_items > comments.page_size ? (
+          <Flex justify="flex-end" className="si-comment-pagination">
+            <Pagination
+              current={comments.page}
+              pageSize={comments.page_size}
+              showSizeChanger={false}
+              size="small"
+              total={comments.total_items}
+              onChange={onPageChange}
+            />
+          </Flex>
+        ) : null}
+      </Card>
+    </Space>
+  );
+}
+
+function ContentConversationPanel({
+  analysis,
+  content,
+  error,
+  loading,
+  selectedClusterLabel,
+  onClearClusterSelection,
+  onOpenCluster,
+  onOpenClusterMembers,
+}: {
+  analysis: SocialContentCommentAnalysis | null;
+  content: { id: number; platform: string } | null;
+  error: string | null;
+  loading: boolean;
+  selectedClusterLabel: number | null;
+  onClearClusterSelection: () => void;
+  onOpenCluster: (clusterLabel: number) => void;
+  onOpenClusterMembers: (clusterLabel: number | null) => void;
+}) {
+  const [clusterColorMode, setClusterColorMode] = useState<CommentClusterColorMode>("cluster");
+  const points = normalizeCommentClusterPoints(analysis?.clusters ?? []);
+
+  if (loading) {
+    return <Skeleton active paragraph={{ rows: 8 }} />;
+  }
+
+  if (error) {
+    return <Alert type="warning" showIcon message={error} />;
+  }
+
+  if (!analysis) {
+    return <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="Conversation analysis belum tersedia." />;
+  }
+
+  return (
+    <Space direction="vertical" size={14} className="full-width">
+      <Row gutter={[10, 10]}>
+        <Col xs={24} sm={8}>
+          <MetricBlock label="Analyzed" value={formatCompact(analysis.analyzed_comments)} />
+        </Col>
+        <Col xs={24} sm={8}>
+          <MetricBlock label="Clusters" value={formatNumber(analysis.cluster_summary.cluster_count)} />
+        </Col>
+        <Col xs={24} sm={8}>
+          <MetricBlock label="Unclustered" value={formatPercent(analysis.cluster_summary.unclustered_percentage)} />
+        </Col>
+      </Row>
+
+      <Card className="si-subpanel" title="Audience Pulse">
+        <Row gutter={[12, 12]}>
+          <Col xs={24} sm={12}>
+            <MiniDistribution title="Sentiment" items={analysis.sentiment_distribution} />
+          </Col>
+          <Col xs={24} sm={12}>
+            <MiniDistribution title="Emotion" items={analysis.emotion_distribution} />
+          </Col>
+        </Row>
+      </Card>
+
+      <Card className="si-subpanel" title="Comment Word Cloud">
+        <CommentWordCloud contentId={content?.id ?? null} platform={content?.platform ?? "instagram"} />
+      </Card>
+
+      <Card className="si-subpanel" title="Conversation Map">
+        {points.length ? (
+          <Flex vertical gap={12}>
+            <Flex className="si-comment-map-toolbar" justify="space-between" align="center" gap={10} wrap>
+              <Space size={4} wrap>
+                <Tag>{analysis.cluster_summary.cluster_count} clusters</Tag>
+                <Tag color="success">{formatCompact(analysis.cluster_summary.clustered_comments)} clustered</Tag>
+                <Tag color="default">
+                  {formatCompact(analysis.cluster_summary.unclustered_comments)} unclustered ·{" "}
+                  {formatPercent(analysis.cluster_summary.unclustered_percentage)}
+                </Tag>
+              </Space>
+              <Space size={8} wrap>
+                {selectedClusterLabel !== null ? (
+                  <Button size="small" onClick={onClearClusterSelection}>
+                    Clear selection
+                  </Button>
+                ) : null}
+                <Typography.Text type="secondary">Color by</Typography.Text>
+                <Select<CommentClusterColorMode>
+                  aria-label="Color comments by"
+                  size="small"
+                  value={clusterColorMode}
+                  style={{ width: 132 }}
+                  options={[
+                    { label: "Cluster", value: "cluster" },
+                    { label: "Sentiment", value: "sentiment" },
+                    { label: "Emotion", value: "emotion" },
+                  ]}
+                  onChange={(value) => setClusterColorMode(value)}
+                />
+              </Space>
+            </Flex>
+            <div className="si-comment-scatter">
+              {points.map((point) => (
+                <span
+                  aria-label={`comment cluster point ${point.comment_id}`}
+                  className={`si-comment-scatter-point${
+                    selectedClusterLabel !== null && selectedClusterLabel !== point.cluster_label ? " is-muted" : ""
+                  }${selectedClusterLabel === point.cluster_label ? " is-selected" : ""}`}
+                  key={point.comment_id}
+                  role="button"
+                  tabIndex={0}
+                  onClick={() => {
+                    if (point.cluster_label === -1) {
+                      onOpenClusterMembers(-1);
+                      return;
+                    }
+                    onOpenCluster(point.cluster_label);
+                  }}
+                  onKeyDown={(event) => {
+                    if (event.key === "Enter" || event.key === " ") {
+                      if (point.cluster_label === -1) {
+                        onOpenClusterMembers(-1);
+                        return;
+                      }
+                      onOpenCluster(point.cluster_label);
+                    }
+                  }}
+                  style={{
+                    backgroundColor: commentScatterPointColor(point, clusterColorMode),
+                    left: point.left,
+                    top: point.top,
+                  }}
+                  title={`${point.username || "-"} | ${point.sentiment || "-"} | ${
+                    point.emotion || "-"
+                  } | ${commentClusterLabel(point.cluster_label)}`}
+                />
+              ))}
+            </div>
+          </Flex>
+        ) : (
+          <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="No cluster map available." />
+        )}
+      </Card>
+
+      <Card className="si-subpanel" title="Top Conversation Groups">
+        <List
+          className="si-cluster-group-list"
+          dataSource={analysis.cluster_groups.slice(0, 4)}
+          locale={{ emptyText: <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="No conversation groups available." /> }}
+          renderItem={(group) => (
+            <List.Item className="si-cluster-group-item">
+              <div
+                className={`si-cluster-group-card${selectedClusterLabel === group.cluster_label ? " is-selected" : ""}`}
+                role="button"
+                tabIndex={0}
+                onClick={() => onOpenCluster(group.cluster_label)}
+                onKeyDown={(event) => {
+                  if (event.key === "Enter" || event.key === " ") {
+                    onOpenCluster(group.cluster_label);
+                  }
+                }}
+              >
+                <Flex justify="space-between" align="start" gap={10} wrap>
+                  <Typography.Text strong>{group.name}</Typography.Text>
+                  <Typography.Text type="secondary">
+                    {formatCompact(group.comment_count)} · {formatPercent(group.percentage)}
+                  </Typography.Text>
+                </Flex>
+                <Typography.Paragraph ellipsis={{ rows: 2 }}>
+                  {group.representative_comments[0]?.comment || "No representative comment yet."}
+                </Typography.Paragraph>
+                <Space size={6} wrap>
+                  {group.dominant_sentiment ? (
+                    <Tag color={commentSentimentColor(group.dominant_sentiment)}>{group.dominant_sentiment}</Tag>
+                  ) : null}
+                  {group.dominant_emotion ? <Tag>{group.dominant_emotion}</Tag> : null}
+                  <Button size="small" type="link" onClick={(event) => {
+                    event.stopPropagation();
+                    onOpenClusterMembers(group.cluster_label);
+                  }}>
+                    View members
+                  </Button>
+                </Space>
+              </div>
+            </List.Item>
+          )}
+        />
+      </Card>
+
+      <Card className="si-subpanel" title="Top Comments">
+        <List
+          className="si-comment-list compact"
+          dataSource={analysis.top_comments.slice(0, 4)}
+          locale={{ emptyText: <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="No top comments available." /> }}
+          renderItem={(comment) => (
+            <List.Item className="si-comment-item">
+              <div className="si-comment-card">
+                <Flex justify="space-between" gap={10} wrap>
+                  <Typography.Text strong>{comment.username || "-"}</Typography.Text>
+                  <Typography.Text type="secondary">{formatCompact(comment.like_count)} likes</Typography.Text>
+                </Flex>
+                <Typography.Paragraph ellipsis={{ rows: 2 }}>{comment.comment_text || "No comment text."}</Typography.Paragraph>
+                <Space size={6} wrap>
+                  {comment.sentiment ? <Tag color={commentSentimentColor(comment.sentiment)}>{comment.sentiment}</Tag> : null}
+                  {comment.emotion ? <Tag>{comment.emotion}</Tag> : null}
+                </Space>
+              </div>
+            </List.Item>
+          )}
+        />
+      </Card>
+    </Space>
+  );
+}
+
+function CommentClusterDetailModal({
+  group,
+  groups,
+  selectedClusterLabel,
+  onClose,
+  onOpenMembers,
+  onSelectCluster,
+}: {
+  group: SocialContentCommentClusterGroup | null;
+  groups: SocialContentCommentClusterGroup[];
+  selectedClusterLabel: number | null;
+  onClose: () => void;
+  onOpenMembers: (clusterLabel: number) => void;
+  onSelectCluster: (clusterLabel: number) => void;
+}) {
+  return (
+    <Modal
+      className="si-comment-cluster-modal"
+      footer={null}
+      open={Boolean(group)}
+      title={group?.name || "Conversation Group"}
+      width="min(880px, 96vw)"
+      onCancel={onClose}
+    >
+      {group ? (
+        <div className="si-comment-cluster-modal-body">
+          <aside className="si-comment-cluster-nav">
+            {groups.map((item) => (
+              <div
+                className={`si-comment-cluster-nav-item${selectedClusterLabel === item.cluster_label ? " is-selected" : ""}`}
+                key={item.cluster_label}
+                role="button"
+                tabIndex={0}
+                onClick={() => onSelectCluster(item.cluster_label)}
+                onKeyDown={(event) => {
+                  if (event.key === "Enter" || event.key === " ") {
+                    onSelectCluster(item.cluster_label);
+                  }
+                }}
+              >
+                <strong>{item.name}</strong>
+                <small>{formatCompact(item.comment_count)} comments</small>
+              </div>
+            ))}
+          </aside>
+          <section className="si-comment-cluster-detail">
+            <Flex justify="space-between" align="start" gap={12} wrap>
+              <div>
+                <Typography.Text type="secondary">Conversation group</Typography.Text>
+                <Typography.Title level={4}>{group.name}</Typography.Title>
+              </div>
+              <Button onClick={() => {
+                onClose();
+                onOpenMembers(group.cluster_label);
+              }}>
+                View all members
+              </Button>
+            </Flex>
+            <Row gutter={[12, 12]}>
+              <Col xs={24} sm={12}>
+                <MiniDistribution title="Sentiment" items={distributionRecordItems(group.sentiment_distribution, group.comment_count)} />
+              </Col>
+              <Col xs={24} sm={12}>
+                <MiniDistribution title="Emotion" items={distributionRecordItems(group.emotion_distribution, group.comment_count)} />
+              </Col>
+            </Row>
+            <Card className="si-subpanel" title="Representative Comments">
+              <List
+                className="si-comment-list compact"
+                dataSource={group.representative_comments}
+                renderItem={(comment) => (
+                  <List.Item className="si-comment-item">
+                    <div className="si-comment-card">
+                      <Flex justify="space-between" gap={10} wrap>
+                        <Typography.Text strong>{comment.username || "-"}</Typography.Text>
+                        <Typography.Text type="secondary">{formatCompact(comment.like_count)} likes</Typography.Text>
+                      </Flex>
+                      <Typography.Paragraph ellipsis={{ rows: 3, expandable: true }}>
+                        {comment.comment || "No comment text."}
+                      </Typography.Paragraph>
+                      <Space size={6} wrap>
+                        {comment.sentiment ? <Tag color={commentSentimentColor(comment.sentiment)}>{comment.sentiment}</Tag> : null}
+                        {comment.emotion ? <Tag>{comment.emotion}</Tag> : null}
+                      </Space>
+                    </div>
+                  </List.Item>
+                )}
+              />
+            </Card>
+          </section>
+        </div>
+      ) : null}
+    </Modal>
+  );
+}
+
+function CommentWordCloud({ contentId, platform }: { contentId: number | null; platform: string }) {
+  const [imageUrl, setImageUrl] = useState<string | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [empty, setEmpty] = useState(false);
+
+  useEffect(() => {
+    if (!contentId) {
+      setImageUrl(null);
+      setError(null);
+      setEmpty(true);
+      return;
+    }
+
+    let cancelled = false;
+    let objectUrl: string | null = null;
+    setLoading(true);
+    setError(null);
+    setEmpty(false);
+    setImageUrl(null);
+
+    getManagedSocialContentCommentWordCloudSvg(contentId, platform)
+      .then((blob) => {
+        if (cancelled) {
+          return;
+        }
+        if (!blob || blob.size === 0) {
+          setEmpty(true);
+          return;
+        }
+        objectUrl = URL.createObjectURL(blob);
+        setImageUrl(objectUrl);
+      })
+      .catch((wordCloudError) => {
+        if (!cancelled) {
+          setError(wordCloudError instanceof Error ? wordCloudError.message : "Word cloud gagal dimuat.");
+        }
+      })
+      .finally(() => {
+        if (!cancelled) {
+          setLoading(false);
+        }
+      });
+
+    return () => {
+      cancelled = true;
+      if (objectUrl) {
+        URL.revokeObjectURL(objectUrl);
+      }
+    };
+  }, [contentId, platform]);
+
+  if (loading) {
+    return (
+      <div className="si-comment-word-cloud">
+        <Skeleton active paragraph={{ rows: 3 }} />
+      </div>
+    );
+  }
+
+  if (error) {
+    return <Alert type="warning" showIcon message={error} />;
+  }
+
+  if (empty || !imageUrl) {
+    return <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="Belum ada kata dominan." />;
+  }
+
+  return (
+    <div className="si-comment-word-cloud">
+      <img alt="Comment word cloud" src={imageUrl} />
+    </div>
+  );
+}
+
+function MiniDistribution({ title, items }: { title: string; items: SocialContentCommentDistributionItem[] }) {
+  if (!items.length) {
+    return <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={`No ${title.toLowerCase()} data.`} />;
+  }
+
+  return (
+    <div className="si-mini-distribution">
+      <Typography.Text strong>{title}</Typography.Text>
+      {items.slice(0, 5).map((item, index) => (
+        <div className="si-mini-distribution-row" key={item.label}>
+          <Flex justify="space-between" gap={10}>
+            <Tag color={commentSentimentColor(item.label)}>{item.label}</Tag>
+            <Typography.Text type="secondary">
+              {formatCompact(item.count)} · {formatPercent(item.percentage)}
+            </Typography.Text>
+          </Flex>
+          <span className="si-mini-distribution-track">
+            <span
+              className="si-mini-distribution-fill"
+              style={{
+                backgroundColor: distributionColor(item.label, index),
+                width: `${Math.min(Math.max(item.percentage, 0), 100)}%`,
+              }}
+            />
+          </span>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+function commentSentimentColor(label: string | null | undefined) {
+  if (!label) {
+    return "default";
+  }
+  return COMMENT_SENTIMENT_COLORS[label.toUpperCase()] ?? "blue";
+}
+
+function distributionColor(label: string, index: number) {
+  const tone = commentSentimentColor(label);
+  if (tone === "green") {
+    return "#16a34a";
+  }
+  if (tone === "red") {
+    return "#dc2626";
+  }
+  if (tone === "default") {
+    return "#64748b";
+  }
+  return COMMENT_CLUSTER_COLORS[index % COMMENT_CLUSTER_COLORS.length];
+}
+
+function commentClusterLabel(clusterLabel: number) {
+  return clusterLabel === -1 ? "Unclustered" : `Cluster ${clusterLabel + 1}`;
+}
+
+function commentClusterColor(clusterLabel: number) {
+  return clusterLabel === -1 ? "#94a3b8" : COMMENT_CLUSTER_COLORS[Math.abs(clusterLabel) % COMMENT_CLUSTER_COLORS.length];
+}
+
+function commentScatterPointColor(
+  point: SocialContentCommentAnalysisClusterPoint,
+  colorMode: CommentClusterColorMode,
+) {
+  if (colorMode === "sentiment") {
+    return COMMENT_SCATTER_SENTIMENT_COLORS[normalizeCommentSignal(point.sentiment)] ?? "#3157d5";
+  }
+  if (colorMode === "emotion") {
+    return COMMENT_SCATTER_EMOTION_COLORS[normalizeCommentSignal(point.emotion)] ?? "#3157d5";
+  }
+  return commentClusterColor(point.cluster_label);
+}
+
+function normalizeCommentSignal(value: string | null | undefined) {
+  return (value ?? "").trim().toUpperCase();
+}
+
+function normalizeCommentClusterPoints(points: SocialContentCommentAnalysisClusterPoint[]) {
+  if (!points.length) {
+    return [];
+  }
+
+  const xs = points.map((point) => point.x);
+  const ys = points.map((point) => point.y);
+  const minX = Math.min(...xs);
+  const maxX = Math.max(...xs);
+  const minY = Math.min(...ys);
+  const maxY = Math.max(...ys);
+  const spanX = maxX - minX || 1;
+  const spanY = maxY - minY || 1;
+
+  return points.map((point) => ({
+    ...point,
+    left: `${8 + ((point.x - minX) / spanX) * 84}%`,
+    top: `${8 + ((maxY - point.y) / spanY) * 84}%`,
+  }));
+}
+
+function distributionRecordItems(distribution: Record<string, number>, denominator: number) {
+  return Object.entries(distribution)
+    .map(([label, count]) => ({
+      count,
+      label,
+      percentage: denominator > 0 ? (count / denominator) * 100 : 0,
+    }))
+    .sort((left, right) => right.count - left.count);
 }
 
 function ContentMediaPreview({ detail }: { detail: SocialContentManagementDetail }) {

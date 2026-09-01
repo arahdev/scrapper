@@ -937,6 +937,7 @@ class CommentCrawlCandidateSelectionTests(unittest.TestCase):
         sql, params = cursor.execute.call_args[0]
         self.assertIn("%s::text <> 'MIN_COMMENT_COUNT'", sql)
         self.assertIn("comment_count >= %s::integer", sql)
+        self.assertIn("SKIPPED", params[3])
         self.assertEqual(params[4], "ALL")
         self.assertEqual(params[5], 500)
 

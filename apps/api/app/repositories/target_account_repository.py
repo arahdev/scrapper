@@ -16,6 +16,8 @@ COMMENTS_CRAWL_MODE_MIN_COMMENT_COUNT = "MIN_COMMENT_COUNT"
 DEFAULT_COMMENTS_CRAWL_MODE = COMMENTS_CRAWL_MODE_MIN_COMMENT_COUNT
 DEFAULT_COMMENTS_MIN_COUNT = 500
 GEO_CONTEXT_KEYS = ("city", "regency", "province", "country")
+COMMENT_CRAWL_DISABLED_REASON = "comment_crawl_disabled"
+COMMENT_CRAWL_BELOW_MIN_REASON = "below_min_comment_count"
 
 
 def _has_target_account_column(connection, column_name: str) -> bool:
@@ -75,6 +77,96 @@ def _geo_context_json(value: object) -> str | None:
     if normalized is None:
         return None
     return json.dumps(normalized, ensure_ascii=False)
+
+
+def _sync_comment_crawl_statuses_for_target(
+    cursor,
+    *,
+    target_account_id: int,
+    platform: PlatformName,
+    comments_enabled: bool,
+    comments_crawl_mode: str,
+    comments_min_count: int | None,
+    timestamp: datetime,
+) -> None:
+    if not comments_enabled:
+        cursor.execute(
+            """
+            update social_contents
+            set comment_status = 'SKIPPED',
+                comment_status_reason = %s,
+                updated_at = %s
+            where platform = %s
+              and target_account_id = %s
+              and last_comment_crawled_at is null
+              and coalesce(comment_count, 0) > 0
+              and comment_status = any(%s::text[])
+            """,
+            (
+                COMMENT_CRAWL_DISABLED_REASON,
+                timestamp,
+                platform,
+                target_account_id,
+                ["WAITING", "PENDING", "SKIPPED"],
+            ),
+        )
+        return
+
+    effective_mode = str(comments_crawl_mode or DEFAULT_COMMENTS_CRAWL_MODE).strip().upper()
+    effective_min_count = (
+        DEFAULT_COMMENTS_MIN_COUNT
+        if comments_min_count is None
+        else max(0, int(comments_min_count))
+    )
+    cursor.execute(
+        """
+        update social_contents
+        set comment_status = 'WAITING',
+            comment_status_reason = null,
+            updated_at = %s
+        where platform = %s
+          and target_account_id = %s
+          and last_comment_crawled_at is null
+          and coalesce(comment_count, 0) > 0
+          and comment_status = 'SKIPPED'
+          and (
+              %s::text <> 'MIN_COMMENT_COUNT'
+              or comment_count >= %s::integer
+          )
+        """,
+        (
+            timestamp,
+            platform,
+            target_account_id,
+            effective_mode,
+            effective_min_count,
+        ),
+    )
+    if effective_mode != COMMENTS_CRAWL_MODE_MIN_COMMENT_COUNT:
+        return
+
+    cursor.execute(
+        """
+        update social_contents
+        set comment_status = 'SKIPPED',
+            comment_status_reason = %s,
+            updated_at = %s
+        where platform = %s
+          and target_account_id = %s
+          and last_comment_crawled_at is null
+          and coalesce(comment_count, 0) > 0
+          and comment_count < %s::integer
+          and comment_status = any(%s::text[])
+        """,
+        (
+            COMMENT_CRAWL_BELOW_MIN_REASON,
+            timestamp,
+            platform,
+            target_account_id,
+            effective_min_count,
+            ["WAITING", "PENDING", "SKIPPED"],
+        ),
+    )
 
 
 def _target_account_select_sql(
@@ -569,6 +661,20 @@ def update_social_target_account(
                 tuple([*params, target_account_id, platform]),
             )
             row = cursor.fetchone()
+            if row and (
+                comments_enabled is not None
+                or comments_crawl_mode is not None
+                or comments_min_count is not None
+            ):
+                _sync_comment_crawl_statuses_for_target(
+                    cursor,
+                    target_account_id=target_account_id,
+                    platform=platform,
+                    comments_enabled=bool(row[7]),
+                    comments_crawl_mode=row[8],
+                    comments_min_count=row[9],
+                    timestamp=timestamp,
+                )
         connection.commit()
     return _row_to_target_account(row) if row else None
 

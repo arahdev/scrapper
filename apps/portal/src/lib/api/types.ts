@@ -491,6 +491,109 @@ export type SocialContentManagementDetail = SocialContentManagementItem & {
   raw_data: unknown;
 };
 
+export type PortalRepresentativeComment = {
+  comment_id: number | null;
+  content_id: number | null;
+  username: string | null;
+  text: string | null;
+  like_count?: number | null;
+  commented_at?: string | null;
+  sentiment: string | null;
+  emotion: string | null;
+};
+
+export type PortalContentCommentResponse = {
+  available: boolean;
+  status: "available" | "unavailable" | string;
+  reason?: string | null;
+  content_id: number;
+  total_comments: number;
+  analyzed_comment_count: number;
+  page: number;
+  page_size: number;
+  total_items: number;
+  total_pages: number;
+  items: PortalRepresentativeComment[];
+  sentiment_distribution: Record<string, number>;
+  emotion_distribution: Record<string, number>;
+};
+
+export type SocialContentCommentDistributionItem = {
+  label: string;
+  count: number;
+  percentage: number;
+};
+
+export type SocialContentCommentWordCloudItem = {
+  word: string;
+  count: number;
+};
+
+export type SocialContentCommentAnalysisTopComment = {
+  id: number;
+  username: string | null;
+  comment_text: string | null;
+  like_count: number | null;
+  sentiment: string | null;
+  emotion: string | null;
+};
+
+export type SocialContentCommentAnalysisClusterPoint = {
+  comment_id: number;
+  username: string | null;
+  comment: string | null;
+  like_count: number | null;
+  sentiment: string | null;
+  emotion: string | null;
+  cluster_label: number;
+  x: number;
+  y: number;
+};
+
+export type SocialContentCommentRepresentativeComment = {
+  comment_id: number;
+  username: string | null;
+  comment: string | null;
+  like_count: number | null;
+  sentiment: string | null;
+  emotion: string | null;
+  similarity: number | null;
+};
+
+export type SocialContentCommentClusterGroup = {
+  cluster_label: number;
+  name: string;
+  comment_count: number;
+  percentage: number;
+  dominant_sentiment: string | null;
+  dominant_emotion: string | null;
+  sentiment_distribution: Record<string, number>;
+  emotion_distribution: Record<string, number>;
+  representative_comments: SocialContentCommentRepresentativeComment[];
+};
+
+export type SocialContentCommentAnalysisClusterSummary = {
+  cluster_count: number;
+  clustered_comments: number;
+  noise_comments: number;
+  unclustered_comments: number;
+  unclustered_percentage: number;
+};
+
+export type SocialContentCommentAnalysis = {
+  total_comments: number;
+  analyzed_comments: number;
+  sentiment_distribution: SocialContentCommentDistributionItem[];
+  emotion_distribution: SocialContentCommentDistributionItem[];
+  dominant_emotion: string | null;
+  top_comments: SocialContentCommentAnalysisTopComment[];
+  clusters: SocialContentCommentAnalysisClusterPoint[];
+  cluster_summary: SocialContentCommentAnalysisClusterSummary;
+  cluster_groups: SocialContentCommentClusterGroup[];
+  word_cloud: SocialContentCommentWordCloudItem[];
+  comment_embeddings_available: boolean;
+};
+
 export type GeoContentItem = SocialContentManagementDetail & {
   geo_status: GeoRegionalStatus;
 };

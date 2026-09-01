@@ -783,7 +783,7 @@ Cara membaca data:
 
 ```text
 social_contents.detail_status  = WAITING atau PENDING
-social_contents.comment_status = WAITING atau PENDING
+social_contents.comment_status = SKIPPED, WAITING, atau PENDING
 social_content_enrichments     = belum ada row
 social_content_embeddings      = belum ada row
 social_content_issue_assignments = belum ada row
@@ -792,7 +792,7 @@ social_content_issue_assignments = belum ada row
 Makna:
 
 - Content baru ditemukan.
-- Detail dan komentar belum lengkap.
+- Detail dan komentar belum lengkap. Untuk content yang baru ditemukan tanpa `comment_count`, `comment_status` memakai `SKIPPED/comment_count_unavailable` sampai Job 2 mengisi detail.
 - Belum masuk AI.
 
 ### Selesai detail dan comment crawl
@@ -917,6 +917,83 @@ where c.platform = 'instagram'
 order by c.id desc
 limit 50;
 ```
+
+### Kolom comment di Content Management
+
+Admin web dashboard `Content Management` menampilkan dua kolom observability comment:
+
+```text
+Comment Crawl = comment_crawl_enabled + comment_status + comments_crawl_mode/min_count
+Comment AI    = comment_enrichment_status + analyzed_comment_count/stored_comment_count
+```
+
+Nilai `Comment Crawl` ditentukan per content dari konfigurasi target account dan metadata content saat ini:
+
+```sql
+comment_crawl_enabled =
+    target account ditemukan
+    and social_target_accounts.comments_enabled = true
+    and social_contents.comment_count > 0
+    and (
+        social_target_accounts.comments_crawl_mode <> 'MIN_COMMENT_COUNT'
+        or social_contents.comment_count >= coalesce(social_target_accounts.comments_min_count, 500)
+    )
+```
+
+Makna label UI:
+
+| Bagian UI | Sumber data | Makna |
+| --- | --- | --- |
+| `ON` / `OFF` | `comment_crawl_enabled` hasil kalkulasi backend | Apakah content ini eligible untuk comment crawl berdasarkan rule target account dan jumlah komentar. |
+| `WAITING`, `PENDING`, `PARTIAL`, `DONE`, `FAILED`, `SKIPPED` | `social_contents.comment_status` | Status operasional crawl comment untuk content tersebut. `SKIPPED` berarti belum eligible saat ini, tetapi masih bisa dievaluasi ulang oleh Job 3. |
+| `ALL` | `social_target_accounts.comments_crawl_mode` | Target account diset untuk crawl comment semua content yang punya `comment_count > 0`. |
+| `Min 500` | `comments_crawl_mode = MIN_COMMENT_COUNT` dan `comments_min_count` | Content hanya eligible jika `comment_count >= comments_min_count`; default threshold `500`. |
+
+Catatan penting: `OFF` di dashboard bukan berarti Job 3 global sedang nonaktif. `OFF` berarti content tersebut tidak eligible menurut rule per target/content saat dashboard dibuka. Status global pipeline tidak disimpan sebagai flag per content.
+
+Untuk content yang tidak eligible, database memakai `comment_status = 'SKIPPED'` agar tidak terlihat seolah-olah sedang menunggu crawl. Reason yang umum:
+
+| `comment_status_reason` | Kondisi |
+| --- | --- |
+| `comment_count_unavailable` | Content baru ditemukan atau detail belum menyediakan jumlah komentar. |
+| `comment_crawl_disabled` | Comment crawl di target account sedang nonaktif. |
+| `below_min_comment_count` | Mode `MIN_COMMENT_COUNT`, tetapi `comment_count` masih di bawah threshold. |
+| `target_account_missing` | Row content tidak punya target account yang valid. |
+
+`SKIPPED` bukan status final permanen. Job 3 tetap memasukkan `SKIPPED` ke kandidat evaluasi, lalu filter rule menentukan apakah row sudah boleh dicrawl. Saat target comment crawl dinyalakan, threshold diturunkan, atau detail crawl berikutnya menaikkan `comment_count` sampai memenuhi minimum, row dapat berubah lagi menjadi `WAITING` dan diproses.
+
+Nilai `Comment AI` dihitung dari komentar yang benar-benar tersimpan di `social_comments` dan hasil Job 6 di `social_comment_enrichments`:
+
+```sql
+stored_comment_count =
+    count(social_comments.id)
+    where comment_text is not null
+      and btrim(comment_text) <> ''
+
+analyzed_comment_count =
+    count(social_comments.id)
+    where sentiment_status = 'DONE'
+       or emotion_status = 'DONE'
+```
+
+Mapping `comment_enrichment_status`:
+
+| Status UI | Kondisi |
+| --- | --- |
+| `DISABLED` | `stored_comment_count = 0` dan `comment_crawl_enabled = false`. |
+| `NOT_CRAWLED` | `stored_comment_count = 0` dan `comment_crawl_enabled = true`. |
+| `PENDING` | Ada komentar tersimpan, tetapi belum ada yang selesai dianalisis Job 6. |
+| `PARTIAL` | Sebagian komentar tersimpan sudah selesai dianalisis Job 6. |
+| `DONE` | Semua komentar tersimpan sudah selesai dianalisis Job 6. |
+
+Contoh tampilan:
+
+```text
+Comment Crawl: OFF SKIPPED ALL
+Comment AI:    DISABLED 0 / 0
+```
+
+Artinya: content tidak eligible untuk crawl comment menurut rule saat ini, status crawl comment di row content adalah `SKIPPED`, mode target account adalah `ALL`, dan belum ada komentar non-empty yang tersimpan ataupun dianalisis.
 
 ### Melihat content yang sudah jadi issue
 

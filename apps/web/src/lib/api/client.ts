@@ -155,6 +155,43 @@ export async function request<T>(
   return unwrapResponsePayload<T>(await response.json());
 }
 
+export async function requestBlob(
+  path: string,
+  init?: RequestInit,
+  options?: RequestOptions,
+): Promise<Blob | null> {
+  const headers = new Headers(init?.headers);
+  const token = getStoredAccessToken();
+  if (token && !headers.has("Authorization")) {
+    headers.set("Authorization", `Bearer ${token}`);
+  }
+  const response = await fetch(`${API_BASE_URL}${path}`, {
+    ...init,
+    headers,
+    credentials: "include",
+  });
+  if (!response.ok) {
+    const canRetry =
+      response.status === 401 &&
+      options?.retryOnAuthError !== false &&
+      path !== "/auth/login" &&
+      path !== "/auth/bootstrap" &&
+      path !== "/auth/refresh";
+    if (canRetry) {
+      const refreshed = await attemptRefreshToken().catch(() => false);
+      if (refreshed) {
+        return requestBlob(path, init, { retryOnAuthError: false });
+      }
+      clearStoredAuthTokens();
+    }
+    throw await parseError(response);
+  }
+  if (response.status === 204) {
+    return null;
+  }
+  return response.blob();
+}
+
 export function withPlatform(path: string, platform: PlatformName) {
   const separator = path.includes("?") ? "&" : "?";
   return `${path}${separator}platform=${encodeURIComponent(platform)}`;

@@ -17,6 +17,7 @@ from app.features.analytics.schemas import (
     TopicTrendSeries,
 )
 from app.features.comment_enrichment.schemas import CommentEnrichmentSummary
+from app.features.content_management.schemas import SocialContentCommentAnalysisResponse
 from app.features.content_enrichment.schemas import ContentEnrichmentStatus
 from app.features.geo_intelligence.schemas import GeoIntelligenceFilters, GeoRegionLevel
 from app.features.shared.platforms import PlatformName
@@ -138,6 +139,8 @@ class PortalRepresentativeComment(BaseModel):
     content_id: int | None = None
     username: str | None = None
     text: str | None = None
+    like_count: int | None = None
+    commented_at: datetime | None = None
     sentiment: str | None = None
     emotion: str | None = None
 
@@ -149,6 +152,10 @@ class PortalIssueConversationResponse(PortalUnavailableMetric):
     sentiment_distribution: dict[str, int] = Field(default_factory=dict)
     emotion_distribution: dict[str, int] = Field(default_factory=dict)
     representative_comments: list[PortalRepresentativeComment] = Field(default_factory=list)
+
+
+class PortalContentCommentAnalysisResponse(SocialContentCommentAnalysisResponse):
+    pass
 
 
 class PortalIssueDetailResponse(PortalIssueListItem):
@@ -206,6 +213,10 @@ class PortalContentCommentResponse(PortalUnavailableMetric):
     content_id: int
     total_comments: int = 0
     analyzed_comment_count: int = 0
+    page: int = 1
+    page_size: int = 20
+    total_items: int = 0
+    total_pages: int = 0
     items: list[PortalRepresentativeComment] = Field(default_factory=list)
     sentiment_distribution: dict[str, int] = Field(default_factory=dict)
     emotion_distribution: dict[str, int] = Field(default_factory=dict)

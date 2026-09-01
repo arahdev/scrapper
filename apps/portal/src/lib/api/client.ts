@@ -127,3 +127,41 @@ export async function request<T>(
   const payload: unknown = await response.json();
   return unwrapResponsePayload<T>(payload);
 }
+
+export async function requestBlob(
+  path: string,
+  init?: RequestInit,
+  options?: RequestOptions,
+): Promise<Blob | null> {
+  const headers = new Headers(init?.headers);
+  const token = getStoredAccessToken();
+  if (token && !headers.has("Authorization")) {
+    headers.set("Authorization", `Bearer ${token}`);
+  }
+
+  const response = await fetch(`${API_BASE_URL}${path}`, {
+    ...init,
+    headers,
+    credentials: "include",
+  });
+
+  if (!response.ok) {
+    const canRetry =
+      response.status === 401 &&
+      options?.retryOnAuthError !== false &&
+      !path.startsWith("/auth/");
+    if (canRetry) {
+      const refreshed = await attemptRefreshToken().catch(() => false);
+      if (refreshed) {
+        return requestBlob(path, init, { retryOnAuthError: false });
+      }
+      clearStoredAuthTokens();
+    }
+    throw await parseError(response);
+  }
+
+  if (response.status === 204) {
+    return null;
+  }
+  return response.blob();
+}

@@ -22,6 +22,7 @@ from app.features.geo_intelligence.schemas import GeoRegionLevel
 from app.features.issue_detection import service as issue_service
 from app.features.portal.schemas import (
     PortalContentCommentResponse,
+    PortalContentCommentAnalysisResponse,
     PortalContentDetail,
     PortalContentItem,
     PortalContentListResponse,
@@ -46,6 +47,7 @@ from app.features.portal.schemas import (
     PortalTopicDetailResponse,
     PortalTopicListResponse,
 )
+from app.features.shared.privacy import mask_username, mask_username_fields
 
 NO_GEO_GROWTH_REASON = "Belum ada data wilayah pada periode pembanding yang dipilih."
 NO_ISSUE_GROWTH_REASON = "Growth historis issue tersedia melalui endpoint growth khusus."
@@ -337,11 +339,47 @@ def get_content(*, content_id: int, platform: str = "instagram") -> PortalConten
     return PortalContentDetail(**_content_detail_payload(detail))
 
 
-def get_content_comments(*, content_id: int, platform: str = "instagram") -> PortalContentCommentResponse:
+def get_content_comments(
+    *,
+    content_id: int,
+    platform: str = "instagram",
+    page: int = 1,
+    page_size: int = 20,
+    cluster_label: int | None = None,
+) -> PortalContentCommentResponse:
     get_content(content_id=content_id, platform=platform)
-    return _content_comments_payload(
-        comment_analytics_service.get_content_comments(content_id=content_id, platform=platform)
+    comments = content_management_service.list_social_content_comments(
+        content_id,
+        SocialContentManagementFilters(platform=platform),
+        page=page,
+        page_size=page_size,
+        cluster_label=cluster_label,
     )
+    return _content_comments_payload(
+        comment_analytics_service.get_content_comments(content_id=content_id, platform=platform),
+        comments=comments,
+    )
+
+
+def get_content_comment_analysis(*, content_id: int, platform: str = "instagram") -> PortalContentCommentAnalysisResponse:
+    try:
+        analysis = content_management_service.get_social_content_comment_analysis(
+            content_id,
+            SocialContentManagementFilters(platform=platform),
+        )
+    except content_management_service.SocialContentNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    return PortalContentCommentAnalysisResponse(**mask_username_fields(analysis.model_dump()))
+
+
+def get_content_comment_word_cloud_svg(*, content_id: int, platform: str = "instagram") -> str | None:
+    try:
+        return content_management_service.get_social_content_comment_word_cloud_svg(
+            content_id,
+            SocialContentManagementFilters(platform=platform),
+        )
+    except content_management_service.SocialContentNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
 
 
 def get_high_engagement_contents(
@@ -577,7 +615,7 @@ def _issue_payload(row: dict[str, Any], *, growth: IssueGrowthMetric | None = No
 def _issue_content_payload(item: dict[str, Any]) -> PortalIssueContentItem:
     return PortalIssueContentItem(
         content_id=item["content_id"],
-        author_username=item.get("author_username"),
+        author_username=mask_username(item.get("author_username")),
         caption=item.get("caption"),
         published_at=item.get("published_at"),
         content_url=item.get("content_url") or "",
@@ -597,7 +635,7 @@ def _issue_content_payload(item: dict[str, Any]) -> PortalIssueContentItem:
 
 def _content_item_payload(item: Any) -> dict[str, Any]:
     row = item.model_dump() if hasattr(item, "model_dump") else dict(item)
-    return {
+    payload = {
         key: row.get(key)
         for key in (
             "id",
@@ -623,6 +661,8 @@ def _content_item_payload(item: Any) -> dict[str, Any]:
             "audience_reaction_available",
         )
     }
+    payload["author_username"] = mask_username(payload.get("author_username"))
+    return payload
 
 
 def _content_detail_payload(detail: Any) -> dict[str, Any]:
@@ -732,13 +772,17 @@ def _issue_conversation_payload(summary: CommentAnalyticsSummary) -> PortalIssue
         sentiment_distribution=summary.sentiment_distribution,
         emotion_distribution=summary.emotion_distribution,
         representative_comments=[
-            PortalRepresentativeComment(**item.model_dump())
+            _representative_comment_payload(item)
             for item in summary.representative_comments
         ],
     )
 
 
-def _content_comments_payload(summary: CommentAnalyticsSummary) -> PortalContentCommentResponse:
+def _content_comments_payload(
+    summary: CommentAnalyticsSummary,
+    *,
+    comments: Any,
+) -> PortalContentCommentResponse:
     return PortalContentCommentResponse(
         available=summary.available,
         status=summary.status,
@@ -746,12 +790,33 @@ def _content_comments_payload(summary: CommentAnalyticsSummary) -> PortalContent
         content_id=int(summary.content_id or 0),
         total_comments=summary.total_comments,
         analyzed_comment_count=summary.analyzed_comment_count,
+        page=comments.page,
+        page_size=comments.page_size,
+        total_items=comments.total_items,
+        total_pages=comments.total_pages,
         sentiment_distribution=summary.sentiment_distribution,
         emotion_distribution=summary.emotion_distribution,
-        items=[
-            PortalRepresentativeComment(**item.model_dump())
-            for item in summary.representative_comments
-        ],
+        items=[_content_comment_payload(item) for item in comments.items],
+    )
+
+
+def _representative_comment_payload(item: Any) -> PortalRepresentativeComment:
+    row = item.model_dump() if hasattr(item, "model_dump") else dict(item)
+    row["username"] = mask_username(row.get("username"))
+    return PortalRepresentativeComment(**row)
+
+
+def _content_comment_payload(item: Any) -> PortalRepresentativeComment:
+    row = item.model_dump() if hasattr(item, "model_dump") else dict(item)
+    return PortalRepresentativeComment(
+        comment_id=row.get("id") or row.get("comment_id"),
+        content_id=row.get("content_id"),
+        username=mask_username(row.get("username")),
+        text=row.get("comment_text") or row.get("text"),
+        like_count=row.get("like_count"),
+        commented_at=row.get("commented_at"),
+        sentiment=row.get("sentiment"),
+        emotion=row.get("emotion"),
     )
 
 
