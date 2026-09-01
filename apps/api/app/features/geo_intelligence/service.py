@@ -46,12 +46,20 @@ def list_regions(
     *,
     level: str,
     limit: int,
+    parent_code: str | None = None,
+    search: str | None = None,
 ) -> dict[str, Any]:
     safe_limit = min(max(limit, 1), MAX_REGION_LIMIT)
     return {
         "filters": _filters_payload(filters),
         "level": level,
-        "items": repository.list_regions(filters, level=level, limit=safe_limit),
+        "items": repository.list_regions(
+            filters,
+            level=level,
+            limit=safe_limit,
+            parent_code=_clean_string(parent_code),
+            search=_clean_string(search),
+        ),
     }
 
 

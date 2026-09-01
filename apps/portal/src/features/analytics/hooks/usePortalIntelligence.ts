@@ -39,6 +39,7 @@ const emptyContents: HighEngagementContentList = {
 
 export function usePortalIntelligence({
   geoIssueId,
+  geoParentCode = null,
   isGeographicPage = false,
   optionsPlatforms,
   overview,
@@ -46,6 +47,7 @@ export function usePortalIntelligence({
   regionLevel,
 }: {
   geoIssueId: number | null;
+  geoParentCode?: string | null;
   isGeographicPage?: boolean;
   optionsPlatforms?: string[];
   overview: AnalyticsOverview | null;
@@ -100,6 +102,7 @@ export function usePortalIntelligence({
         issue_id: geoIssueId,
         level: regionLevel,
         limit: 60,
+        parent_code: geoParentCode,
         platform,
         primary_topic: query.topic || null,
         start_date: dateFrom,
@@ -117,7 +120,7 @@ export function usePortalIntelligence({
       geoSummary: geoSummaryResult.status === "fulfilled" ? geoSummaryResult.value : null,
       loading: false,
     });
-  }, [geoIssueId, isGeographicPage, optionsPlatforms, overview, query, regionLevel]);
+  }, [geoIssueId, geoParentCode, isGeographicPage, optionsPlatforms, overview, query, regionLevel]);
 
   useEffect(() => {
     void load();

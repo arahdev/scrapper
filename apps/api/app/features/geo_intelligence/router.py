@@ -56,10 +56,12 @@ def get_geo_intelligence_summary(
 def list_geo_intelligence_regions(
     level: GeoRegionLevel = Query(default="province"),
     limit: int = Query(default=50, ge=1, le=100),
+    parent_code: str | None = Query(default=None, max_length=40),
+    search: str | None = Query(default=None, max_length=120),
     filters: GeoIntelligenceFilterParams = Depends(geo_intelligence_filters),
 ):
     return success_response(
-        service.list_regions(filters, level=level, limit=limit),
+        service.list_regions(filters, level=level, limit=limit, parent_code=parent_code, search=search),
         message="Agregasi wilayah geo intelligence berhasil diambil.",
     )
 

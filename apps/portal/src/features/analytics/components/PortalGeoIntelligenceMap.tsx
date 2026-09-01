@@ -1,8 +1,8 @@
 import { useEffect, useMemo } from "react";
 import { Tag, Typography } from "antd";
-import { CircleMarker, GeoJSON, MapContainer, Popup, TileLayer, Tooltip, useMapEvents } from "react-leaflet";
+import { CircleMarker, GeoJSON, MapContainer, Popup, TileLayer, Tooltip, useMap, useMapEvents } from "react-leaflet";
 import "leaflet/dist/leaflet.css";
-import type { Map as LeafletMap } from "leaflet";
+import { geoJSON as leafletGeoJSON, type Map as LeafletMap } from "leaflet";
 import type { GeoJsonObject } from "geojson";
 
 import { LEAFLET_TILE_ATTRIBUTION, LEAFLET_TILE_URL } from "@/lib/map-config";
@@ -11,6 +11,8 @@ import type { GeoPointItem, GeoRegionItem, GeoRegionLevel } from "@/lib/api/type
 const { Text } = Typography;
 
 type PortalGeoIntelligenceMapProps = {
+  focusRegion?: GeoRegionItem | null;
+  focusRegionLevel?: GeoRegionLevel | null;
   level: GeoRegionLevel;
   loading?: boolean;
   onPointSelect?: (point: GeoPointItem) => void;
@@ -67,6 +69,35 @@ function ViewportTracker({ onViewportChange }: {
   return null;
 }
 
+function FocusRegionController({
+  level,
+  region,
+}: {
+  level?: GeoRegionLevel | null;
+  region?: GeoRegionItem | null;
+}) {
+  const map = useMap();
+
+  useEffect(() => {
+    if (!region) {
+      return;
+    }
+    const boundary = regionBoundaryData(region);
+    if (boundary) {
+      const bounds = leafletGeoJSON(boundary).getBounds();
+      if (bounds.isValid()) {
+        map.fitBounds(bounds, { animate: true, maxZoom: focusZoom(level) });
+        return;
+      }
+    }
+    if (region.latitude !== null && region.longitude !== null) {
+      map.flyTo([region.latitude, region.longitude], focusZoom(level), { duration: 0.8 });
+    }
+  }, [level, map, region]);
+
+  return null;
+}
+
 function regionRadius(contentCount: number) {
   return Math.max(7, Math.min(34, Math.sqrt(Math.max(contentCount, 1)) * 4));
 }
@@ -112,7 +143,22 @@ function regionLevelLabel(level: GeoRegionLevel) {
   return "Village";
 }
 
+function focusZoom(level?: GeoRegionLevel | null) {
+  if (level === "province") {
+    return 7;
+  }
+  if (level === "regency") {
+    return 10;
+  }
+  if (level === "district") {
+    return 12;
+  }
+  return 11;
+}
+
 export default function PortalGeoIntelligenceMap({
+  focusRegion = null,
+  focusRegionLevel = null,
   level,
   loading = false,
   onPointSelect,
@@ -161,6 +207,7 @@ export default function PortalGeoIntelligenceMap({
         className="portal-geo-leaflet-map"
       >
         <TileLayer attribution={LEAFLET_TILE_ATTRIBUTION} url={LEAFLET_TILE_URL} />
+        <FocusRegionController level={focusRegionLevel} region={focusRegion} />
         <ViewportTracker onViewportChange={onViewportChange} />
 
         {boundaryRegions.map(({ region, boundary }) => (

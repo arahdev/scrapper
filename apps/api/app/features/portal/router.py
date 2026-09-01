@@ -402,10 +402,12 @@ def get_portal_geo_summary(query: PortalQuery = Depends(portal_query)):
 def list_portal_geo_regions(
     level: GeoRegionLevel = Query(default="province"),
     limit: int = Query(default=50, ge=1, le=100),
+    parent_code: str | None = Query(default=None, max_length=40),
+    search: str | None = Query(default=None, max_length=120),
     query: PortalQuery = Depends(portal_query),
 ):
     return success_response(
-        service.list_geo_regions(query, level=level, limit=limit),
+        service.list_geo_regions(query, level=level, limit=limit, parent_code=parent_code, search=search),
         message="Daftar wilayah portal berhasil diambil.",
     )
 

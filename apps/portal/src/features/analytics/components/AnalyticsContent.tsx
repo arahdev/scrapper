@@ -59,6 +59,7 @@ import { getAnalyticsSources, getPortalTopicDetail, getPortalTopics, type Analyt
 import {
   getGeoIntelligenceContents,
   getGeoIntelligencePoints,
+  getGeoIntelligenceRegions,
   getGeoIntelligenceRegionIssues,
 } from "@/lib/api/geo-intelligence";
 import {
@@ -162,16 +163,20 @@ const COMMENT_SCATTER_EMOTION_COLORS: Record<string, string> = {
 
 export function AnalyticsContent({
   activePath,
+  geoFocusRegion,
   geoRegionLevel,
   navigate,
+  onGeoFocusRegionChange,
   onGeoRegionLevelChange,
   overview,
   portalData,
   query,
 }: {
   activePath: string;
+  geoFocusRegion: GeoRegionItem | null;
   geoRegionLevel: GeoRegionLevel;
   navigate: (path: string, options?: { replace?: boolean }) => void;
+  onGeoFocusRegionChange: (region: GeoRegionItem | null) => void;
   onGeoRegionLevelChange: (level: GeoRegionLevel) => void;
   overview: AnalyticsOverview;
   portalData: PortalData;
@@ -221,7 +226,12 @@ export function AnalyticsContent({
 
       {section === "geographic" ? (
         <GeographicPage
+          geoFocusRegion={geoFocusRegion}
           geoRegionLevel={geoRegionLevel}
+          onGeoFocusRegionChange={(region) => {
+            setSelectedRegion(null);
+            onGeoFocusRegionChange(region);
+          }}
           onOpenContent={openContent}
           onOpenRegion={setSelectedRegion}
           onRegionLevelChange={handleGeoRegionLevelChange}
@@ -1178,6 +1188,29 @@ function geoRegionLevelLabel(level: GeoRegionLevel) {
   return "Village";
 }
 
+function geoFocusLevel(level: GeoRegionLevel): GeoRegionLevel | null {
+  if (level === "regency") {
+    return "province";
+  }
+  if (level === "district") {
+    return "regency";
+  }
+  if (level === "village") {
+    return "district";
+  }
+  return null;
+}
+
+function geoFocusPlaceholder(level: GeoRegionLevel) {
+  if (level === "regency") {
+    return "Search province";
+  }
+  if (level === "district") {
+    return "Search regency/city";
+  }
+  return "Search district";
+}
+
 function IssuesPage({
   onOpenIssue,
   portalData,
@@ -1388,7 +1421,9 @@ function isSameViewport(current: GeoMapViewport | null, next: GeoMapViewport) {
 }
 
 function GeographicPage({
+  geoFocusRegion,
   geoRegionLevel,
+  onGeoFocusRegionChange,
   onOpenContent,
   onOpenRegion,
   onRegionLevelChange,
@@ -1396,7 +1431,9 @@ function GeographicPage({
   query,
   selectedRegion,
 }: {
+  geoFocusRegion: GeoRegionItem | null;
   geoRegionLevel: GeoRegionLevel;
+  onGeoFocusRegionChange: (region: GeoRegionItem | null) => void;
   onOpenContent: (content: OpenableContent) => void;
   onOpenRegion: (region: GeoRegionItem) => void;
   onRegionLevelChange: (level: GeoRegionLevel) => void;
@@ -1408,6 +1445,9 @@ function GeographicPage({
   const [mapViewport, setMapViewport] = useState<GeoMapViewport | null>(null);
   const [isPointsLoading, setIsPointsLoading] = useState(false);
   const [pointsError, setPointsError] = useState<string | null>(null);
+  const [focusSearch, setFocusSearch] = useState("");
+  const [focusOptions, setFocusOptions] = useState<GeoRegionItem[]>([]);
+  const [focusLoading, setFocusLoading] = useState(false);
   const topRegion = portalData.geoSummary?.top_province ?? portalData.geoRegions[0] ?? null;
   const fastestGrowth = portalData.geoSummary?.fastest_growing_region ?? null;
   const fastestGrowthAvailable = Boolean(fastestGrowth?.available && fastestGrowth.region_name);
@@ -1415,10 +1455,74 @@ function GeographicPage({
   const activeRangeLabel = dateRangeLabel(query.dateRange);
   const scopedIssue = query.issueId ? portalData.issues.find((issue) => issue.id === query.issueId) ?? null : null;
   const geoScopeLabel = query.issueId ? `Issue: ${scopedIssue?.issue_name ?? `#${query.issueId}`}` : "All issues";
+  const focusLevel = geoFocusLevel(geoRegionLevel);
+  const focusSelectOptions = useMemo(() => {
+    const byCode = new Map<string, GeoRegionItem>();
+    if (geoFocusRegion) {
+      byCode.set(geoFocusRegion.region_code, geoFocusRegion);
+    }
+    focusOptions.forEach((region) => byCode.set(region.region_code, region));
+    return Array.from(byCode.values());
+  }, [focusOptions, geoFocusRegion]);
   const handleViewportChange = useCallback((viewport: GeoMapViewport) => {
     const nextViewport = normalizeViewport(viewport);
     setMapViewport((current) => (isSameViewport(current, nextViewport) ? current : nextViewport));
   }, []);
+
+  useEffect(() => {
+    setFocusSearch("");
+    setFocusOptions([]);
+    setFocusLoading(false);
+  }, [focusLevel]);
+
+  useEffect(() => {
+    setPoints([]);
+    setPointsError(null);
+  }, [geoFocusRegion?.region_code]);
+
+  useEffect(() => {
+    const normalizedSearch = focusSearch.trim();
+    if (!focusLevel || normalizedSearch.length < 2) {
+      setFocusOptions([]);
+      setFocusLoading(false);
+      return;
+    }
+
+    let cancelled = false;
+    setFocusLoading(true);
+    const timer = window.setTimeout(() => {
+      getGeoIntelligenceRegions({
+        end_date: dateWindow.dateTo,
+        issue_id: query.issueId ?? null,
+        level: focusLevel,
+        limit: 20,
+        platform: portalData.platform,
+        primary_topic: query.topic || null,
+        search: normalizedSearch,
+        start_date: dateWindow.dateFrom,
+      })
+        .then((response) => {
+          if (!cancelled) {
+            setFocusOptions(response.items);
+          }
+        })
+        .catch(() => {
+          if (!cancelled) {
+            setFocusOptions([]);
+          }
+        })
+        .finally(() => {
+          if (!cancelled) {
+            setFocusLoading(false);
+          }
+        });
+    }, 250);
+
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [dateWindow.dateFrom, dateWindow.dateTo, focusLevel, focusSearch, portalData.platform, query.issueId, query.topic]);
 
   useEffect(() => {
     if (!mapViewport) {
@@ -1539,12 +1643,44 @@ function GeographicPage({
                     { label: "Village", value: "village" },
                   ]}
                 />
+                {focusLevel ? (
+                  <Select
+                    allowClear
+                    className="portal-geo-focus-select"
+                    filterOption={false}
+                    loading={focusLoading}
+                    notFoundContent={
+                      focusLoading
+                        ? "Loading..."
+                        : focusSearch.trim().length < 2
+                          ? "Type at least 2 characters"
+                          : "No area found"
+                    }
+                    optionFilterProp="label"
+                    options={focusSelectOptions.map((region) => ({
+                      label: region.region_name,
+                      value: region.region_code,
+                    }))}
+                    placeholder={geoFocusPlaceholder(geoRegionLevel)}
+                    showSearch
+                    size="small"
+                    value={geoFocusRegion?.region_code}
+                    onChange={(regionCode) => {
+                      const selectedFocus = focusSelectOptions.find((region) => region.region_code === regionCode) ?? null;
+                      onGeoFocusRegionChange(selectedFocus);
+                    }}
+                    onClear={() => onGeoFocusRegionChange(null)}
+                    onSearch={setFocusSearch}
+                  />
+                ) : null}
                 <Tag>{isPointsLoading ? "loading location points" : `${formatNumber(points.length)} content location points`}</Tag>
               </Flex>
             }
           >
             <PortalGeoIntelligenceMap
               level={geoRegionLevel}
+              focusRegion={geoFocusRegion}
+              focusRegionLevel={focusLevel}
               loading={portalData.loading}
               onPointSelect={(point) => onOpenContent({ id: point.social_content_id, platform: portalData.platform })}
               onRegionSelect={onOpenRegion}

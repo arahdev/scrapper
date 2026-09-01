@@ -3385,6 +3385,10 @@ button {
   max-width: 100%;
 }
 
+.portal-geo-focus-select {
+  min-width: 190px;
+}
+
 .portal-geo-map-shell {
   position: relative;
   width: 100%;
@@ -4179,6 +4183,10 @@ button {
   .portal-geo-map-controls .ant-segmented {
     max-width: 100%;
     overflow-x: auto;
+  }
+
+  .portal-geo-focus-select {
+    width: 100%;
   }
 
   .portal-geo-leaflet-map {

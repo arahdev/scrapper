@@ -2,7 +2,7 @@ import { useEffect, useState, type SetStateAction } from "react";
 import { Button, Result, message } from "antd";
 
 import type { AnalyticsQuery } from "@/lib/api/analytics";
-import type { GeoRegionLevel, PortalUser } from "@/lib/api/types";
+import type { GeoRegionItem, GeoRegionLevel, PortalUser } from "@/lib/api/types";
 
 import { AnalyticsContent, OverviewQuickFilters } from "../components/AnalyticsContent";
 import { AnalyticsShell, getAnalyticsPageTitle } from "../components/AnalyticsShell";
@@ -54,11 +54,14 @@ export default function AnalyticsPortal({ activePath, currentUser, navigate, onL
     issueId: issueIdFromUrl(),
   }));
   const [geoRegionLevel, setGeoRegionLevel] = useState<GeoRegionLevel>("province");
+  const [geoFocusRegion, setGeoFocusRegion] = useState<GeoRegionItem | null>(null);
   const [logoutLoading, setLogoutLoading] = useState(false);
   const effectiveGeoRegionLevel = activePath === "/analytics/geographic" ? geoRegionLevel : "province";
+  const geoParentCode = activePath === "/analytics/geographic" ? geoFocusRegion?.region_code ?? null : null;
   const { error, loading, overview } = useAnalyticsOverview(query);
   const portalData = usePortalIntelligence({
     geoIssueId: query.issueId ?? null,
+    geoParentCode,
     isGeographicPage: activePath === "/analytics/geographic",
     optionsPlatforms: overview?.options.platforms,
     overview,
@@ -67,6 +70,10 @@ export default function AnalyticsPortal({ activePath, currentUser, navigate, onL
   });
 
   const retry = () => setQuery((current) => ({ ...current }));
+  const handleGeoRegionLevelChange = (level: GeoRegionLevel) => {
+    setGeoFocusRegion(null);
+    setGeoRegionLevel(level);
+  };
 
   useEffect(() => {
     const handlePopState = () => {
@@ -156,8 +163,10 @@ export default function AnalyticsPortal({ activePath, currentUser, navigate, onL
           portalData={portalData}
           query={query}
           geoRegionLevel={geoRegionLevel}
+          geoFocusRegion={geoFocusRegion}
           navigate={navigate}
-          onGeoRegionLevelChange={setGeoRegionLevel}
+          onGeoFocusRegionChange={setGeoFocusRegion}
+          onGeoRegionLevelChange={handleGeoRegionLevelChange}
         />
       ) : null}
     </AnalyticsShell>

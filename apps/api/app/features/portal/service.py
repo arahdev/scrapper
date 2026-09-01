@@ -495,8 +495,16 @@ def list_geo_regions(
     *,
     level: GeoRegionLevel = "province",
     limit: int = 50,
+    parent_code: str | None = None,
+    search: str | None = None,
 ) -> PortalGeoRegionsResponse:
-    payload = geo_service.list_regions(_geo_filters(query), level=level, limit=limit)
+    payload = geo_service.list_regions(
+        _geo_filters(query),
+        level=level,
+        limit=limit,
+        parent_code=parent_code,
+        search=search,
+    )
     return PortalGeoRegionsResponse(
         filters=payload["filters"],
         level=payload["level"],
