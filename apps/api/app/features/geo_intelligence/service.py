@@ -129,6 +129,11 @@ def _filters_payload(filters: repository.GeoIntelligenceFilterParams) -> dict[st
     }
 
 
+def _clean_string(value: str | None) -> str | None:
+    cleaned = (value or "").strip()
+    return cleaned or None
+
+
 def _validate_bbox(
     *,
     north: float | None,
