@@ -3910,6 +3910,44 @@ button {
   line-height: 1.45;
 }
 
+.si-region-issue-row,
+.si-region-content-row {
+  cursor: pointer;
+}
+
+.si-region-issue-row {
+  display: grid !important;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 12px;
+  align-items: center;
+  padding: 12px 0 !important;
+}
+
+.si-region-content-row {
+  display: grid !important;
+  grid-template-columns: 74px minmax(0, 1fr) auto;
+  gap: 12px;
+  align-items: center;
+  padding: 12px 0 !important;
+}
+
+.si-region-issue-row > div,
+.si-region-content-row > div {
+  min-width: 0;
+}
+
+.si-region-issue-row strong,
+.si-region-issue-row span,
+.si-region-content-row .platform,
+.si-region-content-row span {
+  display: block;
+  min-width: 0;
+}
+
+.si-region-content-row .ant-typography {
+  margin-bottom: 4px;
+}
+
 .si-thumb {
   width: 74px;
   height: 74px;

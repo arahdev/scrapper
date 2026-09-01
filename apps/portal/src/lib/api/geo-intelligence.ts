@@ -51,9 +51,9 @@ export function getGeoIntelligenceContents(query: GeoContentsQuery) {
 }
 
 export function getGeoIntelligenceRegionIssues(query: GeoContentsQuery) {
-  const { page_size = 20, region_code, ...filters } = query;
+  const { page = 1, page_size = 20, region_code, ...filters } = query;
   return request<GeoRegionIssuesResponse>(
-    `/portal/geo/regions/${encodeURIComponent(region_code)}/issues${toPortalQueryString({ ...filters, page_size })}`,
+    `/portal/geo/regions/${encodeURIComponent(region_code)}/issues${toPortalQueryString({ ...filters, page, page_size })}`,
   );
 }
 

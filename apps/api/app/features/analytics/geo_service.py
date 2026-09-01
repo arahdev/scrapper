@@ -108,21 +108,25 @@ def list_region_issues(
     filters: GeoAnalyticsFilters,
     level: str,
     region_code: str,
-    limit: int,
+    page: int,
+    page_size: int,
     assignment_version: str | None = None,
-) -> list[dict[str, Any]]:
+) -> dict[str, Any]:
     clean_region_code = region_code.strip()
     if not clean_region_code:
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
             detail="region_code wajib diisi.",
         )
+    safe_page = max(int(page), 1)
+    safe_page_size = min(max(int(page_size), 1), 100)
     return repository.list_geo_region_issues(
         filters=filters,
         level=level,
         region_code=clean_region_code,
         assignment_version=assignment_version or settings.issue_detection_assignment_version,
-        limit=min(max(int(limit), 1), 100),
+        page=safe_page,
+        page_size=safe_page_size,
     )
 
 

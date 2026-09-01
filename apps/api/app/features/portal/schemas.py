@@ -318,6 +318,9 @@ class PortalGeoRegionIssuesResponse(BaseModel):
     region_code: str
     items: list[PortalIssueListItem]
     total_items: int
+    page: int = 1
+    page_size: int = 20
+    total_pages: int = 0
 
 
 class PortalGeoGrowthResponse(BaseModel):

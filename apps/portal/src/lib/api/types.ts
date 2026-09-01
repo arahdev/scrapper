@@ -536,6 +536,9 @@ export type GeoRegionIssuesResponse = {
   region_code: string;
   items: SocialIssueListItem[];
   total_items: number;
+  page: number;
+  page_size: number;
+  total_pages: number;
 };
 
 export type GeoPointItem = {

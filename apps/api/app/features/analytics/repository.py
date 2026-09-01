@@ -1587,14 +1587,39 @@ def list_geo_region_issues(
     level: str,
     region_code: str,
     assignment_version: str,
-    limit: int,
-) -> list[dict[str, Any]]:
+    page: int,
+    page_size: int,
+) -> dict[str, Any]:
     fields = _geo_region_fields(level)
     code_field = fields["code"]
+    offset = (page - 1) * page_size
     cte, params = _geo_analytics_cte(filters, require_geo_reference=True)
 
     with db_connection() as connection:
         with connection.cursor() as cursor:
+            cursor.execute(
+                cte
+                + f"""
+                select count(*)::integer
+                from (
+                    select si.id
+                    from filtered_geo fg
+                    join social_content_issue_assignments ass
+                      on ass.social_content_id = fg.social_content_id
+                     and ass.assignment_version = %s
+                     and ass.assignment_status = 'ASSIGNED'
+                     and ass.issue_id is not null
+                    join social_issues si
+                      on si.id = ass.issue_id
+                     and si.status <> 'DELETED'
+                    where fg.{code_field} = %s
+                    group by si.id
+                ) region_issues
+                """,
+                [*params, assignment_version, region_code],
+            )
+            total_items = int((cursor.fetchone() or (0,))[0] or 0)
+
             cursor.execute(
                 cte
                 + f"""
@@ -1652,13 +1677,19 @@ def list_geo_region_issues(
                     si.member_count,
                     si.merged_into_issue_id
                 order by content_count desc, last_seen_at desc nulls last, si.id desc
-                limit %s
+                limit %s offset %s
                 """,
-                [*params, assignment_version, region_code, limit],
+                [*params, assignment_version, region_code, page_size, offset],
             )
             rows = cursor.fetchall()
 
-    return [_issue_from_geo_row(row) for row in rows]
+    return {
+        "items": [_issue_from_geo_row(row) for row in rows],
+        "total_items": total_items,
+        "page": page,
+        "page_size": page_size,
+        "total_pages": ceil(total_items / page_size) if total_items else 0,
+    }
 
 
 def _fetch_comment_analytics(

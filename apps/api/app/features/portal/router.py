@@ -446,11 +446,12 @@ def list_portal_geo_region_contents(
 def get_portal_geo_region_issues(
     region_code: str,
     level: GeoRegionLevel = Query(default="province"),
+    page: int = Query(default=1, ge=1),
     page_size: int = Query(default=100, ge=1, le=100),
     query: PortalQuery = Depends(portal_query),
 ):
     return success_response(
-        service.get_geo_region_issues(query, level=level, region_code=region_code, page_size=page_size),
+        service.get_geo_region_issues(query, level=level, region_code=region_code, page=page, page_size=page_size),
         message="Issue wilayah portal berhasil diambil.",
     )
 
