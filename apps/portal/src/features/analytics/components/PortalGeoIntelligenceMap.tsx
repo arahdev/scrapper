@@ -1,4 +1,4 @@
-import { useEffect, useMemo } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Tag, Typography } from "antd";
 import { CircleMarker, GeoJSON, MapContainer, Popup, TileLayer, Tooltip, useMap, useMapEvents } from "react-leaflet";
 import "leaflet/dist/leaflet.css";
@@ -50,21 +50,27 @@ function emitViewport(map: LeafletMap, onViewportChange?: (viewport: GeoMapViewp
   });
 }
 
-function ViewportTracker({ onViewportChange }: {
+function ViewportTracker({
+  onViewportChange,
+  onZoomChange,
+}: {
   onViewportChange?: (viewport: GeoMapViewport) => void;
+  onZoomChange: (zoom: number) => void;
 }) {
   const map = useMapEvents({
     moveend() {
       emitViewport(map, onViewportChange);
     },
     zoomend() {
+      onZoomChange(map.getZoom());
       emitViewport(map, onViewportChange);
     },
   });
 
   useEffect(() => {
+    onZoomChange(map.getZoom());
     emitViewport(map, onViewportChange);
-  }, [map, onViewportChange]);
+  }, [map, onViewportChange, onZoomChange]);
 
   return null;
 }
@@ -102,14 +108,15 @@ function regionRadius(contentCount: number) {
   return Math.max(7, Math.min(34, Math.sqrt(Math.max(contentCount, 1)) * 4));
 }
 
-function pointRadius(point: GeoPointItem) {
+function pointRadius(point: GeoPointItem, zoom: number) {
+  const zoomBoost = zoom >= 11 ? 2 : zoom >= 8 ? 1 : 0;
   if (point.map_resolution === "POI") {
-    return 5;
+    return 7 + zoomBoost;
   }
   if (point.map_resolution === "STREET") {
-    return 4;
+    return 6 + zoomBoost;
   }
-  return 3;
+  return 5 + zoomBoost;
 }
 
 function regionFillOpacity(contentCount: number, maxContentCount: number) {
@@ -170,6 +177,7 @@ export default function PortalGeoIntelligenceMap({
   regions,
   selectedRegionCode = null,
 }: PortalGeoIntelligenceMapProps) {
+  const [zoom, setZoom] = useState(5);
   const visibleRegions = regions.filter((region) => region.latitude !== null && region.longitude !== null);
   const boundaryRegions = useMemo(
     () =>
@@ -208,7 +216,7 @@ export default function PortalGeoIntelligenceMap({
       >
         <TileLayer attribution={LEAFLET_TILE_ATTRIBUTION} url={LEAFLET_TILE_URL} />
         <FocusRegionController level={focusRegionLevel} region={focusRegion} />
-        <ViewportTracker onViewportChange={onViewportChange} />
+        <ViewportTracker onViewportChange={onViewportChange} onZoomChange={setZoom} />
 
         {boundaryRegions.map(({ region, boundary }) => (
           <GeoJSON
@@ -278,16 +286,16 @@ export default function PortalGeoIntelligenceMap({
           <CircleMarker
             key={`point-${point.social_content_id}`}
             center={[point.latitude, point.longitude]}
-            radius={pointRadius(point)}
+            radius={pointRadius(point, zoom)}
             eventHandlers={{
               click: () => onPointSelect?.(point),
             }}
             pathOptions={{
               color: point.status === "MATCHED" ? "#047857" : "#b45309",
               fillColor: point.status === "MATCHED" ? "#10b981" : "#f59e0b",
-              fillOpacity: 0.72,
-              opacity: 0.9,
-              weight: 1,
+              fillOpacity: 0.82,
+              opacity: 0.48,
+              weight: 4,
             }}
           >
             <Popup>

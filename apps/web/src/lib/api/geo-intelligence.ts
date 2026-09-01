@@ -11,6 +11,8 @@ import type {
 export type GeoRegionsQuery = GeoIntelligenceQuery & {
   level?: GeoRegionLevel;
   limit?: number;
+  parent_code?: string | null;
+  search?: string | null;
 };
 
 export type GeoPointsQuery = GeoIntelligenceQuery & {

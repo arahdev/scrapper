@@ -1202,6 +1202,10 @@ textarea {
   color: var(--muted);
 }
 
+.geo-focus-select {
+  min-width: 190px;
+}
+
 .geo-map-card .ant-card-body {
   padding: 0;
   overflow: hidden;
