@@ -2,11 +2,14 @@ import type { AnalyticsKpi, AnalyticsPoint, GeoRegionItem, SocialIssueListItem }
 
 import type { AnalyticsQuery } from "@/lib/api/analytics";
 
-export type PortalSection = "overview" | "issues" | "geographic";
+export type PortalSection = "overview" | "issues" | "conversations" | "geographic";
 
 export function sectionFromPath(path: string): PortalSection {
   if (path === "/analytics/issues") {
     return "issues";
+  }
+  if (path === "/portal/conversations" || path === "/analytics/conversations") {
+    return "conversations";
   }
   if (path === "/analytics/geographic") {
     return "geographic";
@@ -17,6 +20,9 @@ export function sectionFromPath(path: string): PortalSection {
 export function pathFromSection(section: PortalSection) {
   if (section === "issues") {
     return "/analytics/issues";
+  }
+  if (section === "conversations") {
+    return "/portal/conversations";
   }
   if (section === "geographic") {
     return "/analytics/geographic";

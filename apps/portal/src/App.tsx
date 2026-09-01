@@ -13,7 +13,7 @@ function currentPath() {
 }
 
 function isAnalyticsPath(path: string) {
-  return path === "/analytics" || path.startsWith("/analytics/");
+  return path === "/analytics" || path.startsWith("/analytics/") || path === "/portal/conversations";
 }
 
 export default function App() {

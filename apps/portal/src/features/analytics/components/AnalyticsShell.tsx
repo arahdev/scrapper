@@ -5,6 +5,7 @@ import {
   HomeOutlined,
   LogoutOutlined,
   MenuOutlined,
+  MessageOutlined,
   MoonOutlined,
   SettingOutlined,
   SunOutlined,
@@ -22,11 +23,13 @@ type Navigate = (path: string, options?: { replace?: boolean }) => void;
 const navItems = [
   ["/analytics", "Overview", <HomeOutlined />],
   ["/analytics/issues", "Issues", <UnorderedListOutlined />],
+  ["/portal/conversations", "Conversations", <MessageOutlined />],
   ["/analytics/geographic", "Geographic", <EnvironmentOutlined />],
 ] as const;
 
 export function getAnalyticsPageTitle(activePath: string) {
-  const pageTitle = navItems.find(([path]) => path === activePath)?.[1] ?? "Overview";
+  const activeSection = sectionFromPath(activePath);
+  const pageTitle = navItems.find(([path]) => sectionFromPath(path) === activeSection)?.[1] ?? "Overview";
   return pageTitle === "Overview" ? "Apa yang sedang terjadi?" : pageTitle;
 }
 
@@ -146,7 +149,7 @@ export function AnalyticsShell({
       <nav className="si-mobile-tabs" aria-label="Mobile portal navigation">
         {navItems.map(([path, label]) => {
           const section = sectionFromPath(path);
-          const mobileLabel = label === "Geographic" ? "Geo" : label;
+          const mobileLabel = label === "Geographic" ? "Geo" : label === "Conversations" ? "Talk" : label;
 
           return (
             <button

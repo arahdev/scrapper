@@ -219,6 +219,81 @@ export type AnalyticsEngagementResponse = {
   items: AnalyticsPoint[];
 };
 
+export type ConversationSort = "most_discussed" | "most_negative" | "most_positive" | "most_polarized" | "recent";
+
+export type ConversationDistributionItem = {
+  label: string;
+  count: number;
+  percentage: number;
+};
+
+export type ConversationSentimentTrendPoint = {
+  date: string;
+  positive: number;
+  negative: number;
+  neutral: number;
+  positive_percentage: number;
+  negative_percentage: number;
+  neutral_percentage: number;
+};
+
+export type ConversationSummary = {
+  comments_analyzed: number;
+  contents_analyzed: number;
+  negative_sentiment_percentage: number;
+  dominant_emotion: string | null;
+};
+
+export type FastestSentimentShift = {
+  available: boolean;
+  reason?: string | null;
+  content_id?: number | null;
+  platform?: PlatformName | null;
+  source?: string | null;
+  text_preview?: string | null;
+  previous_negative_percentage?: number | null;
+  current_negative_percentage?: number | null;
+  delta_points?: number | null;
+};
+
+export type ConversationListItem = {
+  content_id: number;
+  source: string | null;
+  platform: PlatformName;
+  published_at: string | null;
+  text_preview: string | null;
+  content_url: string | null;
+  analyzed_comments: number;
+  sentiment: Record<"positive" | "negative" | "neutral", number>;
+  sentiment_percentages: Record<"positive" | "negative" | "neutral", number>;
+  dominant_emotion: string | null;
+  cluster_count: number | null;
+  polarization_score: number;
+  polarization_level: "LOW" | "MEDIUM" | "HIGH" | null;
+};
+
+export type ConversationHighlights = {
+  most_discussed: ConversationListItem | null;
+  most_negative: ConversationListItem | null;
+  most_positive: ConversationListItem | null;
+  most_polarized: ConversationListItem | null;
+  fastest_sentiment_shift: FastestSentimentShift;
+};
+
+export type ConversationListResponse = {
+  filters: AnalyticsFilters;
+  summary: ConversationSummary;
+  highlights: ConversationHighlights;
+  sentiment_distribution: ConversationDistributionItem[];
+  emotion_distribution: ConversationDistributionItem[];
+  sentiment_trend: ConversationSentimentTrendPoint[];
+  items: ConversationListItem[];
+  page: number;
+  page_size: number;
+  total_items: number;
+  total_pages: number;
+};
+
 export type PublicLandingSummary = {
   filters: AnalyticsFilters;
   kpis: AnalyticsKpi[];

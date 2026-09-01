@@ -59,6 +59,7 @@ import { getGeoIntelligencePoints } from "@/lib/api/geo-intelligence";
 import { getSocialIssueDetail, listSocialIssues } from "@/lib/api/issue-detection";
 import type {
   AnalyticsOverview,
+  ConversationListItem,
   GeoPointItem,
   GeoRegionItem,
   GeoRegionLevel,
@@ -107,9 +108,10 @@ import {
   sectionFromPath,
   timeAgo,
 } from "../portalModel";
+import { ConversationsPage } from "./ConversationsPage";
 
 type PortalData = ReturnType<typeof usePortalIntelligence>;
-type OpenableContent = HighEngagementContentItem | SocialContentManagementItem | SocialIssueContentItem;
+type OpenableContent = HighEngagementContentItem | SocialContentManagementItem | SocialIssueContentItem | ConversationListItem;
 type ContentDrawerTab = "overview" | "comments" | "conversation";
 type CommentClusterColorMode = "cluster" | "sentiment" | "emotion";
 
@@ -154,7 +156,7 @@ export function AnalyticsContent({
 }) {
   const [selectedIssue, setSelectedIssue] = useState<SocialIssueListItem | null>(null);
   const [issueTab, setIssueTab] = useState<"overview" | "conversation">("overview");
-  const [selectedContent, setSelectedContent] = useState<{ id: number; platform: string } | null>(null);
+  const [selectedContent, setSelectedContent] = useState<{ id: number; platform: string; initialTab?: ContentDrawerTab } | null>(null);
   const [selectedRegion, setSelectedRegion] = useState<GeoRegionItem | null>(null);
   const [selectedSource, setSelectedSource] = useState<SourceAccountItem | null>(null);
 
@@ -167,9 +169,10 @@ export function AnalyticsContent({
     setIssueTab(tab);
     setSelectedIssue(issue);
   };
-  const openContent = (content: OpenableContent) => {
+  const openContent = (content: OpenableContent, tab: ContentDrawerTab = "overview") => {
     const id = "content_id" in content ? content.content_id : content.id;
-    setSelectedContent({ id, platform: portalData.platform });
+    const platform = "platform" in content ? content.platform : portalData.platform;
+    setSelectedContent({ id, platform, initialTab: tab });
   };
 
   return (
@@ -189,6 +192,8 @@ export function AnalyticsContent({
       ) : null}
 
       {section === "issues" ? <IssuesPage onOpenIssue={openIssue} portalData={portalData} query={query} /> : null}
+
+      {section === "conversations" ? <ConversationsPage onOpenContent={openContent} query={query} /> : null}
 
       {section === "geographic" ? (
         <GeographicPage
@@ -347,6 +352,7 @@ function OverviewPage({
             label="Comments Analyzed"
             value={formatCompact(portalData.commentStats?.summary.processed ?? 0)}
             note="Fetched and enriched comments only."
+            onClick={() => navigate("/portal/conversations")}
           />
         </Col>
       </Row>
@@ -1955,7 +1961,7 @@ function ContentDrawer({
   content,
   onClose,
 }: {
-  content: { id: number; platform: string } | null;
+  content: { id: number; platform: string; initialTab?: ContentDrawerTab } | null;
   onClose: () => void;
 }) {
   const [activeTab, setActiveTab] = useState<ContentDrawerTab>("overview");
@@ -1990,7 +1996,7 @@ function ContentDrawer({
       return;
     }
     let cancelled = false;
-    setActiveTab("overview");
+    setActiveTab(content.initialTab ?? "overview");
     setComments(null);
     setCommentsError(null);
     setCommentsClusterLabel(null);
@@ -3007,9 +3013,34 @@ function buildFeatureCollection(regions: GeoRegionItem[]) {
   };
 }
 
-function PortalKpiCard({ icon, label, note, value }: { icon: ReactNode; label: string; note: string; value: string }) {
+function PortalKpiCard({
+  icon,
+  label,
+  note,
+  onClick,
+  value,
+}: {
+  icon: ReactNode;
+  label: string;
+  note: string;
+  onClick?: () => void;
+  value: string;
+}) {
+  const handleKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+    if (!onClick || (event.key !== "Enter" && event.key !== " ")) {
+      return;
+    }
+    event.preventDefault();
+    onClick();
+  };
   return (
-    <Card className="si-kpi-card">
+    <Card
+      className={onClick ? "si-kpi-card clickable" : "si-kpi-card"}
+      role={onClick ? "button" : undefined}
+      tabIndex={onClick ? 0 : undefined}
+      onClick={onClick}
+      onKeyDown={handleKeyDown}
+    >
       <Flex gap={12} align="center">
         <span className="si-kpi-icon">{icon}</span>
         <div>

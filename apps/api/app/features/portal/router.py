@@ -12,6 +12,8 @@ from app.features.analytics.schemas import (
 )
 from app.features.comment_enrichment.schemas import CommentEnrichmentStatisticsResponse
 from app.features.geo_intelligence.schemas import GeoContentsResponse, GeoPointsResponse, GeoRegionLevel
+from app.features.conversations import service as conversations_service
+from app.features.conversations.schemas import ConversationListResponse, ConversationSort
 from app.features.portal import service
 from app.features.portal.dependencies import require_portal_user
 from app.features.portal.schemas import (
@@ -218,6 +220,24 @@ def get_portal_issue_conversation(issue_id: int, platform: PlatformName = "insta
     return success_response(
         service.get_issue_conversation(issue_id=issue_id, platform=platform),
         message="Conversation issue portal berhasil diambil.",
+    )
+
+
+@router.get("/conversations", response_model=ApiSuccessResponse[ConversationListResponse])
+def list_portal_conversations(
+    page: int = Query(default=1, ge=1),
+    page_size: int = Query(default=12, ge=1, le=100),
+    sort: ConversationSort = "most_discussed",
+    query: PortalQuery = Depends(portal_query),
+):
+    return success_response(
+        conversations_service.list_conversations(
+            query=query,
+            page=page,
+            page_size=page_size,
+            sort=sort,
+        ),
+        message="Conversation intelligence portal berhasil diambil.",
     )
 
 
