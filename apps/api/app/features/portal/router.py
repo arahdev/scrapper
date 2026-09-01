@@ -3,6 +3,7 @@ from __future__ import annotations
 from datetime import date
 
 from fastapi import APIRouter, Depends, Path, Query
+from fastapi.responses import Response
 
 from app.features.analytics.schemas import (
     AnalyticsBreakdownResponse,
@@ -303,6 +304,18 @@ def get_portal_content_comment_analysis(content_id: int, platform: PlatformName 
     return success_response(
         service.get_content_comment_analysis(content_id=content_id, platform=platform),
         message="Analisis komentar konten portal berhasil diambil.",
+    )
+
+
+@router.get("/contents/{content_id}/comment-wordcloud.svg", response_class=Response)
+def get_portal_content_comment_word_cloud_svg(content_id: int, platform: PlatformName = "instagram"):
+    svg = service.get_content_comment_word_cloud_svg(content_id=content_id, platform=platform)
+    if svg is None:
+        return Response(status_code=204)
+    return Response(
+        content=svg,
+        media_type="image/svg+xml",
+        headers={"Cache-Control": "private, max-age=300"},
     )
 
 

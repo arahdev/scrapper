@@ -11,11 +11,13 @@ from app.features.content_management.comment_clustering import (
     build_comment_cluster_result,
     build_empty_comment_cluster_result,
 )
+from app.features.content_management.comment_word_cloud import build_comment_word_cloud_svg
 from app.features.content_management.repository import (
     get_classified_social_content_detail,
     get_cached_comment_cluster_result,
     get_comment_clustering_source_snapshot,
     get_content_comment_analysis,
+    get_content_comment_word_cloud,
     list_comment_clustering_candidates,
     list_content_comments,
     list_classified_social_contents,
@@ -119,6 +121,12 @@ def get_social_content_comment_analysis(
         round((time.monotonic() - started_at) * 1000),
     )
     return SocialContentCommentAnalysisResponse(**_mask_comment_analysis_response(analysis))
+
+
+def get_social_content_comment_word_cloud_svg(content_id: int, filters: SocialContentManagementFilters) -> str | None:
+    get_classified_social_content_detail(content_id=content_id, platform=filters.platform)
+    frequencies = get_content_comment_word_cloud(content_id=content_id, platform=filters.platform, limit=40)
+    return build_comment_word_cloud_svg(frequencies)
 
 
 def _comment_cluster_result_for_analysis(*, content_id: int, platform: str) -> dict[str, Any]:

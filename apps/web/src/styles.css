@@ -896,25 +896,13 @@ textarea {
     var(--soft-block-bg);
 }
 
-.comment-analysis-word-cloud svg {
+.comment-analysis-word-cloud img {
   display: block;
   width: 100%;
+  max-width: 760px;
   height: clamp(210px, 38vw, 280px);
-}
-
-.comment-analysis-word-cloud-token {
-  cursor: default;
-  paint-order: stroke;
-  stroke: color-mix(in srgb, var(--panel-solid) 86%, transparent);
-  stroke-width: 4px;
-  stroke-linejoin: round;
-  transition:
-    opacity 160ms ease,
-    transform 160ms ease;
-}
-
-.comment-analysis-word-cloud-token:hover {
-  opacity: 0.82;
+  margin: 0 auto;
+  object-fit: contain;
 }
 
 .comment-analysis-cluster-group {

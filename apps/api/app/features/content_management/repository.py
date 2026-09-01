@@ -416,6 +416,25 @@ def get_content_comment_analysis(
     }
 
 
+def get_content_comment_word_cloud(*, content_id: int, platform: PlatformName, limit: int = 40) -> list[dict[str, int]]:
+    with db_connection() as connection:
+        with connection.cursor() as cursor:
+            cursor.execute(
+                """
+                select sc.comment_text
+                from social_comments sc
+                where sc.content_id = %s
+                  and sc.platform = %s
+                  and sc.comment_text is not null
+                  and btrim(sc.comment_text) <> ''
+                """,
+                (content_id, platform),
+            )
+            rows = cursor.fetchall()
+
+    return build_comment_word_cloud((row[0] for row in rows), limit=limit)
+
+
 def get_comment_clustering_source_snapshot(*, content_id: int, platform: PlatformName) -> dict[str, Any]:
     with db_connection() as connection:
         with connection.cursor() as cursor:

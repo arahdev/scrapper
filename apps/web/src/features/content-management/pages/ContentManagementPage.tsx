@@ -934,6 +934,8 @@ export default function ContentManagementPage({
         loading={isCommentAnalysisLoading}
         error={commentAnalysisError}
         analysis={commentAnalysis}
+        contentId={selectedDetail?.id ?? null}
+        platform={selectedDetail?.platform ?? activePlatform}
         sourceLabel={maskUsername(selectedDetail?.author_username)}
         onClose={() => setIsCommentAnalysisDrawerOpen(false)}
         onViewAllComments={(clusterLabel) => void openComments(clusterLabel)}

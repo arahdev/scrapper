@@ -3436,23 +3436,13 @@ button {
     var(--surface-soft);
 }
 
-.si-comment-word-cloud svg {
+.si-comment-word-cloud img {
   display: block;
   width: 100%;
+  max-width: 760px;
   height: clamp(210px, 38vw, 280px);
-}
-
-.si-comment-word-cloud-token {
-  cursor: default;
-  paint-order: stroke;
-  stroke: color-mix(in srgb, var(--surface) 88%, transparent);
-  stroke-width: 4px;
-  stroke-linejoin: round;
-  transition: opacity 0.18s ease, transform 0.18s ease;
-}
-
-.si-comment-word-cloud-token:hover {
-  opacity: 0.82;
+  margin: 0 auto;
+  object-fit: contain;
 }
 
 .si-comment-scatter {

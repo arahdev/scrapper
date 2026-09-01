@@ -18,6 +18,7 @@ from app.features.content_management.schemas import (
 )
 from app.features.content_management.service import (
     get_social_content_comment_analysis,
+    get_social_content_comment_word_cloud_svg,
     get_social_content_detail,
     list_social_content_comments,
     list_social_contents,
@@ -179,3 +180,24 @@ def get_content_comment_analysis(
         )
     except SocialContentNotFoundError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
+@router.get("/contents/{content_id}/comment-wordcloud.svg", response_class=Response)
+def get_content_comment_word_cloud_svg(
+    content_id: int,
+    platform: PlatformName = "instagram",
+):
+    try:
+        svg = get_social_content_comment_word_cloud_svg(
+            content_id,
+            SocialContentManagementFilters(platform=platform),
+        )
+    except SocialContentNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    if svg is None:
+        return Response(status_code=204)
+    return Response(
+        content=svg,
+        media_type="image/svg+xml",
+        headers={"Cache-Control": "private, max-age=300"},
+    )

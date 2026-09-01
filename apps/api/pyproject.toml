@@ -18,7 +18,8 @@ dependencies = [
   "psycopg[binary]==3.3.4",
   "qrcode==8.2",
   "sqlalchemy==2.0.51",
-  "urllib3==2.5.0"
+  "urllib3==2.5.0",
+  "wordcloud==1.9.4",
 ]
 
 [project.optional-dependencies]

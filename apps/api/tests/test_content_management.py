@@ -5,7 +5,7 @@ from app.features.content_management.comment_clustering import (
     CommentClusteringError,
     build_comment_cluster_result,
 )
-from app.features.content_management.comment_word_cloud import build_comment_word_cloud
+from app.features.content_management.comment_word_cloud import build_comment_word_cloud, build_comment_word_cloud_svg
 from app.features.content_management.repository import get_content_comment_analysis
 from app.features.content_management.schemas import SocialContentManagementFilters
 from app.features.content_management.service import (
@@ -45,6 +45,22 @@ class FakeHDBSCAN:
     def fit_predict(self, vectors):
         self.input_vectors = vectors
         return self.labels[: len(vectors)]
+
+
+class FakeWordCloud:
+    instances = []
+
+    def __init__(self, **kwargs) -> None:
+        self.kwargs = kwargs
+        self.frequencies = {}
+        FakeWordCloud.instances.append(self)
+
+    def generate_from_frequencies(self, frequencies):
+        self.frequencies = frequencies
+        return self
+
+    def to_svg(self, *, embed_font: bool = False):
+        return f'<svg width="{self.kwargs["width"]}" height="{self.kwargs["height"]}"><text>hutan</text></svg>'
 
 
 def _candidate(comment_id: int, embedding) -> dict:
@@ -206,6 +222,28 @@ class ContentManagementCommentAnalysisRepositoryTests(unittest.TestCase):
                 {"word": "bukan", "count": 1},
             ],
         )
+
+    def test_build_comment_word_cloud_svg_uses_frequency_input(self) -> None:
+        svg = build_comment_word_cloud_svg(
+            [
+                {"word": "hutan", "count": 5},
+                {"word": "sawit", "count": 3},
+                {"word": "aksi", "count": 1},
+            ],
+            wordcloud_cls=FakeWordCloud,
+        )
+
+        self.assertIsNotNone(svg)
+        self.assertIn("<svg", svg or "")
+        self.assertIn('width="760"', svg or "")
+        self.assertIn("hutan", svg or "")
+        self.assertEqual(FakeWordCloud.instances[-1].frequencies, {"hutan": 5, "sawit": 3, "aksi": 1})
+        self.assertIsNone(FakeWordCloud.instances[-1].kwargs["background_color"])
+        self.assertEqual(FakeWordCloud.instances[-1].kwargs["max_words"], 36)
+        self.assertGreaterEqual(FakeWordCloud.instances[-1].kwargs["prefer_horizontal"], 0.95)
+
+    def test_build_comment_word_cloud_svg_returns_empty_for_no_frequency(self) -> None:
+        self.assertIsNone(build_comment_word_cloud_svg([], wordcloud_cls=FakeWordCloud))
 
 
 class ContentManagementCommentClusteringTests(unittest.TestCase):

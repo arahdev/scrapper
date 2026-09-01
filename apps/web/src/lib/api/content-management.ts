@@ -1,4 +1,4 @@
-import { request } from "./client";
+import { request, requestBlob } from "./client";
 import type {
   PlatformName,
   SocialContentCommentAnalysis,
@@ -57,5 +57,11 @@ export function listManagedSocialContentComments(
 export function getManagedSocialContentCommentAnalysis(contentId: number, platform: PlatformName) {
   return request<SocialContentCommentAnalysis>(
     `/content-management/contents/${contentId}/comment-analysis?platform=${encodeURIComponent(platform)}`,
+  );
+}
+
+export function getManagedSocialContentCommentWordCloudSvg(contentId: number, platform: PlatformName) {
+  return requestBlob(
+    `/content-management/contents/${contentId}/comment-wordcloud.svg?platform=${encodeURIComponent(platform)}`,
   );
 }

@@ -372,6 +372,16 @@ def get_content_comment_analysis(*, content_id: int, platform: str = "instagram"
     return PortalContentCommentAnalysisResponse(**mask_username_fields(analysis.model_dump()))
 
 
+def get_content_comment_word_cloud_svg(*, content_id: int, platform: str = "instagram") -> str | None:
+    try:
+        return content_management_service.get_social_content_comment_word_cloud_svg(
+            content_id,
+            SocialContentManagementFilters(platform=platform),
+        )
+    except content_management_service.SocialContentNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
 def get_high_engagement_contents(
     *,
     platform: str = "instagram",

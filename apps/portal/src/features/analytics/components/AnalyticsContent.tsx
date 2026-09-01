@@ -2,7 +2,6 @@ import {
   useCallback,
   useEffect,
   useMemo,
-  useRef,
   useState,
   type Dispatch,
   type KeyboardEvent,
@@ -45,11 +44,11 @@ import {
 } from "@ant-design/icons";
 import * as echarts from "echarts";
 import ReactECharts from "echarts-for-react";
-import cloud from "d3-cloud";
 
 import {
   contentMediaDisplayUrl,
   getManagedSocialContentCommentAnalysis,
+  getManagedSocialContentCommentWordCloudSvg,
   getManagedSocialContentDetail,
   listManagedSocialContentComments,
   listManagedSocialContents,
@@ -71,7 +70,6 @@ import type {
   SocialContentCommentAnalysisClusterPoint,
   SocialContentCommentClusterGroup,
   SocialContentCommentDistributionItem,
-  SocialContentCommentWordCloudItem,
   SocialIssueContentItem,
   SocialIssueDetail,
   SocialIssueListItem,
@@ -112,24 +110,6 @@ import {
 type PortalData = ReturnType<typeof usePortalIntelligence>;
 type OpenableContent = HighEngagementContentItem | SocialContentManagementItem | SocialIssueContentItem;
 type ContentDrawerTab = "overview" | "comments" | "conversation";
-type CommentWordCloudItem = {
-  text: string;
-  value: number;
-  x: number;
-  y: number;
-  rotate: number;
-  size: number;
-  color: string;
-};
-type CommentWordCloudLayoutInput = {
-  text: string;
-  value: number;
-  size: number;
-  rotate: number;
-  color: string;
-  x?: number;
-  y?: number;
-};
 
 const COMMENT_CLUSTER_COLORS = ["#2563eb", "#16a34a", "#f97316", "#dc2626", "#0891b2", "#9333ea", "#ca8a04", "#0d9488"];
 const COMMENT_SENTIMENT_COLORS: Record<string, string> = {
@@ -137,18 +117,6 @@ const COMMENT_SENTIMENT_COLORS: Record<string, string> = {
   NEGATIVE: "red",
   NEUTRAL: "default",
 };
-const COMMENT_WORD_CLOUD_COLORS = [
-  "var(--blue)",
-  "var(--green)",
-  "var(--orange)",
-  "var(--purple)",
-  "var(--red)",
-  "#0d9488",
-  "#0891b2",
-];
-const COMMENT_WORD_CLOUD_MAX_WORDS = 40;
-const COMMENT_WORD_CLOUD_MIN_FONT = 14;
-const COMMENT_WORD_CLOUD_MAX_FONT = 52;
 
 export function AnalyticsContent({
   activePath,
@@ -2156,6 +2124,7 @@ function ContentDrawer({
           {activeTab === "conversation" ? (
             <ContentConversationPanel
               analysis={analysis}
+              content={content}
               error={analysisError}
               loading={analysisLoading}
               selectedClusterLabel={selectedClusterLabel}
@@ -2310,6 +2279,7 @@ function ContentCommentsPanel({
 
 function ContentConversationPanel({
   analysis,
+  content,
   error,
   loading,
   selectedClusterLabel,
@@ -2317,6 +2287,7 @@ function ContentConversationPanel({
   onOpenClusterMembers,
 }: {
   analysis: SocialContentCommentAnalysis | null;
+  content: { id: number; platform: string } | null;
   error: string | null;
   loading: boolean;
   selectedClusterLabel: number | null;
@@ -2363,7 +2334,7 @@ function ContentConversationPanel({
       </Card>
 
       <Card className="si-subpanel" title="Comment Word Cloud">
-        <CommentWordCloud items={analysis.word_cloud} />
+        <CommentWordCloud contentId={content?.id ?? null} platform={content?.platform ?? "instagram"} />
       </Card>
 
       <Card className="si-subpanel" title="Conversation Map">
@@ -2575,156 +2546,79 @@ function CommentClusterDetailModal({
   );
 }
 
-function CommentWordCloud({ items }: { items?: SocialContentCommentWordCloudItem[] }) {
-  const containerRef = useRef<HTMLDivElement | null>(null);
-  const cloudItems = items ?? [];
-  const [containerWidth, setContainerWidth] = useState(640);
-  const [layout, setLayout] = useState<CommentWordCloudItem[]>([]);
-  const height = wordCloudHeight(containerWidth);
+function CommentWordCloud({ contentId, platform }: { contentId: number | null; platform: string }) {
+  const [imageUrl, setImageUrl] = useState<string | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [empty, setEmpty] = useState(false);
 
   useEffect(() => {
-    const element = containerRef.current;
-    if (!element) {
-      return;
-    }
-
-    function updateWidth() {
-      setContainerWidth(Math.max(320, Math.round(element?.clientWidth || 640)));
-    }
-
-    updateWidth();
-    if (typeof ResizeObserver === "undefined") {
-      return;
-    }
-
-    const observer = new ResizeObserver((entries) => {
-      const nextWidth = entries[0]?.contentRect.width ?? element.clientWidth;
-      setContainerWidth(Math.max(320, Math.round(nextWidth)));
-    });
-    observer.observe(element);
-    return () => observer.disconnect();
-  }, []);
-
-  useEffect(() => {
-    const words = wordCloudInput(items ?? []);
-    if (!words.length) {
-      setLayout([]);
+    if (!contentId) {
+      setImageUrl(null);
+      setError(null);
+      setEmpty(true);
       return;
     }
 
     let cancelled = false;
-    const layoutEngine = cloud<CommentWordCloudLayoutInput>()
-      .size([containerWidth, height])
-      .words(words)
-      .padding(2)
-      .rotate((word) => word.rotate)
-      .font("Plus Jakarta Sans")
-      .fontSize((word) => word.size)
-      .spiral("archimedean")
-      .random(seededRandom(wordCloudSeed(words)))
-      .on("end", (placedWords) => {
+    let objectUrl: string | null = null;
+    setLoading(true);
+    setError(null);
+    setEmpty(false);
+    setImageUrl(null);
+
+    getManagedSocialContentCommentWordCloudSvg(contentId, platform)
+      .then((blob) => {
         if (cancelled) {
           return;
         }
-        setLayout(
-          placedWords
-            .filter((word) => typeof word.x === "number" && typeof word.y === "number")
-            .map((word) => ({
-              color: word.color,
-              rotate: word.rotate,
-              size: word.size,
-              text: word.text,
-              value: word.value,
-              x: word.x ?? 0,
-              y: word.y ?? 0,
-            })),
-        );
+        if (!blob || blob.size === 0) {
+          setEmpty(true);
+          return;
+        }
+        objectUrl = URL.createObjectURL(blob);
+        setImageUrl(objectUrl);
+      })
+      .catch((wordCloudError) => {
+        if (!cancelled) {
+          setError(wordCloudError instanceof Error ? wordCloudError.message : "Word cloud gagal dimuat.");
+        }
+      })
+      .finally(() => {
+        if (!cancelled) {
+          setLoading(false);
+        }
       });
 
-    layoutEngine.start();
     return () => {
       cancelled = true;
-      layoutEngine.stop();
+      if (objectUrl) {
+        URL.revokeObjectURL(objectUrl);
+      }
     };
-  }, [items, containerWidth, height]);
+  }, [contentId, platform]);
 
-  if (!cloudItems.length) {
+  if (loading) {
+    return (
+      <div className="si-comment-word-cloud">
+        <Skeleton active paragraph={{ rows: 3 }} />
+      </div>
+    );
+  }
+
+  if (error) {
+    return <Alert type="warning" showIcon message={error} />;
+  }
+
+  if (empty || !imageUrl) {
     return <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="Belum ada kata dominan." />;
   }
 
   return (
-    <div className="si-comment-word-cloud" ref={containerRef}>
-      {layout.length ? (
-        <svg aria-label="Comment word cloud" role="img" viewBox={`0 0 ${containerWidth} ${height}`}>
-          <g transform={`translate(${containerWidth / 2}, ${height / 2})`}>
-            {layout.map((item) => (
-              <text
-                className="si-comment-word-cloud-token"
-                dominantBaseline="middle"
-                fill={item.color}
-                fontSize={item.size}
-                fontWeight={item.size >= 34 ? 900 : 760}
-                key={item.text}
-                textAnchor="middle"
-                transform={`translate(${item.x}, ${item.y}) rotate(${item.rotate})`}
-              >
-                <title>{`${item.text}: ${item.value} mentions`}</title>
-                {item.text}
-              </text>
-            ))}
-          </g>
-        </svg>
-      ) : (
-        <Skeleton active paragraph={{ rows: 3 }} />
-      )}
+    <div className="si-comment-word-cloud">
+      <img alt="Comment word cloud" src={imageUrl} />
     </div>
   );
-}
-
-function wordCloudInput(items: SocialContentCommentWordCloudItem[]): CommentWordCloudLayoutInput[] {
-  const limitedItems = items.slice(0, COMMENT_WORD_CLOUD_MAX_WORDS);
-  const counts = limitedItems.map((item) => item.count);
-  const maxCount = Math.max(...counts, 1);
-  const minCount = Math.min(...counts, maxCount);
-  const range = Math.sqrt(maxCount) - Math.sqrt(minCount) || 1;
-
-  return limitedItems.map((item, index) => {
-    const normalized = (Math.sqrt(item.count) - Math.sqrt(minCount)) / range;
-    return {
-      color: COMMENT_WORD_CLOUD_COLORS[index % COMMENT_WORD_CLOUD_COLORS.length],
-      rotate: index > 0 && index % 13 === 0 ? 8 : 0,
-      size: Math.round(
-        COMMENT_WORD_CLOUD_MIN_FONT + normalized * (COMMENT_WORD_CLOUD_MAX_FONT - COMMENT_WORD_CLOUD_MIN_FONT),
-      ),
-      text: item.word,
-      value: item.count,
-    };
-  });
-}
-
-function wordCloudHeight(width: number) {
-  return Math.min(280, Math.max(210, Math.round(width * 0.38)));
-}
-
-function wordCloudSeed(words: CommentWordCloudLayoutInput[]) {
-  return words.reduce((hash, word) => {
-    let nextHash = hash;
-    for (const character of word.text) {
-      nextHash = (nextHash * 31 + character.charCodeAt(0)) >>> 0;
-    }
-    return (nextHash + word.value) >>> 0;
-  }, 2166136261);
-}
-
-function seededRandom(seed: number) {
-  let value = seed % 2147483647;
-  if (value <= 0) {
-    value += 2147483646;
-  }
-  return () => {
-    value = (value * 16807) % 2147483647;
-    return (value - 1) / 2147483646;
-  };
 }
 
 function MiniDistribution({ title, items }: { title: string; items: SocialContentCommentDistributionItem[] }) {

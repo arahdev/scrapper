@@ -1,4 +1,4 @@
-import { buildApiUrl, request } from "./client";
+import { buildApiUrl, request, requestBlob } from "./client";
 import type {
   PortalContentCommentResponse,
   PlatformName,
@@ -71,5 +71,11 @@ export function listManagedSocialContentComments(
 export function getManagedSocialContentCommentAnalysis(contentId: number, platform: PlatformName) {
   return request<SocialContentCommentAnalysis>(
     `/portal/contents/${contentId}/comment-analysis?platform=${encodeURIComponent(platform)}`,
+  );
+}
+
+export function getManagedSocialContentCommentWordCloudSvg(contentId: number, platform: PlatformName) {
+  return requestBlob(
+    `/portal/contents/${contentId}/comment-wordcloud.svg?platform=${encodeURIComponent(platform)}`,
   );
 }
