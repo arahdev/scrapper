@@ -23,6 +23,7 @@ import {
   Pagination,
   Row,
   Segmented,
+  Select,
   Skeleton,
   Space,
   Tag,
@@ -110,12 +111,28 @@ import {
 type PortalData = ReturnType<typeof usePortalIntelligence>;
 type OpenableContent = HighEngagementContentItem | SocialContentManagementItem | SocialIssueContentItem;
 type ContentDrawerTab = "overview" | "comments" | "conversation";
+type CommentClusterColorMode = "cluster" | "sentiment" | "emotion";
 
 const COMMENT_CLUSTER_COLORS = ["#2563eb", "#16a34a", "#f97316", "#dc2626", "#0891b2", "#9333ea", "#ca8a04", "#0d9488"];
 const COMMENT_SENTIMENT_COLORS: Record<string, string> = {
   POSITIVE: "green",
   NEGATIVE: "red",
   NEUTRAL: "default",
+};
+const COMMENT_SCATTER_SENTIMENT_COLORS: Record<string, string> = {
+  POSITIVE: "#16a34a",
+  NEGATIVE: "#dc2626",
+  NEUTRAL: "#64748b",
+};
+const COMMENT_SCATTER_EMOTION_COLORS: Record<string, string> = {
+  ANGER: "#dc2626",
+  DISGUST: "#7c3aed",
+  FEAR: "#9333ea",
+  JOY: "#f59e0b",
+  LOVE: "#ec4899",
+  NEUTRAL: "#64748b",
+  SADNESS: "#2563eb",
+  SURPRISE: "#0d9488",
 };
 
 export function AnalyticsContent({
@@ -2081,6 +2098,11 @@ function ContentDrawer({
     setActiveTab("comments");
   }
 
+  function clearClusterSelection() {
+    setSelectedClusterLabel(null);
+    setClusterDetailLabel(null);
+  }
+
   return (
     <Drawer className="si-drawer" width={620} title="Content Drawer" open={Boolean(content)} onClose={onClose} destroyOnClose>
       {loading ? <Skeleton active paragraph={{ rows: 8 }} /> : null}
@@ -2128,6 +2150,7 @@ function ContentDrawer({
               error={analysisError}
               loading={analysisLoading}
               selectedClusterLabel={selectedClusterLabel}
+              onClearClusterSelection={clearClusterSelection}
               onOpenCluster={openClusterDetail}
               onOpenClusterMembers={openClusterMembers}
             />
@@ -2283,6 +2306,7 @@ function ContentConversationPanel({
   error,
   loading,
   selectedClusterLabel,
+  onClearClusterSelection,
   onOpenCluster,
   onOpenClusterMembers,
 }: {
@@ -2291,9 +2315,11 @@ function ContentConversationPanel({
   error: string | null;
   loading: boolean;
   selectedClusterLabel: number | null;
+  onClearClusterSelection: () => void;
   onOpenCluster: (clusterLabel: number) => void;
   onOpenClusterMembers: (clusterLabel: number | null) => void;
 }) {
+  const [clusterColorMode, setClusterColorMode] = useState<CommentClusterColorMode>("cluster");
   const points = normalizeCommentClusterPoints(analysis?.clusters ?? []);
 
   if (loading) {
@@ -2339,41 +2365,75 @@ function ContentConversationPanel({
 
       <Card className="si-subpanel" title="Conversation Map">
         {points.length ? (
-          <div className="si-comment-scatter">
-            {points.map((point) => (
-              <span
-                aria-label={`comment cluster point ${point.comment_id}`}
-                className={`si-comment-scatter-point${
-                  selectedClusterLabel !== null && selectedClusterLabel !== point.cluster_label ? " is-muted" : ""
-                }${selectedClusterLabel === point.cluster_label ? " is-selected" : ""}`}
-                key={point.comment_id}
-                role="button"
-                tabIndex={0}
-                onClick={() => {
-                  if (point.cluster_label === -1) {
-                    onOpenClusterMembers(-1);
-                    return;
-                  }
-                  onOpenCluster(point.cluster_label);
-                }}
-                onKeyDown={(event) => {
-                  if (event.key === "Enter" || event.key === " ") {
+          <Flex vertical gap={12}>
+            <Flex className="si-comment-map-toolbar" justify="space-between" align="center" gap={10} wrap>
+              <Space size={4} wrap>
+                <Tag>{analysis.cluster_summary.cluster_count} clusters</Tag>
+                <Tag color="success">{formatCompact(analysis.cluster_summary.clustered_comments)} clustered</Tag>
+                <Tag color="default">
+                  {formatCompact(analysis.cluster_summary.unclustered_comments)} unclustered ·{" "}
+                  {formatPercent(analysis.cluster_summary.unclustered_percentage)}
+                </Tag>
+              </Space>
+              <Space size={8} wrap>
+                {selectedClusterLabel !== null ? (
+                  <Button size="small" onClick={onClearClusterSelection}>
+                    Clear selection
+                  </Button>
+                ) : null}
+                <Typography.Text type="secondary">Color by</Typography.Text>
+                <Select<CommentClusterColorMode>
+                  aria-label="Color comments by"
+                  size="small"
+                  value={clusterColorMode}
+                  style={{ width: 132 }}
+                  options={[
+                    { label: "Cluster", value: "cluster" },
+                    { label: "Sentiment", value: "sentiment" },
+                    { label: "Emotion", value: "emotion" },
+                  ]}
+                  onChange={(value) => setClusterColorMode(value)}
+                />
+              </Space>
+            </Flex>
+            <div className="si-comment-scatter">
+              {points.map((point) => (
+                <span
+                  aria-label={`comment cluster point ${point.comment_id}`}
+                  className={`si-comment-scatter-point${
+                    selectedClusterLabel !== null && selectedClusterLabel !== point.cluster_label ? " is-muted" : ""
+                  }${selectedClusterLabel === point.cluster_label ? " is-selected" : ""}`}
+                  key={point.comment_id}
+                  role="button"
+                  tabIndex={0}
+                  onClick={() => {
                     if (point.cluster_label === -1) {
                       onOpenClusterMembers(-1);
                       return;
                     }
                     onOpenCluster(point.cluster_label);
-                  }
-                }}
-                style={{
-                  backgroundColor: commentClusterColor(point.cluster_label),
-                  left: point.left,
-                  top: point.top,
-                }}
-                title={`${point.username || "-"} | ${point.sentiment || "-"} | ${point.emotion || "-"}`}
-              />
-            ))}
-          </div>
+                  }}
+                  onKeyDown={(event) => {
+                    if (event.key === "Enter" || event.key === " ") {
+                      if (point.cluster_label === -1) {
+                        onOpenClusterMembers(-1);
+                        return;
+                      }
+                      onOpenCluster(point.cluster_label);
+                    }
+                  }}
+                  style={{
+                    backgroundColor: commentScatterPointColor(point, clusterColorMode),
+                    left: point.left,
+                    top: point.top,
+                  }}
+                  title={`${point.username || "-"} | ${point.sentiment || "-"} | ${
+                    point.emotion || "-"
+                  } | ${commentClusterLabel(point.cluster_label)}`}
+                />
+              ))}
+            </div>
+          </Flex>
         ) : (
           <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="No cluster map available." />
         )}
@@ -2679,6 +2739,23 @@ function commentClusterLabel(clusterLabel: number) {
 
 function commentClusterColor(clusterLabel: number) {
   return clusterLabel === -1 ? "#94a3b8" : COMMENT_CLUSTER_COLORS[Math.abs(clusterLabel) % COMMENT_CLUSTER_COLORS.length];
+}
+
+function commentScatterPointColor(
+  point: SocialContentCommentAnalysisClusterPoint,
+  colorMode: CommentClusterColorMode,
+) {
+  if (colorMode === "sentiment") {
+    return COMMENT_SCATTER_SENTIMENT_COLORS[normalizeCommentSignal(point.sentiment)] ?? "#3157d5";
+  }
+  if (colorMode === "emotion") {
+    return COMMENT_SCATTER_EMOTION_COLORS[normalizeCommentSignal(point.emotion)] ?? "#3157d5";
+  }
+  return commentClusterColor(point.cluster_label);
+}
+
+function normalizeCommentSignal(value: string | null | undefined) {
+  return (value ?? "").trim().toUpperCase();
 }
 
 function normalizeCommentClusterPoints(points: SocialContentCommentAnalysisClusterPoint[]) {
