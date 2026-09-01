@@ -31,6 +31,7 @@ class PortalRouteContractTests(unittest.TestCase):
             "/portal/issues/{issue_id}/contents",
             "/portal/issues/{issue_id}/growth",
             "/portal/issues/{issue_id}/conversation",
+            "/portal/conversations",
             "/portal/contents",
             "/portal/contents/{content_id}",
             "/portal/contents/{content_id}/comments",

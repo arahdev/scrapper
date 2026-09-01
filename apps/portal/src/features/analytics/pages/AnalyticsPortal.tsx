@@ -54,7 +54,7 @@ export default function AnalyticsPortal({ activePath, currentUser, navigate, onL
       navigate={navigate}
       onLogout={handleLogout}
       pageActions={
-        activePath === "/analytics" && overview ? (
+        (activePath === "/analytics" || activePath === "/portal/conversations" || activePath === "/analytics/conversations") && overview ? (
           <OverviewQuickFilters onQueryChange={setQuery} query={query} />
         ) : null
       }

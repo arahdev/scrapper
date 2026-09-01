@@ -2424,6 +2424,21 @@ button {
   height: 100%;
 }
 
+.si-kpi-card.clickable {
+  cursor: pointer;
+  transition:
+    border-color 180ms ease,
+    box-shadow 180ms ease,
+    transform 180ms ease;
+}
+
+.si-kpi-card.clickable:hover,
+.si-kpi-card.clickable:focus-visible {
+  border-color: rgba(37, 99, 235, 0.35);
+  box-shadow: 0 14px 34px rgba(37, 99, 235, 0.12);
+  transform: translateY(-1px);
+}
+
 .si-kpi-card .ant-card-body {
   display: grid;
   gap: 10px;
@@ -2454,6 +2469,27 @@ button {
 .si-kpi-note {
   color: var(--muted);
   font-size: 0.78rem;
+}
+
+.si-highlight-card {
+  height: 100%;
+}
+
+.si-highlight-card .ant-card-body {
+  min-height: 210px;
+}
+
+.si-conversation-list .ant-list-item {
+  border-block-end: 0;
+  padding: 8px 0;
+}
+
+.si-conversation-card {
+  border-color: var(--line);
+}
+
+.si-conversation-sentiment {
+  margin-top: 14px;
 }
 
 .si-freshness {
