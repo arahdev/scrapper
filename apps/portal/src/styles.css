@@ -3656,6 +3656,57 @@ button {
   object-fit: contain;
 }
 
+.si-drawer-chart {
+  width: 100%;
+  height: 240px;
+}
+
+.si-inline-action {
+  margin-top: 10px;
+  padding-inline: 0;
+}
+
+.si-issue-geo-map {
+  width: 100%;
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--surface-soft);
+}
+
+.si-issue-leaflet-map {
+  width: 100%;
+  height: 280px;
+  min-height: 240px;
+}
+
+.si-issue-location-list .ant-list-items {
+  display: grid;
+  gap: 8px;
+}
+
+.si-issue-location-row {
+  display: flex !important;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 11px 12px !important;
+  border: 1px solid var(--line-soft) !important;
+  border-radius: 8px;
+  cursor: pointer;
+}
+
+.si-issue-location-row.is-selected {
+  border-color: rgba(49, 87, 213, 0.38) !important;
+  background: var(--blue-soft);
+}
+
+.si-issue-location-row > div {
+  min-width: 0;
+  display: grid;
+  gap: 2px;
+}
+
 .si-comment-map-toolbar {
   min-width: 0;
 }

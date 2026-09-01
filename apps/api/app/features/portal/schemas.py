@@ -145,13 +145,57 @@ class PortalRepresentativeComment(BaseModel):
     emotion: str | None = None
 
 
+class PortalIssueSentimentTrendPoint(BaseModel):
+    date: date
+    positive: int = 0
+    negative: int = 0
+    neutral: int = 0
+    positive_percentage: float = 0.0
+    negative_percentage: float = 0.0
+    neutral_percentage: float = 0.0
+
+
 class PortalIssueConversationResponse(PortalUnavailableMetric):
     issue_id: int
     total_comments: int = 0
     analyzed_comment_count: int = 0
+    analyzed_content_count: int = 0
+    negative_sentiment_percentage: float = 0.0
+    dominant_emotion: str | None = None
     sentiment_distribution: dict[str, int] = Field(default_factory=dict)
     emotion_distribution: dict[str, int] = Field(default_factory=dict)
+    sentiment_trend: list[PortalIssueSentimentTrendPoint] = Field(default_factory=list)
     representative_comments: list[PortalRepresentativeComment] = Field(default_factory=list)
+
+
+class PortalIssueCommentsResponse(PortalUnavailableMetric):
+    issue_id: int
+    page: int = 1
+    page_size: int = 20
+    total_items: int = 0
+    total_pages: int = 0
+    items: list[PortalRepresentativeComment] = Field(default_factory=list)
+
+
+class PortalIssueGeographicLocation(BaseModel):
+    name: str
+    latitude: float
+    longitude: float
+    content_count: int = 0
+    content_ids: list[int] = Field(default_factory=list)
+    content_percentage: float = 0.0
+    analyzed_comments: int = 0
+    negative_sentiment_percentage: float = 0.0
+    dominant_sentiment: str | None = None
+    dominant_emotion: str | None = None
+
+
+class PortalIssueGeographicResponse(PortalUnavailableMetric):
+    issue_id: int
+    primary_location: str | None = None
+    geolocated_contents: int = 0
+    total_issue_contents: int = 0
+    locations: list[PortalIssueGeographicLocation] = Field(default_factory=list)
 
 
 class PortalContentCommentAnalysisResponse(SocialContentCommentAnalysisResponse):

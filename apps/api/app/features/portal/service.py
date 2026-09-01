@@ -11,6 +11,7 @@ from app.features.analytics import (
     engagement_service as engagement_analytics_service,
     geo_service as geo_analytics_service,
     issue_service as issue_analytics_service,
+    repository as analytics_repository,
     service as analytics_service,
 )
 from app.features.analytics.schemas import AnalyticsQuery, CommentAnalyticsSummary, GeoGrowthMetric, IssueGrowthMetric
@@ -38,7 +39,9 @@ from app.features.portal.schemas import (
     PortalIssueContentItem,
     PortalIssueContentsResponse,
     PortalIssueConversationResponse,
+    PortalIssueCommentsResponse,
     PortalIssueDetailResponse,
+    PortalIssueGeographicResponse,
     PortalIssueListItem,
     PortalIssueListResponse,
     PortalOverviewResponse,
@@ -284,6 +287,68 @@ def get_issue_growth(*, issue_id: int, platform: str = "instagram") -> PortalGro
 def get_issue_conversation(*, issue_id: int, platform: str = "instagram") -> PortalIssueConversationResponse:
     _ensure_issue_exists(issue_id=issue_id, platform=platform)
     return _issue_conversation_payload(comment_analytics_service.get_issue_comments(issue_id=issue_id, platform=platform))
+
+
+def get_issue_audience(*, issue_id: int, platform: str = "instagram") -> PortalIssueConversationResponse:
+    return get_issue_conversation(issue_id=issue_id, platform=platform)
+
+
+def list_issue_analyzed_comments(
+    *,
+    issue_id: int,
+    platform: str = "instagram",
+    page: int = 1,
+    page_size: int = 20,
+) -> PortalIssueCommentsResponse:
+    _ensure_issue_exists(issue_id=issue_id, platform=platform)
+    comments = analytics_repository.list_issue_analyzed_comments(
+        issue_id=issue_id,
+        platform=platform,
+        assignment_version=settings.issue_detection_assignment_version,
+        page=page,
+        page_size=page_size,
+    )
+    return PortalIssueCommentsResponse(
+        available=True,
+        status="available",
+        issue_id=issue_id,
+        page=comments["page"],
+        page_size=comments["page_size"],
+        total_items=comments["total_items"],
+        total_pages=comments["total_pages"],
+        items=[_representative_comment_payload(item) for item in comments["items"]],
+    )
+
+
+def get_issue_geographic(*, issue_id: int, platform: str = "instagram") -> PortalIssueGeographicResponse:
+    try:
+        detail = issue_service.get_issue_detail_with_cluster_view(
+            issue_id=issue_id,
+            platform=platform,
+            assignment_version=settings.issue_detection_assignment_version,
+        )
+    except issue_service.SocialIssueNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+    payload = analytics_repository.get_issue_geographic_analytics(
+        issue_id=issue_id,
+        platform=platform,
+        assignment_version=settings.issue_detection_assignment_version,
+    )
+    issue = _issue_payload(detail)
+    return _issue_geographic_payload(
+        issue_id=issue_id,
+        primary_location=issue.primary_location or issue.location,
+        payload=payload,
+    )
+
+
+def get_issue_comment_word_cloud_svg(*, issue_id: int, platform: str = "instagram") -> str | None:
+    _ensure_issue_exists(issue_id=issue_id, platform=platform)
+    try:
+        return comment_analytics_service.get_issue_comment_word_cloud_svg(issue_id=issue_id, platform=platform)
+    except RuntimeError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
 
 
 def list_contents(
@@ -769,12 +834,36 @@ def _issue_conversation_payload(summary: CommentAnalyticsSummary) -> PortalIssue
         issue_id=int(summary.issue_id or 0),
         total_comments=summary.total_comments,
         analyzed_comment_count=summary.analyzed_comment_count,
+        analyzed_content_count=summary.analyzed_content_count,
+        negative_sentiment_percentage=summary.negative_sentiment_percentage,
+        dominant_emotion=summary.dominant_emotion,
         sentiment_distribution=summary.sentiment_distribution,
         emotion_distribution=summary.emotion_distribution,
+        sentiment_trend=[
+            item.model_dump() if hasattr(item, "model_dump") else dict(item)
+            for item in summary.sentiment_trend
+        ],
         representative_comments=[
             _representative_comment_payload(item)
             for item in summary.representative_comments
         ],
+    )
+
+
+def _issue_geographic_payload(
+    *,
+    issue_id: int,
+    primary_location: str | None,
+    payload: dict[str, Any],
+) -> PortalIssueGeographicResponse:
+    return PortalIssueGeographicResponse(
+        available=True,
+        status="available",
+        issue_id=issue_id,
+        primary_location=primary_location,
+        geolocated_contents=payload.get("geolocated_contents") or 0,
+        total_issue_contents=payload.get("total_issue_contents") or 0,
+        locations=payload.get("locations") or [],
     )
 
 

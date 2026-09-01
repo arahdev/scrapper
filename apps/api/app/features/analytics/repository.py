@@ -1,10 +1,12 @@
 from __future__ import annotations
 
 from datetime import date, datetime
+from math import ceil
 from typing import Any
 
 from app.db import db_connection
 from app.features.analytics.schemas import AnalyticsFilters, GeoAnalyticsFilters
+from app.features.content_management.comment_word_cloud import build_comment_word_cloud
 
 TOP_LIMIT = 5
 
@@ -819,6 +821,327 @@ def get_issue_comment_analytics(
     )
 
 
+def get_issue_comment_word_cloud(
+    *,
+    issue_id: int,
+    platform: str,
+    assignment_version: str,
+    limit: int,
+) -> list[dict[str, int]]:
+    with db_connection() as connection:
+        with connection.cursor() as cursor:
+            cursor.execute(
+                """
+                select sc.comment_text
+                from social_content_issue_assignments ass
+                join social_contents c
+                  on c.id = ass.social_content_id
+                 and c.platform = %s
+                join social_comments sc
+                  on sc.content_id = c.id
+                 and sc.platform = c.platform
+                join social_comment_enrichments sce
+                  on sce.comment_id = sc.id
+                where ass.issue_id = %s
+                  and ass.assignment_version = %s
+                  and ass.assignment_status = 'ASSIGNED'
+                  and (sce.sentiment_status = 'DONE' or sce.emotion_status = 'DONE')
+                  and sc.comment_text is not null
+                  and btrim(sc.comment_text) <> ''
+                """,
+                (platform, issue_id, assignment_version),
+            )
+            rows = cursor.fetchall()
+
+    return build_comment_word_cloud((row[0] for row in rows), limit=limit)
+
+
+def get_issue_geographic_analytics(
+    *,
+    issue_id: int,
+    platform: str,
+    assignment_version: str,
+) -> dict[str, Any]:
+    with db_connection() as connection:
+        with connection.cursor() as cursor:
+            cursor.execute(
+                """
+                with issue_contents as (
+                    select distinct ass.social_content_id
+                    from social_content_issue_assignments ass
+                    join social_contents c
+                      on c.id = ass.social_content_id
+                     and c.platform = %s
+                    where ass.issue_id = %s
+                      and ass.assignment_version = %s
+                      and ass.assignment_status = 'ASSIGNED'
+                ),
+                latest_geo as (
+                    select distinct on (g.social_content_id)
+                        g.social_content_id,
+                        coalesce(
+                            nullif(btrim(g.canonical_name), ''),
+                            nullif(btrim(g.regency), ''),
+                            nullif(btrim(g.province), '')
+                        ) as location_name,
+                        round(g.latitude::numeric, 6)::double precision as latitude,
+                        round(g.longitude::numeric, 6)::double precision as longitude
+                    from social_content_geo_normalizations g
+                    join issue_contents ic
+                      on ic.social_content_id = g.social_content_id
+                    where g.latitude is not null
+                      and g.longitude is not null
+                      and g.status in ('MATCHED', 'PARTIAL_MATCH')
+                      and (
+                        nullif(btrim(g.canonical_name), '') is not null
+                        or nullif(btrim(g.regency), '') is not null
+                        or nullif(btrim(g.province), '') is not null
+                      )
+                    order by g.social_content_id, g.processed_at desc nulls last, g.id desc
+                ),
+                location_rollup as (
+                    select
+                        location_name,
+                        latitude,
+                        longitude,
+                        count(distinct social_content_id)::integer as content_count,
+                        array_agg(distinct social_content_id order by social_content_id) as content_ids
+                    from latest_geo
+                    group by location_name, latitude, longitude
+                ),
+                analyzed_by_location as (
+                    select
+                        lg.location_name,
+                        lg.latitude,
+                        lg.longitude,
+                        count(*) filter (
+                            where sce.sentiment_status = 'DONE'
+                               or sce.emotion_status = 'DONE'
+                        )::integer as analyzed_comments,
+                        count(*) filter (
+                            where sce.sentiment_status = 'DONE'
+                              and sce.sentiment = 'NEGATIVE'
+                        )::integer as negative_comments,
+                        count(*) filter (
+                            where sce.sentiment_status = 'DONE'
+                              and sce.sentiment is not null
+                        )::integer as valid_sentiment_comments
+                    from latest_geo lg
+                    join social_comments sc
+                      on sc.content_id = lg.social_content_id
+                     and sc.platform = %s
+                    left join social_comment_enrichments sce
+                      on sce.comment_id = sc.id
+                    where sc.comment_text is not null
+                      and btrim(sc.comment_text) <> ''
+                    group by lg.location_name, lg.latitude, lg.longitude
+                ),
+                sentiment_by_location as (
+                    select
+                        location_name,
+                        latitude,
+                        longitude,
+                        sentiment
+                    from (
+                        select
+                            lg.location_name,
+                            lg.latitude,
+                            lg.longitude,
+                            sce.sentiment,
+                            row_number() over (
+                                partition by lg.location_name, lg.latitude, lg.longitude
+                                order by count(*) desc, sce.sentiment asc
+                            ) as rank
+                        from latest_geo lg
+                        join social_comments sc
+                          on sc.content_id = lg.social_content_id
+                         and sc.platform = %s
+                        join social_comment_enrichments sce
+                          on sce.comment_id = sc.id
+                        where sce.sentiment_status = 'DONE'
+                          and sce.sentiment is not null
+                        group by lg.location_name, lg.latitude, lg.longitude, sce.sentiment
+                    ) ranked
+                    where rank = 1
+                ),
+                emotion_by_location as (
+                    select
+                        location_name,
+                        latitude,
+                        longitude,
+                        emotion
+                    from (
+                        select
+                            lg.location_name,
+                            lg.latitude,
+                            lg.longitude,
+                            sce.emotion,
+                            row_number() over (
+                                partition by lg.location_name, lg.latitude, lg.longitude
+                                order by count(*) desc, sce.emotion asc
+                            ) as rank
+                        from latest_geo lg
+                        join social_comments sc
+                          on sc.content_id = lg.social_content_id
+                         and sc.platform = %s
+                        join social_comment_enrichments sce
+                          on sce.comment_id = sc.id
+                        where sce.emotion_status = 'DONE'
+                          and sce.emotion is not null
+                        group by lg.location_name, lg.latitude, lg.longitude, sce.emotion
+                    ) ranked
+                    where rank = 1
+                )
+                select
+                    (select count(*)::integer from issue_contents) as total_issue_contents,
+                    (select count(distinct social_content_id)::integer from latest_geo) as geolocated_contents,
+                    lr.location_name,
+                    lr.latitude,
+                    lr.longitude,
+                    lr.content_count,
+                    lr.content_ids,
+                    coalesce(al.analyzed_comments, 0)::integer as analyzed_comments,
+                    coalesce(al.negative_comments, 0)::integer as negative_comments,
+                    coalesce(al.valid_sentiment_comments, 0)::integer as valid_sentiment_comments,
+                    sl.sentiment as dominant_sentiment,
+                    el.emotion as dominant_emotion
+                from location_rollup lr
+                left join analyzed_by_location al
+                  on al.location_name = lr.location_name
+                 and al.latitude = lr.latitude
+                 and al.longitude = lr.longitude
+                left join sentiment_by_location sl
+                  on sl.location_name = lr.location_name
+                 and sl.latitude = lr.latitude
+                 and sl.longitude = lr.longitude
+                left join emotion_by_location el
+                  on el.location_name = lr.location_name
+                 and el.latitude = lr.latitude
+                 and el.longitude = lr.longitude
+                order by lr.content_count desc, analyzed_comments desc, lr.location_name asc
+                """,
+                (platform, issue_id, assignment_version, platform, platform, platform),
+            )
+            rows = cursor.fetchall()
+
+    total_issue_contents = int(rows[0][0] or 0) if rows else 0
+    geolocated_contents = int(rows[0][1] or 0) if rows else 0
+    locations = []
+    for row in rows:
+        content_count = int(row[5] or 0)
+        analyzed_comments = int(row[7] or 0)
+        negative_comments = int(row[8] or 0)
+        valid_sentiment_comments = int(row[9] or 0)
+        locations.append(
+            {
+                "name": row[2],
+                "latitude": row[3],
+                "longitude": row[4],
+                "content_count": content_count,
+                "content_ids": [int(content_id) for content_id in (row[6] or [])],
+                "content_percentage": _percentage(content_count, total_issue_contents),
+                "analyzed_comments": analyzed_comments,
+                "negative_sentiment_percentage": _percentage(negative_comments, valid_sentiment_comments),
+                "dominant_sentiment": row[10],
+                "dominant_emotion": row[11],
+            }
+        )
+
+    return {
+        "total_issue_contents": total_issue_contents,
+        "geolocated_contents": geolocated_contents,
+        "locations": locations,
+    }
+
+
+def list_issue_analyzed_comments(
+    *,
+    issue_id: int,
+    platform: str,
+    assignment_version: str,
+    page: int,
+    page_size: int,
+) -> dict[str, Any]:
+    offset = (max(page, 1) - 1) * page_size
+    params = (platform, issue_id, assignment_version)
+    cte = """
+        with issue_comments as (
+            select
+                sc.id,
+                sc.content_id,
+                sc.username,
+                sc.comment_text,
+                sc.like_count,
+                sc.commented_at,
+                sce.sentiment,
+                sce.emotion,
+                sce.processed_at
+            from social_content_issue_assignments ass
+            join social_contents c
+              on c.id = ass.social_content_id
+             and c.platform = %s
+            join social_comments sc
+              on sc.content_id = c.id
+             and sc.platform = c.platform
+            join social_comment_enrichments sce
+              on sce.comment_id = sc.id
+            where ass.issue_id = %s
+              and ass.assignment_version = %s
+              and ass.assignment_status = 'ASSIGNED'
+              and (sce.sentiment_status = 'DONE' or sce.emotion_status = 'DONE')
+              and sc.comment_text is not null
+              and btrim(sc.comment_text) <> ''
+        )
+    """
+    with db_connection() as connection:
+        with connection.cursor() as cursor:
+            cursor.execute(cte + "select count(*)::integer from issue_comments", params)
+            total_items = int((cursor.fetchone() or (0,))[0] or 0)
+            cursor.execute(
+                cte
+                + """
+                select
+                    id,
+                    content_id,
+                    username,
+                    comment_text,
+                    like_count,
+                    commented_at,
+                    sentiment,
+                    emotion
+                from issue_comments
+                order by
+                    coalesce(like_count, 0) desc,
+                    processed_at desc nulls last,
+                    commented_at desc nulls last,
+                    id desc
+                limit %s offset %s
+                """,
+                (*params, page_size, offset),
+            )
+            rows = cursor.fetchall()
+
+    return {
+        "items": [
+            {
+                "comment_id": int(row[0]),
+                "content_id": int(row[1]),
+                "username": row[2],
+                "text": row[3],
+                "like_count": row[4],
+                "commented_at": row[5],
+                "sentiment": row[6],
+                "emotion": row[7],
+            }
+            for row in rows
+        ],
+        "page": max(page, 1),
+        "page_size": page_size,
+        "total_items": total_items,
+        "total_pages": ceil(total_items / page_size) if total_items else 0,
+    }
+
+
 def get_content_comment_analytics(
     *,
     content_id: int,
@@ -1354,12 +1677,24 @@ def _fetch_comment_analytics(
                     count(*) filter (
                         where sentiment_status = 'DONE'
                            or emotion_status = 'DONE'
-                    )::integer as analyzed_comment_count
+                    )::integer as analyzed_comment_count,
+                    count(distinct content_id) filter (
+                        where sentiment_status = 'DONE'
+                           or emotion_status = 'DONE'
+                    )::integer as analyzed_content_count,
+                    count(*) filter (
+                        where sentiment_status = 'DONE'
+                          and sentiment = 'NEGATIVE'
+                    )::integer as negative_comment_count,
+                    count(*) filter (
+                        where sentiment_status = 'DONE'
+                          and sentiment is not null
+                    )::integer as valid_sentiment_comment_count
                 from scoped_comments
                 """,
                 params,
             )
-            summary_row = cursor.fetchone() or (0, 0)
+            summary_row = cursor.fetchone() or (0, 0, 0, 0, 0)
 
             cursor.execute(
                 cte
@@ -1393,18 +1728,53 @@ def _fetch_comment_analytics(
                 cte
                 + """
                 select
+                    date(commented_at) as commented_day,
+                    count(*) filter (where sentiment = 'POSITIVE')::integer as positive,
+                    count(*) filter (where sentiment = 'NEGATIVE')::integer as negative,
+                    count(*) filter (where sentiment = 'NEUTRAL')::integer as neutral
+                from scoped_comments
+                where sentiment_status = 'DONE'
+                  and sentiment is not null
+                  and commented_at is not null
+                group by commented_day
+                order by commented_day
+                """,
+                params,
+            )
+            sentiment_trend = []
+            for row in cursor.fetchall():
+                positive = int(row[1] or 0)
+                negative = int(row[2] or 0)
+                neutral = int(row[3] or 0)
+                total = positive + negative + neutral
+                sentiment_trend.append(
+                    {
+                        "date": row[0],
+                        "positive": positive,
+                        "negative": negative,
+                        "neutral": neutral,
+                        "positive_percentage": _percentage(positive, total),
+                        "negative_percentage": _percentage(negative, total),
+                        "neutral_percentage": _percentage(neutral, total),
+                    }
+                )
+
+            cursor.execute(
+                cte
+                + """
+                select
                     id,
                     content_id,
                     username,
                     comment_text,
+                    like_count,
+                    commented_at,
                     sentiment,
                     emotion
                 from scoped_comments
+                where sentiment_status = 'DONE'
+                   or emotion_status = 'DONE'
                 order by
-                    case
-                        when sentiment_status = 'DONE' or emotion_status = 'DONE' then 0
-                        else 1
-                    end,
                     coalesce(like_count, 0) desc,
                     processed_at desc nulls last,
                     commented_at desc nulls last,
@@ -1419,8 +1789,10 @@ def _fetch_comment_analytics(
                     "content_id": int(row[1]),
                     "username": row[2],
                     "text": row[3],
-                    "sentiment": row[4],
-                    "emotion": row[5],
+                    "like_count": row[4],
+                    "commented_at": row[5],
+                    "sentiment": row[6],
+                    "emotion": row[7],
                 }
                 for row in cursor.fetchall()
             ]
@@ -1428,8 +1800,12 @@ def _fetch_comment_analytics(
     return {
         "total_comments": int(summary_row[0] or 0),
         "analyzed_comment_count": int(summary_row[1] or 0),
+        "analyzed_content_count": int(summary_row[2] or 0),
+        "negative_sentiment_percentage": _percentage(int(summary_row[3] or 0), int(summary_row[4] or 0)),
+        "dominant_emotion": next(iter(emotion_distribution), None),
         "sentiment_distribution": sentiment_distribution,
         "emotion_distribution": emotion_distribution,
+        "sentiment_trend": sentiment_trend,
         "representative_comments": representatives,
     }
 
@@ -1560,6 +1936,12 @@ def _geo_region_fields(level: str) -> dict[str, str]:
     if level not in GEO_REGION_FIELDS:
         raise ValueError("Unsupported geo region level.")
     return GEO_REGION_FIELDS[level]
+
+
+def _percentage(numerator: int, denominator: int) -> float:
+    if denominator <= 0:
+        return 0.0
+    return round((numerator / denominator) * 100, 2)
 
 
 def _issue_from_geo_row(row: tuple[Any, ...]) -> dict[str, Any]:

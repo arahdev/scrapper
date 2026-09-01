@@ -191,8 +191,20 @@ class RepresentativeComment(BaseModel):
     content_id: int | None = None
     username: str | None = None
     text: str | None = None
+    like_count: int | None = None
+    commented_at: datetime | None = None
     sentiment: str | None = None
     emotion: str | None = None
+
+
+class CommentSentimentTrendPoint(BaseModel):
+    date: date
+    positive: int = 0
+    negative: int = 0
+    neutral: int = 0
+    positive_percentage: float = 0.0
+    negative_percentage: float = 0.0
+    neutral_percentage: float = 0.0
 
 
 class CommentAnalyticsSummary(AnalyticsMetricAvailability):
@@ -200,8 +212,12 @@ class CommentAnalyticsSummary(AnalyticsMetricAvailability):
     content_id: int | None = None
     total_comments: int = 0
     analyzed_comment_count: int = 0
+    analyzed_content_count: int = 0
+    negative_sentiment_percentage: float = 0.0
+    dominant_emotion: str | None = None
     sentiment_distribution: dict[str, int] = Field(default_factory=dict)
     emotion_distribution: dict[str, int] = Field(default_factory=dict)
+    sentiment_trend: list[CommentSentimentTrendPoint] = Field(default_factory=list)
     representative_comments: list[RepresentativeComment] = Field(default_factory=list)
 
 
