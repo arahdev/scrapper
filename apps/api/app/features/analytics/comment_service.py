@@ -3,6 +3,7 @@ from __future__ import annotations
 from app.config import settings
 from app.features.analytics import repository
 from app.features.analytics.schemas import CommentAnalyticsSummary
+from app.features.content_management.comment_word_cloud import build_comment_word_cloud_svg
 
 DEFAULT_REPRESENTATIVE_LIMIT = 5
 
@@ -26,6 +27,21 @@ def get_issue_comments(
         issue_id=issue_id,
         **payload,
     )
+
+
+def get_issue_comment_word_cloud_svg(
+    *,
+    issue_id: int,
+    platform: str,
+    assignment_version: str | None = None,
+) -> str | None:
+    frequencies = repository.get_issue_comment_word_cloud(
+        issue_id=issue_id,
+        platform=platform,
+        assignment_version=assignment_version or settings.issue_detection_assignment_version,
+        limit=40,
+    )
+    return build_comment_word_cloud_svg(frequencies)
 
 
 def get_content_comments(

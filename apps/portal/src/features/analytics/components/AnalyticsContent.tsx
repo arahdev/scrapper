@@ -45,6 +45,7 @@ import {
 } from "@ant-design/icons";
 import * as echarts from "echarts";
 import ReactECharts from "echarts-for-react";
+import { CircleMarker, MapContainer, Popup, TileLayer, Tooltip as LeafletTooltip, useMap } from "react-leaflet";
 
 import {
   contentMediaDisplayUrl,
@@ -56,7 +57,15 @@ import {
 } from "@/lib/api/content-management";
 import { getAnalyticsSources, getPortalTopicDetail, getPortalTopics, type AnalyticsQuery } from "@/lib/api/analytics";
 import { getGeoIntelligencePoints } from "@/lib/api/geo-intelligence";
-import { getSocialIssueDetail, listSocialIssues } from "@/lib/api/issue-detection";
+import {
+  getSocialIssueAudience,
+  getSocialIssueCommentWordCloudSvg,
+  getSocialIssueDetail,
+  getSocialIssueGeographic,
+  listSocialIssueAnalyzedComments,
+  listSocialIssues,
+} from "@/lib/api/issue-detection";
+import { LEAFLET_TILE_ATTRIBUTION, LEAFLET_TILE_URL } from "@/lib/map-config";
 import type {
   AnalyticsOverview,
   ConversationListItem,
@@ -66,6 +75,10 @@ import type {
   HighEngagementContentItem,
   IssueQuickFilter,
   PortalContentCommentResponse,
+  PortalIssueAudienceResponse,
+  PortalIssueCommentsResponse,
+  PortalIssueGeographicLocation,
+  PortalIssueGeographicResponse,
   SocialContentManagementDetail,
   SocialContentManagementItem,
   SocialContentCommentAnalysis,
@@ -113,6 +126,8 @@ import { ConversationsPage } from "./ConversationsPage";
 type PortalData = ReturnType<typeof usePortalIntelligence>;
 type OpenableContent = HighEngagementContentItem | SocialContentManagementItem | SocialIssueContentItem | ConversationListItem;
 type ContentDrawerTab = "overview" | "comments" | "conversation";
+type IssueDrawerTab = "overview" | "audience" | "geographic";
+type IssueTrendMode = "share" | "volume";
 type CommentClusterColorMode = "cluster" | "sentiment" | "emotion";
 
 const COMMENT_CLUSTER_COLORS = ["#2563eb", "#16a34a", "#f97316", "#dc2626", "#0891b2", "#9333ea", "#ca8a04", "#0d9488"];
@@ -155,7 +170,7 @@ export function AnalyticsContent({
   query: AnalyticsQuery;
 }) {
   const [selectedIssue, setSelectedIssue] = useState<SocialIssueListItem | null>(null);
-  const [issueTab, setIssueTab] = useState<"overview" | "conversation">("overview");
+  const [issueTab, setIssueTab] = useState<IssueDrawerTab>("overview");
   const [selectedContent, setSelectedContent] = useState<{ id: number; platform: string; initialTab?: ContentDrawerTab } | null>(null);
   const [selectedRegion, setSelectedRegion] = useState<GeoRegionItem | null>(null);
   const [selectedSource, setSelectedSource] = useState<SourceAccountItem | null>(null);
@@ -165,7 +180,7 @@ export function AnalyticsContent({
     setSelectedRegion(null);
     onGeoRegionLevelChange(level);
   };
-  const openIssue = (issue: SocialIssueListItem, tab: "overview" | "conversation" = "overview") => {
+  const openIssue = (issue: SocialIssueListItem, tab: IssueDrawerTab = "overview") => {
     setIssueTab(tab);
     setSelectedIssue(issue);
   };
@@ -182,6 +197,7 @@ export function AnalyticsContent({
           onOpenContent={openContent}
           onOpenIssue={openIssue}
           onOpenRegion={setSelectedRegion}
+          onViewConversations={() => navigate("/portal/conversations")}
           onViewGeographic={() => navigate("/analytics/geographic")}
           onViewAllIssues={() => navigate("/analytics/issues")}
           onViewSource={setSelectedSource}
@@ -243,6 +259,7 @@ function OverviewPage({
   onOpenContent,
   onOpenIssue,
   onOpenRegion,
+  onViewConversations,
   onViewGeographic,
   onViewSource,
   onViewAllIssues,
@@ -251,8 +268,9 @@ function OverviewPage({
   query,
 }: {
   onOpenContent: (content: HighEngagementContentItem) => void;
-  onOpenIssue: (issue: SocialIssueListItem, tab?: "overview" | "conversation") => void;
+  onOpenIssue: (issue: SocialIssueListItem, tab?: IssueDrawerTab) => void;
   onOpenRegion: (region: GeoRegionItem) => void;
+  onViewConversations: () => void;
   onViewGeographic: () => void;
   onViewSource: (source: SourceAccountItem) => void;
   onViewAllIssues: () => void;
@@ -352,7 +370,7 @@ function OverviewPage({
             label="Comments Analyzed"
             value={formatCompact(portalData.commentStats?.summary.processed ?? 0)}
             note="Fetched and enriched comments only."
-            onClick={() => navigate("/portal/conversations")}
+            onClick={onViewConversations}
           />
         </Col>
       </Row>
@@ -1132,7 +1150,7 @@ function IssuesPage({
   portalData,
   query,
 }: {
-  onOpenIssue: (issue: SocialIssueListItem, tab?: "overview" | "conversation") => void;
+  onOpenIssue: (issue: SocialIssueListItem, tab?: IssueDrawerTab) => void;
   portalData: PortalData;
   query: AnalyticsQuery;
 }) {
@@ -1742,28 +1760,48 @@ function IssueDrawer({
   issue: SocialIssueListItem | null;
   onClose: () => void;
   onOpenContent: (content: SocialIssueContentItem) => void;
-  onTabChange: (tab: "overview" | "conversation") => void;
+  onTabChange: (tab: IssueDrawerTab) => void;
   open: boolean;
   platform: string;
-  tab: "overview" | "conversation";
+  tab: IssueDrawerTab;
 }) {
   const [detail, setDetail] = useState<SocialIssueDetail | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
+  const [audience, setAudience] = useState<PortalIssueAudienceResponse | null>(null);
+  const [audienceError, setAudienceError] = useState<string | null>(null);
+  const [audienceLoading, setAudienceLoading] = useState(false);
+  const [geographic, setGeographic] = useState<PortalIssueGeographicResponse | null>(null);
+  const [geographicError, setGeographicError] = useState<string | null>(null);
+  const [geographicLoading, setGeographicLoading] = useState(false);
 
   useEffect(() => {
     if (!issue || !open) {
       setDetail(null);
       setError(null);
+      setLoading(false);
+      setAudience(null);
+      setAudienceError(null);
+      setAudienceLoading(false);
+      setGeographic(null);
+      setGeographicError(null);
+      setGeographicLoading(false);
       return;
     }
     let cancelled = false;
     setLoading(true);
     setError(null);
+    setAudience(null);
+    setAudienceError(null);
+    setAudienceLoading(false);
+    setGeographic(null);
+    setGeographicError(null);
+    setGeographicLoading(false);
     getSocialIssueDetail(issue.id, platform)
       .then((response) => {
         if (!cancelled) {
           setDetail(response);
+          setAudience(response.conversation);
         }
       })
       .catch((detailError) => {
@@ -1780,6 +1818,64 @@ function IssueDrawer({
       cancelled = true;
     };
   }, [issue, open, platform]);
+
+  useEffect(() => {
+    if (!issue || !open || tab !== "audience" || audience) {
+      return;
+    }
+    let cancelled = false;
+    setAudienceLoading(true);
+    setAudienceError(null);
+    getSocialIssueAudience(issue.id, platform)
+      .then((response) => {
+        if (!cancelled) {
+          setAudience(response);
+        }
+      })
+      .catch((audienceFetchError) => {
+        if (!cancelled) {
+          setAudienceError(audienceFetchError instanceof Error ? audienceFetchError.message : "Audience issue gagal dimuat.");
+        }
+      })
+      .finally(() => {
+        if (!cancelled) {
+          setAudienceLoading(false);
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [audience, issue, open, platform, tab]);
+
+  useEffect(() => {
+    if (!issue || !open || tab !== "geographic" || geographic) {
+      return;
+    }
+    let cancelled = false;
+    setGeographicLoading(true);
+    setGeographicError(null);
+    getSocialIssueGeographic(issue.id, platform)
+      .then((response) => {
+        if (!cancelled) {
+          setGeographic(response);
+        }
+      })
+      .catch((geographicFetchError) => {
+        if (!cancelled) {
+          setGeographicError(
+            geographicFetchError instanceof Error ? geographicFetchError.message : "Geographic issue gagal dimuat.",
+          );
+        }
+      })
+      .finally(() => {
+        if (!cancelled) {
+          setGeographicLoading(false);
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [geographic, issue, open, platform, tab]);
 
   const data = detail ?? issue;
 
@@ -1808,17 +1904,36 @@ function IssueDrawer({
           <Segmented
             block
             value={tab}
-            onChange={(value) => onTabChange(value as "overview" | "conversation")}
+            onChange={(value) => onTabChange(value as IssueDrawerTab)}
             options={[
               { label: "Overview", value: "overview" },
-              { label: "Public Conversation", value: "conversation" },
+              { label: "Audience", value: "audience" },
+              { label: "Geographic", value: "geographic" },
             ]}
           />
 
           {loading ? <Skeleton active paragraph={{ rows: 8 }} /> : null}
           {error ? <Alert type="warning" showIcon message={error} /> : null}
           {!loading && tab === "overview" ? <IssueOverviewTab detail={detail} issue={data} onOpenContent={onOpenContent} /> : null}
-          {!loading && tab === "conversation" ? <IssueConversationTab detail={detail} /> : null}
+          {!loading && tab === "audience" ? (
+            <IssueAudienceTab
+              audience={audience}
+              error={audienceError}
+              issue={data}
+              loading={audienceLoading}
+              platform={platform}
+            />
+          ) : null}
+          {!loading && tab === "geographic" ? (
+            <IssueGeographicTab
+              detail={detail}
+              error={geographicError}
+              geographic={geographic}
+              issue={data}
+              loading={geographicLoading}
+              onOpenContent={onOpenContent}
+            />
+          ) : null}
         </Space>
       ) : null}
     </Drawer>
@@ -1923,38 +2038,462 @@ function EvidenceThumbnail({ content }: { content: SocialIssueContentItem }) {
   );
 }
 
-function IssueConversationTab({ detail }: { detail: SocialIssueDetail | null }) {
-  const eligibleContents = detail?.contents.length ?? 0;
+function IssueAudienceTab({
+  audience,
+  error,
+  issue,
+  loading,
+  platform,
+}: {
+  audience: PortalIssueAudienceResponse | null;
+  error: string | null;
+  issue: SocialIssueListItem;
+  loading: boolean;
+  platform: string;
+}) {
+  const [trendMode, setTrendMode] = useState<IssueTrendMode>("share");
+  const [commentsOpen, setCommentsOpen] = useState(false);
+  const [commentsPage, setCommentsPage] = useState(1);
+  const [comments, setComments] = useState<PortalIssueCommentsResponse | null>(null);
+  const [commentsLoading, setCommentsLoading] = useState(false);
+  const [commentsError, setCommentsError] = useState<string | null>(null);
+  const sentimentTotal = audience ? distributionTotal(audience.sentiment_distribution) : 0;
+  const emotionTotal = audience ? distributionTotal(audience.emotion_distribution) : 0;
+  const hasAudience = Boolean(audience?.analyzed_comment_count);
+
+  useEffect(() => {
+    if (!commentsOpen) {
+      return;
+    }
+    let cancelled = false;
+    setCommentsLoading(true);
+    setCommentsError(null);
+    listSocialIssueAnalyzedComments(issue.id, platform, { page: commentsPage, page_size: 10 })
+      .then((response) => {
+        if (!cancelled) {
+          setComments(response);
+        }
+      })
+      .catch((commentError) => {
+        if (!cancelled) {
+          setCommentsError(commentError instanceof Error ? commentError.message : "Komentar audience issue gagal dimuat.");
+        }
+      })
+      .finally(() => {
+        if (!cancelled) {
+          setCommentsLoading(false);
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [commentsOpen, commentsPage, issue.id, platform]);
+
   return (
     <Space direction="vertical" size={16} className="full-width">
-      <Alert
-        type="info"
-        showIcon
-        message="Conversation intelligence is issue-scoped."
-        description="The current backend issue detail does not expose issue-scoped sentiment, emotion, themes, representative comments, or analyzed comment counts yet. Global sentiment is intentionally not shown here."
-      />
+      {loading ? <Skeleton active paragraph={{ rows: 5 }} /> : null}
+      {error ? <Alert type="warning" showIcon message={error} /> : null}
+      {!loading && !error && !hasAudience ? (
+        <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="No analyzed audience data is available for this issue." />
+      ) : null}
+
       <Row gutter={[10, 10]}>
         <Col xs={24} sm={12}>
-          <MetricBlock label="Eligible Contents" value={formatNumber(eligibleContents)} />
+          <MetricBlock label="Analyzed Comments" value={formatCompact(audience?.analyzed_comment_count ?? 0)} />
         </Col>
         <Col xs={24} sm={12}>
-          <MetricBlock label="Analyzed Comments" value="Unavailable" />
+          <MetricBlock label="Analyzed Contents" value={formatCompact(audience?.analyzed_content_count ?? 0)} />
+        </Col>
+        <Col xs={24} sm={12}>
+          <MetricBlock label="Negative Sentiment" value={formatPercent(audience?.negative_sentiment_percentage ?? 0)} />
+        </Col>
+        <Col xs={24} sm={12}>
+          <MetricBlock label="Dominant Emotion" value={audience?.dominant_emotion || "-"} />
         </Col>
       </Row>
-      <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="Conversation intelligence is not available for this issue yet." />
-      <Card className="si-subpanel" title="Top Contents Driving Conversation">
+
+      <Card className="si-subpanel" title="Sentiment Distribution">
+        <MiniDistribution title="Sentiment" items={distributionRecordItems(audience?.sentiment_distribution ?? {}, sentimentTotal)} />
+      </Card>
+
+      <Card className="si-subpanel" title="Emotion Distribution">
+        <MiniDistribution title="Emotion" items={distributionRecordItems(audience?.emotion_distribution ?? {}, emotionTotal)} />
+      </Card>
+
+      <Card
+        className="si-subpanel"
+        title="Sentiment Trend"
+        extra={
+          <Segmented
+            size="small"
+            value={trendMode}
+            options={[
+              { label: "Share %", value: "share" },
+              { label: "Volume", value: "volume" },
+            ]}
+            onChange={(value) => setTrendMode(value as IssueTrendMode)}
+          />
+        }
+      >
+        {audience?.sentiment_trend.length ? (
+          <ReactECharts className="si-drawer-chart" option={issueSentimentTrendOption(audience.sentiment_trend, trendMode)} />
+        ) : (
+          <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="No sentiment trend is available for this issue." />
+        )}
+      </Card>
+
+      <Card className="si-subpanel" title="Comment Word Cloud">
+        <IssueCommentWordCloud issueId={issue.id} platform={platform} />
+      </Card>
+
+      <Card className="si-subpanel" title="Representative Comments">
         <List
-          dataSource={(detail?.contents ?? []).slice(0, 3)}
-          locale={{ emptyText: <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="No issue content available." /> }}
+          className="si-comment-list compact"
+          dataSource={(audience?.representative_comments ?? []).slice(0, 5)}
+          locale={{ emptyText: <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="No representative comments available." /> }}
+          renderItem={(comment) => (
+            <List.Item className="si-comment-item">
+              <div className="si-comment-card">
+                <Flex justify="space-between" gap={10} wrap>
+                  <Typography.Text strong>{comment.username || "-"}</Typography.Text>
+                  <Typography.Text type="secondary">{formatCompact(comment.like_count)} likes</Typography.Text>
+                </Flex>
+                <Typography.Paragraph ellipsis={{ rows: 3, expandable: true }}>
+                  {comment.text || "No comment text."}
+                </Typography.Paragraph>
+                <Space size={6} wrap>
+                  {comment.sentiment ? <Tag color={commentSentimentColor(comment.sentiment)}>{comment.sentiment}</Tag> : null}
+                  {comment.emotion ? <Tag>{comment.emotion}</Tag> : null}
+                  {comment.content_id ? <Tag>Content #{comment.content_id}</Tag> : null}
+                </Space>
+              </div>
+            </List.Item>
+          )}
+        />
+        <Button
+          className="si-inline-action"
+          disabled={!hasAudience}
+          size="small"
+          type="link"
+          onClick={() => {
+            setCommentsPage(1);
+            setCommentsOpen(true);
+          }}
+        >
+          View all analyzed comments
+        </Button>
+      </Card>
+
+      <Card className="si-subpanel" title="Conversation Narratives">
+        <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="Issue-level conversation narratives are not available yet." />
+      </Card>
+
+      <IssueAnalyzedCommentsModal
+        comments={comments}
+        error={commentsError}
+        loading={commentsLoading}
+        open={commentsOpen}
+        page={commentsPage}
+        onClose={() => setCommentsOpen(false)}
+        onPageChange={setCommentsPage}
+      />
+    </Space>
+  );
+}
+
+function IssueAnalyzedCommentsModal({
+  comments,
+  error,
+  loading,
+  onClose,
+  onPageChange,
+  open,
+  page,
+}: {
+  comments: PortalIssueCommentsResponse | null;
+  error: string | null;
+  loading: boolean;
+  onClose: () => void;
+  onPageChange: (page: number) => void;
+  open: boolean;
+  page: number;
+}) {
+  return (
+    <Modal
+      className="si-comment-cluster-modal"
+      footer={null}
+      open={open}
+      title="Analyzed Comments"
+      width="min(720px, 96vw)"
+      onCancel={onClose}
+    >
+      {loading ? <Skeleton active paragraph={{ rows: 5 }} /> : null}
+      {error ? <Alert type="warning" showIcon message={error} /> : null}
+      {!loading && !error ? (
+        <>
+          <List
+            className="si-comment-list compact"
+            dataSource={comments?.items ?? []}
+            locale={{ emptyText: <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="No analyzed comments available." /> }}
+            renderItem={(comment) => (
+              <List.Item className="si-comment-item">
+                <div className="si-comment-card">
+                  <Flex justify="space-between" gap={10} wrap>
+                    <Typography.Text strong>{comment.username || "-"}</Typography.Text>
+                    <Typography.Text type="secondary">
+                      {formatCompact(comment.like_count)} likes · {comment.content_id ? `Content #${comment.content_id}` : "Content unavailable"}
+                    </Typography.Text>
+                  </Flex>
+                  <Typography.Paragraph ellipsis={{ rows: 3, expandable: true }}>
+                    {comment.text || "No comment text."}
+                  </Typography.Paragraph>
+                  <Space size={6} wrap>
+                    {comment.sentiment ? <Tag color={commentSentimentColor(comment.sentiment)}>{comment.sentiment}</Tag> : null}
+                    {comment.emotion ? <Tag>{comment.emotion}</Tag> : null}
+                    {comment.commented_at ? <Tag>{formatDateTime(comment.commented_at)}</Tag> : null}
+                  </Space>
+                </div>
+              </List.Item>
+            )}
+          />
+          {(comments?.total_items ?? 0) > (comments?.page_size ?? 10) ? (
+            <Flex className="si-comment-pagination" justify="flex-end">
+              <Pagination
+                current={page}
+                pageSize={comments?.page_size ?? 10}
+                showSizeChanger={false}
+                size="small"
+                total={comments?.total_items ?? 0}
+                onChange={onPageChange}
+              />
+            </Flex>
+          ) : null}
+        </>
+      ) : null}
+    </Modal>
+  );
+}
+
+function IssueGeographicTab({
+  detail,
+  error,
+  geographic,
+  issue,
+  loading,
+  onOpenContent,
+}: {
+  detail: SocialIssueDetail | null;
+  error: string | null;
+  geographic: PortalIssueGeographicResponse | null;
+  issue: SocialIssueListItem;
+  loading: boolean;
+  onOpenContent: (content: SocialIssueContentItem) => void;
+}) {
+  const [selectedLocationName, setSelectedLocationName] = useState<string | null>(null);
+  const locations = geographic?.locations ?? [];
+  const selectedLocation = locations.find((location) => location.name === selectedLocationName) ?? locations[0] ?? null;
+  const selectedContentIds = new Set(selectedLocation?.content_ids ?? []);
+  const evidence = selectedLocation
+    ? (detail?.contents ?? []).filter((content) => selectedContentIds.has(content.content_id))
+    : detail?.contents ?? [];
+
+  useEffect(() => {
+    setSelectedLocationName(null);
+  }, [issue.id]);
+
+  return (
+    <Space direction="vertical" size={16} className="full-width">
+      {loading ? <Skeleton active paragraph={{ rows: 5 }} /> : null}
+      {error ? <Alert type="warning" showIcon message={error} /> : null}
+
+      <Row gutter={[10, 10]}>
+        {geographic?.primary_location ? (
+          <Col xs={24} sm={12}>
+            <MetricBlock label="Primary Location" value={geographic.primary_location} />
+          </Col>
+        ) : null}
+        <Col xs={24} sm={12}>
+          <MetricBlock label="Detected Locations" value={formatCompact(locations.length)} />
+        </Col>
+        <Col xs={24} sm={12}>
+          <MetricBlock
+            label="Geolocated Contents"
+            value={`${formatCompact(geographic?.geolocated_contents ?? 0)} / ${formatCompact(
+              geographic?.total_issue_contents ?? issue.content_count,
+            )}`}
+          />
+        </Col>
+        {locations[0] ? (
+          <Col xs={24} sm={12}>
+            <MetricBlock label="Top Location" value={`${locations[0].name} · ${formatPercent(locations[0].content_percentage)}`} />
+          </Col>
+        ) : null}
+      </Row>
+
+      {!loading && !error && !locations.length ? (
+        <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="No geographic data is available for this issue." />
+      ) : null}
+
+      {locations.length ? (
+        <Card className="si-subpanel" title="Issue Locations">
+          <IssueGeoMap
+            locations={locations}
+            selectedLocationName={selectedLocation?.name ?? null}
+            onSelectLocation={(location) => setSelectedLocationName(location.name)}
+          />
+          <Typography.Paragraph className="si-scope-note">
+            Sentiment shown here describes analyzed comments from contents associated with each location, not audience residence.
+          </Typography.Paragraph>
+        </Card>
+      ) : null}
+
+      {locations.length ? (
+        <Card className="si-subpanel" title="Location Breakdown">
+          <List
+            className="si-issue-location-list"
+            dataSource={locations}
+            renderItem={(location) => (
+              <List.Item
+                className={`si-issue-location-row${selectedLocation?.name === location.name ? " is-selected" : ""}`}
+                onClick={() => setSelectedLocationName(location.name)}
+              >
+                <div>
+                  <Typography.Text strong>{location.name}</Typography.Text>
+                  <Typography.Text type="secondary">
+                    {formatCompact(location.content_count)} contents · {formatPercent(location.content_percentage)}
+                  </Typography.Text>
+                  {location.analyzed_comments ? (
+                    <Typography.Text type="secondary">
+                      {formatCompact(location.analyzed_comments)} analyzed comments
+                    </Typography.Text>
+                  ) : null}
+                </div>
+                <Button size="small" type="link" onClick={() => setSelectedLocationName(location.name)}>
+                  View Related Evidence
+                </Button>
+              </List.Item>
+            )}
+          />
+        </Card>
+      ) : null}
+
+      <Card className="si-subpanel" title={selectedLocation ? `Content Evidence · ${selectedLocation.name}` : "Content Evidence"}>
+        <List
+          dataSource={evidence}
+          locale={{ emptyText: <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="No related evidence is available." /> }}
           renderItem={(content) => (
-            <List.Item>
-              <Typography.Paragraph ellipsis={{ rows: 2 }}>{content.caption || "No caption available."}</Typography.Paragraph>
+            <List.Item className="si-evidence-row" onClick={() => onOpenContent(content)}>
+              <EvidenceThumbnail content={content} />
+              <div>
+                <Typography.Text className="platform">{content.author_username || "Source account unavailable"}</Typography.Text>
+                <Typography.Paragraph ellipsis={{ rows: 2 }}>{content.caption || "No caption available."}</Typography.Paragraph>
+                <Typography.Text type="secondary">{formatDateTime(content.published_at)} · {content.location || issueLocation(issue)}</Typography.Text>
+              </div>
+              <Button type="text" icon={<ArrowRightOutlined />} />
             </List.Item>
           )}
         />
       </Card>
     </Space>
   );
+}
+
+function IssueGeoMap({
+  locations,
+  onSelectLocation,
+  selectedLocationName,
+}: {
+  locations: PortalIssueGeographicLocation[];
+  onSelectLocation: (location: PortalIssueGeographicLocation) => void;
+  selectedLocationName: string | null;
+}) {
+  const firstLocation = locations[0];
+  if (!firstLocation) {
+    return null;
+  }
+  const center: [number, number] = [firstLocation.latitude, firstLocation.longitude];
+
+  return (
+    <div className="si-issue-geo-map">
+      <MapContainer
+        center={center}
+        className="si-issue-leaflet-map"
+        maxZoom={13}
+        minZoom={4}
+        scrollWheelZoom
+        zoom={8}
+      >
+        <TileLayer attribution={LEAFLET_TILE_ATTRIBUTION} url={LEAFLET_TILE_URL} />
+        <IssueGeoFitBounds locations={locations} />
+        {locations.map((location, index) => {
+          const selected = location.name === selectedLocationName;
+          return (
+            <CircleMarker
+              center={[location.latitude, location.longitude]}
+              eventHandlers={{
+                click: () => onSelectLocation(location),
+              }}
+              key={`${location.name}-${location.latitude}-${location.longitude}`}
+              pathOptions={{
+                color: selected ? "#dc2626" : index === 0 ? "#1d4ed8" : "#0f766e",
+                fillColor: selected ? "#fb923c" : index === 0 ? "#3b82f6" : "#14b8a6",
+                fillOpacity: selected ? 0.72 : 0.42,
+                opacity: selected ? 0.98 : 0.78,
+                weight: selected ? 2.5 : 1.5,
+              }}
+              radius={issueGeoMarkerRadius(location.content_count)}
+            >
+              <LeafletTooltip direction="top" offset={[0, -4]} opacity={0.95}>
+                <strong>{location.name}</strong>
+                <br />
+                {formatCompact(location.content_count)} related contents
+              </LeafletTooltip>
+              <Popup>
+                <div className="portal-geo-map-popup">
+                  <Typography.Text strong>{location.name}</Typography.Text>
+                  <Typography.Text>{formatCompact(location.content_count)} related contents</Typography.Text>
+                  <Typography.Text type="secondary">{formatPercent(location.content_percentage)} of issue contents</Typography.Text>
+                  {location.analyzed_comments ? (
+                    <>
+                      <Typography.Text>{formatCompact(location.analyzed_comments)} analyzed comments</Typography.Text>
+                      <Typography.Text type="secondary">
+                        {formatPercent(location.negative_sentiment_percentage)} negative sentiment among analyzed comments from contents associated with {location.name}
+                      </Typography.Text>
+                    </>
+                  ) : null}
+                  {location.dominant_emotion ? <Tag>{`Dominant Emotion: ${location.dominant_emotion}`}</Tag> : null}
+                  <Button size="small" type="link" onClick={() => onSelectLocation(location)}>
+                    View Related Evidence
+                  </Button>
+                </div>
+              </Popup>
+            </CircleMarker>
+          );
+        })}
+      </MapContainer>
+    </div>
+  );
+}
+
+function IssueGeoFitBounds({ locations }: { locations: PortalIssueGeographicLocation[] }) {
+  const map = useMap();
+
+  useEffect(() => {
+    const bounds = locations.map((location) => [location.latitude, location.longitude] as [number, number]);
+    if (bounds.length === 1) {
+      map.setView(bounds[0], 9);
+      return;
+    }
+    if (bounds.length > 1) {
+      map.fitBounds(bounds, { maxZoom: 10, padding: [22, 22] });
+    }
+  }, [locations, map]);
+
+  return null;
+}
+
+function issueGeoMarkerRadius(contentCount: number) {
+  return Math.max(8, Math.min(28, Math.sqrt(Math.max(contentCount, 1)) * 5));
 }
 
 function ContentDrawer({
@@ -2687,6 +3226,74 @@ function CommentWordCloud({ contentId, platform }: { contentId: number | null; p
   );
 }
 
+function IssueCommentWordCloud({ issueId, platform }: { issueId: number; platform: string }) {
+  const [imageUrl, setImageUrl] = useState<string | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [empty, setEmpty] = useState(false);
+
+  useEffect(() => {
+    let cancelled = false;
+    let objectUrl: string | null = null;
+    setLoading(true);
+    setError(null);
+    setEmpty(false);
+    setImageUrl(null);
+
+    getSocialIssueCommentWordCloudSvg(issueId, platform)
+      .then((blob) => {
+        if (cancelled) {
+          return;
+        }
+        if (!blob || blob.size === 0) {
+          setEmpty(true);
+          return;
+        }
+        objectUrl = URL.createObjectURL(blob);
+        setImageUrl(objectUrl);
+      })
+      .catch((wordCloudError) => {
+        if (!cancelled) {
+          setError(wordCloudError instanceof Error ? wordCloudError.message : "Word cloud gagal dimuat.");
+        }
+      })
+      .finally(() => {
+        if (!cancelled) {
+          setLoading(false);
+        }
+      });
+
+    return () => {
+      cancelled = true;
+      if (objectUrl) {
+        URL.revokeObjectURL(objectUrl);
+      }
+    };
+  }, [issueId, platform]);
+
+  if (loading) {
+    return (
+      <div className="si-comment-word-cloud">
+        <Skeleton active paragraph={{ rows: 3 }} />
+      </div>
+    );
+  }
+
+  if (error) {
+    return <Alert type="warning" showIcon message={error} />;
+  }
+
+  if (empty || !imageUrl) {
+    return <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="Belum ada kata dominan." />;
+  }
+
+  return (
+    <div className="si-comment-word-cloud">
+      <img alt="Issue comment word cloud" src={imageUrl} />
+    </div>
+  );
+}
+
 function MiniDistribution({ title, items }: { title: string; items: SocialContentCommentDistributionItem[] }) {
   if (!items.length) {
     return <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={`No ${title.toLowerCase()} data.`} />;
@@ -2716,6 +3323,42 @@ function MiniDistribution({ title, items }: { title: string; items: SocialConten
       ))}
     </div>
   );
+}
+
+function issueSentimentTrendOption(items: PortalIssueAudienceResponse["sentiment_trend"], mode: IssueTrendMode) {
+  const suffix = mode === "share" ? "%" : "";
+  return {
+    color: ["#16a34a", "#dc2626", "#64748b"],
+    grid: { bottom: 30, left: 38, right: 12, top: 36 },
+    legend: { top: 0, textStyle: { fontSize: 11 } },
+    series: [
+      {
+        data: items.map((item) => (mode === "share" ? item.positive_percentage : item.positive)),
+        name: "Positive",
+        smooth: true,
+        type: "line",
+      },
+      {
+        data: items.map((item) => (mode === "share" ? item.negative_percentage : item.negative)),
+        name: "Negative",
+        smooth: true,
+        type: "line",
+      },
+      {
+        data: items.map((item) => (mode === "share" ? item.neutral_percentage : item.neutral)),
+        name: "Neutral",
+        smooth: true,
+        type: "line",
+      },
+    ],
+    tooltip: { trigger: "axis" },
+    xAxis: { data: items.map((item) => item.date), type: "category" },
+    yAxis: {
+      axisLabel: { formatter: `{value}${suffix}` },
+      max: mode === "share" ? 100 : undefined,
+      type: "value",
+    },
+  };
 }
 
 function commentSentimentColor(label: string | null | undefined) {
@@ -2783,6 +3426,10 @@ function normalizeCommentClusterPoints(points: SocialContentCommentAnalysisClust
     left: `${8 + ((point.x - minX) / spanX) * 84}%`,
     top: `${8 + ((maxY - point.y) / spanY) * 84}%`,
   }));
+}
+
+function distributionTotal(distribution: Record<string, number>) {
+  return Object.values(distribution).reduce((total, count) => total + count, 0);
 }
 
 function distributionRecordItems(distribution: Record<string, number>, denominator: number) {

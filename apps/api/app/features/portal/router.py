@@ -30,9 +30,11 @@ from app.features.portal.schemas import (
     IssueLifecycleFilter,
     IssueSort,
     PortalHighEngagementContentsResponse,
+    PortalIssueCommentsResponse,
     PortalIssueContentsResponse,
     PortalIssueConversationResponse,
     PortalIssueDetailResponse,
+    PortalIssueGeographicResponse,
     PortalIssueListResponse,
     PortalOverviewResponse,
     PortalQuery,
@@ -215,11 +217,52 @@ def get_portal_issue_growth(issue_id: int, platform: PlatformName = "instagram")
     )
 
 
+@router.get("/issues/{issue_id}/audience", response_model=ApiSuccessResponse[PortalIssueConversationResponse])
+def get_portal_issue_audience(issue_id: int, platform: PlatformName = "instagram"):
+    return success_response(
+        service.get_issue_audience(issue_id=issue_id, platform=platform),
+        message="Audience issue portal berhasil diambil.",
+    )
+
+
+@router.get("/issues/{issue_id}/geographic", response_model=ApiSuccessResponse[PortalIssueGeographicResponse])
+def get_portal_issue_geographic(issue_id: int, platform: PlatformName = "instagram"):
+    return success_response(
+        service.get_issue_geographic(issue_id=issue_id, platform=platform),
+        message="Geographic issue portal berhasil diambil.",
+    )
+
+
+@router.get("/issues/{issue_id}/comments", response_model=ApiSuccessResponse[PortalIssueCommentsResponse])
+def list_portal_issue_analyzed_comments(
+    issue_id: int,
+    page: int = Query(default=1, ge=1),
+    page_size: int = Query(default=10, ge=1, le=50),
+    platform: PlatformName = "instagram",
+):
+    return success_response(
+        service.list_issue_analyzed_comments(issue_id=issue_id, platform=platform, page=page, page_size=page_size),
+        message="Komentar audience issue berhasil diambil.",
+    )
+
+
 @router.get("/issues/{issue_id}/conversation", response_model=ApiSuccessResponse[PortalIssueConversationResponse])
 def get_portal_issue_conversation(issue_id: int, platform: PlatformName = "instagram"):
     return success_response(
         service.get_issue_conversation(issue_id=issue_id, platform=platform),
         message="Conversation issue portal berhasil diambil.",
+    )
+
+
+@router.get("/issues/{issue_id}/comment-wordcloud.svg", response_class=Response)
+def get_portal_issue_comment_word_cloud_svg(issue_id: int, platform: PlatformName = "instagram"):
+    svg = service.get_issue_comment_word_cloud_svg(issue_id=issue_id, platform=platform)
+    if svg is None:
+        return Response(status_code=204)
+    return Response(
+        content=svg,
+        media_type="image/svg+xml",
+        headers={"Cache-Control": "private, max-age=300"},
     )
 
 

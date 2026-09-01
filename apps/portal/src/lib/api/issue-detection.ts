@@ -1,5 +1,14 @@
-import { request } from "./client";
-import type { IssueLifecycleFilter, IssueSort, PlatformName, SocialIssueDetail, SocialIssueListResponse } from "./types";
+import { request, requestBlob } from "./client";
+import type {
+  IssueLifecycleFilter,
+  IssueSort,
+  PlatformName,
+  PortalIssueAudienceResponse,
+  PortalIssueCommentsResponse,
+  PortalIssueGeographicResponse,
+  SocialIssueDetail,
+  SocialIssueListResponse,
+} from "./types";
 
 export type SocialIssueListQuery = {
   date_from?: string;
@@ -41,8 +50,40 @@ export function listSocialIssues(
   );
 }
 
-export function getSocialIssueDetail(issueId: number, platform: PlatformName) {
+export function getSocialIssueDetail(issueId: number, platform: PlatformName | string) {
   return request<SocialIssueDetail>(
     `/portal/issues/${issueId}?platform=${encodeURIComponent(platform)}`,
+  );
+}
+
+export function getSocialIssueAudience(issueId: number, platform: PlatformName | string) {
+  return request<PortalIssueAudienceResponse>(
+    `/portal/issues/${issueId}/audience?platform=${encodeURIComponent(platform)}`,
+  );
+}
+
+export function getSocialIssueGeographic(issueId: number, platform: PlatformName | string) {
+  return request<PortalIssueGeographicResponse>(
+    `/portal/issues/${issueId}/geographic?platform=${encodeURIComponent(platform)}`,
+  );
+}
+
+export function listSocialIssueAnalyzedComments(
+  issueId: number,
+  platform: PlatformName | string,
+  query: { page?: number; page_size?: number } = {},
+) {
+  const params = new URLSearchParams();
+  params.set("platform", platform);
+  params.set("page", String(query.page ?? 1));
+  params.set("page_size", String(query.page_size ?? 10));
+  return request<PortalIssueCommentsResponse>(
+    `/portal/issues/${issueId}/comments?${params.toString()}`,
+  );
+}
+
+export function getSocialIssueCommentWordCloudSvg(issueId: number, platform: PlatformName | string) {
+  return requestBlob(
+    `/portal/issues/${issueId}/comment-wordcloud.svg?platform=${encodeURIComponent(platform)}`,
   );
 }

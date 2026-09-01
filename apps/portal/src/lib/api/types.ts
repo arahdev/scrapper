@@ -397,8 +397,77 @@ export type SocialIssueClusterDiagnostics = {
 
 export type SocialIssueDetail = SocialIssueListItem & {
   contents: SocialIssueContentItem[];
+  analyzed_comment_count: {
+    available: boolean;
+    status: "available" | "unavailable" | string;
+    reason?: string | null;
+    value: number;
+  };
+  conversation: PortalIssueAudienceResponse;
   cluster_view: unknown | null;
   cluster_diagnostics: SocialIssueClusterDiagnostics | null;
+};
+
+export type PortalIssueSentimentTrendPoint = {
+  date: string;
+  positive: number;
+  negative: number;
+  neutral: number;
+  positive_percentage: number;
+  negative_percentage: number;
+  neutral_percentage: number;
+};
+
+export type PortalIssueAudienceResponse = {
+  available: boolean;
+  status: "available" | "unavailable" | string;
+  reason?: string | null;
+  issue_id: number;
+  total_comments: number;
+  analyzed_comment_count: number;
+  analyzed_content_count: number;
+  negative_sentiment_percentage: number;
+  dominant_emotion: string | null;
+  sentiment_distribution: Record<string, number>;
+  emotion_distribution: Record<string, number>;
+  sentiment_trend: PortalIssueSentimentTrendPoint[];
+  representative_comments: PortalRepresentativeComment[];
+};
+
+export type PortalIssueCommentsResponse = {
+  available: boolean;
+  status: "available" | "unavailable" | string;
+  reason?: string | null;
+  issue_id: number;
+  page: number;
+  page_size: number;
+  total_items: number;
+  total_pages: number;
+  items: PortalRepresentativeComment[];
+};
+
+export type PortalIssueGeographicLocation = {
+  name: string;
+  latitude: number;
+  longitude: number;
+  content_count: number;
+  content_ids: number[];
+  content_percentage: number;
+  analyzed_comments: number;
+  negative_sentiment_percentage: number;
+  dominant_sentiment: string | null;
+  dominant_emotion: string | null;
+};
+
+export type PortalIssueGeographicResponse = {
+  available: boolean;
+  status: "available" | "unavailable" | string;
+  reason?: string | null;
+  issue_id: number;
+  primary_location: string | null;
+  geolocated_contents: number;
+  total_issue_contents: number;
+  locations: PortalIssueGeographicLocation[];
 };
 
 export type GeoRegionLevel = "province" | "regency" | "district" | "village";
