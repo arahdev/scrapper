@@ -841,7 +841,7 @@ def _issue_conversation_payload(summary: CommentAnalyticsSummary) -> PortalIssue
         total_comments=summary.total_comments,
         analyzed_comment_count=summary.analyzed_comment_count,
         analyzed_content_count=getattr(summary, "analyzed_content_count", 0),
-        negative_sentiment_percentage=getattr(summary, "negative_sentiment_percentage", 0.0),
+        negative_sentiment_percentage=getattr(summary, "negative_sentiment_percentage", 0.0) or 0.0,
         dominant_emotion=getattr(summary, "dominant_emotion", None),
         sentiment_distribution=summary.sentiment_distribution,
         emotion_distribution=summary.emotion_distribution,

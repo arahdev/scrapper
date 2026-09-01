@@ -129,9 +129,15 @@ import {
 import { ConversationsPage } from "./ConversationsPage";
 
 type PortalData = ReturnType<typeof usePortalIntelligence>;
-type OpenableContent = HighEngagementContentItem | SocialContentManagementItem | SocialIssueContentItem | ConversationListItem;
+type OpenableContent =
+  | HighEngagementContentItem
+  | SocialContentManagementItem
+  | SocialIssueContentItem
+  | ConversationListItem
+  | { id: number; platform: string };
 type ContentDrawerTab = "overview" | "comments" | "conversation";
 type IssueDrawerTab = "overview" | "audience" | "geographic";
+type RegionInsightTab = "issues" | "contents";
 type IssueTrendMode = "share" | "volume";
 type CommentClusterColorMode = "cluster" | "sentiment" | "emotion";
 
@@ -219,7 +225,7 @@ export function AnalyticsContent({
       {section === "geographic" ? (
         <GeographicPage
           geoRegionLevel={geoRegionLevel}
-          onOpenIssue={openIssue}
+          onOpenContent={openContent}
           onOpenRegion={setSelectedRegion}
           onRegionLevelChange={handleGeoRegionLevelChange}
           portalData={portalData}
@@ -1386,7 +1392,7 @@ function isSameViewport(current: GeoMapViewport | null, next: GeoMapViewport) {
 
 function GeographicPage({
   geoRegionLevel,
-  onOpenIssue,
+  onOpenContent,
   onOpenRegion,
   onRegionLevelChange,
   portalData,
@@ -1394,7 +1400,7 @@ function GeographicPage({
   selectedRegion,
 }: {
   geoRegionLevel: GeoRegionLevel;
-  onOpenIssue: (issue: SocialIssueListItem) => void;
+  onOpenContent: (content: OpenableContent) => void;
   onOpenRegion: (region: GeoRegionItem) => void;
   onRegionLevelChange: (level: GeoRegionLevel) => void;
   portalData: PortalData;
@@ -1543,6 +1549,7 @@ function GeographicPage({
             <PortalGeoIntelligenceMap
               level={geoRegionLevel}
               loading={portalData.loading}
+              onPointSelect={(point) => onOpenContent({ id: point.social_content_id, platform: portalData.platform })}
               onRegionSelect={onOpenRegion}
               onViewportChange={handleViewportChange}
               points={points}
@@ -3543,6 +3550,7 @@ function RegionInsightDrawer({
   const [contentsLoading, setContentsLoading] = useState(false);
   const [issuesError, setIssuesError] = useState<string | null>(null);
   const [contentsError, setContentsError] = useState<string | null>(null);
+  const [activeRegionTab, setActiveRegionTab] = useState<RegionInsightTab>("issues");
   const [issuesExpanded, setIssuesExpanded] = useState(false);
   const [contentsExpanded, setContentsExpanded] = useState(false);
   const [issuesPage, setIssuesPage] = useState(1);
@@ -3563,6 +3571,7 @@ function RegionInsightDrawer({
       setContentsError(null);
       setIssuesLoading(false);
       setContentsLoading(false);
+      setActiveRegionTab("issues");
       setIssuesExpanded(false);
       setContentsExpanded(false);
       setIssuesPage(1);
@@ -3572,7 +3581,7 @@ function RegionInsightDrawer({
   }, [open, region]);
 
   useEffect(() => {
-    if (!open || !region) {
+    if (!open || !region || activeRegionTab !== "issues") {
       return;
     }
     let cancelled = false;
@@ -3609,6 +3618,7 @@ function RegionInsightDrawer({
       cancelled = true;
     };
   }, [
+    activeRegionTab,
     dateWindow.dateFrom,
     dateWindow.dateTo,
     geoRegionLevel,
@@ -3623,7 +3633,7 @@ function RegionInsightDrawer({
   ]);
 
   useEffect(() => {
-    if (!open || !region) {
+    if (!open || !region || activeRegionTab !== "contents") {
       return;
     }
     let cancelled = false;
@@ -3660,6 +3670,7 @@ function RegionInsightDrawer({
       cancelled = true;
     };
   }, [
+    activeRegionTab,
     contentPageSize,
     contentsExpanded,
     contentsPage,
@@ -3696,118 +3707,135 @@ function RegionInsightDrawer({
               <MetricBlock label="Matched" value={formatCompact(region.matched_count)} />
             </Col>
           </Row>
-          <Card
-            className="si-subpanel"
-            title="Top Issues in Region"
-            extra={
-              region.issue_count > 5 ? (
-                <Button
-                  size="small"
-                  type="link"
-                  onClick={() => {
-                    setIssuesExpanded((current) => !current);
-                    setIssuesPage(1);
-                  }}
-                >
-                  {issuesExpanded ? "Show top 5" : "View all"}
-                </Button>
-              ) : null
-            }
-          >
-            {issuesError ? <Alert type="warning" showIcon message={issuesError} /> : null}
-            {issuesLoading ? <Skeleton active paragraph={{ rows: 4 }} /> : null}
-            <List
-              dataSource={issuesLoading ? [] : relatedIssues?.items ?? []}
-              locale={{ emptyText: <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="No issue is linked to this region in the selected date range." /> }}
-              renderItem={(issue) => (
-                <List.Item className="si-region-issue-row" onClick={() => onOpenIssue(issue)}>
-                  <div>
-                    <Typography.Text strong>{issue.issue_name}</Typography.Text>
-                    <Typography.Text type="secondary">
-                      {formatCompact(issue.content_count)} contents · {lifecycleLabel(issue.status)}
-                    </Typography.Text>
-                  </div>
+          <Segmented
+            block
+            value={activeRegionTab}
+            onChange={(value) => {
+              setActiveRegionTab(value as RegionInsightTab);
+              setIssuesPage(1);
+              setContentsPage(1);
+            }}
+            options={[
+              { label: "Top Issues", value: "issues" },
+              { label: "Top Contents", value: "contents" },
+            ]}
+          />
+          {activeRegionTab === "issues" ? (
+            <Card
+              className="si-subpanel"
+              title="Top Issues in Region"
+              extra={
+                region.issue_count > 5 ? (
                   <Button
-                    type="text"
-                    icon={<ArrowRightOutlined />}
-                    onClick={(event) => {
-                      event.stopPropagation();
-                      onOpenIssue(issue);
+                    size="small"
+                    type="link"
+                    onClick={() => {
+                      setIssuesExpanded((current) => !current);
+                      setIssuesPage(1);
                     }}
+                  >
+                    {issuesExpanded ? "Show top 5" : "View all"}
+                  </Button>
+                ) : null
+              }
+            >
+              {issuesError ? <Alert type="warning" showIcon message={issuesError} /> : null}
+              {issuesLoading ? <Skeleton active paragraph={{ rows: 4 }} /> : null}
+              <List
+                dataSource={issuesLoading ? [] : relatedIssues?.items ?? []}
+                locale={{ emptyText: <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="No issue is linked to this region in the selected date range." /> }}
+                renderItem={(issue) => (
+                  <List.Item className="si-region-issue-row" onClick={() => onOpenIssue(issue)}>
+                    <div>
+                      <Typography.Text strong>{issue.issue_name}</Typography.Text>
+                      <Typography.Text type="secondary">
+                        {formatCompact(issue.content_count)} contents · {lifecycleLabel(issue.status)}
+                      </Typography.Text>
+                    </div>
+                    <Button
+                      type="text"
+                      icon={<ArrowRightOutlined />}
+                      onClick={(event) => {
+                        event.stopPropagation();
+                        onOpenIssue(issue);
+                      }}
+                    />
+                  </List.Item>
+                )}
+              />
+              {issuesExpanded && relatedIssues && relatedIssues.total_items > relatedIssues.page_size ? (
+                <Flex className="si-comment-pagination" justify="flex-end">
+                  <Pagination
+                    current={relatedIssues.page}
+                    pageSize={relatedIssues.page_size}
+                    showSizeChanger={false}
+                    size="small"
+                    total={relatedIssues.total_items}
+                    onChange={setIssuesPage}
                   />
-                </List.Item>
-              )}
-            />
-            {issuesExpanded && relatedIssues && relatedIssues.total_items > relatedIssues.page_size ? (
-              <Flex className="si-comment-pagination" justify="flex-end">
-                <Pagination
-                  current={relatedIssues.page}
-                  pageSize={relatedIssues.page_size}
-                  showSizeChanger={false}
-                  size="small"
-                  total={relatedIssues.total_items}
-                  onChange={setIssuesPage}
-                />
-              </Flex>
-            ) : null}
-          </Card>
-          <Card
-            className="si-subpanel"
-            title="Top Contents in Region"
-            extra={
-              region.content_count > 5 ? (
-                <Button
-                  size="small"
-                  type="link"
-                  onClick={() => {
-                    setContentsExpanded((current) => !current);
-                    setContentsPage(1);
-                  }}
-                >
-                  {contentsExpanded ? "Show top 5" : "View all"}
-                </Button>
-              ) : null
-            }
-          >
-            {contentsError ? <Alert type="warning" showIcon message={contentsError} /> : null}
-            {contentsLoading ? <Skeleton active paragraph={{ rows: 4 }} /> : null}
-            <List
-              dataSource={contentsLoading ? [] : regionContents?.items ?? []}
-              locale={{ emptyText: <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="No content is linked to this region in the selected date range." /> }}
-              renderItem={(content) => (
-                <List.Item className="si-region-content-row" onClick={() => onOpenContent(content)}>
-                  <RegionContentThumbnail content={content} />
-                  <div>
-                    <Typography.Text className="platform">{content.author_username || "Source account unavailable"}</Typography.Text>
-                    <Typography.Paragraph ellipsis={{ rows: 2 }}>{content.caption || "No caption available."}</Typography.Paragraph>
-                    <Typography.Text type="secondary">
-                      {formatDateTime(content.published_at)} · {content.location || content.primary_topic || "-"}
-                    </Typography.Text>
-                  </div>
+                </Flex>
+              ) : null}
+            </Card>
+          ) : null}
+          {activeRegionTab === "contents" ? (
+            <Card
+              className="si-subpanel"
+              title="Top Contents in Region"
+              extra={
+                region.content_count > 5 ? (
                   <Button
-                    type="text"
-                    icon={<ArrowRightOutlined />}
-                    onClick={(event) => {
-                      event.stopPropagation();
-                      onOpenContent(content);
+                    size="small"
+                    type="link"
+                    onClick={() => {
+                      setContentsExpanded((current) => !current);
+                      setContentsPage(1);
                     }}
+                  >
+                    {contentsExpanded ? "Show top 5" : "View all"}
+                  </Button>
+                ) : null
+              }
+            >
+              {contentsError ? <Alert type="warning" showIcon message={contentsError} /> : null}
+              {contentsLoading ? <Skeleton active paragraph={{ rows: 4 }} /> : null}
+              <List
+                dataSource={contentsLoading ? [] : regionContents?.items ?? []}
+                locale={{ emptyText: <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="No content is linked to this region in the selected date range." /> }}
+                renderItem={(content) => (
+                  <List.Item className="si-region-content-row" onClick={() => onOpenContent(content)}>
+                    <RegionContentThumbnail content={content} />
+                    <div>
+                      <Typography.Text className="platform">{content.author_username || "Source account unavailable"}</Typography.Text>
+                      <Typography.Paragraph ellipsis={{ rows: 2 }}>{content.caption || "No caption available."}</Typography.Paragraph>
+                      <Typography.Text type="secondary">
+                        {formatDateTime(content.published_at)} · {content.location || content.primary_topic || "-"}
+                      </Typography.Text>
+                    </div>
+                    <Button
+                      type="text"
+                      icon={<ArrowRightOutlined />}
+                      onClick={(event) => {
+                        event.stopPropagation();
+                        onOpenContent(content);
+                      }}
+                    />
+                  </List.Item>
+                )}
+              />
+              {contentsExpanded && regionContents && regionContents.total_items > regionContents.page_size ? (
+                <Flex className="si-comment-pagination" justify="flex-end">
+                  <Pagination
+                    current={regionContents.page}
+                    pageSize={regionContents.page_size}
+                    showSizeChanger={false}
+                    size="small"
+                    total={regionContents.total_items}
+                    onChange={setContentsPage}
                   />
-                </List.Item>
-              )}
-            />
-            {contentsExpanded && regionContents && regionContents.total_items > regionContents.page_size ? (
-              <Flex className="si-comment-pagination" justify="flex-end">
-                <Pagination
-                  current={regionContents.page}
-                  pageSize={regionContents.page_size}
-                  showSizeChanger={false}
-                  size="small"
-                  total={regionContents.total_items}
-                  onChange={setContentsPage}
-                />
-              </Flex>
-            ) : null}
-          </Card>
+                </Flex>
+              ) : null}
+            </Card>
+          ) : null}
         </Space>
       ) : null}
     </Drawer>

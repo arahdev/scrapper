@@ -13,6 +13,7 @@ const { Text } = Typography;
 type PortalGeoIntelligenceMapProps = {
   level: GeoRegionLevel;
   loading?: boolean;
+  onPointSelect?: (point: GeoPointItem) => void;
   onRegionSelect?: (region: GeoRegionItem) => void;
   onViewportChange?: (viewport: GeoMapViewport) => void;
   points: GeoPointItem[];
@@ -122,6 +123,7 @@ function regionLevelLabel(level: GeoRegionLevel) {
 export default function PortalGeoIntelligenceMap({
   level,
   loading = false,
+  onPointSelect,
   onRegionSelect,
   onViewportChange,
   points,
@@ -242,6 +244,9 @@ export default function PortalGeoIntelligenceMap({
             key={`point-${point.social_content_id}`}
             center={[point.latitude, point.longitude]}
             radius={pointRadius(point)}
+            eventHandlers={{
+              click: () => onPointSelect?.(point),
+            }}
             pathOptions={{
               color: point.status === "MATCHED" ? "#047857" : "#b45309",
               fillColor: point.status === "MATCHED" ? "#10b981" : "#f59e0b",
