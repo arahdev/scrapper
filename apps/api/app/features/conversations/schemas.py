@@ -24,6 +24,9 @@ class ConversationSentimentTrendPoint(BaseModel):
     positive: int = 0
     negative: int = 0
     neutral: int = 0
+    positive_percentage: float = 0.0
+    negative_percentage: float = 0.0
+    neutral_percentage: float = 0.0
 
 
 class ConversationSummary(BaseModel):

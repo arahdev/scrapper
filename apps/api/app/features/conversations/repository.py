@@ -138,6 +138,9 @@ def get_sentiment_trend(filters: AnalyticsFilters) -> list[dict[str, Any]]:
             "positive": int(row[1] or 0),
             "negative": int(row[2] or 0),
             "neutral": int(row[3] or 0),
+            "positive_percentage": _percentage(int(row[1] or 0), int(row[1] or 0) + int(row[2] or 0) + int(row[3] or 0)),
+            "negative_percentage": _percentage(int(row[2] or 0), int(row[1] or 0) + int(row[2] or 0) + int(row[3] or 0)),
+            "neutral_percentage": _percentage(int(row[3] or 0), int(row[1] or 0) + int(row[2] or 0) + int(row[3] or 0)),
         }
         for row in rows
     ]

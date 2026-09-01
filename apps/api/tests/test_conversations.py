@@ -81,6 +81,19 @@ class ConversationRepositoryContractTests(unittest.TestCase):
         self.assertIn("cluster_count", list_sql)
         self.assertNotIn("social_comment_cluster_points", list_sql)
 
+    @patch("app.features.conversations.repository.db_connection")
+    def test_sentiment_trend_returns_backend_share_percentages(self, db_connection) -> None:
+        connection = db_connection.return_value.__enter__.return_value
+        cursor = connection.cursor.return_value.__enter__.return_value
+        cursor.fetchall.return_value = [(date(2026, 8, 30), 20, 70, 10)]
+        filters = build_filters(date_from=date(2026, 8, 24), date_to=date(2026, 8, 30), platform="instagram")
+
+        response = repository.get_sentiment_trend(filters)
+
+        self.assertEqual(response[0]["positive_percentage"], 20.0)
+        self.assertEqual(response[0]["negative_percentage"], 70.0)
+        self.assertEqual(response[0]["neutral_percentage"], 10.0)
+
 
 class ConversationServiceContractTests(unittest.TestCase):
     @patch("app.features.conversations.service.repository.get_sentiment_trend")

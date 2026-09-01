@@ -232,6 +232,9 @@ export type ConversationSentimentTrendPoint = {
   positive: number;
   negative: number;
   neutral: number;
+  positive_percentage: number;
+  negative_percentage: number;
+  neutral_percentage: number;
 };
 
 export type ConversationSummary = {

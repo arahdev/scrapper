@@ -2475,8 +2475,112 @@ button {
   height: 100%;
 }
 
+.si-highlight-card .ant-card-head {
+  min-height: 34px;
+  padding-inline: 12px;
+}
+
+.si-highlight-card .ant-card-head-title {
+  padding-block: 7px;
+  font-size: 0.76rem;
+  font-weight: 850;
+}
+
+.si-highlight-card.clickable {
+  cursor: pointer;
+  transition:
+    border-color 180ms ease,
+    box-shadow 180ms ease,
+    transform 180ms ease;
+}
+
+.si-highlight-card.clickable:hover,
+.si-highlight-card.clickable:focus-visible {
+  border-color: rgba(37, 99, 235, 0.35);
+  box-shadow: 0 12px 30px rgba(25, 34, 57, 0.1);
+  transform: translateY(-1px);
+}
+
 .si-highlight-card .ant-card-body {
-  min-height: 210px;
+  min-height: 86px;
+  padding: 10px 12px;
+}
+
+.si-highlight-source {
+  font-size: 0.78rem;
+  overflow-wrap: anywhere;
+}
+
+.si-highlight-preview {
+  margin-bottom: 0 !important;
+  color: var(--text);
+  font-size: 0.76rem;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+
+.si-highlight-meta {
+  color: var(--muted);
+  font-size: 0.7rem;
+}
+
+.si-highlight-meta .ant-typography {
+  font-size: inherit;
+}
+
+.si-highlight-meta strong,
+.si-highlight-meta .ant-typography-strong {
+  color: var(--text);
+  min-width: 68px;
+  font-size: inherit;
+  text-align: right;
+}
+
+.si-conversations-section-heading {
+  display: grid;
+  gap: 3px;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.si-conversations-section-heading h4.ant-typography {
+  margin: 0;
+  font-size: 1rem;
+  font-weight: 860;
+}
+
+.si-conversations-page,
+.si-conversations-page .ant-card,
+.si-conversations-page .ant-card-body,
+.si-conversations-page .ant-card-head,
+.si-conversations-page .ant-card-head-wrapper,
+.si-conversations-page .ant-card-head-title,
+.si-conversations-page .ant-list,
+.si-conversations-page .ant-list-item,
+.si-conversations-page .ant-space,
+.si-conversations-page .ant-space-item {
+  min-width: 0;
+  max-width: 100%;
+}
+
+.si-conversation-list-title {
+  width: 100%;
+  min-width: 0;
+}
+
+.si-conversation-sort {
+  margin-bottom: 12px;
+  overflow-x: auto;
+  padding-bottom: 2px;
+}
+
+.si-conversation-sort > .ant-typography {
+  flex: 0 0 auto;
+  white-space: nowrap;
+}
+
+.si-conversation-sort .ant-segmented {
+  max-width: 100%;
 }
 
 .si-conversation-list .ant-list-item {
@@ -2488,8 +2592,79 @@ button {
   border-color: var(--line);
 }
 
-.si-conversation-sentiment {
-  margin-top: 14px;
+.si-conversation-card.clickable {
+  cursor: pointer;
+  transition:
+    border-color 180ms ease,
+    box-shadow 180ms ease,
+    transform 180ms ease;
+}
+
+.si-conversation-card.clickable:hover,
+.si-conversation-card.clickable:focus-visible {
+  border-color: rgba(37, 99, 235, 0.35);
+  box-shadow: 0 12px 30px rgba(25, 34, 57, 0.1);
+  transform: translateY(-1px);
+}
+
+.si-conversation-card .ant-card-body {
+  padding: 14px 16px;
+}
+
+.si-conversation-card-main {
+  width: 100%;
+  min-width: 0;
+}
+
+.si-conversation-card-main .ant-space-item,
+.si-conversation-card-main .ant-typography {
+  max-width: 100%;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.si-stacked-sentiment {
+  display: grid;
+  gap: 6px;
+  width: 100%;
+  max-width: 520px;
+  min-width: 0;
+}
+
+.si-stacked-sentiment-labels {
+  color: var(--muted);
+  font-size: 0.78rem;
+  font-weight: 760;
+}
+
+.si-stacked-sentiment-labels .ant-typography {
+  font-size: inherit;
+}
+
+.si-stacked-sentiment-bar {
+  width: 100%;
+  height: 9px;
+  display: flex;
+  overflow: hidden;
+  border-radius: 999px;
+  background: rgba(100, 116, 139, 0.16);
+}
+
+.si-stacked-sentiment-bar span {
+  min-width: 0;
+  height: 100%;
+}
+
+.si-stacked-sentiment-bar .negative {
+  background: #dc2626;
+}
+
+.si-stacked-sentiment-bar .positive {
+  background: #16a34a;
+}
+
+.si-stacked-sentiment-bar .neutral {
+  background: #64748b;
 }
 
 .si-freshness {
@@ -3813,9 +3988,9 @@ button {
     width: 100%;
     min-height: 44px;
     display: grid;
-    grid-template-columns: repeat(3, minmax(0, 1fr));
+    grid-template-columns: repeat(4, minmax(0, 1fr));
     margin: 0 auto;
-    padding: 0 14px;
+    padding: 0 10px;
     border-bottom: 1px solid var(--line);
     background: color-mix(in srgb, var(--surface) 96%, transparent);
     backdrop-filter: blur(16px);
@@ -3825,9 +4000,9 @@ button {
     position: relative;
     min-width: 0;
     min-height: 44px;
-    padding: 0 8px;
+    padding: 0 4px;
     color: var(--muted);
-    font-size: 0.85rem;
+    font-size: 0.78rem;
     font-weight: 850;
     text-align: center;
     border: 0;
@@ -3942,6 +4117,65 @@ button {
 }
 
 @media (max-width: 620px) {
+  .si-conversations-page {
+    width: 100%;
+    overflow-x: hidden;
+  }
+
+  .si-conversations-row {
+    margin-right: 0 !important;
+    margin-left: 0 !important;
+  }
+
+  .si-conversations-row > .ant-col {
+    max-width: 100%;
+    padding-right: 0 !important;
+    padding-left: 0 !important;
+  }
+
+  .si-conversations-page .si-panel {
+    width: 100%;
+    max-width: 100%;
+  }
+
+  .si-conversations-page .dashboard-chart {
+    width: 100% !important;
+    max-width: 100%;
+  }
+
+  .si-conversations-page .ant-card-extra {
+    max-width: 100%;
+    margin-left: 0;
+    padding-top: 6px;
+  }
+
+  .si-conversations-page .ant-card-head-wrapper {
+    align-items: flex-start;
+    flex-direction: column;
+  }
+
+  .si-conversation-card .ant-card-body,
+  .si-highlight-card .ant-card-body {
+    padding-inline: 12px;
+  }
+
+  .si-conversation-sort {
+    flex-wrap: nowrap !important;
+    width: 100%;
+  }
+
+  .si-conversation-sort > .ant-typography {
+    min-width: max-content;
+  }
+
+  .si-conversation-sort .chart-segmented {
+    flex: 0 0 auto;
+  }
+
+  .si-stacked-sentiment {
+    max-width: 100%;
+  }
+
   .si-product-section {
     padding-right: 14px;
     padding-left: 14px;
