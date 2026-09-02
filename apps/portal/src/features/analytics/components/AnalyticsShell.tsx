@@ -1,5 +1,5 @@
 import { useState, type ReactNode } from "react";
-import { Avatar, Button, Descriptions, Drawer, Dropdown, Flex, Layout, Modal, Tooltip, Typography } from "antd";
+import { Avatar, Button, Descriptions, Dropdown, Flex, Layout, Tooltip, Typography } from "antd";
 import {
   EnvironmentOutlined,
   HomeOutlined,
@@ -13,6 +13,7 @@ import {
 } from "@ant-design/icons";
 
 import SocialIntelligenceIcon from "@/app/SocialIntelligenceIcon";
+import { PortalDrawer, PortalModal } from "@/app/components/PortalOverlays";
 import { useThemeMode } from "@/app/providers/ThemeModeProvider";
 import type { PortalUser } from "@/lib/api/types";
 
@@ -178,7 +179,7 @@ export function AnalyticsShell({
         {children}
       </Layout.Content>
 
-      <Drawer
+      <PortalDrawer
         className="si-mobile-drawer"
         title="Menu Portal"
         placement="right"
@@ -211,9 +212,9 @@ export function AnalyticsShell({
             <span>Keluar</span>
           </button>
         </nav>
-      </Drawer>
+      </PortalDrawer>
 
-      <Modal
+      <PortalModal
         title="Pengaturan Portal"
         open={settingsOpen}
         onCancel={() => setSettingsOpen(false)}
@@ -229,7 +230,7 @@ export function AnalyticsShell({
           <Descriptions.Item label="Role">{currentUser.role}</Descriptions.Item>
           <Descriptions.Item label="Status">{currentUser.status}</Descriptions.Item>
         </Descriptions>
-      </Modal>
+      </PortalModal>
     </Layout>
   );
 }

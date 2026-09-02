@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { Button, Card, Col, Drawer, Empty, Flex, Layout, List, Progress, Row, Space, Tag, Tooltip, Typography } from "antd";
+import { Button, Card, Col, Empty, Flex, Layout, List, Progress, Row, Space, Tag, Tooltip, Typography } from "antd";
 import type { ReactNode } from "react";
 import {
   AlertOutlined,
@@ -15,6 +15,7 @@ import {
 } from "@ant-design/icons";
 import ReactECharts from "echarts-for-react";
 
+import { PortalDrawer } from "@/app/components/PortalOverlays";
 import SocialIntelligenceIcon from "@/app/SocialIntelligenceIcon";
 import { useThemeMode } from "@/app/providers/ThemeModeProvider";
 import { getPublicLandingSummary } from "@/lib/api/public";
@@ -162,7 +163,7 @@ export default function LandingPage({ isAuthenticated, navigate }: LandingPagePr
         </Flex>
       </Layout.Header>
 
-      <Drawer
+      <PortalDrawer
         className="public-mobile-drawer"
         title="Social Intelligence"
         placement="right"
@@ -188,7 +189,7 @@ export default function LandingPage({ isAuthenticated, navigate }: LandingPagePr
             {isAuthenticated ? "Open Portal" : "Masuk"}
           </Button>
         </div>
-      </Drawer>
+      </PortalDrawer>
 
       <Layout.Content>
         <section className="hero-section si-hero" id="home">
