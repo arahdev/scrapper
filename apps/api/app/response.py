@@ -40,6 +40,12 @@ def success_response(
     meta: Any = None,
     status_code: int = 200,
 ) -> JSONResponse:
+    try:
+        from app.features.portal.audit.context import capture_success_response
+
+        capture_success_response(data)
+    except Exception:
+        pass
     return _json_response(
         _build_response_body(
             success=True,

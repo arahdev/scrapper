@@ -16,6 +16,7 @@ celery_app = Celery(
         "app.tasks.issue_detection",
         "app.tasks.comment_enrichment",
         "app.tasks.geo_normalization",
+        "app.tasks.portal_audit",
     ],
 )
 
@@ -28,6 +29,7 @@ celery_app.conf.update(
         "app.tasks.issue_detection.*": {"queue": settings.celery_queue_name},
         "app.tasks.comment_enrichment.*": {"queue": settings.celery_queue_name},
         "app.tasks.geo_normalization.*": {"queue": settings.celery_queue_name},
+        "app.tasks.portal_audit.*": {"queue": settings.celery_queue_name},
     },
     broker_transport_options={
         "global_keyprefix": f"{settings.redis_key_prefix}broker:",
@@ -39,6 +41,10 @@ celery_app.conf.update(
         "dispatch-due-auto-pipelines": {
             "task": "app.tasks.pipeline.dispatch_due_auto_pipelines",
             "schedule": float(settings.pipeline_scheduler_poll_seconds),
+        },
+        "cleanup-portal-audit-logs": {
+            "task": "app.tasks.portal_audit.cleanup_old_portal_audit_records",
+            "schedule": 86400.0,
         }
     },
     beat_schedule_filename="/tmp/celerybeat-schedule-scraping-data",

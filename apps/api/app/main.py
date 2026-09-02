@@ -25,6 +25,7 @@ from app.features.issue_detection.router import router as issue_detection_router
 from app.features.jobs.router import router as jobs_router
 from app.features.lab.router import router as lab_router
 from app.features.pipeline.router import router as pipelines_router
+from app.features.portal.audit.middleware import portal_audit_middleware
 from app.features.portal.router import router as portal_router
 from app.features.targets.router import public_router as public_targets_router, router as targets_router
 from app.features.users.router import router as users_router
@@ -43,6 +44,7 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+app.middleware("http")(portal_audit_middleware)
 
 app.include_router(auth_router)
 app.include_router(accounts_router, dependencies=[Depends(get_current_user)])

@@ -171,6 +171,16 @@ class Settings(BaseSettings):
     comment_emotion_neutral_threshold: float = 0.60
     comment_embedding_model: str = "intfloat/multilingual-e5-small"
     comment_embedding_version: str = "comment-embedding-v1"
+    portal_audit_enabled: bool = True
+    portal_audit_pagination_threshold: int = 50
+    portal_audit_window_minutes: int = 10
+    portal_audit_resource_enumeration_threshold: int = 50
+    portal_audit_expensive_request_threshold: int = 20
+    portal_audit_expensive_distinct_resource_threshold: int = 15
+    portal_audit_history_threshold_ratio: float = 0.9
+    portal_audit_history_request_threshold: int = 10
+    portal_audit_max_history_range_days: int = 90
+    portal_audit_retention_days: int = 30
 
     model_config = SettingsConfigDict(
         env_file=".env",
@@ -314,6 +324,24 @@ class Settings(BaseSettings):
             raise ValueError("COMMENT_EMBEDDING_MODEL wajib diisi.")
         if not self.comment_embedding_version.strip():
             raise ValueError("COMMENT_EMBEDDING_VERSION wajib diisi.")
+        if self.portal_audit_pagination_threshold < 1:
+            raise ValueError("PORTAL_AUDIT_PAGINATION_THRESHOLD minimal 1.")
+        if self.portal_audit_window_minutes < 1:
+            raise ValueError("PORTAL_AUDIT_WINDOW_MINUTES minimal 1.")
+        if self.portal_audit_resource_enumeration_threshold < 1:
+            raise ValueError("PORTAL_AUDIT_RESOURCE_ENUMERATION_THRESHOLD minimal 1.")
+        if self.portal_audit_expensive_request_threshold < 1:
+            raise ValueError("PORTAL_AUDIT_EXPENSIVE_REQUEST_THRESHOLD minimal 1.")
+        if self.portal_audit_expensive_distinct_resource_threshold < 1:
+            raise ValueError("PORTAL_AUDIT_EXPENSIVE_DISTINCT_RESOURCE_THRESHOLD minimal 1.")
+        if not 0 < self.portal_audit_history_threshold_ratio <= 1:
+            raise ValueError("PORTAL_AUDIT_HISTORY_THRESHOLD_RATIO harus berada di rentang 0 sampai 1.")
+        if self.portal_audit_history_request_threshold < 1:
+            raise ValueError("PORTAL_AUDIT_HISTORY_REQUEST_THRESHOLD minimal 1.")
+        if self.portal_audit_max_history_range_days < 1:
+            raise ValueError("PORTAL_AUDIT_MAX_HISTORY_RANGE_DAYS minimal 1.")
+        if self.portal_audit_retention_days < 1:
+            raise ValueError("PORTAL_AUDIT_RETENTION_DAYS minimal 1.")
         if self.content_crawl_job_stale_after_hours < 1:
             raise ValueError("CONTENT_CRAWL_JOB_STALE_AFTER_HOURS minimal 1.")
         if not self.redis_key_prefix.strip():
