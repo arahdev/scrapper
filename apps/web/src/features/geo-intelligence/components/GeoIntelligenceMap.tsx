@@ -5,7 +5,12 @@ import "leaflet/dist/leaflet.css";
 import { geoJSON as leafletGeoJSON, type Map as LeafletMap } from "leaflet";
 import type { GeoJsonObject } from "geojson";
 
-import { LEAFLET_TILE_ATTRIBUTION, LEAFLET_TILE_URL } from "../../../lib/map-config";
+import {
+  LEAFLET_TILE_ATTRIBUTION,
+  LEAFLET_TILE_MAX_ZOOM,
+  LEAFLET_TILE_SUBDOMAINS,
+  LEAFLET_TILE_URL,
+} from "../../../lib/map-config";
 import type { GeoPointItem, GeoRegionItem, GeoRegionLevel } from "../../../lib/api";
 
 const { Text } = Typography;
@@ -213,8 +218,14 @@ export default function GeoIntelligenceMap({
         maxZoom={13}
         scrollWheelZoom
         className="geo-intelligence-map"
+        attributionControl={false}
       >
-        <TileLayer attribution={LEAFLET_TILE_ATTRIBUTION} url={LEAFLET_TILE_URL} />
+        <TileLayer
+          attribution={LEAFLET_TILE_ATTRIBUTION}
+          maxZoom={LEAFLET_TILE_MAX_ZOOM}
+          subdomains={LEAFLET_TILE_SUBDOMAINS}
+          url={LEAFLET_TILE_URL}
+        />
         <FocusRegionController level={focusRegionLevel} region={focusRegion} />
         <ViewportTracker onViewportChange={onViewportChange} onZoomChange={setZoom} />
 

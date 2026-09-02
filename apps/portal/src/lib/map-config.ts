@@ -6,9 +6,13 @@ function runtimeValue(key: "VITE_LEAFLET_TILE_URL" | "VITE_LEAFLET_TILE_ATTRIBUT
 export const LEAFLET_TILE_URL =
   runtimeValue("VITE_LEAFLET_TILE_URL") ||
   import.meta.env.VITE_LEAFLET_TILE_URL ||
-  "https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png";
+  "https://{s}.google.com/vt/lyrs=m&x={x}&y={y}&z={z}";
 
 export const LEAFLET_TILE_ATTRIBUTION =
   runtimeValue("VITE_LEAFLET_TILE_ATTRIBUTION") ||
   import.meta.env.VITE_LEAFLET_TILE_ATTRIBUTION ||
-  '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors';
+  "";
+
+export const LEAFLET_TILE_SUBDOMAINS = ["mt0", "mt1", "mt2", "mt3"];
+
+export const LEAFLET_TILE_MAX_ZOOM = 20;

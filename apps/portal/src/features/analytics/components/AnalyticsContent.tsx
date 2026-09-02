@@ -69,7 +69,7 @@ import {
   listSocialIssueAnalyzedComments,
   listSocialIssues,
 } from "@/lib/api/issue-detection";
-import { LEAFLET_TILE_ATTRIBUTION, LEAFLET_TILE_URL } from "@/lib/map-config";
+import { LEAFLET_TILE_ATTRIBUTION, LEAFLET_TILE_MAX_ZOOM, LEAFLET_TILE_SUBDOMAINS, LEAFLET_TILE_URL } from "@/lib/map-config";
 import type {
   AnalyticsOverview,
   ConversationListItem,
@@ -2595,8 +2595,14 @@ function IssueGeoMap({
         minZoom={4}
         scrollWheelZoom
         zoom={8}
+        attributionControl={false}
       >
-        <TileLayer attribution={LEAFLET_TILE_ATTRIBUTION} url={LEAFLET_TILE_URL} />
+        <TileLayer
+          attribution={LEAFLET_TILE_ATTRIBUTION}
+          maxZoom={LEAFLET_TILE_MAX_ZOOM}
+          subdomains={LEAFLET_TILE_SUBDOMAINS}
+          url={LEAFLET_TILE_URL}
+        />
         <IssueGeoFitBounds locations={locations} />
         {locations.map((location, index) => {
           const selected = location.name === selectedLocationName;
