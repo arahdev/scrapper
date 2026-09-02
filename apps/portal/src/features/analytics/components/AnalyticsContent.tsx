@@ -14,12 +14,10 @@ import {
   Card,
   Col,
   Descriptions,
-  Drawer,
   Empty,
   Flex,
   Input,
   List,
-  Modal,
   Pagination,
   Row,
   Segmented,
@@ -47,6 +45,7 @@ import * as echarts from "echarts";
 import ReactECharts from "echarts-for-react";
 import { CircleMarker, MapContainer, Popup, TileLayer, Tooltip as LeafletTooltip, useMap } from "react-leaflet";
 
+import { PortalDrawer, PortalModal } from "@/app/components/PortalOverlays";
 import {
   contentMediaDisplayUrl,
   getManagedSocialContentCommentAnalysis,
@@ -70,7 +69,7 @@ import {
   listSocialIssueAnalyzedComments,
   listSocialIssues,
 } from "@/lib/api/issue-detection";
-import { LEAFLET_TILE_ATTRIBUTION, LEAFLET_TILE_URL } from "@/lib/map-config";
+import { LEAFLET_TILE_ATTRIBUTION, LEAFLET_TILE_MAX_ZOOM, LEAFLET_TILE_SUBDOMAINS, LEAFLET_TILE_URL } from "@/lib/map-config";
 import type {
   AnalyticsOverview,
   ConversationListItem,
@@ -241,16 +240,6 @@ export function AnalyticsContent({
         />
       ) : null}
 
-      <IssueDrawer
-        issue={selectedIssue}
-        onClose={() => setSelectedIssue(null)}
-        onOpenContent={openContent}
-        open={Boolean(selectedIssue)}
-        platform={portalData.platform}
-        tab={issueTab}
-        onTabChange={setIssueTab}
-      />
-      <ContentDrawer content={selectedContent} onClose={() => setSelectedContent(null)} />
       <RegionInsightDrawer
         geoRegionLevel={section === "geographic" ? geoRegionLevel : "province"}
         onClose={() => setSelectedRegion(null)}
@@ -263,14 +252,21 @@ export function AnalyticsContent({
       />
       <SourceDetailDrawer
         onClose={() => setSelectedSource(null)}
-        onOpenContent={(content) => {
-          setSelectedSource(null);
-          openContent(content);
-        }}
+        onOpenContent={openContent}
         open={Boolean(selectedSource)}
         query={query}
         source={selectedSource}
       />
+      <IssueDrawer
+        issue={selectedIssue}
+        onClose={() => setSelectedIssue(null)}
+        onOpenContent={openContent}
+        open={Boolean(selectedIssue)}
+        platform={portalData.platform}
+        tab={issueTab}
+        onTabChange={setIssueTab}
+      />
+      <ContentDrawer content={selectedContent} onClose={() => setSelectedContent(null)} />
     </>
   );
 }
@@ -509,39 +505,27 @@ function OverviewPage({
           />
         </Col>
       </Row>
-      <TopicDetailDrawer
-        onClose={() => setSelectedTopic(null)}
-        onOpenIssue={(issue) => {
-          setSelectedTopic(null);
-          onOpenIssue(issue);
-        }}
-        open={Boolean(selectedTopic)}
-        query={query}
-        topic={selectedTopic}
-      />
       <TopicListDrawer
         data={topicList}
         onClose={() => setTopicList((current) => ({ ...current, open: false }))}
-        onSelect={(topic) => {
-          setTopicList((current) => ({ ...current, open: false }));
-          setSelectedTopic(topic);
-        }}
+        onSelect={setSelectedTopic}
       />
       <SourceListDrawer
         data={sourceList}
         onClose={() => setSourceList((current) => ({ ...current, open: false }))}
-        onSelect={(source) => {
-          setSourceList((current) => ({ ...current, open: false }));
-          onViewSource(source);
-        }}
+        onSelect={onViewSource}
       />
       <TopContentListDrawer
         data={topContentList}
         onClose={() => setTopContentList(null)}
-        onOpenContent={(content) => {
-          setTopContentList(null);
-          onOpenContent(content);
-        }}
+        onOpenContent={onOpenContent}
+      />
+      <TopicDetailDrawer
+        onClose={() => setSelectedTopic(null)}
+        onOpenIssue={onOpenIssue}
+        open={Boolean(selectedTopic)}
+        query={query}
+        topic={selectedTopic}
       />
     </div>
   );
@@ -719,13 +703,13 @@ function TopicListDrawer({
   onSelect: (topic: TopicMetricItem) => void;
 }) {
   return (
-    <Drawer className="si-drawer" width={560} title="Top Topics" open={data.open} onClose={onClose} destroyOnClose>
+    <PortalDrawer className="si-drawer" width={560} title="Top Topics" open={data.open} onClose={onClose} destroyOnClose>
       <Space direction="vertical" size={14} className="full-width">
         {data.error ? <Alert type="warning" showIcon message={data.error} /> : null}
         {data.loading ? <Skeleton active paragraph={{ rows: 4 }} /> : null}
         {data.items.length || !data.loading ? <TopicRankedBars items={data.items} onSelect={onSelect} /> : null}
       </Space>
-    </Drawer>
+    </PortalDrawer>
   );
 }
 
@@ -739,13 +723,13 @@ function SourceListDrawer({
   onSelect: (source: SourceAccountItem) => void;
 }) {
   return (
-    <Drawer className="si-drawer" width={560} title="Top Sources" open={data.open} onClose={onClose} destroyOnClose>
+    <PortalDrawer className="si-drawer" width={560} title="Top Sources" open={data.open} onClose={onClose} destroyOnClose>
       <Space direction="vertical" size={14} className="full-width">
         {data.error ? <Alert type="warning" showIcon message={data.error} /> : null}
         {data.loading ? <Skeleton active paragraph={{ rows: 4 }} /> : null}
         {data.items.length || !data.loading ? <TopSourcesRankedList items={data.items} onSelect={onSelect} /> : null}
       </Space>
-    </Drawer>
+    </PortalDrawer>
   );
 }
 
@@ -827,7 +811,7 @@ function TopContentListDrawer({
   onOpenContent: (content: HighEngagementContentItem) => void;
 }) {
   return (
-    <Drawer className="si-drawer" width={560} title={data?.title || "Top Content"} open={Boolean(data)} onClose={onClose} destroyOnClose>
+    <PortalDrawer className="si-drawer" width={560} title={data?.title || "Top Content"} open={Boolean(data)} onClose={onClose} destroyOnClose>
       <List
         className="si-top-content-list"
         dataSource={data?.items ?? []}
@@ -852,7 +836,7 @@ function TopContentListDrawer({
           </List.Item>
         )}
       />
-    </Drawer>
+    </PortalDrawer>
   );
 }
 
@@ -956,7 +940,7 @@ function SourceDetailDrawer({
   const relatedIssues = uniqueSourceIssues(contents);
 
   return (
-    <Drawer className="si-drawer" width={560} title="Source Detail" open={open} onClose={onClose} destroyOnClose>
+    <PortalDrawer className="si-drawer" width={560} title="Source Detail" open={open} onClose={onClose} destroyOnClose>
       {source ? (
         <Space direction="vertical" size={16} className="full-width">
           <div className="si-drawer-hero">
@@ -1014,7 +998,7 @@ function SourceDetailDrawer({
           </Card>
         </Space>
       ) : null}
-    </Drawer>
+    </PortalDrawer>
   );
 }
 
@@ -1082,7 +1066,7 @@ function TopicDetailDrawer({
   const effectiveTopic = detail?.topic ?? topic?.name ?? "";
 
   return (
-    <Drawer className="si-drawer" width={560} title="Topic Detail" open={open} onClose={onClose} destroyOnClose>
+    <PortalDrawer className="si-drawer" width={560} title="Topic Detail" open={open} onClose={onClose} destroyOnClose>
       {loading ? <Skeleton active paragraph={{ rows: 8 }} /> : null}
       {error ? <Alert type="warning" showIcon message={error} /> : null}
       {!loading && !error && topic ? (
@@ -1118,7 +1102,7 @@ function TopicDetailDrawer({
           </Card>
         </Space>
       ) : null}
-    </Drawer>
+    </PortalDrawer>
   );
 }
 
@@ -2069,7 +2053,7 @@ function IssueDrawer({
   const data = detail ?? issue;
 
   return (
-    <Drawer className="si-drawer" width={560} open={open} onClose={onClose} title="Issue Drawer" destroyOnClose>
+    <PortalDrawer className="si-drawer" width={560} open={open} onClose={onClose} title="Issue Drawer" destroyOnClose>
       {data ? (
         <Space direction="vertical" size={16} className="full-width">
           <div className="si-drawer-hero">
@@ -2125,7 +2109,7 @@ function IssueDrawer({
           ) : null}
         </Space>
       ) : null}
-    </Drawer>
+    </PortalDrawer>
   );
 }
 
@@ -2408,7 +2392,7 @@ function IssueAnalyzedCommentsModal({
   page: number;
 }) {
   return (
-    <Modal
+    <PortalModal
       className="si-comment-cluster-modal"
       footer={null}
       open={open}
@@ -2459,7 +2443,7 @@ function IssueAnalyzedCommentsModal({
           ) : null}
         </>
       ) : null}
-    </Modal>
+    </PortalModal>
   );
 }
 
@@ -2611,8 +2595,14 @@ function IssueGeoMap({
         minZoom={4}
         scrollWheelZoom
         zoom={8}
+        attributionControl={false}
       >
-        <TileLayer attribution={LEAFLET_TILE_ATTRIBUTION} url={LEAFLET_TILE_URL} />
+        <TileLayer
+          attribution={LEAFLET_TILE_ATTRIBUTION}
+          maxZoom={LEAFLET_TILE_MAX_ZOOM}
+          subdomains={LEAFLET_TILE_SUBDOMAINS}
+          url={LEAFLET_TILE_URL}
+        />
         <IssueGeoFitBounds locations={locations} />
         {locations.map((location, index) => {
           const selected = location.name === selectedLocationName;
@@ -2838,7 +2828,7 @@ function ContentDrawer({
   }
 
   return (
-    <Drawer className="si-drawer" width={620} title="Content Drawer" open={Boolean(content)} onClose={onClose} destroyOnClose>
+    <PortalDrawer className="si-drawer" width={620} title="Content Drawer" open={Boolean(content)} onClose={onClose} destroyOnClose>
       {loading ? <Skeleton active paragraph={{ rows: 8 }} /> : null}
       {error ? <Alert type="warning" showIcon message={error} /> : null}
       {detail ? (
@@ -2899,7 +2889,7 @@ function ContentDrawer({
         onOpenMembers={openClusterMembers}
         onSelectCluster={openClusterDetail}
       />
-    </Drawer>
+    </PortalDrawer>
   );
 }
 
@@ -3263,7 +3253,7 @@ function CommentClusterDetailModal({
   onSelectCluster: (clusterLabel: number) => void;
 }) {
   return (
-    <Modal
+    <PortalModal
       className="si-comment-cluster-modal"
       footer={null}
       open={Boolean(group)}
@@ -3339,7 +3329,7 @@ function CommentClusterDetailModal({
           </section>
         </div>
       ) : null}
-    </Modal>
+    </PortalModal>
   );
 }
 
@@ -3835,7 +3825,7 @@ function RegionInsightDrawer({
   ]);
 
   return (
-    <Drawer className="si-drawer" width={500} title="Regional Insight" open={open} onClose={onClose} destroyOnClose>
+    <PortalDrawer className="si-drawer" width={500} title="Regional Insight" open={open} onClose={onClose} destroyOnClose>
       {region ? (
         <Space direction="vertical" size={16} className="full-width">
           <div className="si-drawer-hero">
@@ -3988,7 +3978,7 @@ function RegionInsightDrawer({
           ) : null}
         </Space>
       ) : null}
-    </Drawer>
+    </PortalDrawer>
   );
 }
 

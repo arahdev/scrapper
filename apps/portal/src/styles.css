@@ -1239,6 +1239,10 @@ button {
     display: none;
   }
 
+  .public-theme-button {
+    display: none;
+  }
+
   .public-menu-button {
     display: inline-grid;
   }
