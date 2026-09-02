@@ -120,6 +120,7 @@ export default function AnalyticsPortal({ activePath, currentUser, navigate, onL
       pageActions={
         (
           activePath === "/analytics" ||
+          activePath === "/analytics/issues" ||
           activePath === "/analytics/geographic" ||
           activePath === "/portal/conversations" ||
           activePath === "/analytics/conversations"
