@@ -181,6 +181,15 @@ class Settings(BaseSettings):
     portal_audit_history_request_threshold: int = 10
     portal_audit_max_history_range_days: int = 90
     portal_audit_retention_days: int = 30
+    portal_rate_limit_enabled: bool = True
+    portal_rate_limit_default_per_minute: int = 120
+    portal_rate_limit_comments_per_minute: int = 60
+    portal_rate_limit_audience_per_minute: int = 30
+    portal_rate_limit_geographic_summary_per_minute: int = 60
+    portal_rate_limit_geo_points_per_minute: int = 30
+    portal_rate_limit_wordcloud_per_minute: int = 20
+    portal_rate_limit_comment_analysis_per_minute: int = 10
+    portal_rate_limit_global_ip_per_minute: int = 1000
 
     model_config = SettingsConfigDict(
         env_file=".env",
@@ -342,6 +351,22 @@ class Settings(BaseSettings):
             raise ValueError("PORTAL_AUDIT_MAX_HISTORY_RANGE_DAYS minimal 1.")
         if self.portal_audit_retention_days < 1:
             raise ValueError("PORTAL_AUDIT_RETENTION_DAYS minimal 1.")
+        if self.portal_rate_limit_default_per_minute < 1:
+            raise ValueError("PORTAL_RATE_LIMIT_DEFAULT_PER_MINUTE minimal 1.")
+        if self.portal_rate_limit_comments_per_minute < 1:
+            raise ValueError("PORTAL_RATE_LIMIT_COMMENTS_PER_MINUTE minimal 1.")
+        if self.portal_rate_limit_audience_per_minute < 1:
+            raise ValueError("PORTAL_RATE_LIMIT_AUDIENCE_PER_MINUTE minimal 1.")
+        if self.portal_rate_limit_geographic_summary_per_minute < 1:
+            raise ValueError("PORTAL_RATE_LIMIT_GEOGRAPHIC_SUMMARY_PER_MINUTE minimal 1.")
+        if self.portal_rate_limit_geo_points_per_minute < 1:
+            raise ValueError("PORTAL_RATE_LIMIT_GEO_POINTS_PER_MINUTE minimal 1.")
+        if self.portal_rate_limit_wordcloud_per_minute < 1:
+            raise ValueError("PORTAL_RATE_LIMIT_WORDCLOUD_PER_MINUTE minimal 1.")
+        if self.portal_rate_limit_comment_analysis_per_minute < 1:
+            raise ValueError("PORTAL_RATE_LIMIT_COMMENT_ANALYSIS_PER_MINUTE minimal 1.")
+        if self.portal_rate_limit_global_ip_per_minute < 1:
+            raise ValueError("PORTAL_RATE_LIMIT_GLOBAL_IP_PER_MINUTE minimal 1.")
         if self.content_crawl_job_stale_after_hours < 1:
             raise ValueError("CONTENT_CRAWL_JOB_STALE_AFTER_HOURS minimal 1.")
         if not self.redis_key_prefix.strip():
