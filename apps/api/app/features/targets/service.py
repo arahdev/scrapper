@@ -67,6 +67,16 @@ def update_target_account(
     )
 
 
+def get_target_account_profile_picture_url(target_account_id: int, platform="instagram") -> str:
+    target = get_social_target_account(target_account_id, platform)
+    if target is None:
+        raise ValueError("Social target account not found")
+    profile_picture_url = (target.profile_picture_url or "").strip()
+    if not profile_picture_url:
+        raise ValueError("Gambar profile tidak ditemukan.")
+    return profile_picture_url
+
+
 def _to_int(value) -> int | None:
     if value is None:
         return None

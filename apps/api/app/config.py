@@ -49,6 +49,7 @@ class Settings(BaseSettings):
     minio_secure: bool = False
     media_download_timeout_seconds: float = 15.0
     media_download_max_retries: int = 2
+    media_proxy_max_bytes: int = 10 * 1024 * 1024
     media_image_max_dimension: int = 1600
     media_image_quality: int = 85
     pipeline_auto_interval_hours: int = 6
@@ -565,6 +566,8 @@ class Settings(BaseSettings):
             raise ValueError("MEDIA_DOWNLOAD_TIMEOUT_SECONDS harus lebih besar dari 0.")
         if self.media_download_max_retries < 0:
             raise ValueError("MEDIA_DOWNLOAD_MAX_RETRIES minimal 0.")
+        if self.media_proxy_max_bytes < 1:
+            raise ValueError("MEDIA_PROXY_MAX_BYTES minimal 1.")
         if self.media_image_max_dimension < 1:
             raise ValueError("MEDIA_IMAGE_MAX_DIMENSION minimal 1.")
         if not 1 <= self.media_image_quality <= 95:

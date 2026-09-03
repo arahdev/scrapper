@@ -175,6 +175,29 @@ def get_classified_social_content_detail(
     return _row_to_detail(row)
 
 
+def get_social_content_media_url(
+    *,
+    content_id: int,
+    platform: PlatformName,
+) -> str | None:
+    with db_connection() as connection:
+        with connection.cursor() as cursor:
+            cursor.execute(
+                """
+                select media_url
+                from social_contents
+                where platform = %s
+                  and id = %s
+                """,
+                (platform, content_id),
+            )
+            row = cursor.fetchone()
+
+    if row is None:
+        raise SocialContentNotFoundError("Konten tidak ditemukan.")
+    return _clean(row[0]) or None
+
+
 def list_content_comments(
     *,
     content_id: int,

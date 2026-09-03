@@ -2283,7 +2283,9 @@ function IssueDrawer({
 
           {loading ? <Skeleton active paragraph={{ rows: 8 }} /> : null}
           {error ? <Alert type="warning" showIcon message={error} /> : null}
-          {!loading && tab === "overview" ? <IssueOverviewTab detail={detail} issue={data} onOpenContent={onOpenContent} /> : null}
+          {!loading && tab === "overview" ? (
+            <IssueOverviewTab detail={detail} issue={data} onOpenContent={onOpenContent} platform={platform} />
+          ) : null}
           {!loading && tab === "audience" ? (
             <IssueAudienceTab
               audience={audience}
@@ -2301,6 +2303,7 @@ function IssueDrawer({
               issue={data}
               loading={geographicLoading}
               onOpenContent={onOpenContent}
+              platform={platform}
             />
           ) : null}
         </Space>
@@ -2313,10 +2316,12 @@ function IssueOverviewTab({
   detail,
   issue,
   onOpenContent,
+  platform,
 }: {
   detail: SocialIssueDetail | null;
   issue: SocialIssueListItem;
   onOpenContent: (content: SocialIssueContentItem) => void;
+  platform: PlatformName;
 }) {
   const contents = detail?.contents ?? [];
   const [evidencePage, setEvidencePage] = useState(1);
@@ -2362,7 +2367,7 @@ function IssueOverviewTab({
           locale={{ emptyText: <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="No content evidence available for this issue." /> }}
           renderItem={(content) => (
             <List.Item className="si-evidence-row" onClick={() => onOpenContent(content)}>
-              <EvidenceThumbnail content={content} />
+              <EvidenceThumbnail content={content} platform={platform} />
               <div>
                 <Typography.Text className="platform">{content.author_username || "Source account unavailable"}</Typography.Text>
                 <Typography.Paragraph ellipsis={{ rows: 2 }}>{content.caption || "No caption available."}</Typography.Paragraph>
@@ -2389,12 +2394,12 @@ function IssueOverviewTab({
   );
 }
 
-function EvidenceThumbnail({ content }: { content: SocialIssueContentItem }) {
+function EvidenceThumbnail({ content, platform }: { content: SocialIssueContentItem; platform: PlatformName }) {
   if (!content.media_url) {
     return <div className="si-thumb" />;
   }
 
-  const mediaUrl = contentMediaDisplayUrl(content.media_url);
+  const mediaUrl = contentMediaDisplayUrl(content.content_id, platform);
 
   return (
     <div className="si-thumb media">
@@ -2650,6 +2655,7 @@ function IssueGeographicTab({
   issue,
   loading,
   onOpenContent,
+  platform,
 }: {
   detail: SocialIssueDetail | null;
   error: string | null;
@@ -2657,6 +2663,7 @@ function IssueGeographicTab({
   issue: SocialIssueListItem;
   loading: boolean;
   onOpenContent: (content: SocialIssueContentItem) => void;
+  platform: PlatformName;
 }) {
   const [selectedLocationName, setSelectedLocationName] = useState<string | null>(null);
   const locations = geographic?.locations ?? [];
@@ -2752,7 +2759,7 @@ function IssueGeographicTab({
           locale={{ emptyText: <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="No related evidence is available." /> }}
           renderItem={(content) => (
             <List.Item className="si-evidence-row" onClick={() => onOpenContent(content)}>
-              <EvidenceThumbnail content={content} />
+              <EvidenceThumbnail content={content} platform={platform} />
               <div>
                 <Typography.Text className="platform">{content.author_username || "Source account unavailable"}</Typography.Text>
                 <Typography.Paragraph ellipsis={{ rows: 2 }}>{content.caption || "No caption available."}</Typography.Paragraph>
@@ -3839,7 +3846,7 @@ function ContentMediaPreview({ detail }: { detail: SocialContentManagementDetail
     return null;
   }
 
-  const mediaUrl = contentMediaDisplayUrl(detail.media_url);
+  const mediaUrl = contentMediaDisplayUrl(detail.id, detail.platform);
 
   return (
     <div className="si-content-media-preview">
@@ -4183,7 +4190,7 @@ function RegionContentThumbnail({ content }: { content: GeoContentsResponse["ite
     return <div className="si-thumb" />;
   }
 
-  const mediaUrl = contentMediaDisplayUrl(content.media_url);
+  const mediaUrl = contentMediaDisplayUrl(content.id, content.platform);
 
   return (
     <div className="si-thumb media">

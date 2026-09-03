@@ -19,6 +19,7 @@ from app.features.content_management.repository import (
     get_comment_clustering_source_snapshot,
     get_content_comment_analysis,
     get_content_comment_word_cloud,
+    get_social_content_media_url as get_social_content_media_url_from_repository,
     list_comment_clustering_candidates,
     list_content_comments,
     list_classified_social_contents,
@@ -67,6 +68,16 @@ def get_social_content_detail(content_id: int, filters: SocialContentManagementF
         platform=filters.platform,
     )
     return SocialContentManagementDetail(**_mask_content_author(result))
+
+
+def get_social_content_media_url(content_id: int, filters: SocialContentManagementFilters) -> str:
+    media_url = get_social_content_media_url_from_repository(
+        content_id=content_id,
+        platform=filters.platform,
+    )
+    if not media_url:
+        raise SocialContentNotFoundError("Media konten tidak ditemukan.")
+    return media_url
 
 
 def list_social_content_comments(

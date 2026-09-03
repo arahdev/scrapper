@@ -209,22 +209,17 @@ function detailValue(value: string | number | null | undefined) {
   return value === null || value === undefined || value === "" ? "-" : value;
 }
 
-function isRemoteUrl(value: string) {
-  return /^https?:\/\//i.test(value);
-}
-
-function contentMediaDisplayUrl(mediaUrl: string) {
-  if (isRemoteUrl(mediaUrl)) {
-    return mediaUrl;
-  }
-  return buildApiUrl(`/public/content-management/media?url=${encodeURIComponent(mediaUrl)}`);
+function contentMediaDisplayUrl(contentId: number, platform: PlatformName) {
+  return buildApiUrl(
+    `/public/content-management/media/${contentId}?platform=${encodeURIComponent(platform)}`,
+  );
 }
 
 function isVideoMedia(detail: SocialContentManagementDetail) {
   const mediaType = (detail.media_type || detail.content_type || "").toLowerCase();
   const mediaUrl = detail.media_url || "";
   const hasVideoExtension = /\.(mp4|webm|mov)(\?|$)/i.test(mediaUrl);
-  return hasVideoExtension || (isRemoteUrl(mediaUrl) && mediaType.includes("video"));
+  return hasVideoExtension || mediaType.includes("video");
 }
 
 export default function ContentManagementPage({
@@ -721,13 +716,13 @@ export default function ContentManagementPage({
                 {isVideoMedia(selectedDetail) ? (
                   <video
                     controls
-                    src={contentMediaDisplayUrl(selectedDetail.media_url)}
+                    src={contentMediaDisplayUrl(selectedDetail.id, selectedDetail.platform)}
                     style={{ width: "100%" }}
                   />
                 ) : (
                   <Image
                     width="100%"
-                    src={contentMediaDisplayUrl(selectedDetail.media_url)}
+                    src={contentMediaDisplayUrl(selectedDetail.id, selectedDetail.platform)}
                     alt={selectedDetail.caption || "Media preview"}
                   />
                 )}
@@ -902,10 +897,14 @@ export default function ContentManagementPage({
               <Descriptions.Item label="Media Type">
                 {detailValue(selectedDetail.media_type)}
               </Descriptions.Item>
-              <Descriptions.Item label="Media URL">
+              <Descriptions.Item label="Media">
                 {selectedDetail.media_url ? (
-                  <a href={contentMediaDisplayUrl(selectedDetail.media_url)} target="_blank" rel="noreferrer">
-                    {selectedDetail.media_url}
+                  <a
+                    href={contentMediaDisplayUrl(selectedDetail.id, selectedDetail.platform)}
+                    target="_blank"
+                    rel="noreferrer"
+                  >
+                    Buka media
                   </a>
                 ) : "-"}
               </Descriptions.Item>
