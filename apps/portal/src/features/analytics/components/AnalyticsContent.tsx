@@ -80,6 +80,7 @@ import type {
   GeoRegionLevel,
   HighEngagementContentItem,
   IssueQuickFilter,
+  PlatformName,
   PortalContentCommentResponse,
   PortalIssueAudienceResponse,
   PortalIssueCommentsResponse,
