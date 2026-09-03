@@ -323,10 +323,17 @@ def list_portal_contents(
 @router.get("/contents/high-engagement", response_model=ApiSuccessResponse[PortalHighEngagementContentsResponse])
 def get_portal_high_engagement_contents(
     platform: PlatformName = "instagram",
+    published_from: date | None = None,
+    published_to: date | None = None,
     page_size: int = Query(default=8, ge=1, le=50),
 ):
     return success_response(
-        service.get_high_engagement_contents(platform=platform, page_size=page_size),
+        service.get_high_engagement_contents(
+            platform=platform,
+            published_from=published_from,
+            published_to=published_to,
+            page_size=page_size,
+        ),
         message="Konten high-engagement portal berhasil diambil.",
     )
 
