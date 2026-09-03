@@ -80,6 +80,7 @@ import type {
   GeoRegionLevel,
   HighEngagementContentItem,
   IssueQuickFilter,
+  PlatformName,
   PortalContentCommentResponse,
   PortalIssueAudienceResponse,
   PortalIssueCommentsResponse,
@@ -283,7 +284,7 @@ function OverviewPage({
   portalData,
   query,
 }: {
-  onOpenContent: (content: HighEngagementContentItem) => void;
+  onOpenContent: (content: OpenableContent) => void;
   onOpenIssue: (issue: SocialIssueListItem, tab?: IssueDrawerTab) => void;
   onOpenRegion: (region: GeoRegionItem) => void;
   onViewConversations: () => void;
@@ -522,8 +523,10 @@ function OverviewPage({
       />
       <TopicDetailDrawer
         onClose={() => setSelectedTopic(null)}
+        onOpenContent={onOpenContent}
         onOpenIssue={onOpenIssue}
         open={Boolean(selectedTopic)}
+        platform={portalData.platform}
         query={query}
         topic={selectedTopic}
       />
@@ -1015,26 +1018,36 @@ function uniqueSourceIssues(contents: SocialContentManagementItem[]) {
 
 function TopicDetailDrawer({
   onClose,
+  onOpenContent,
   onOpenIssue,
   open,
+  platform,
   query,
   topic,
 }: {
   onClose: () => void;
+  onOpenContent: (content: SocialContentManagementItem) => void;
   onOpenIssue: (issue: SocialIssueListItem) => void;
   open: boolean;
+  platform: string;
   query: AnalyticsQuery;
   topic: TopicMetricItem | null;
 }) {
   const [detail, setDetail] = useState<PortalTopicDetailResponse | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [selectedSubtopic, setSelectedSubtopic] = useState<TopicMetricItem | null>(null);
+
+  useEffect(() => {
+    setSelectedSubtopic(null);
+  }, [topic?.name]);
 
   useEffect(() => {
     if (!open || !topic) {
       setDetail(null);
       setError(null);
       setLoading(false);
+      setSelectedSubtopic(null);
       return;
     }
 
@@ -1066,39 +1079,223 @@ function TopicDetailDrawer({
   const effectiveTopic = detail?.topic ?? topic?.name ?? "";
 
   return (
-    <PortalDrawer className="si-drawer" width={560} title="Topic Detail" open={open} onClose={onClose} destroyOnClose>
-      {loading ? <Skeleton active paragraph={{ rows: 8 }} /> : null}
-      {error ? <Alert type="warning" showIcon message={error} /> : null}
-      {!loading && !error && topic ? (
+    <>
+      <PortalDrawer className="si-drawer" width={560} title="Topic Detail" open={open} onClose={onClose} destroyOnClose>
+        {loading ? <Skeleton active paragraph={{ rows: 8 }} /> : null}
+        {error ? <Alert type="warning" showIcon message={error} /> : null}
+        {!loading && !error && topic ? (
+          <Space direction="vertical" size={16} className="full-width">
+            <div className="si-drawer-hero">
+              <Typography.Text className="platform">TOPIC</Typography.Text>
+              <Typography.Title level={2}>{effectiveTopic}</Typography.Title>
+              <Flex gap={10} wrap>
+                <MetricBlock label="Volume" value={formatCompact(detail?.count ?? topic.count)} />
+                <MetricBlock label="Previous" value={formatCompact(detail?.previous_count ?? topic.previous_count)} />
+              </Flex>
+              <GrowthPill value={detail?.growth_rate ?? topic.growth_rate} />
+            </div>
+
+            <Card className="si-subpanel" title="Top Subtopics">
+              {detail && !detail.available ? <Alert type="warning" showIcon message={detail.reason || "Topic data unavailable."} /> : null}
+              {detail?.subtopics.length ? (
+                <TopicRankedBars items={detail.subtopics} onSelect={setSelectedSubtopic} />
+              ) : (
+                <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="No subtopic data available." />
+              )}
+            </Card>
+
+            <Card className="si-subpanel" title="Related Issues">
+              <List
+                className="si-issue-list"
+                dataSource={detail?.issues ?? []}
+                locale={{ emptyText: <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="No related issues available." /> }}
+                renderItem={(issue, index) => (
+                  <TrendingIssueCard index={index + 1} issue={issue} onOpen={() => onOpenIssue(issue)} />
+                )}
+              />
+            </Card>
+          </Space>
+        ) : null}
+      </PortalDrawer>
+      <SubtopicContentDrawer
+        onClose={() => setSelectedSubtopic(null)}
+        onOpenContent={onOpenContent}
+        open={Boolean(selectedSubtopic)}
+        platform={platform}
+        query={query}
+        subtopic={selectedSubtopic}
+        topic={effectiveTopic}
+      />
+    </>
+  );
+}
+
+function SubtopicContentDrawer({
+  onClose,
+  onOpenContent,
+  open,
+  platform,
+  query,
+  subtopic,
+  topic,
+}: {
+  onClose: () => void;
+  onOpenContent: (content: SocialContentManagementItem) => void;
+  open: boolean;
+  platform: string;
+  query: AnalyticsQuery;
+  subtopic: TopicMetricItem | null;
+  topic: string;
+}) {
+  const [contents, setContents] = useState<SocialContentManagementItem[]>([]);
+  const [totalItems, setTotalItems] = useState(0);
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(10);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const dateWindow = useMemo(() => buildDateWindow(query), [query.dateRange]);
+
+  useEffect(() => {
+    setPage(1);
+  }, [dateWindow.dateFrom, dateWindow.dateTo, platform, query.entity, query.location, query.search, subtopic?.name, topic]);
+
+  useEffect(() => {
+    if (!open || !subtopic || !topic) {
+      setContents([]);
+      setTotalItems(0);
+      setError(null);
+      setLoading(false);
+      return;
+    }
+
+    let cancelled = false;
+    setLoading(true);
+    setError(null);
+
+    listManagedSocialContents({
+      keyword: query.search || null,
+      location: query.location || null,
+      main_entity: query.entity || null,
+      page,
+      page_size: pageSize,
+      platform,
+      primary_topic: topic,
+      published_from: dateWindow.dateFrom,
+      published_to: dateWindow.dateTo,
+      subtopic: subtopic.name,
+    })
+      .then((response) => {
+        if (!cancelled) {
+          setContents(response.items);
+          setTotalItems(response.total_items);
+        }
+      })
+      .catch((contentError) => {
+        if (!cancelled) {
+          setError(contentError instanceof Error ? contentError.message : "Konten subtopic gagal dimuat.");
+          setContents([]);
+          setTotalItems(0);
+        }
+      })
+      .finally(() => {
+        if (!cancelled) {
+          setLoading(false);
+        }
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    dateWindow.dateFrom,
+    dateWindow.dateTo,
+    open,
+    page,
+    pageSize,
+    platform,
+    query.entity,
+    query.location,
+    query.search,
+    subtopic,
+    topic,
+  ]);
+
+  const onPageChange = (nextPage: number, nextPageSize: number) => {
+    setPageSize(nextPageSize);
+    setPage(nextPageSize === pageSize ? nextPage : 1);
+  };
+
+  return (
+    <PortalDrawer
+      className="si-drawer"
+      width={600}
+      title="Subtopic Contents"
+      open={open}
+      onClose={onClose}
+      destroyOnClose
+    >
+      {subtopic ? (
         <Space direction="vertical" size={16} className="full-width">
           <div className="si-drawer-hero">
-            <Typography.Text className="platform">TOPIC</Typography.Text>
-            <Typography.Title level={2}>{effectiveTopic}</Typography.Title>
+            <Typography.Text className="platform">SUBTOPIC</Typography.Text>
+            <Typography.Title level={3}>{subtopic.name}</Typography.Title>
             <Flex gap={10} wrap>
-              <MetricBlock label="Volume" value={formatCompact(detail?.count ?? topic.count)} />
-              <MetricBlock label="Previous" value={formatCompact(detail?.previous_count ?? topic.previous_count)} />
+              <MetricBlock label="Topic" value={formatIssueTopicLabel(topic)} />
+              <MetricBlock label="Volume" value={formatCompact(subtopic.count)} />
+              <MetricBlock label="Previous" value={formatCompact(subtopic.previous_count)} />
             </Flex>
-            <GrowthPill value={detail?.growth_rate ?? topic.growth_rate} />
+            <GrowthPill value={subtopic.growth_rate} />
           </div>
 
-          <Card className="si-subpanel" title="Top Subtopics">
-            {detail && !detail.available ? <Alert type="warning" showIcon message={detail.reason || "Topic data unavailable."} /> : null}
-            {detail?.subtopics.length ? (
-              <TopicRankedBars items={detail.subtopics} />
-            ) : (
-              <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="No subtopic data available." />
-            )}
-          </Card>
+          <Flex className="si-subtopic-content-filters" gap={8} wrap>
+            <Tag color="blue">{dateRangeLabel(query.dateRange)}</Tag>
+            <Tag>{platform.toUpperCase()}</Tag>
+            {query.entity ? <Tag>Entity: {query.entity}</Tag> : null}
+            {query.location ? <Tag>Location: {query.location}</Tag> : null}
+            {query.search.trim() ? <Tag>Search: {query.search.trim()}</Tag> : null}
+          </Flex>
 
-          <Card className="si-subpanel" title="Related Issues">
+          {error ? <Alert type="warning" showIcon message={error} /> : null}
+
+          <Card className="si-subpanel" title={`Content List (${formatNumber(totalItems)})`}>
             <List
-              className="si-issue-list"
-              dataSource={detail?.issues ?? []}
-              locale={{ emptyText: <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="No related issues available." /> }}
-              renderItem={(issue, index) => (
-                <TrendingIssueCard index={index + 1} issue={issue} onOpen={() => onOpenIssue(issue)} />
+              className="si-subtopic-content-list si-source-content-list"
+              dataSource={loading ? [] : contents}
+              loading={loading}
+              locale={{ emptyText: <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="No content found for this subtopic." /> }}
+              renderItem={(content) => (
+                <List.Item className="si-source-content-item">
+                  <button className="si-source-content-row" type="button" onClick={() => onOpenContent(content)}>
+                    <span>
+                      <strong>{content.caption || "No caption available."}</strong>
+                      <small>
+                        {[
+                          formatSourceLabel(content.author_username || ""),
+                          content.location,
+                          content.issue_name,
+                          content.published_at ? formatDateTime(content.published_at) : null,
+                        ]
+                          .filter(Boolean)
+                          .join(" · ")}
+                      </small>
+                    </span>
+                    <ArrowRightOutlined />
+                  </button>
+                </List.Item>
               )}
             />
+            <Flex className="si-subtopic-content-pagination" justify="flex-end">
+              <Pagination
+                current={page}
+                disabled={loading}
+                onChange={onPageChange}
+                pageSize={pageSize}
+                pageSizeOptions={[10, 20, 50]}
+                showSizeChanger
+                size="small"
+                total={totalItems}
+              />
+            </Flex>
           </Card>
         </Space>
       ) : null}
@@ -2087,7 +2284,9 @@ function IssueDrawer({
 
           {loading ? <Skeleton active paragraph={{ rows: 8 }} /> : null}
           {error ? <Alert type="warning" showIcon message={error} /> : null}
-          {!loading && tab === "overview" ? <IssueOverviewTab detail={detail} issue={data} onOpenContent={onOpenContent} /> : null}
+          {!loading && tab === "overview" ? (
+            <IssueOverviewTab detail={detail} issue={data} onOpenContent={onOpenContent} platform={platform} />
+          ) : null}
           {!loading && tab === "audience" ? (
             <IssueAudienceTab
               audience={audience}
@@ -2105,6 +2304,7 @@ function IssueDrawer({
               issue={data}
               loading={geographicLoading}
               onOpenContent={onOpenContent}
+              platform={platform}
             />
           ) : null}
         </Space>
@@ -2117,10 +2317,12 @@ function IssueOverviewTab({
   detail,
   issue,
   onOpenContent,
+  platform,
 }: {
   detail: SocialIssueDetail | null;
   issue: SocialIssueListItem;
   onOpenContent: (content: SocialIssueContentItem) => void;
+  platform: PlatformName;
 }) {
   const contents = detail?.contents ?? [];
   const [evidencePage, setEvidencePage] = useState(1);
@@ -2166,7 +2368,7 @@ function IssueOverviewTab({
           locale={{ emptyText: <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="No content evidence available for this issue." /> }}
           renderItem={(content) => (
             <List.Item className="si-evidence-row" onClick={() => onOpenContent(content)}>
-              <EvidenceThumbnail content={content} />
+              <EvidenceThumbnail content={content} platform={platform} />
               <div>
                 <Typography.Text className="platform">{content.author_username || "Source account unavailable"}</Typography.Text>
                 <Typography.Paragraph ellipsis={{ rows: 2 }}>{content.caption || "No caption available."}</Typography.Paragraph>
@@ -2193,12 +2395,12 @@ function IssueOverviewTab({
   );
 }
 
-function EvidenceThumbnail({ content }: { content: SocialIssueContentItem }) {
+function EvidenceThumbnail({ content, platform }: { content: SocialIssueContentItem; platform: PlatformName }) {
   if (!content.media_url) {
     return <div className="si-thumb" />;
   }
 
-  const mediaUrl = contentMediaDisplayUrl(content.media_url);
+  const mediaUrl = contentMediaDisplayUrl(content.content_id, platform);
 
   return (
     <div className="si-thumb media">
@@ -2454,6 +2656,7 @@ function IssueGeographicTab({
   issue,
   loading,
   onOpenContent,
+  platform,
 }: {
   detail: SocialIssueDetail | null;
   error: string | null;
@@ -2461,6 +2664,7 @@ function IssueGeographicTab({
   issue: SocialIssueListItem;
   loading: boolean;
   onOpenContent: (content: SocialIssueContentItem) => void;
+  platform: PlatformName;
 }) {
   const [selectedLocationName, setSelectedLocationName] = useState<string | null>(null);
   const locations = geographic?.locations ?? [];
@@ -2556,7 +2760,7 @@ function IssueGeographicTab({
           locale={{ emptyText: <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="No related evidence is available." /> }}
           renderItem={(content) => (
             <List.Item className="si-evidence-row" onClick={() => onOpenContent(content)}>
-              <EvidenceThumbnail content={content} />
+              <EvidenceThumbnail content={content} platform={platform} />
               <div>
                 <Typography.Text className="platform">{content.author_username || "Source account unavailable"}</Typography.Text>
                 <Typography.Paragraph ellipsis={{ rows: 2 }}>{content.caption || "No caption available."}</Typography.Paragraph>
@@ -3643,7 +3847,7 @@ function ContentMediaPreview({ detail }: { detail: SocialContentManagementDetail
     return null;
   }
 
-  const mediaUrl = contentMediaDisplayUrl(detail.media_url);
+  const mediaUrl = contentMediaDisplayUrl(detail.id, detail.platform);
 
   return (
     <div className="si-content-media-preview">
@@ -3987,7 +4191,7 @@ function RegionContentThumbnail({ content }: { content: GeoContentsResponse["ite
     return <div className="si-thumb" />;
   }
 
-  const mediaUrl = contentMediaDisplayUrl(content.media_url);
+  const mediaUrl = contentMediaDisplayUrl(content.id, content.platform);
 
   return (
     <div className="si-thumb media">

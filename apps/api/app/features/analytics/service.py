@@ -1,35 +1,27 @@
 from __future__ import annotations
 
-from datetime import UTC, date, datetime, timedelta
 from typing import Any
 
-from fastapi import HTTPException, status
-
+from app.config import settings
 from app.features.analytics import engagement_service, repository
 from app.features.analytics.schemas import AnalyticsFilters, AnalyticsQuery
+from app.features.shared.date_policy import resolve_effective_date_range
 
-DEFAULT_RANGE_DAYS = 7
-MAX_RANGE_DAYS = 90
-MAX_PAGE_SIZE = 100
+DEFAULT_RANGE_DAYS = settings.portal_default_date_range_days
+MAX_RANGE_DAYS = settings.portal_max_date_range_days
+MAX_PAGE_SIZE = settings.portal_max_page_size
 
 
 def resolve_filters(query: AnalyticsQuery) -> AnalyticsFilters:
-    today = datetime.now(UTC).date()
-    date_to = query.date_to or today
-    date_from = query.date_from or (date_to - timedelta(days=DEFAULT_RANGE_DAYS - 1))
-    if date_from > date_to:
-        raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-            detail="date_from tidak boleh lebih besar dari date_to.",
-        )
-    if (date_to - date_from).days + 1 > MAX_RANGE_DAYS:
-        raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-            detail=f"Rentang tanggal maksimum {MAX_RANGE_DAYS} hari.",
-        )
+    effective_range = resolve_effective_date_range(
+        date_from=query.date_from,
+        date_to=query.date_to,
+        default_days=DEFAULT_RANGE_DAYS,
+        max_days=MAX_RANGE_DAYS,
+    )
     return repository.build_filters(
-        date_from=date_from,
-        date_to=date_to,
+        date_from=effective_range.date_from,
+        date_to=effective_range.date_to,
         platform=query.platform,
         topic=query.topic,
         entity=query.entity,

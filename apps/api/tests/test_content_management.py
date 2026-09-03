@@ -1,12 +1,28 @@
+import os
 import unittest
 from unittest.mock import MagicMock, patch
 
+os.environ.setdefault("AUTH_JWT_SECRET", "test-suite-secret-0123456789abcdef")
+os.environ.setdefault("TOTP_ENCRYPTION_KEY", "test-suite-totp-encryption-key-0123456789abcdef")
+os.environ.setdefault("API_CORS_ALLOWED_ORIGINS", "http://localhost:5173")
+
+from fastapi.responses import Response
+
+from app.features.content_management import media_proxy
 from app.features.content_management.comment_clustering import (
     CommentClusteringError,
     build_comment_cluster_result,
 )
+from app.features.content_management.media_proxy import MediaProxyError, fetch_remote_content_media
 from app.features.content_management.comment_word_cloud import build_comment_word_cloud, build_comment_word_cloud_svg
-from app.features.content_management.repository import get_content_comment_analysis
+from app.features.content_management.router import proxy_content_media, public_router
+from app.features.content_management.repository import (
+    get_cached_comment_cluster_result,
+    get_content_comment_analysis,
+    get_content_comment_word_cloud,
+    get_social_content_media_url as get_social_content_media_url_from_repository,
+    list_comment_clustering_candidates,
+)
 from app.features.content_management.schemas import SocialContentManagementFilters
 from app.features.content_management.service import (
     _comment_cluster_result_for_analysis,
@@ -63,6 +79,36 @@ class FakeWordCloud:
         return f'<svg width="{self.kwargs["width"]}" height="{self.kwargs["height"]}"><text>hutan</text></svg>'
 
 
+class FakeRemoteResponse:
+    def __init__(
+        self,
+        *,
+        body: bytes = b"ok",
+        content_type: str = "image/jpeg",
+        status: int = 200,
+        headers: dict[str, str] | None = None,
+    ) -> None:
+        self._body = body
+        self._offset = 0
+        self.status = status
+        self.headers = {"Content-Type": content_type, **(headers or {})}
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, exc_type, exc, tb) -> None:
+        return None
+
+    def read(self, size: int = -1) -> bytes:
+        if self._offset >= len(self._body):
+            return b""
+        if size is None or size < 0:
+            size = len(self._body) - self._offset
+        chunk = self._body[self._offset : self._offset + size]
+        self._offset += len(chunk)
+        return chunk
+
+
 def _candidate(comment_id: int, embedding) -> dict:
     return {
         "comment_id": comment_id,
@@ -73,6 +119,137 @@ def _candidate(comment_id: int, embedding) -> dict:
         "emotion": "JOY",
         "embedding": embedding,
     }
+
+
+class ContentManagementMediaProxyTests(unittest.TestCase):
+    @patch("app.features.content_management.repository.db_connection")
+    def test_media_url_lookup_trims_database_value(self, db_connection) -> None:
+        connection = MagicMock()
+        cursor = MagicMock()
+        db_connection.return_value.__enter__.return_value = connection
+        connection.cursor.return_value.__enter__.return_value = cursor
+        cursor.fetchone.return_value = ("  https://cdn.example.test/media.jpg  ",)
+
+        result = get_social_content_media_url_from_repository(content_id=42, platform="instagram")
+
+        self.assertEqual(result, "https://cdn.example.test/media.jpg")
+
+    def test_media_route_uses_content_id_lookup(self) -> None:
+        with (
+            patch(
+                "app.features.content_management.router.get_social_content_media_url",
+                return_value="social_contents/instagram/1/abc.jpg",
+            ) as get_media_url,
+            patch(
+                "app.features.content_management.router.fetch_content_media",
+                return_value=Response(content=b"image", media_type="image/jpeg"),
+            ) as fetch_media,
+        ):
+            response = proxy_content_media(42, platform="instagram")
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.body, b"image")
+        self.assertEqual(get_media_url.call_args.args[0], 42)
+        self.assertEqual(get_media_url.call_args.args[1].platform, "instagram")
+        fetch_media.assert_called_once_with("social_contents/instagram/1/abc.jpg")
+
+    def test_legacy_media_query_url_route_is_removed(self) -> None:
+        get_paths = {
+            getattr(route, "path", "")
+            for route in public_router.routes
+            if "GET" in getattr(route, "methods", set())
+        }
+
+        self.assertNotIn("/public/content-management/media", get_paths)
+        self.assertIn("/public/content-management/media/{content_id}", get_paths)
+
+    def test_rejects_localhost_after_dns_resolution(self) -> None:
+        with patch(
+            "app.features.content_management.media_proxy.socket.getaddrinfo",
+            return_value=[(2, 1, 6, "", ("127.0.0.1", 80))],
+        ):
+            with self.assertRaises(MediaProxyError) as context:
+                fetch_remote_content_media("http://localhost/media.jpg")
+
+        self.assertEqual(context.exception.status_code, 400)
+
+    def test_rejects_private_ip_literal(self) -> None:
+        with self.assertRaises(MediaProxyError) as context:
+            fetch_remote_content_media("http://10.1.2.3/media.jpg")
+
+        self.assertEqual(context.exception.status_code, 400)
+
+    def test_rejects_metadata_ip_literal(self) -> None:
+        with self.assertRaises(MediaProxyError) as context:
+            fetch_remote_content_media("http://169.254.169.254/latest/meta-data")
+
+        self.assertEqual(context.exception.status_code, 400)
+
+    def test_rejects_dns_resolution_to_private_ip(self) -> None:
+        with patch(
+            "app.features.content_management.media_proxy.socket.getaddrinfo",
+            return_value=[(2, 1, 6, "", ("192.168.1.50", 80))],
+        ):
+            with self.assertRaises(MediaProxyError) as context:
+                fetch_remote_content_media("http://cdn.example.test/media.jpg")
+
+        self.assertEqual(context.exception.status_code, 400)
+
+    def test_revalidates_redirect_target_and_rejects_private_ip(self) -> None:
+        with (
+            patch(
+                "app.features.content_management.media_proxy.socket.getaddrinfo",
+                return_value=[(2, 1, 6, "", ("93.184.216.34", 80))],
+            ),
+            patch(
+                "app.features.content_management.media_proxy._open_url",
+                return_value=FakeRemoteResponse(
+                    status=302,
+                    headers={"Location": "http://192.168.1.25/private.jpg"},
+                ),
+            ) as open_url,
+        ):
+            with self.assertRaises(MediaProxyError) as context:
+                fetch_remote_content_media("http://cdn.example.test/media.jpg")
+
+        self.assertEqual(context.exception.status_code, 400)
+        self.assertEqual(open_url.call_count, 1)
+
+    def test_rejects_unsupported_content_type(self) -> None:
+        with (
+            patch(
+                "app.features.content_management.media_proxy.socket.getaddrinfo",
+                return_value=[(2, 1, 6, "", ("93.184.216.34", 80))],
+            ),
+            patch(
+                "app.features.content_management.media_proxy._open_url",
+                return_value=FakeRemoteResponse(content_type="application/json"),
+            ),
+        ):
+            with self.assertRaises(MediaProxyError) as context:
+                fetch_remote_content_media("http://cdn.example.test/media.json")
+
+        self.assertEqual(context.exception.status_code, 415)
+
+    def test_rejects_media_larger_than_limit(self) -> None:
+        with (
+            patch.object(media_proxy.settings, "media_proxy_max_bytes", 3),
+            patch(
+                "app.features.content_management.media_proxy.socket.getaddrinfo",
+                return_value=[(2, 1, 6, "", ("93.184.216.34", 80))],
+            ),
+            patch(
+                "app.features.content_management.media_proxy._open_url",
+                return_value=FakeRemoteResponse(
+                    body=b"abcd",
+                    headers={"Content-Length": "4"},
+                ),
+            ),
+        ):
+            with self.assertRaises(MediaProxyError) as context:
+                fetch_remote_content_media("http://cdn.example.test/media.jpg")
+
+        self.assertEqual(context.exception.status_code, 413)
 
 
 class ContentManagementUsernamePrivacyTests(unittest.TestCase):
@@ -178,6 +355,9 @@ class ContentManagementCommentAnalysisRepositoryTests(unittest.TestCase):
         result = get_content_comment_analysis(content_id=42, platform="instagram")
 
         self.assertEqual(cursor.execute.call_count, 5)
+        word_cloud_sql, word_cloud_params = cursor.execute.call_args_list[-1].args
+        self.assertIn("limit %s", word_cloud_sql)
+        self.assertEqual(word_cloud_params, (42, "instagram", 1000))
         self.assertEqual(result["total_comments"], 10)
         self.assertEqual(result["analyzed_comments"], 8)
         self.assertEqual(
@@ -202,6 +382,63 @@ class ContentManagementCommentAnalysisRepositoryTests(unittest.TestCase):
         )
         self.assertEqual(result["clusters"], [])
         self.assertTrue(result["comment_embeddings_available"])
+
+    @patch("app.features.content_management.repository.db_connection")
+    def test_get_content_comment_word_cloud_limits_source_rows(self, db_connection) -> None:
+        connection = MagicMock()
+        cursor = MagicMock()
+        db_connection.return_value.__enter__.return_value = connection
+        connection.cursor.return_value.__enter__.return_value = cursor
+        cursor.fetchall.return_value = [("Hutan sawit",)]
+
+        result = get_content_comment_word_cloud(
+            content_id=42,
+            platform="instagram",
+            limit=10,
+            source_limit=123,
+        )
+
+        sql, params = cursor.execute.call_args.args
+        self.assertIn("limit %s", sql)
+        self.assertEqual(params, (42, "instagram", 123))
+        self.assertEqual(result, [{"word": "hutan", "count": 1}, {"word": "sawit", "count": 1}])
+
+    @patch("app.features.content_management.repository.db_connection")
+    def test_list_comment_clustering_candidates_limits_source_rows(self, db_connection) -> None:
+        connection = MagicMock()
+        cursor = MagicMock()
+        db_connection.return_value.__enter__.return_value = connection
+        connection.cursor.return_value.__enter__.return_value = cursor
+        cursor.fetchall.return_value = []
+
+        result = list_comment_clustering_candidates(content_id=42, platform="instagram", limit=321)
+
+        sql, params = cursor.execute.call_args.args
+        self.assertIn("limit %s", sql)
+        self.assertEqual(params, (42, "instagram", 321))
+        self.assertEqual(result, [])
+
+    @patch("app.features.content_management.repository.db_connection")
+    def test_get_cached_comment_cluster_result_limits_cached_points(self, db_connection) -> None:
+        connection = MagicMock()
+        cursor = MagicMock()
+        db_connection.return_value.__enter__.return_value = connection
+        connection.cursor.return_value.__enter__.return_value = cursor
+        cursor.fetchone.return_value = (9, 1, 2, 0, 2, 3, [])
+        cursor.fetchall.return_value = []
+
+        result = get_cached_comment_cluster_result(
+            content_id=42,
+            platform="instagram",
+            clustering_version="comment-clustering-v1",
+            source_signature="sig",
+            point_limit=456,
+        )
+
+        point_sql, point_params = cursor.execute.call_args_list[-1].args
+        self.assertIn("limit %s", point_sql)
+        self.assertEqual(point_params, (9, 456))
+        self.assertEqual(result["clusters"], [])
 
     def test_build_comment_word_cloud_removes_social_noise_and_limits_results(self) -> None:
         result = build_comment_word_cloud(

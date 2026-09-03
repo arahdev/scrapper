@@ -49,6 +49,7 @@ class Settings(BaseSettings):
     minio_secure: bool = False
     media_download_timeout_seconds: float = 15.0
     media_download_max_retries: int = 2
+    media_proxy_max_bytes: int = 10 * 1024 * 1024
     media_image_max_dimension: int = 1600
     media_image_quality: int = 85
     pipeline_auto_interval_hours: int = 6
@@ -171,6 +172,33 @@ class Settings(BaseSettings):
     comment_emotion_neutral_threshold: float = 0.60
     comment_embedding_model: str = "intfloat/multilingual-e5-small"
     comment_embedding_version: str = "comment-embedding-v1"
+    portal_audit_enabled: bool = True
+    portal_audit_pagination_threshold: int = 50
+    portal_audit_window_minutes: int = 10
+    portal_audit_resource_enumeration_threshold: int = 50
+    portal_audit_expensive_request_threshold: int = 20
+    portal_audit_expensive_distinct_resource_threshold: int = 15
+    portal_audit_history_threshold_ratio: float = 0.9
+    portal_audit_history_request_threshold: int = 10
+    portal_audit_max_history_range_days: int = 90
+    portal_audit_retention_days: int = 30
+    portal_rate_limit_enabled: bool = True
+    portal_rate_limit_default_per_minute: int = 120
+    portal_rate_limit_comments_per_minute: int = 60
+    portal_rate_limit_audience_per_minute: int = 30
+    portal_rate_limit_geographic_summary_per_minute: int = 60
+    portal_rate_limit_geo_points_per_minute: int = 30
+    portal_rate_limit_wordcloud_per_minute: int = 20
+    portal_rate_limit_comment_analysis_per_minute: int = 10
+    portal_rate_limit_global_ip_per_minute: int = 1000
+    portal_max_page_size: int = 100
+    portal_max_limit: int = 100
+    portal_default_date_range_days: int = 7
+    portal_max_date_range_days: int = 90
+    portal_max_geographic_points: int = 2000
+    portal_max_comments_per_page: int = 100
+    portal_max_comment_analysis_items: int = 1000
+    portal_max_offset: int = 10000
 
     model_config = SettingsConfigDict(
         env_file=".env",
@@ -314,6 +342,58 @@ class Settings(BaseSettings):
             raise ValueError("COMMENT_EMBEDDING_MODEL wajib diisi.")
         if not self.comment_embedding_version.strip():
             raise ValueError("COMMENT_EMBEDDING_VERSION wajib diisi.")
+        if self.portal_audit_pagination_threshold < 1:
+            raise ValueError("PORTAL_AUDIT_PAGINATION_THRESHOLD minimal 1.")
+        if self.portal_audit_window_minutes < 1:
+            raise ValueError("PORTAL_AUDIT_WINDOW_MINUTES minimal 1.")
+        if self.portal_audit_resource_enumeration_threshold < 1:
+            raise ValueError("PORTAL_AUDIT_RESOURCE_ENUMERATION_THRESHOLD minimal 1.")
+        if self.portal_audit_expensive_request_threshold < 1:
+            raise ValueError("PORTAL_AUDIT_EXPENSIVE_REQUEST_THRESHOLD minimal 1.")
+        if self.portal_audit_expensive_distinct_resource_threshold < 1:
+            raise ValueError("PORTAL_AUDIT_EXPENSIVE_DISTINCT_RESOURCE_THRESHOLD minimal 1.")
+        if not 0 < self.portal_audit_history_threshold_ratio <= 1:
+            raise ValueError("PORTAL_AUDIT_HISTORY_THRESHOLD_RATIO harus berada di rentang 0 sampai 1.")
+        if self.portal_audit_history_request_threshold < 1:
+            raise ValueError("PORTAL_AUDIT_HISTORY_REQUEST_THRESHOLD minimal 1.")
+        if self.portal_audit_max_history_range_days < 1:
+            raise ValueError("PORTAL_AUDIT_MAX_HISTORY_RANGE_DAYS minimal 1.")
+        if self.portal_audit_retention_days < 1:
+            raise ValueError("PORTAL_AUDIT_RETENTION_DAYS minimal 1.")
+        if self.portal_rate_limit_default_per_minute < 1:
+            raise ValueError("PORTAL_RATE_LIMIT_DEFAULT_PER_MINUTE minimal 1.")
+        if self.portal_rate_limit_comments_per_minute < 1:
+            raise ValueError("PORTAL_RATE_LIMIT_COMMENTS_PER_MINUTE minimal 1.")
+        if self.portal_rate_limit_audience_per_minute < 1:
+            raise ValueError("PORTAL_RATE_LIMIT_AUDIENCE_PER_MINUTE minimal 1.")
+        if self.portal_rate_limit_geographic_summary_per_minute < 1:
+            raise ValueError("PORTAL_RATE_LIMIT_GEOGRAPHIC_SUMMARY_PER_MINUTE minimal 1.")
+        if self.portal_rate_limit_geo_points_per_minute < 1:
+            raise ValueError("PORTAL_RATE_LIMIT_GEO_POINTS_PER_MINUTE minimal 1.")
+        if self.portal_rate_limit_wordcloud_per_minute < 1:
+            raise ValueError("PORTAL_RATE_LIMIT_WORDCLOUD_PER_MINUTE minimal 1.")
+        if self.portal_rate_limit_comment_analysis_per_minute < 1:
+            raise ValueError("PORTAL_RATE_LIMIT_COMMENT_ANALYSIS_PER_MINUTE minimal 1.")
+        if self.portal_rate_limit_global_ip_per_minute < 1:
+            raise ValueError("PORTAL_RATE_LIMIT_GLOBAL_IP_PER_MINUTE minimal 1.")
+        if self.portal_max_page_size < 1:
+            raise ValueError("PORTAL_MAX_PAGE_SIZE minimal 1.")
+        if self.portal_max_limit < 1:
+            raise ValueError("PORTAL_MAX_LIMIT minimal 1.")
+        if self.portal_default_date_range_days < 1:
+            raise ValueError("PORTAL_DEFAULT_DATE_RANGE_DAYS minimal 1.")
+        if self.portal_max_date_range_days < 1:
+            raise ValueError("PORTAL_MAX_DATE_RANGE_DAYS minimal 1.")
+        if self.portal_default_date_range_days > self.portal_max_date_range_days:
+            raise ValueError("PORTAL_DEFAULT_DATE_RANGE_DAYS tidak boleh lebih besar dari PORTAL_MAX_DATE_RANGE_DAYS.")
+        if self.portal_max_geographic_points < 1:
+            raise ValueError("PORTAL_MAX_GEOGRAPHIC_POINTS minimal 1.")
+        if self.portal_max_comments_per_page < 1:
+            raise ValueError("PORTAL_MAX_COMMENTS_PER_PAGE minimal 1.")
+        if self.portal_max_comment_analysis_items < 1:
+            raise ValueError("PORTAL_MAX_COMMENT_ANALYSIS_ITEMS minimal 1.")
+        if self.portal_max_offset < 0:
+            raise ValueError("PORTAL_MAX_OFFSET minimal 0.")
         if self.content_crawl_job_stale_after_hours < 1:
             raise ValueError("CONTENT_CRAWL_JOB_STALE_AFTER_HOURS minimal 1.")
         if not self.redis_key_prefix.strip():
@@ -486,6 +566,8 @@ class Settings(BaseSettings):
             raise ValueError("MEDIA_DOWNLOAD_TIMEOUT_SECONDS harus lebih besar dari 0.")
         if self.media_download_max_retries < 0:
             raise ValueError("MEDIA_DOWNLOAD_MAX_RETRIES minimal 0.")
+        if self.media_proxy_max_bytes < 1:
+            raise ValueError("MEDIA_PROXY_MAX_BYTES minimal 1.")
         if self.media_image_max_dimension < 1:
             raise ValueError("MEDIA_IMAGE_MAX_DIMENSION minimal 1.")
         if not 1 <= self.media_image_quality <= 95:

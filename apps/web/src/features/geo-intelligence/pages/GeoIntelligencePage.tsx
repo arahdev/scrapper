@@ -174,15 +174,10 @@ function compactCaption(value: string | null | undefined) {
   return text.length > 150 ? `${text.slice(0, 147)}...` : text;
 }
 
-function isRemoteUrl(value: string) {
-  return /^https?:\/\//i.test(value);
-}
-
-function contentMediaDisplayUrl(mediaUrl: string) {
-  if (isRemoteUrl(mediaUrl)) {
-    return mediaUrl;
-  }
-  return buildApiUrl(`/public/content-management/media?url=${encodeURIComponent(mediaUrl)}`);
+function contentMediaDisplayUrl(contentId: number, platform: PlatformName) {
+  return buildApiUrl(
+    `/public/content-management/media/${contentId}?platform=${encodeURIComponent(platform)}`,
+  );
 }
 
 function geoQualityRate(value: number | null | undefined, total: number | null | undefined) {
@@ -870,7 +865,7 @@ export default function GeoIntelligencePage({
                           <Avatar
                             shape="square"
                             size={72}
-                            src={item.media_url ? contentMediaDisplayUrl(item.media_url) : undefined}
+                            src={item.media_url ? contentMediaDisplayUrl(item.id, item.platform) : undefined}
                             icon={<FileTextOutlined />}
                           />
                         }

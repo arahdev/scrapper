@@ -35,6 +35,7 @@ STANDARD_ERROR_RESPONSES = {
     403: {"model": ApiErrorResponse, "description": "Forbidden"},
     404: {"model": ApiErrorResponse, "description": "Not Found"},
     409: {"model": ApiErrorResponse, "description": "Conflict"},
+    429: {"model": ApiErrorResponse, "description": "Too Many Requests"},
     422: {"model": ApiErrorResponse, "description": "Validation Error"},
     500: {"model": ApiErrorResponse, "description": "Internal Server Error"},
     502: {"model": ApiErrorResponse, "description": "Bad Gateway"},

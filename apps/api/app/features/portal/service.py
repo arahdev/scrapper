@@ -50,6 +50,7 @@ from app.features.portal.schemas import (
     PortalTopicDetailResponse,
     PortalTopicListResponse,
 )
+from app.features.shared.date_policy import EffectiveDateRange, resolve_effective_date_range
 from app.features.shared.privacy import mask_username, mask_username_fields
 
 NO_GEO_GROWTH_REASON = "Belum ada data wilayah pada periode pembanding yang dipilih."
@@ -57,7 +58,8 @@ NO_ISSUE_GROWTH_REASON = "Growth historis issue tersedia melalui endpoint growth
 
 
 def get_overview(query: PortalQuery) -> PortalOverviewResponse:
-    analytics_query = _analytics_query(query)
+    effective_query, effective_range = _query_with_effective_dates(query)
+    analytics_query = _analytics_query(effective_query)
     analytics_filters = analytics_service.resolve_filters(analytics_query)
     analytics = analytics_service.get_overview(analytics_query)
     platform = _selected_platform(query.platform, _filter_value(analytics.get("filters"), "platform"))
@@ -65,15 +67,19 @@ def get_overview(query: PortalQuery) -> PortalOverviewResponse:
         platform=platform,
         assignment_version=settings.issue_detection_assignment_version,
         limit=60,
+        date_from=effective_range.date_from,
+        date_to=effective_range.date_to,
     )
     trending_rows = issue_service.list_issue_summaries(
         platform=platform,
         assignment_version=settings.issue_detection_assignment_version,
         limit=4,
+        date_from=effective_range.date_from,
+        date_to=effective_range.date_to,
     )
     issues = [_issue_payload(row) for row in issue_rows]
-    geo_summary = get_geo_summary(query)
-    geo_regions = list_geo_regions(query, level="province", limit=60).items
+    geo_summary = get_geo_summary(effective_query)
+    geo_regions = list_geo_regions(effective_query, level="province", limit=60).items
     comment_stats = comment_enrichment_service.get_comment_enrichment_statistics(platform)
     high_engagement = _high_engagement_payload(
         engagement_analytics_service.get_top_contents(
@@ -367,11 +373,17 @@ def list_contents(
     keyword: str | None = None,
     author_username: str | None = None,
 ) -> PortalContentListResponse:
+    effective_range = resolve_effective_date_range(
+        date_from=published_from,
+        date_to=published_to,
+        default_days=settings.portal_default_date_range_days,
+        max_days=settings.portal_max_date_range_days,
+    )
     response = content_management_service.list_social_contents(
         SocialContentManagementFilters(
             platform=platform,
-            published_from=published_from,
-            published_to=published_to,
+            published_from=effective_range.date_from,
+            published_to=effective_range.date_to,
             should_enrich=should_enrich,
             skip_reason=skip_reason,
             primary_topic=primary_topic,
@@ -450,10 +462,28 @@ def get_content_comment_word_cloud_svg(*, content_id: int, platform: str = "inst
 def get_high_engagement_contents(
     *,
     platform: str = "instagram",
+    published_from: Any = None,
+    published_to: Any = None,
     page_size: int = 8,
 ) -> PortalHighEngagementContentsResponse:
+    effective_range = resolve_effective_date_range(
+        date_from=published_from,
+        date_to=published_to,
+        default_days=settings.portal_default_date_range_days,
+        max_days=settings.portal_max_date_range_days,
+    )
     return _high_engagement_payload(
-        engagement_analytics_service.get_high_engagement_contents(platform=platform, limit=page_size)
+        engagement_analytics_service.get_top_contents(
+            filters=analytics_service.resolve_filters(
+                AnalyticsQuery(
+                    date_from=effective_range.date_from,
+                    date_to=effective_range.date_to,
+                    platform=platform,
+                )
+            ),
+            limit=page_size,
+            sort="engagement",
+        )
     )
 
 
@@ -581,25 +611,45 @@ def _analytics_query(query: PortalQuery) -> AnalyticsQuery:
     )
 
 
+def _query_with_effective_dates(query: PortalQuery) -> tuple[PortalQuery, EffectiveDateRange]:
+    effective_range = resolve_effective_date_range(
+        date_from=query.date_from,
+        date_to=query.date_to,
+        default_days=settings.portal_default_date_range_days,
+        max_days=settings.portal_max_date_range_days,
+    )
+    return (
+        query.model_copy(
+            update={
+                "date_from": effective_range.date_from,
+                "date_to": effective_range.date_to,
+            }
+        ),
+        effective_range,
+    )
+
+
 def _geo_filters(query: PortalQuery):
+    effective_query, _ = _query_with_effective_dates(query)
     return geo_service.build_filters(
-        start_date=query.date_from,
-        end_date=query.date_to,
-        platform=query.platform,
-        primary_topic=query.topic,
+        start_date=effective_query.date_from,
+        end_date=effective_query.date_to,
+        platform=effective_query.platform,
+        primary_topic=effective_query.topic,
         subtopic=None,
-        issue_id=query.issue_id,
+        issue_id=effective_query.issue_id,
     )
 
 
 def _geo_analytics_filters(query: PortalQuery):
+    effective_query, _ = _query_with_effective_dates(query)
     return geo_analytics_service.build_filters(
-        start_date=query.date_from,
-        end_date=query.date_to,
-        platform=query.platform,
-        primary_topic=query.topic,
+        start_date=effective_query.date_from,
+        end_date=effective_query.date_to,
+        platform=effective_query.platform,
+        primary_topic=effective_query.topic,
         subtopic=None,
-        issue_id=query.issue_id,
+        issue_id=effective_query.issue_id,
     )
 
 

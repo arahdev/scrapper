@@ -15,15 +15,10 @@ function appendQueryParam(params: URLSearchParams, key: string, value: unknown) 
   params.set(key, String(value));
 }
 
-function isRemoteUrl(value: string) {
-  return /^https?:\/\//i.test(value);
-}
-
-export function contentMediaDisplayUrl(mediaUrl: string) {
-  if (isRemoteUrl(mediaUrl)) {
-    return mediaUrl;
-  }
-  return buildApiUrl(`/public/content-management/media?url=${encodeURIComponent(mediaUrl)}`);
+export function contentMediaDisplayUrl(contentId: number, platform: PlatformName) {
+  return buildApiUrl(
+    `/public/content-management/media/${contentId}?platform=${encodeURIComponent(platform)}`,
+  );
 }
 
 export function listManagedSocialContents(filters: SocialContentManagementFilters) {

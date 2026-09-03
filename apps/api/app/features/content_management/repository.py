@@ -175,6 +175,30 @@ def get_classified_social_content_detail(
     return _row_to_detail(row)
 
 
+def get_social_content_media_url(
+    *,
+    content_id: int,
+    platform: PlatformName,
+) -> str | None:
+    with db_connection() as connection:
+        with connection.cursor() as cursor:
+            cursor.execute(
+                """
+                select media_url
+                from social_contents
+                where platform = %s
+                  and id = %s
+                """,
+                (platform, content_id),
+            )
+            row = cursor.fetchone()
+
+    if row is None:
+        raise SocialContentNotFoundError("Konten tidak ditemukan.")
+    media_url = str(row[0] or "").strip()
+    return media_url or None
+
+
 def list_content_comments(
     *,
     content_id: int,
@@ -265,6 +289,7 @@ def get_content_comment_analysis(
     *,
     content_id: int,
     platform: PlatformName,
+    word_cloud_source_limit: int = 1000,
 ) -> dict[str, Any]:
     with db_connection() as connection:
         with connection.cursor() as cursor:
@@ -396,8 +421,10 @@ def get_content_comment_analysis(
                   and sc.platform = %s
                   and sc.comment_text is not null
                   and btrim(sc.comment_text) <> ''
+                order by sc.id desc
+                limit %s
                 """,
-                (content_id, platform),
+                (content_id, platform, word_cloud_source_limit),
             )
             word_cloud_rows = cursor.fetchall()
 
@@ -416,7 +443,13 @@ def get_content_comment_analysis(
     }
 
 
-def get_content_comment_word_cloud(*, content_id: int, platform: PlatformName, limit: int = 40) -> list[dict[str, int]]:
+def get_content_comment_word_cloud(
+    *,
+    content_id: int,
+    platform: PlatformName,
+    limit: int = 40,
+    source_limit: int = 1000,
+) -> list[dict[str, int]]:
     with db_connection() as connection:
         with connection.cursor() as cursor:
             cursor.execute(
@@ -427,8 +460,10 @@ def get_content_comment_word_cloud(*, content_id: int, platform: PlatformName, l
                   and sc.platform = %s
                   and sc.comment_text is not null
                   and btrim(sc.comment_text) <> ''
+                order by sc.id desc
+                limit %s
                 """,
-                (content_id, platform),
+                (content_id, platform, source_limit),
             )
             rows = cursor.fetchall()
 
@@ -490,7 +525,12 @@ def get_comment_clustering_source_snapshot(*, content_id: int, platform: Platfor
     }
 
 
-def list_comment_clustering_candidates(*, content_id: int, platform: PlatformName) -> list[dict[str, Any]]:
+def list_comment_clustering_candidates(
+    *,
+    content_id: int,
+    platform: PlatformName,
+    limit: int = 1000,
+) -> list[dict[str, Any]]:
     with db_connection() as connection:
         with connection.cursor() as cursor:
             cursor.execute(
@@ -515,8 +555,9 @@ def list_comment_clustering_candidates(*, content_id: int, platform: PlatformNam
                   and sce.embedding is not null
                   and cardinality(sce.embedding) > 0
                 order by sc.id
+                limit %s
                 """,
-                (content_id, platform),
+                (content_id, platform, limit),
             )
             rows = cursor.fetchall()
 
@@ -529,6 +570,7 @@ def get_cached_comment_cluster_result(
     platform: PlatformName,
     clustering_version: str,
     source_signature: str,
+    point_limit: int = 1000,
 ) -> dict[str, Any] | None:
     with db_connection() as connection:
         with connection.cursor() as cursor:
@@ -576,8 +618,9 @@ def get_cached_comment_cluster_result(
                   on sce.comment_id = sc.id
                 where p.run_id = %s
                 order by p.cluster_label, p.comment_id
+                limit %s
                 """,
-                (int(run_row[0]),),
+                (int(run_row[0]), point_limit),
             )
             point_rows = cursor.fetchall()
 

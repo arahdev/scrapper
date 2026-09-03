@@ -5,11 +5,14 @@ import unittest
 from datetime import UTC, date, datetime
 from unittest.mock import patch
 
+from fastapi import HTTPException
+
 os.environ.setdefault("AUTH_JWT_SECRET", "test-suite-secret-0123456789abcdef")
 os.environ.setdefault("TOTP_ENCRYPTION_KEY", "test-suite-totp-encryption-key-0123456789abcdef")
 os.environ.setdefault("API_CORS_ALLOWED_ORIGINS", "http://localhost:5173")
 
 from app.features.analytics import repository as analytics_repository
+from app.features.comment_enrichment.schemas import CommentEnrichmentSummary
 from app.features.portal import service
 from app.features.portal.dependencies import require_portal_user
 from app.features.portal.schemas import PortalQuery
@@ -215,6 +218,34 @@ class PortalServiceContractTests(unittest.TestCase):
         self.assertEqual(filters.location, "Yogyakarta")
         self.assertEqual(filters.author_username, "@merapi_uncover")
 
+    @patch("app.features.shared.date_policy.datetime")
+    @patch("app.features.portal.service.content_management_service.list_social_contents")
+    def test_content_list_applies_default_date_policy(self, list_social_contents_mock, datetime_mock) -> None:
+        datetime_mock.now.return_value = datetime(2026, 8, 30, 12, 0, tzinfo=UTC)
+        list_social_contents_mock.return_value = type(
+            "ContentList",
+            (),
+            {"items": [], "page": 1, "page_size": 20, "total_items": 0, "total_pages": 0},
+        )()
+
+        service.list_contents(platform="instagram")
+
+        filters = list_social_contents_mock.call_args.args[0]
+        self.assertEqual(filters.published_from, date(2026, 8, 24))
+        self.assertEqual(filters.published_to, date(2026, 8, 30))
+
+    @patch("app.features.portal.service.content_management_service.list_social_contents")
+    def test_content_list_rejects_range_above_policy_maximum(self, list_social_contents_mock) -> None:
+        with self.assertRaises(HTTPException) as context:
+            service.list_contents(
+                platform="instagram",
+                published_from=date(2026, 6, 1),
+                published_to=date(2026, 8, 30),
+            )
+
+        self.assertEqual(context.exception.status_code, 422)
+        list_social_contents_mock.assert_not_called()
+
     @patch("app.features.portal.service.content_management_service.get_social_content_comment_analysis")
     def test_content_comment_analysis_reuses_shared_service(self, get_comment_analysis_mock) -> None:
         get_comment_analysis_mock.return_value = type(
@@ -360,6 +391,173 @@ class PortalServiceContractTests(unittest.TestCase):
         self.assertEqual(response.total_items, 21)
         self.assertEqual(list_comments_mock.call_args.kwargs["cluster_label"], 3)
 
+    @patch("app.features.portal.service.content_management_service.get_social_content_detail")
+    def test_content_detail_does_not_apply_portal_list_date_policy(self, get_detail_mock) -> None:
+        get_detail_mock.return_value = {
+            "id": 42,
+            "platform": "instagram",
+            "author_username": "ridwan_hafidz12",
+            "caption": "Lama tapi masih boleh diakses via detail",
+            "published_at": datetime(2026, 1, 1, 12, 0, tzinfo=UTC),
+            "enrichment_status": "DONE",
+            "content_url": "https://example.test/42",
+        }
+
+        response = service.get_content(content_id=42, platform="instagram")
+
+        self.assertEqual(response.id, 42)
+        args = get_detail_mock.call_args.args
+        self.assertEqual(args[0], 42)
+        self.assertEqual(args[1].platform, "instagram")
+        self.assertIsNone(args[1].published_from)
+        self.assertIsNone(args[1].published_to)
+
+    @patch("app.features.shared.date_policy.datetime")
+    @patch("app.features.portal.service.geo_analytics_service.get_fastest_growing_region")
+    @patch("app.features.geo_intelligence.repository.get_summary")
+    def test_geo_summary_applies_default_date_policy(
+        self,
+        get_summary_mock,
+        fastest_growth_mock,
+        datetime_mock,
+    ) -> None:
+        datetime_mock.now.return_value = datetime(2026, 8, 30, 12, 0, tzinfo=UTC)
+        get_summary_mock.return_value = {
+            "total_geocoded_content": 0,
+            "matched": 0,
+            "partial_match": 0,
+            "ambiguous": 0,
+            "region_count": 0,
+            "issue_count": 0,
+            "top_province": None,
+            "top_regency": None,
+        }
+        fastest_growth_mock.return_value = None
+
+        response = service.get_geo_summary(PortalQuery(platform="instagram"))
+
+        filters = get_summary_mock.call_args.args[0]
+        self.assertEqual(filters.start_date, date(2026, 8, 24))
+        self.assertEqual(filters.end_date, date(2026, 8, 30))
+        self.assertEqual(response.filters.start_date, date(2026, 8, 24))
+        growth_filters = fastest_growth_mock.call_args.kwargs["filters"]
+        self.assertEqual(growth_filters.start_date, date(2026, 8, 24))
+        self.assertEqual(growth_filters.end_date, date(2026, 8, 30))
+
+    @patch("app.features.portal.service.geo_service.get_summary")
+    def test_geo_summary_rejects_range_above_policy_maximum(self, get_summary_mock) -> None:
+        with self.assertRaises(HTTPException) as context:
+            service.get_geo_summary(
+                PortalQuery(
+                    date_from=date(2026, 6, 1),
+                    date_to=date(2026, 8, 30),
+                    platform="instagram",
+                )
+            )
+
+        self.assertEqual(context.exception.status_code, 422)
+        get_summary_mock.assert_not_called()
+
+    @patch("app.features.shared.date_policy.datetime")
+    @patch("app.features.geo_intelligence.repository.list_points")
+    def test_geo_points_apply_default_date_policy_and_existing_point_limit(
+        self,
+        list_points_mock,
+        datetime_mock,
+    ) -> None:
+        datetime_mock.now.return_value = datetime(2026, 8, 30, 12, 0, tzinfo=UTC)
+        list_points_mock.return_value = []
+
+        response = service.list_geo_points(PortalQuery(platform="instagram"), limit=9999)
+
+        filters = list_points_mock.call_args.args[0]
+        self.assertEqual(filters.start_date, date(2026, 8, 24))
+        self.assertEqual(filters.end_date, date(2026, 8, 30))
+        self.assertEqual(list_points_mock.call_args.kwargs["limit"], 2000)
+        self.assertEqual(response["limit"], 2000)
+
+    @patch("app.features.shared.date_policy.datetime")
+    @patch("app.features.portal.service.engagement_analytics_service.get_top_contents")
+    def test_high_engagement_contents_apply_default_date_policy(
+        self,
+        get_top_contents_mock,
+        datetime_mock,
+    ) -> None:
+        datetime_mock.now.return_value = datetime(2026, 8, 30, 12, 0, tzinfo=UTC)
+        get_top_contents_mock.return_value = type("TopContents", (), {"available": True, "reason": None, "items": []})()
+
+        service.get_high_engagement_contents(platform="instagram", page_size=8)
+
+        filters = get_top_contents_mock.call_args.kwargs["filters"]
+        self.assertEqual(filters.date_from, date(2026, 8, 24))
+        self.assertEqual(filters.date_to, date(2026, 8, 30))
+        self.assertEqual(get_top_contents_mock.call_args.kwargs["sort"], "engagement")
+
+    @patch("app.features.portal.service.engagement_analytics_service.get_top_contents")
+    def test_high_engagement_contents_reject_range_above_policy_maximum(self, get_top_contents_mock) -> None:
+        with self.assertRaises(HTTPException) as context:
+            service.get_high_engagement_contents(
+                platform="instagram",
+                published_from=date(2026, 6, 1),
+                published_to=date(2026, 8, 30),
+            )
+
+        self.assertEqual(context.exception.status_code, 422)
+        get_top_contents_mock.assert_not_called()
+
+    @patch("app.features.shared.date_policy.datetime")
+    @patch("app.features.portal.service.list_geo_regions")
+    @patch("app.features.portal.service.get_geo_summary")
+    @patch("app.features.portal.service.analytics_service.get_top_topics")
+    @patch("app.features.portal.service.engagement_analytics_service.get_top_contents")
+    @patch("app.features.portal.service.comment_enrichment_service.get_comment_enrichment_statistics")
+    @patch("app.features.portal.service.issue_service.list_issue_summaries")
+    @patch("app.features.portal.service.analytics_service.get_overview")
+    def test_overview_uses_one_effective_date_range_for_subqueries(
+        self,
+        get_overview_mock,
+        list_issue_summaries_mock,
+        comment_stats_mock,
+        get_top_contents_mock,
+        get_top_topics_mock,
+        get_geo_summary_mock,
+        list_geo_regions_mock,
+        datetime_mock,
+    ) -> None:
+        datetime_mock.now.return_value = datetime(2026, 8, 30, 12, 0, tzinfo=UTC)
+        get_overview_mock.return_value = _analytics_overview_payload(
+            date_from=date(2026, 8, 24),
+            date_to=date(2026, 8, 30),
+            platform="instagram",
+        )
+        list_issue_summaries_mock.return_value = []
+        comment_stats_mock.return_value = type("CommentStats", (), {"summary": CommentEnrichmentSummary()})()
+        get_top_contents_mock.return_value = type("TopContents", (), {"available": True, "reason": None, "items": []})()
+        get_top_topics_mock.return_value = {"items": []}
+        get_geo_summary_mock.return_value = service.PortalGeoSummary(
+            filters={"start_date": date(2026, 8, 24), "end_date": date(2026, 8, 30), "platform": "instagram"},
+            fastest_growing_region=service.PortalGrowthMetric(reason=service.NO_GEO_GROWTH_REASON),
+        )
+        list_geo_regions_mock.return_value = service.PortalGeoRegionsResponse(
+            filters={"start_date": date(2026, 8, 24), "end_date": date(2026, 8, 30), "platform": "instagram"},
+            level="province",
+            items=[],
+        )
+
+        response = service.get_overview(PortalQuery(platform="instagram"))
+
+        self.assertEqual(response.filters.date_from, date(2026, 8, 24))
+        self.assertEqual(response.filters.date_to, date(2026, 8, 30))
+        for call_args in list_issue_summaries_mock.call_args_list:
+            self.assertEqual(call_args.kwargs["date_from"], date(2026, 8, 24))
+            self.assertEqual(call_args.kwargs["date_to"], date(2026, 8, 30))
+        geo_query = get_geo_summary_mock.call_args.args[0]
+        regions_query = list_geo_regions_mock.call_args.args[0]
+        self.assertEqual(geo_query.date_from, date(2026, 8, 24))
+        self.assertEqual(geo_query.date_to, date(2026, 8, 30))
+        self.assertEqual(regions_query.date_from, date(2026, 8, 24))
+        self.assertEqual(regions_query.date_to, date(2026, 8, 30))
+
 
 class PortalAnalyticsRepositoryContractTests(unittest.TestCase):
     @patch("app.features.analytics.repository.db_connection")
@@ -487,6 +685,28 @@ class PortalAnalyticsRepositoryContractTests(unittest.TestCase):
                 8,
             ],
         )
+
+
+def _analytics_overview_payload(*, date_from: date, date_to: date, platform: str) -> dict:
+    return {
+        "filters": {"date_from": date_from, "date_to": date_to, "platform": platform},
+        "options": {"platforms": [platform], "topics": [], "entities": [], "locations": []},
+        "kpis": [],
+        "content_volume": [],
+        "topic_distribution": [],
+        "topic_trend": [],
+        "top_entities": [],
+        "top_locations": [],
+        "top_sources": [],
+        "enrichment_coverage": {
+            "relevant": 0,
+            "skipped": 0,
+            "pending": 0,
+            "total": 0,
+            "coverage_rate": 0.0,
+        },
+        "engagement_over_time": [],
+    }
 
 
 if __name__ == "__main__":

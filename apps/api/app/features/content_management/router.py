@@ -1,12 +1,11 @@
 from __future__ import annotations
 
 from datetime import date
-from urllib import error, request
-from urllib.parse import urlparse
 
 from fastapi import APIRouter, HTTPException, Query
 from fastapi.responses import Response
 
+from app.features.content_management.media_proxy import MediaProxyError, fetch_content_media
 from app.features.content_management.repository import SocialContentNotFoundError
 from app.features.content_management.schemas import (
     SkipReason,
@@ -20,13 +19,13 @@ from app.features.content_management.service import (
     get_social_content_comment_analysis,
     get_social_content_comment_word_cloud_svg,
     get_social_content_detail,
+    get_social_content_media_url,
     list_social_content_comments,
     list_social_contents,
 )
 from app.features.shared.platforms import PlatformName
 from app.features.shared.response import ApiSuccessResponse, STANDARD_ERROR_RESPONSES
 from app.response import success_response
-from app.services.media_storage import read_public_media_object
 
 router = APIRouter(prefix="/content-management", tags=["content-management"], responses=STANDARD_ERROR_RESPONSES)
 public_router = APIRouter(
@@ -36,56 +35,18 @@ public_router = APIRouter(
 )
 
 
-def _fetch_remote_media(source_url: str) -> Response:
-    parsed = urlparse(source_url)
-    if parsed.scheme not in {"http", "https"} or not parsed.netloc:
-        raise HTTPException(status_code=400, detail="URL media tidak valid.")
-
-    req = request.Request(
-        source_url,
-        headers={
-            "User-Agent": "Mozilla/5.0",
-            "Referer": "https://www.instagram.com/",
-        },
-    )
+@public_router.get("/media/{content_id}")
+def proxy_content_media(content_id: int, platform: PlatformName = "instagram"):
     try:
-        with request.urlopen(req, timeout=20) as remote_response:
-            content = remote_response.read()
-            content_type = remote_response.headers.get("Content-Type", "image/jpeg")
-            return Response(
-                content=content,
-                media_type=content_type,
-                headers={"Cache-Control": "public, max-age=3600"},
-            )
-    except error.HTTPError as exc:
-        raise HTTPException(status_code=502, detail=f"Gagal mengambil media: HTTP {exc.code}") from exc
-    except error.URLError as exc:
-        raise HTTPException(status_code=502, detail=f"Gagal mengambil media: {exc.reason}") from exc
-
-
-def _fetch_stored_media(object_path: str) -> Response:
-    try:
-        content, content_type = read_public_media_object(object_path)
-    except ValueError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
-    except FileNotFoundError as exc:
-        raise HTTPException(status_code=404, detail="Media tidak ditemukan.") from exc
-    except Exception as exc:
-        raise HTTPException(status_code=502, detail=f"Gagal mengambil media dari storage: {exc}") from exc
-
-    return Response(
-        content=content,
-        media_type=content_type,
-        headers={"Cache-Control": "public, max-age=3600"},
-    )
-
-
-@public_router.get("/media")
-def proxy_content_media(url: str):
-    parsed = urlparse(url)
-    if parsed.scheme not in {"http", "https"}:
-        return _fetch_stored_media(url)
-    return _fetch_remote_media(url)
+        media_url = get_social_content_media_url(
+            content_id,
+            SocialContentManagementFilters(platform=platform),
+        )
+        return fetch_content_media(media_url)
+    except SocialContentNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except MediaProxyError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=exc.detail) from exc
 
 
 @router.get("/contents", response_model=ApiSuccessResponse[SocialContentManagementListResponse])

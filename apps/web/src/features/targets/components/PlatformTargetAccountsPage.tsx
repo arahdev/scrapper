@@ -75,37 +75,19 @@ function formatGeoContext(value?: SocialTargetGeoContext | null) {
 }
 
 function TargetProfileAvatar({ target }: { target: SocialTargetAccount }) {
-  const [imageIndex, setImageIndex] = useState(0);
   const source = (target.label || target.username || "?").trim();
   const fallback = source.slice(0, 2).toUpperCase();
-  const profilePictureUrl = target.profile_picture_url || "";
-  const isRemoteImageUrl = /^https?:\/\//i.test(profilePictureUrl);
-  const proxyUrl = profilePictureUrl
+  const imageUrl = target.profile_picture_url
     ? buildApiUrl(
-        `/public/social-target-accounts/profile-image?url=${encodeURIComponent(profilePictureUrl)}`,
+        `/public/social-target-accounts/${target.id}/profile-image?platform=${encodeURIComponent(target.platform)}`,
       )
-    : null;
-  const imageCandidates = [isRemoteImageUrl ? profilePictureUrl : null, proxyUrl].filter(
-    (value): value is string => Boolean(value),
-  );
-  const imageUrl = imageCandidates[imageIndex];
-
-  useEffect(() => {
-    setImageIndex(0);
-  }, [target.profile_picture_url]);
+    : undefined;
 
   return (
     <Avatar
       size={56}
       shape="square"
       src={imageUrl}
-      onError={() => {
-        if (imageIndex + 1 < imageCandidates.length) {
-          setImageIndex((current) => current + 1);
-          return false;
-        }
-        return true;
-      }}
       className="target-profile-avatar"
     >
       {fallback}

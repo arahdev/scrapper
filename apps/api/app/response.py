@@ -29,8 +29,13 @@ def _build_response_body(
     }
 
 
-def _json_response(body: dict[str, Any], status_code: int) -> JSONResponse:
-    return JSONResponse(status_code=status_code, content=jsonable_encoder(body))
+def _json_response(
+    body: dict[str, Any],
+    status_code: int,
+    *,
+    headers: Mapping[str, str] | None = None,
+) -> JSONResponse:
+    return JSONResponse(status_code=status_code, content=jsonable_encoder(body), headers=headers)
 
 
 def success_response(
@@ -40,6 +45,12 @@ def success_response(
     meta: Any = None,
     status_code: int = 200,
 ) -> JSONResponse:
+    try:
+        from app.features.portal.audit.context import capture_success_response
+
+        capture_success_response(data)
+    except Exception:
+        pass
     return _json_response(
         _build_response_body(
             success=True,
@@ -77,6 +88,7 @@ def error_response(
     status_code: int,
     errors: list[dict[str, Any]] | None = None,
     meta: Any = None,
+    headers: Mapping[str, str] | None = None,
 ) -> JSONResponse:
     return _json_response(
         _build_response_body(
@@ -87,6 +99,7 @@ def error_response(
             errors=errors,
         ),
         status_code,
+        headers=headers,
     )
 
 
@@ -186,6 +199,7 @@ async def http_exception_handler(_: Request, exc: HTTPException) -> JSONResponse
         message=message,
         status_code=exc.status_code,
         errors=errors,
+        headers=exc.headers,
     )
 
 
