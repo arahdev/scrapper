@@ -3587,6 +3587,21 @@ button {
   justify-items: start;
 }
 
+.si-subtopic-content-filters {
+  padding: 2px 0;
+}
+
+.si-subtopic-content-filters .ant-tag {
+  max-width: 100%;
+  margin-inline-end: 0;
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+
+.si-subtopic-content-pagination {
+  padding-top: 12px;
+}
+
 .si-comment-list .ant-list-item {
   padding: 0 !important;
   border-block-end: 1px solid var(--line-soft) !important;
