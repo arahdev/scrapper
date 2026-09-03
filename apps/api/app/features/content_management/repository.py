@@ -195,7 +195,8 @@ def get_social_content_media_url(
 
     if row is None:
         raise SocialContentNotFoundError("Konten tidak ditemukan.")
-    return _clean(row[0]) or None
+    media_url = str(row[0] or "").strip()
+    return media_url or None
 
 
 def list_content_comments(

@@ -20,6 +20,7 @@ from app.features.content_management.repository import (
     get_cached_comment_cluster_result,
     get_content_comment_analysis,
     get_content_comment_word_cloud,
+    get_social_content_media_url as get_social_content_media_url_from_repository,
     list_comment_clustering_candidates,
 )
 from app.features.content_management.schemas import SocialContentManagementFilters
@@ -121,6 +122,18 @@ def _candidate(comment_id: int, embedding) -> dict:
 
 
 class ContentManagementMediaProxyTests(unittest.TestCase):
+    @patch("app.features.content_management.repository.db_connection")
+    def test_media_url_lookup_trims_database_value(self, db_connection) -> None:
+        connection = MagicMock()
+        cursor = MagicMock()
+        db_connection.return_value.__enter__.return_value = connection
+        connection.cursor.return_value.__enter__.return_value = cursor
+        cursor.fetchone.return_value = ("  https://cdn.example.test/media.jpg  ",)
+
+        result = get_social_content_media_url_from_repository(content_id=42, platform="instagram")
+
+        self.assertEqual(result, "https://cdn.example.test/media.jpg")
+
     def test_media_route_uses_content_id_lookup(self) -> None:
         with (
             patch(
