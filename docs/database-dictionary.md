@@ -286,6 +286,24 @@ Catatan database manager:
 - Jadwal auto pipeline dapat diubah dari UI `Running Jobs`. Jika belum pernah diubah, env aplikasi menjadi default/fallback: `SCHEDULE_MODE=interval` memakai `PIPELINE_AUTO_INTERVAL_HOURS`, sedangkan `SCHEDULE_MODE=fixed_time` memakai `SCHEDULE_FIXED_TIMES` dengan timezone `CELERY_TIMEZONE`.
 - Perubahan manual pada `auto_payload_json` bisa mengubah target dan behavior run otomatis berikutnya.
 
+### `app_settings`
+
+Fungsi:
+
+- Menyimpan konfigurasi runtime global yang dapat diubah dari UI tanpa restart service.
+
+Kolom penting:
+
+- `key`: nama setting, misalnya `content_mature_hours`.
+- `value`: nilai setting dalam format text.
+- `created_at`, `updated_at`: waktu pembuatan dan perubahan setting.
+
+Catatan database manager:
+
+- `content_mature_hours` menentukan masa tunggu content baru sebelum eligible diproses Job 2/Job 3.
+- Nilai valid `1` sampai `24` jam; default/fallback env adalah `CONTENT_MATURE_HOURS=2`.
+- UI pengaturan ada di halaman `Admin Settings`.
+
 ### `pipeline_runs`
 
 Fungsi:

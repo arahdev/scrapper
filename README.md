@@ -201,6 +201,12 @@ Konfigurasi jadwal auto pipeline:
 - Fixed time memakai timezone aplikasi dari `CELERY_TIMEZONE` dan menghitung slot berikutnya secara strict setelah waktu run terakhir, sehingga satu slot jam tidak diklaim dua kali oleh poll scheduler yang sama.
 - `PIPELINE_SCHEDULER_POLL_SECONDS` tetap hanya mengatur seberapa sering Celery beat mengecek apakah jadwal sudah due.
 
+Konfigurasi content maturity:
+
+- `CONTENT_MATURE_HOURS=2` adalah default/fallback env untuk masa tunggu konten baru sebelum eligible diproses Job 2/Job 3.
+- Nilai runtime dapat diubah tanpa restart dari halaman `Admin Settings`; backend menyimpan `content_mature_hours` di tabel `app_settings`.
+- Validasi nilai maturity adalah `1` sampai `24` jam, dan pipeline membaca nilai terbaru dari database saat memilih/menjadwalkan content due.
+
 Catatan manual run:
 
 - `uvicorn app.main:app --host 0.0.0.0 --port 8000` hanya menjalankan API HTTP.

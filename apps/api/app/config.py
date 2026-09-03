@@ -42,6 +42,7 @@ class Settings(BaseSettings):
     google_tokeninfo_timeout_seconds: float = 5.0
     worker_request_timeout_seconds: int = 1500
     content_crawl_job_stale_after_hours: int = 6
+    content_mature_hours: int = 2
     instagram_worker_url: str = "http://localhost:8010"
     instagram_worker_urls: str = ""
     media_use_minio: bool = True
@@ -409,6 +410,8 @@ class Settings(BaseSettings):
             raise ValueError("PORTAL_MAX_OFFSET minimal 0.")
         if self.content_crawl_job_stale_after_hours < 1:
             raise ValueError("CONTENT_CRAWL_JOB_STALE_AFTER_HOURS minimal 1.")
+        if not 1 <= self.content_mature_hours <= 24:
+            raise ValueError("CONTENT_MATURE_HOURS harus berada di rentang 1 sampai 24.")
         if not self.redis_key_prefix.strip():
             raise ValueError("REDIS_KEY_PREFIX wajib diisi.")
         if self.llm_request_timeout_seconds <= 0:

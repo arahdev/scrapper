@@ -327,6 +327,14 @@ export type PipelineStageConfigs = {
   comments_enabled: boolean;
 };
 
+export type AdminSettings = {
+  content_mature_hours: number;
+};
+
+export type ContentMaturitySettingsUpdatePayload = {
+  content_mature_hours: number;
+};
+
 export type PipelineActionPayload = {
   platform: PlatformName;
   account_id: string;

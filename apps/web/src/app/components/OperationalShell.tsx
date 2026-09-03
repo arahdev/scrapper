@@ -11,6 +11,7 @@ import {
   MenuFoldOutlined,
   MenuUnfoldOutlined,
   SafetyCertificateOutlined,
+  SettingOutlined,
   TeamOutlined,
 } from "@ant-design/icons";
 import { Button, Drawer, Flex, Grid, Layout, Menu, Typography } from "antd";
@@ -47,10 +48,11 @@ const NAV_ITEMS: Array<{ id: PageId; label: string; kicker: string; icon: ReactN
   { id: "issue-detection", label: "Issue Detection", kicker: "04", icon: <ClusterOutlined /> },
   { id: "geo-intelligence", label: "Geo Intelligence", kicker: "05", icon: <GlobalOutlined /> },
   { id: "comment-enrichment", label: "Comment Enrichment", kicker: "06", icon: <MessageOutlined /> },
-  { id: "user-management", label: "User Management", kicker: "07", icon: <TeamOutlined /> },
-  { id: "instagram-auth", label: "Auth", kicker: "08", icon: <LogoutOutlined /> },
-  { id: "instagram-lab", label: "Lab", kicker: "09", icon: <ExperimentOutlined /> },
-  { id: "instagram-targets", label: "Targets", kicker: "10", icon: <AimOutlined /> },
+  { id: "admin-settings", label: "Admin Settings", kicker: "07", icon: <SettingOutlined /> },
+  { id: "user-management", label: "User Management", kicker: "08", icon: <TeamOutlined /> },
+  { id: "instagram-auth", label: "Auth", kicker: "09", icon: <LogoutOutlined /> },
+  { id: "instagram-lab", label: "Lab", kicker: "10", icon: <ExperimentOutlined /> },
+  { id: "instagram-targets", label: "Targets", kicker: "11", icon: <AimOutlined /> },
 ];
 
 export default function OperationalShell({
@@ -81,7 +83,8 @@ export default function OperationalShell({
       item.id === "content-enrichment" ||
       item.id === "comment-enrichment" ||
       item.id === "issue-detection" ||
-      item.id === "geo-intelligence"
+      item.id === "geo-intelligence" ||
+      item.id === "admin-settings"
         ? item.label
         : `${platformNameLabel} ${item.label}`;
 

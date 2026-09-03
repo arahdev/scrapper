@@ -4,6 +4,7 @@ import OperationalPageContent from "./OperationalPageContent";
 import OperationalShell from "./OperationalShell";
 import { usePlatformBootstrap } from "../hooks/usePlatformBootstrap";
 import { usePipelineDashboard } from "../../features/pipeline/hooks/usePipelineDashboard";
+import { useAdminSettings } from "../../features/admin-settings/hooks/useAdminSettings";
 import { useUserManagement } from "../../features/user-management/hooks/useUserManagement";
 
 type OperationalAppProps = {
@@ -21,6 +22,14 @@ export default function OperationalApp({ currentUser, onLogout }: OperationalApp
     setIsSidebarCollapsed,
   } = usePlatformBootstrap();
   const { loadUsers, users, usersError } = useUserManagement();
+  const {
+    adminSettings,
+    adminSettingsError,
+    isLoadingAdminSettings,
+    isUpdatingAdminSettings,
+    loadAdminSettings,
+    updateContentMatureHours,
+  } = useAdminSettings();
   const {
     accounts,
     activeTargetCount,
@@ -95,10 +104,10 @@ export default function OperationalApp({ currentUser, onLogout }: OperationalApp
   });
 
   async function refreshOperationalData() {
-    await Promise.all([loadDashboard(), loadUsers()]);
+    await Promise.all([loadDashboard(), loadUsers(), loadAdminSettings()]);
   }
 
-  const visibleError = error || usersError;
+  const visibleError = error || usersError || adminSettingsError;
 
   return (
     <OperationalShell
@@ -219,6 +228,13 @@ export default function OperationalApp({ currentUser, onLogout }: OperationalApp
           onSelectedExecutionJobsPageChange: setSelectedExecutionJobsPage,
           onRetryJob: handleRetryJob,
           onCopyError: handleCopyError,
+        }}
+        adminSettingsPageProps={{
+          settings: adminSettings,
+          isLoading: isLoadingAdminSettings,
+          isUpdating: isUpdatingAdminSettings,
+          onRefreshSettings: loadAdminSettings,
+          onUpdateContentMatureHours: updateContentMatureHours,
         }}
         targetsPageProps={{
           platform: activePlatform,

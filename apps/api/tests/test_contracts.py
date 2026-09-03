@@ -7,6 +7,7 @@ from uuid import uuid4
 
 from fastapi import HTTPException
 from fastapi.exceptions import RequestValidationError
+from pydantic import ValidationError
 
 os.environ.setdefault("AUTH_JWT_SECRET", "test-suite-secret-0123456789abcdef")
 os.environ.setdefault("TOTP_ENCRYPTION_KEY", "test-suite-totp-encryption-key-0123456789abcdef")
@@ -15,6 +16,7 @@ os.environ.setdefault("API_CORS_ALLOWED_ORIGINS", "http://localhost:5173")
 from app.main import app
 from app.clients.worker_client import WorkerClientError, _request_json
 from app.features.accounts.schemas import SocialAccountSessionImportRequest
+from app.features.admin_settings.schemas import ContentMaturitySettingsUpdateRequest
 from app.features.auth.login_throttle import ensure_login_allowed, record_login_failure, reset_login_failures
 from app.features.auth.schemas import AuthUserResponse
 from app.features.lab.errors import LabConflictError
@@ -46,7 +48,14 @@ from app.services.content.schedule import (
     maturity_deadline,
     schedule_next_detail_crawl,
 )
-from app.repositories.content_repository import finalize_comment_crawl, list_due_comment_contents, upsert_comments, upsert_post_details
+from app.repositories.content_repository import (
+    finalize_comment_crawl,
+    list_due_comment_contents,
+    list_due_detail_contents,
+    upsert_comments,
+    upsert_post_details,
+)
+from app.repositories.app_settings_repository import get_content_mature_hours, normalize_content_mature_hours
 from app.repositories.job_repository import DatabaseJobStore
 from app.repositories.pipeline_repository import DatabasePipelineStore
 from app.services.pipeline.validation import validate_pipeline_payload
@@ -72,6 +81,8 @@ class ApiRouteContractTests(unittest.TestCase):
             "/auth/logout",
             "/auth/me",
             "/auth/refresh",
+            "/admin/settings",
+            "/admin/settings/content-maturity",
             "/health",
             "/social-platforms",
             "/social-accounts",
@@ -241,6 +252,36 @@ class UserManagementServiceTests(unittest.TestCase):
                 UserStatusUpdateRequest(is_active=False),
                 current_user,
             )
+
+
+class AdminSettingsTests(unittest.TestCase):
+    def test_content_mature_hours_validation_accepts_supported_range(self) -> None:
+        payload = ContentMaturitySettingsUpdateRequest(content_mature_hours=2)
+
+        self.assertEqual(payload.content_mature_hours, 2)
+
+    def test_content_mature_hours_validation_rejects_out_of_range_values(self) -> None:
+        with self.assertRaises(ValidationError):
+            ContentMaturitySettingsUpdateRequest(content_mature_hours=0)
+
+        with self.assertRaises(ValidationError):
+            ContentMaturitySettingsUpdateRequest(content_mature_hours=25)
+
+    def test_content_mature_hours_repository_reads_database_value(self) -> None:
+        cursor = MagicMock()
+        cursor.fetchone.return_value = ("4",)
+
+        self.assertEqual(get_content_mature_hours(cursor), 4)
+
+    def test_content_mature_hours_repository_falls_back_to_config_default(self) -> None:
+        cursor = MagicMock()
+        cursor.fetchone.return_value = None
+
+        self.assertEqual(get_content_mature_hours(cursor), 2)
+
+    def test_content_mature_hours_repository_rejects_invalid_values(self) -> None:
+        with self.assertRaisesRegex(ValueError, "rentang 1 sampai 24"):
+            normalize_content_mature_hours(25)
 
 
 class LoginThrottleTests(unittest.TestCase):
@@ -558,10 +599,15 @@ class ManualPipelineQueueDispatchTests(unittest.TestCase):
 
 
 class ContentScheduleTests(unittest.TestCase):
-    def test_maturity_deadline_keeps_six_hour_delay(self) -> None:
+    def test_maturity_deadline_uses_default_two_hour_delay(self) -> None:
         now = datetime(2026, 7, 3, 8, 0, tzinfo=UTC)
 
-        self.assertEqual(maturity_deadline(now), now + timedelta(hours=6))
+        self.assertEqual(maturity_deadline(now), now + timedelta(hours=2))
+
+    def test_maturity_deadline_accepts_configured_delay(self) -> None:
+        now = datetime(2026, 7, 3, 8, 0, tzinfo=UTC)
+
+        self.assertEqual(maturity_deadline(now, maturity_hours=4), now + timedelta(hours=4))
 
     def test_calculate_mature_at_returns_none_without_published_at(self) -> None:
         self.assertIsNone(calculate_mature_at(None))
@@ -571,17 +617,17 @@ class ContentScheduleTests(unittest.TestCase):
 
         self.assertEqual(calculate_maturity_status(None, now), "UNKNOWN")
         self.assertEqual(
-            calculate_maturity_status(now - timedelta(hours=3), now),
+            calculate_maturity_status(now - timedelta(hours=1), now),
             "IMMATURE",
         )
         self.assertEqual(
-            calculate_maturity_status(now - timedelta(hours=7), now),
+            calculate_maturity_status(now - timedelta(hours=3), now),
             "MATURE",
         )
 
     def test_initial_due_at_uses_now_when_content_is_mature(self) -> None:
         now = datetime(2026, 7, 3, 8, 0, tzinfo=UTC)
-        published_at = now - timedelta(hours=7)
+        published_at = now - timedelta(hours=3)
 
         self.assertEqual(
             initial_maturity_due_at(
@@ -612,8 +658,8 @@ class ContentScheduleTests(unittest.TestCase):
 
     def test_immature_content_uses_mature_at_for_next_detail_and_comment_crawl(self) -> None:
         now = datetime(2026, 7, 3, 8, 0, tzinfo=UTC)
-        published_at = now - timedelta(hours=3)
-        mature_at = published_at + timedelta(hours=6)
+        published_at = now - timedelta(hours=1)
+        mature_at = published_at + timedelta(hours=2)
 
         self.assertEqual(
             schedule_next_detail_crawl(
@@ -937,6 +983,7 @@ class CommentCrawlCandidateSelectionTests(unittest.TestCase):
     def _mock_cursor(self, db_connection):
         connection = MagicMock()
         cursor = MagicMock()
+        cursor.fetchone.return_value = None
         cursor.fetchall.return_value = []
         db_connection.return_value.__enter__.return_value = connection
         connection.cursor.return_value.__enter__.return_value = cursor
@@ -957,9 +1004,9 @@ class CommentCrawlCandidateSelectionTests(unittest.TestCase):
         sql, params = cursor.execute.call_args[0]
         self.assertIn("%s::text <> 'MIN_COMMENT_COUNT'", sql)
         self.assertIn("comment_count >= %s::integer", sql)
-        self.assertIn("SKIPPED", params[3])
-        self.assertEqual(params[4], "ALL")
-        self.assertEqual(params[5], 500)
+        self.assertIn("SKIPPED", params[4])
+        self.assertEqual(params[5], "ALL")
+        self.assertEqual(params[6], 500)
 
     @patch("app.repositories.content_repository.db_connection")
     def test_minimum_mode_uses_inclusive_comment_count_threshold(self, db_connection) -> None:
@@ -975,8 +1022,8 @@ class CommentCrawlCandidateSelectionTests(unittest.TestCase):
 
         sql, params = cursor.execute.call_args[0]
         self.assertIn("or comment_count >= %s::integer", sql)
-        self.assertEqual(params[4], "MIN_COMMENT_COUNT")
-        self.assertEqual(params[5], 500)
+        self.assertEqual(params[5], "MIN_COMMENT_COUNT")
+        self.assertEqual(params[6], 500)
 
     @patch("app.repositories.content_repository.db_connection")
     def test_minimum_mode_does_not_mark_below_threshold_posts_processed(self, db_connection) -> None:
@@ -990,8 +1037,31 @@ class CommentCrawlCandidateSelectionTests(unittest.TestCase):
             comments_min_count=500,
         )
 
-        self.assertEqual(cursor.execute.call_count, 1)
+        self.assertEqual(cursor.execute.call_count, 2)
         self.assertIn("select id, target_account_id, content_url", cursor.execute.call_args[0][0])
+
+
+class DetailCrawlCandidateSelectionTests(unittest.TestCase):
+    @patch("app.repositories.content_repository.get_content_mature_hours", return_value=4)
+    @patch("app.repositories.content_repository.db_connection")
+    def test_immature_detail_candidates_use_runtime_maturity_setting(
+        self,
+        db_connection,
+        get_content_mature_hours_mock,
+    ) -> None:
+        connection = MagicMock()
+        cursor = MagicMock()
+        cursor.fetchall.return_value = []
+        db_connection.return_value.__enter__.return_value = connection
+        connection.cursor.return_value.__enter__.return_value = cursor
+
+        list_due_detail_contents("instagram", limit=10, target_account_id=101)
+
+        sql, params = cursor.execute.call_args[0]
+        self.assertIn("published_at + (%s::integer * interval '1 hour') <= now()", sql)
+        self.assertEqual(params[2], 4)
+        self.assertEqual(params[3], 4)
+        get_content_mature_hours_mock.assert_called_once_with(cursor)
 
 
 class CommentCrawlFinalizationTests(unittest.TestCase):
@@ -1259,7 +1329,7 @@ class PostDetailPersistenceTests(unittest.TestCase):
 
         self.assertEqual(metrics["processed"], 1)
         self.assertEqual(metrics["succeeded"], 1)
-        insert_sql, insert_args = cursor.execute.call_args_list[1][0]
+        insert_sql, insert_args = cursor.execute.call_args_list[2][0]
         self.assertIn("caption_clean", insert_sql)
         self.assertEqual(insert_args[2], "IG-abc123")
         self.assertEqual(insert_args[7], "Halo dunia @alice #tag https://example.com\n\nLink di bio")

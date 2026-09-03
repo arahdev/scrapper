@@ -13,6 +13,7 @@ from app.response import (
     success_response,
     unhandled_exception_handler,
 )
+from app.features.admin_settings.router import router as admin_settings_router
 from app.features.analytics.router import public_router as public_analytics_router, router as analytics_router
 from app.features.accounts.router import router as accounts_router
 from app.features.auth.router import router as auth_router
@@ -47,6 +48,7 @@ app.add_middleware(
 app.middleware("http")(portal_audit_middleware)
 
 app.include_router(auth_router)
+app.include_router(admin_settings_router)
 app.include_router(accounts_router, dependencies=[Depends(get_current_user)])
 app.include_router(public_analytics_router)
 app.include_router(analytics_router, dependencies=[Depends(get_current_user)])

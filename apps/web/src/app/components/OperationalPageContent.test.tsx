@@ -35,6 +35,9 @@ vi.mock("../../features/geo-intelligence/pages/GeoIntelligencePage", () => ({
 vi.mock("../../features/user-management/pages/UserManagementPage", () => ({
   default: () => <div>User Management</div>,
 }));
+vi.mock("../../features/admin-settings/pages/AdminSettingsPage", () => ({
+  default: () => <div>Admin Settings</div>,
+}));
 
 const commonProps = {
   accountsPageProps: {},
@@ -45,6 +48,7 @@ const commonProps = {
   labPageProps: {},
   runningJobsPageProps: {},
   targetsPageProps: {},
+  adminSettingsPageProps: {},
   userManagementPageProps: {},
 };
 

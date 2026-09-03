@@ -27,12 +27,14 @@ Aturan utamanya:
 
 - `Job 1` boleh menemukan banyak post kapan saja
 - hasil `Job 1` tidak langsung diproses oleh `Job 2` dan `Job 3`
-- content baru harus menunggu masa matang minimal `6 jam`
+- content baru harus menunggu masa matang sesuai `content_mature_hours`, default `2 jam`
 - `Job 2` dan `Job 3` memilih item dari `social_contents` berdasarkan `next_*_crawl_at`
 
-Konstanta backend:
+Konfigurasi backend:
 
-- `MIN_CONTENT_MATURITY_HOURS = 6`
+- `CONTENT_MATURE_HOURS=2` menjadi default/fallback jika setting database belum ada
+- nilai aktif disimpan sebagai `content_mature_hours` di tabel `app_settings`
+- admin dapat mengubah nilai dari halaman `Admin Settings` tanpa restart service
 
 ## Run Discover Once
 
@@ -53,7 +55,7 @@ Untuk content baru:
 - `comment_status_reason = 'comment_count_unavailable'`
 - `first_discovered_at = now()`
 - `last_seen_at = now()`
-- `next_detail_crawl_at = now() + interval '6 hours'`
+- `next_detail_crawl_at = published_at + content_mature_hours` jika `published_at` tersedia dan belum mature
 - `next_comment_crawl_at = null`
 
 Untuk content existing:
@@ -100,8 +102,8 @@ Item masuk `Job 2` jika:
 - `detail_status IN ('WAITING', 'PENDING', 'PARTIAL', 'FAILED')`
 - dan memenuhi salah satu:
   - `published_at IS NULL`
-  - `maturity_status = 'IMMATURE'` dan `mature_at <= NOW()`
-  - `maturity_status = 'MATURE'` dan `next_detail_crawl_at <= NOW()` dan `is_engagement_final = false`
+  - `maturity_status = 'IMMATURE'` dan `published_at + content_mature_hours <= NOW()`
+  - `maturity_status = 'MATURE'`, `published_at + content_mature_hours <= NOW()`, `next_detail_crawl_at <= NOW()`, dan `is_engagement_final = false`
 
 Query konsepnya:
 
@@ -112,9 +114,15 @@ WHERE platform = 'instagram'
   AND detail_status IN ('WAITING', 'PENDING', 'PARTIAL', 'FAILED')
   AND (
     published_at IS NULL
-    OR (maturity_status = 'IMMATURE' AND mature_at IS NOT NULL AND mature_at <= NOW())
+    OR (
+      maturity_status = 'IMMATURE'
+      AND published_at IS NOT NULL
+      AND published_at + (:content_mature_hours * interval '1 hour') <= NOW()
+    )
     OR (
       maturity_status = 'MATURE'
+      AND published_at IS NOT NULL
+      AND published_at + (:content_mature_hours * interval '1 hour') <= NOW()
       AND next_detail_crawl_at <= NOW()
       AND coalesce(is_engagement_final, false) = false
     )
@@ -359,7 +367,7 @@ Ringkasan eksekusi pipeline untuk UI operational workspace.
 Flow crawling saat ini:
 
 1. `Job 1` menemukan post dan simpan ke `social_contents`
-2. post baru menunggu matang `6 jam`
+2. post baru menunggu matang sesuai `content_mature_hours`, default `2 jam`
 3. `Job 2` hanya mengambil content yang sudah due untuk detail
 4. `Job 3` hanya mengambil content yang sudah due untuk comments
 5. `Job 3` memakai scrolling worker dan target `comment_count`
