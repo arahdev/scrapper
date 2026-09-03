@@ -21,6 +21,7 @@ from fastapi.testclient import TestClient
 from app.config import settings
 from app.features.auth.dependencies import get_current_user
 from app.features.auth.schemas import AuthUserResponse
+from app.features.portal.audit.middleware import portal_audit_middleware
 from app.features.portal.dependencies import require_portal_user
 from app.features.portal.rate_limit import limiter
 from app.features.portal.rate_limit.policies import policy_for_endpoint
@@ -51,6 +52,22 @@ class FakeRedis:
             self._data[key] = (value, expires_at)
             return [value, max(1, ceil(expires_at - now))]
 
+    def set(self, key: str, value: str, *, ex: int, nx: bool = False):
+        if self.fail:
+            raise RedisError("redis unavailable")
+
+        with self._lock:
+            now = time.time()
+            existing = self._data.get(key)
+            if nx and existing is not None and existing[1] > now:
+                return None
+            self._data[key] = (value, now + int(ex))
+            return True
+
+    def expire_all(self) -> None:
+        with self._lock:
+            self._data = {}
+
 
 def _user(user_id: UUID, *, is_active: bool = True) -> AuthUserResponse:
     now = datetime(2026, 9, 3, 8, 0, tzinfo=UTC)
@@ -66,9 +83,11 @@ def _user(user_id: UUID, *, is_active: bool = True) -> AuthUserResponse:
     )
 
 
-def _test_app(user_id: UUID = USER_A, *, is_active: bool = True) -> FastAPI:
+def _test_app(user_id: UUID = USER_A, *, is_active: bool = True, audit: bool = False) -> FastAPI:
     app = FastAPI()
     app.add_exception_handler(HTTPException, http_exception_handler)
+    if audit:
+        app.middleware("http")(portal_audit_middleware)
 
     router = APIRouter(prefix="/portal", dependencies=[Depends(require_portal_user)])
 
@@ -97,6 +116,12 @@ class PortalRateLimitTests(unittest.TestCase):
     def setUp(self) -> None:
         self.redis = FakeRedis()
         limiter._set_redis_client_for_tests(self.redis)
+        self.security_events = []
+        self.security_event_patcher = patch(
+            "app.features.portal.audit.service.record_portal_rate_limit_security_event",
+            side_effect=lambda event: self.security_events.append(event),
+        )
+        self.record_security_event_mock = self.security_event_patcher.start()
         self.previous_settings = {
             "portal_rate_limit_enabled": settings.portal_rate_limit_enabled,
             "portal_rate_limit_default_per_minute": settings.portal_rate_limit_default_per_minute,
@@ -119,6 +144,7 @@ class PortalRateLimitTests(unittest.TestCase):
         settings.portal_rate_limit_global_ip_per_minute = 100
 
     def tearDown(self) -> None:
+        self.security_event_patcher.stop()
         for name, value in self.previous_settings.items():
             setattr(settings, name, value)
         limiter._set_redis_client_for_tests(None)
@@ -128,6 +154,7 @@ class PortalRateLimitTests(unittest.TestCase):
 
         self.assertEqual(client.get("/portal/issues").status_code, 200)
         self.assertEqual(client.get("/portal/issues").status_code, 200)
+        self.assertEqual(self.security_events, [])
 
     def test_limit_exceeded_returns_429_with_standard_error_schema_and_headers(self) -> None:
         client = TestClient(_test_app())
@@ -142,6 +169,18 @@ class PortalRateLimitTests(unittest.TestCase):
         self.assertEqual(response.headers["Retry-After"], "60")
         self.assertEqual(response.headers["X-RateLimit-Limit"], "2")
         self.assertEqual(response.headers["X-RateLimit-Remaining"], "0")
+        self.assertEqual(len(self.security_events), 1)
+        event = self.security_events[0]
+        self.assertEqual(event.event_type, "PORTAL_RATE_LIMIT_EXCEEDED")
+        self.assertEqual(event.severity, "medium")
+        self.assertEqual(event.user_id, str(USER_A))
+        self.assertEqual(event.client_ip, "testclient")
+        self.assertEqual(event.endpoint, "/portal/issues")
+        self.assertEqual(event.request_count, 3)
+        self.assertEqual(event.metadata["rate_limit_scope"], "USER_ENDPOINT")
+        self.assertEqual(event.metadata["limit"], 2)
+        self.assertEqual(event.metadata["current_count"], 3)
+        self.assertEqual(event.metadata["window_seconds"], 60)
 
     def test_different_users_have_isolated_primary_limits(self) -> None:
         client_a = TestClient(_test_app(USER_A))
@@ -191,6 +230,11 @@ class PortalRateLimitTests(unittest.TestCase):
         response = client_b.get("/portal/issues")
         self.assertEqual(response.status_code, 429)
         self.assertEqual(response.headers["X-RateLimit-Limit"], "2")
+        self.assertEqual(len(self.security_events), 1)
+        self.assertEqual(self.security_events[0].metadata["rate_limit_scope"], "GLOBAL_IP")
+        self.assertEqual(self.security_events[0].request_count, 3)
+        self.assertEqual(client_a.get("/portal/overview").status_code, 429)
+        self.assertEqual(len(self.security_events), 1)
 
     def test_redis_failure_fails_open_and_logs(self) -> None:
         self.redis.fail = True
@@ -201,6 +245,109 @@ class PortalRateLimitTests(unittest.TestCase):
 
         self.assertEqual(response.status_code, 200)
         self.assertIn("portal_rate_limiter_unavailable", "\n".join(logs.output))
+
+    def test_repeated_429_in_same_window_suppresses_duplicate_security_events(self) -> None:
+        client = TestClient(_test_app())
+
+        client.get("/portal/issues")
+        client.get("/portal/issues")
+        self.assertEqual(client.get("/portal/issues").status_code, 429)
+        self.assertEqual(client.get("/portal/issues").status_code, 429)
+        self.assertEqual(client.get("/portal/issues").status_code, 429)
+
+        self.assertEqual(len(self.security_events), 1)
+        self.assertEqual(self.security_events[0].request_count, 3)
+
+    def test_next_window_can_record_a_new_security_event(self) -> None:
+        client = TestClient(_test_app())
+
+        client.get("/portal/issues")
+        client.get("/portal/issues")
+        self.assertEqual(client.get("/portal/issues").status_code, 429)
+        self.redis.expire_all()
+        client.get("/portal/issues")
+        client.get("/portal/issues")
+        self.assertEqual(client.get("/portal/issues").status_code, 429)
+
+        self.assertEqual(len(self.security_events), 2)
+
+    def test_rate_limit_security_event_logging_failure_keeps_429(self) -> None:
+        self.record_security_event_mock.side_effect = RuntimeError("audit db unavailable")
+        client = TestClient(_test_app())
+
+        client.get("/portal/issues")
+        client.get("/portal/issues")
+        response = client.get("/portal/issues")
+
+        self.assertEqual(response.status_code, 429)
+
+    def test_rate_limit_security_events_are_not_merged_between_users(self) -> None:
+        settings.portal_rate_limit_default_per_minute = 1
+        client_a = TestClient(_test_app(USER_A))
+        client_b = TestClient(_test_app(USER_B))
+
+        client_a.get("/portal/issues")
+        self.assertEqual(client_a.get("/portal/issues").status_code, 429)
+        client_b.get("/portal/issues")
+        self.assertEqual(client_b.get("/portal/issues").status_code, 429)
+
+        self.assertEqual(len(self.security_events), 2)
+        self.assertEqual({event.user_id for event in self.security_events}, {str(USER_A), str(USER_B)})
+
+    def test_rate_limit_security_events_are_not_merged_between_endpoints(self) -> None:
+        settings.portal_rate_limit_default_per_minute = 1
+        client = TestClient(_test_app())
+
+        client.get("/portal/issues")
+        self.assertEqual(client.get("/portal/issues").status_code, 429)
+        client.get("/portal/overview")
+        self.assertEqual(client.get("/portal/overview").status_code, 429)
+
+        self.assertEqual(len(self.security_events), 2)
+        self.assertEqual({event.endpoint for event in self.security_events}, {"/portal/issues", "/portal/overview"})
+
+    def test_security_event_metadata_uses_normalized_endpoint_and_excludes_sensitive_headers(self) -> None:
+        client = TestClient(_test_app())
+
+        client.get("/portal/issues/101")
+        client.get("/portal/issues/102")
+        response = client.get(
+            "/portal/issues/103",
+            headers={
+                "Authorization": "Bearer secret-token",
+                "Cookie": "analytics_access_token=secret-cookie",
+                "User-Agent": "pytest",
+                "X-Request-ID": "req-123",
+            },
+        )
+
+        self.assertEqual(response.status_code, 429)
+        event = self.security_events[0]
+        self.assertEqual(event.endpoint, "/portal/issues/{issue_id}")
+        self.assertEqual(event.metadata["resource_id"], "103")
+        self.assertEqual(event.metadata["method"], "GET")
+        self.assertEqual(event.metadata["request_id"], "req-123")
+        self.assertEqual(event.metadata["user_agent"], "pytest")
+        self.assertNotIn("Authorization", event.metadata)
+        self.assertNotIn("Cookie", event.metadata)
+        self.assertNotIn("secret-token", str(event.metadata))
+        self.assertNotIn("secret-cookie", str(event.metadata))
+
+    def test_generic_portal_audit_still_records_429_response(self) -> None:
+        client = TestClient(_test_app(audit=True))
+        audit_events = []
+
+        with patch(
+            "app.features.portal.audit.middleware.record_portal_audit_event",
+            side_effect=lambda event: audit_events.append(event),
+        ):
+            client.get("/portal/issues")
+            client.get("/portal/issues")
+            response = client.get("/portal/issues")
+
+        self.assertEqual(response.status_code, 429)
+        self.assertEqual(audit_events[-1].response_status, 429)
+        self.assertEqual(audit_events[-1].endpoint, "/portal/issues")
 
     def test_authentication_failure_is_not_converted_to_429(self) -> None:
         app = _test_app()
@@ -255,4 +402,3 @@ class FixedWindowAtomicityTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
-

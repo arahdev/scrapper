@@ -5,6 +5,7 @@ from datetime import date
 from fastapi import APIRouter, Depends, Path, Query
 from fastapi.responses import Response
 
+from app.config import settings
 from app.features.analytics.schemas import (
     AnalyticsBreakdownResponse,
     AnalyticsEngagementResponse,
@@ -137,7 +138,7 @@ def get_portal_topic_detail(
 @router.get("/analytics/sources", response_model=ApiSuccessResponse[AnalyticsSourcesResponse])
 def get_portal_analytics_sources(
     page: int = Query(default=1, ge=1),
-    page_size: int = Query(default=20, ge=1, le=100),
+    page_size: int = Query(default=20, ge=1, le=settings.portal_max_page_size),
     query: PortalQuery = Depends(portal_query),
 ):
     return success_response(
@@ -158,7 +159,7 @@ def get_portal_analytics_engagement(query: PortalQuery = Depends(portal_query)):
 def get_portal_analytics_breakdown(
     dimension: str,
     page: int = Query(default=1, ge=1),
-    page_size: int = Query(default=20, ge=1, le=100),
+    page_size: int = Query(default=20, ge=1, le=settings.portal_max_page_size),
     query: PortalQuery = Depends(portal_query),
 ):
     return success_response(
@@ -170,10 +171,10 @@ def get_portal_analytics_breakdown(
 @router.get("/issues", response_model=ApiSuccessResponse[PortalIssueListResponse])
 def list_portal_issues(
     page: int = Query(default=1, ge=1),
-    page_size: int | None = Query(default=None, ge=1, le=500),
+    page_size: int | None = Query(default=None, ge=1, le=settings.portal_max_page_size),
     status: IssueLifecycleFilter | None = Query(default=None),
     rapid_growth: bool | None = Query(default=None),
-    limit: int = Query(default=100, ge=1, le=500),
+    limit: int = Query(default=100, ge=1, le=settings.portal_max_limit),
     sort: IssueSort = "recommended",
     include_history: bool = False,
     query: PortalQuery = Depends(portal_query),
@@ -269,7 +270,7 @@ def get_portal_issue_comment_word_cloud_svg(issue_id: int, platform: PlatformNam
 @router.get("/conversations", response_model=ApiSuccessResponse[ConversationListResponse])
 def list_portal_conversations(
     page: int = Query(default=1, ge=1),
-    page_size: int = Query(default=12, ge=1, le=100),
+    page_size: int = Query(default=12, ge=1, le=settings.portal_max_page_size),
     sort: ConversationSort = "most_discussed",
     query: PortalQuery = Depends(portal_query),
 ):
@@ -288,7 +289,7 @@ def list_portal_conversations(
 def list_portal_contents(
     platform: PlatformName = "instagram",
     page: int = Query(default=1, ge=1),
-    page_size: int = Query(default=20, ge=1, le=100),
+    page_size: int = Query(default=20, ge=1, le=settings.portal_max_page_size),
     published_from: date | None = None,
     published_to: date | None = None,
     should_enrich: bool | None = None,
@@ -351,7 +352,7 @@ def get_portal_content_comments(
     content_id: int,
     platform: PlatformName = "instagram",
     page: int = Query(default=1, ge=1),
-    page_size: int = Query(default=20, ge=1, le=100),
+    page_size: int = Query(default=20, ge=1, le=settings.portal_max_comments_per_page),
     cluster_label: int | None = None,
 ):
     return success_response(
@@ -408,7 +409,7 @@ def get_portal_geo_summary(query: PortalQuery = Depends(portal_query)):
 @router.get("/geo/regions", response_model=ApiSuccessResponse[PortalGeoRegionsResponse])
 def list_portal_geo_regions(
     level: GeoRegionLevel = Query(default="province"),
-    limit: int = Query(default=50, ge=1, le=100),
+    limit: int = Query(default=50, ge=1, le=settings.portal_max_limit),
     parent_code: str | None = Query(default=None, max_length=40),
     search: str | None = Query(default=None, max_length=120),
     query: PortalQuery = Depends(portal_query),
@@ -436,7 +437,7 @@ def list_portal_geo_region_contents(
     region_code: str,
     level: GeoRegionLevel = Query(default="province"),
     page: int = Query(default=1, ge=1),
-    page_size: int = Query(default=20, ge=1, le=100),
+    page_size: int = Query(default=20, ge=1, le=settings.portal_max_page_size),
     query: PortalQuery = Depends(portal_query),
 ):
     return success_response(
@@ -456,7 +457,7 @@ def get_portal_geo_region_issues(
     region_code: str,
     level: GeoRegionLevel = Query(default="province"),
     page: int = Query(default=1, ge=1),
-    page_size: int = Query(default=100, ge=1, le=100),
+    page_size: int = Query(default=100, ge=1, le=settings.portal_max_page_size),
     query: PortalQuery = Depends(portal_query),
 ):
     return success_response(
@@ -467,7 +468,7 @@ def get_portal_geo_region_issues(
 
 @router.get("/geo/points", response_model=ApiSuccessResponse[GeoPointsResponse])
 def list_portal_geo_points(
-    limit: int = Query(default=500, ge=1, le=2000),
+    limit: int = Query(default=500, ge=1, le=settings.portal_max_geographic_points),
     north: float | None = Query(default=None, ge=-90, le=90),
     south: float | None = Query(default=None, ge=-90, le=90),
     east: float | None = Query(default=None, ge=-180, le=180),

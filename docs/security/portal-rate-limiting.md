@@ -88,7 +88,9 @@ Body mengikuti schema error API existing:
 
 Policy untuk portal read API adalah fail-open. Jika Redis unavailable, request utama tetap lanjut dan API menulis structured log `portal_rate_limiter_unavailable` dengan `user_id`, `client_ip`, dan normalized endpoint. Ini mencegah outage portal total karena gangguan limiter.
 
-Saat request diblokir, API menulis log `portal_rate_limit_exceeded` berisi `user_id`, `client_ip`, `normalized_endpoint`, `limit`, `window`, `tier`, dan `scope`. Log tidak menyertakan Authorization header, cookies, token, atau body response.
+Saat request diblokir, API menulis log `portal_rate_limit_exceeded` berisi `scope`, `user_id`, `client_ip`, `endpoint`, `limit`, `current_count`, `window_seconds`, dan `tier`. Log tidak menyertakan Authorization header, cookies, token, atau body response.
+
+Selain generic request audit dengan `response_status=429`, limiter juga membuat dedicated `PORTAL_RATE_LIMIT_EXCEEDED` di `portal_security_events`. Event ini deduplicated di Redis selama window limiter, dengan target satu security event per limiter bucket per window. Metadata membedakan `USER_ENDPOINT` dan `GLOBAL_IP`, serta menyimpan `limit`, `window_seconds`, dan `current_count`.
 
 ## Trusted Proxy / Client IP
 

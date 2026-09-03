@@ -1,12 +1,22 @@
+import os
 import unittest
 from unittest.mock import MagicMock, patch
+
+os.environ.setdefault("AUTH_JWT_SECRET", "test-suite-secret-0123456789abcdef")
+os.environ.setdefault("TOTP_ENCRYPTION_KEY", "test-suite-totp-encryption-key-0123456789abcdef")
+os.environ.setdefault("API_CORS_ALLOWED_ORIGINS", "http://localhost:5173")
 
 from app.features.content_management.comment_clustering import (
     CommentClusteringError,
     build_comment_cluster_result,
 )
 from app.features.content_management.comment_word_cloud import build_comment_word_cloud, build_comment_word_cloud_svg
-from app.features.content_management.repository import get_content_comment_analysis
+from app.features.content_management.repository import (
+    get_cached_comment_cluster_result,
+    get_content_comment_analysis,
+    get_content_comment_word_cloud,
+    list_comment_clustering_candidates,
+)
 from app.features.content_management.schemas import SocialContentManagementFilters
 from app.features.content_management.service import (
     _comment_cluster_result_for_analysis,
@@ -178,6 +188,9 @@ class ContentManagementCommentAnalysisRepositoryTests(unittest.TestCase):
         result = get_content_comment_analysis(content_id=42, platform="instagram")
 
         self.assertEqual(cursor.execute.call_count, 5)
+        word_cloud_sql, word_cloud_params = cursor.execute.call_args_list[-1].args
+        self.assertIn("limit %s", word_cloud_sql)
+        self.assertEqual(word_cloud_params, (42, "instagram", 1000))
         self.assertEqual(result["total_comments"], 10)
         self.assertEqual(result["analyzed_comments"], 8)
         self.assertEqual(
@@ -202,6 +215,63 @@ class ContentManagementCommentAnalysisRepositoryTests(unittest.TestCase):
         )
         self.assertEqual(result["clusters"], [])
         self.assertTrue(result["comment_embeddings_available"])
+
+    @patch("app.features.content_management.repository.db_connection")
+    def test_get_content_comment_word_cloud_limits_source_rows(self, db_connection) -> None:
+        connection = MagicMock()
+        cursor = MagicMock()
+        db_connection.return_value.__enter__.return_value = connection
+        connection.cursor.return_value.__enter__.return_value = cursor
+        cursor.fetchall.return_value = [("Hutan sawit",)]
+
+        result = get_content_comment_word_cloud(
+            content_id=42,
+            platform="instagram",
+            limit=10,
+            source_limit=123,
+        )
+
+        sql, params = cursor.execute.call_args.args
+        self.assertIn("limit %s", sql)
+        self.assertEqual(params, (42, "instagram", 123))
+        self.assertEqual(result, [{"word": "hutan", "count": 1}, {"word": "sawit", "count": 1}])
+
+    @patch("app.features.content_management.repository.db_connection")
+    def test_list_comment_clustering_candidates_limits_source_rows(self, db_connection) -> None:
+        connection = MagicMock()
+        cursor = MagicMock()
+        db_connection.return_value.__enter__.return_value = connection
+        connection.cursor.return_value.__enter__.return_value = cursor
+        cursor.fetchall.return_value = []
+
+        result = list_comment_clustering_candidates(content_id=42, platform="instagram", limit=321)
+
+        sql, params = cursor.execute.call_args.args
+        self.assertIn("limit %s", sql)
+        self.assertEqual(params, (42, "instagram", 321))
+        self.assertEqual(result, [])
+
+    @patch("app.features.content_management.repository.db_connection")
+    def test_get_cached_comment_cluster_result_limits_cached_points(self, db_connection) -> None:
+        connection = MagicMock()
+        cursor = MagicMock()
+        db_connection.return_value.__enter__.return_value = connection
+        connection.cursor.return_value.__enter__.return_value = cursor
+        cursor.fetchone.return_value = (9, 1, 2, 0, 2, 3, [])
+        cursor.fetchall.return_value = []
+
+        result = get_cached_comment_cluster_result(
+            content_id=42,
+            platform="instagram",
+            clustering_version="comment-clustering-v1",
+            source_signature="sig",
+            point_limit=456,
+        )
+
+        point_sql, point_params = cursor.execute.call_args_list[-1].args
+        self.assertIn("limit %s", point_sql)
+        self.assertEqual(point_params, (9, 456))
+        self.assertEqual(result["clusters"], [])
 
     def test_build_comment_word_cloud_removes_social_noise_and_limits_results(self) -> None:
         result = build_comment_word_cloud(

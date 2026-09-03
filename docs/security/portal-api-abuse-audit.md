@@ -30,6 +30,50 @@ Suspicious events are stored in `portal_security_events` and emitted as structur
 - `PORTAL_RESOURCE_ENUMERATION`: same user and endpoint request many distinct resource ids within the configured window. Numeric sequential ids are included as metadata when present, but UUID-style ids are still covered by distinct-id volume.
 - `PORTAL_EXPENSIVE_ENDPOINT_ABUSE`: repeated access to expensive portal endpoints such as `comment-analysis`, `comments`, `audience`, `geographic`, or `wordcloud`, either for the same resource or many resources in a short window.
 - `PORTAL_MAX_HISTORY_ABUSE`: repeated queries whose requested date range is near the configured maximum historical range.
+- `PORTAL_RATE_LIMIT_EXCEEDED`: portal rate limiter returned HTTP 429. This event is created by the limiter integration, not by scanning audit history.
+- `PORTAL_QUERY_LIMIT_EXCEEDED`: hard query limit rejected an oversized `page_size`, generic `limit`, `subtopic_limit`, or `issue_limit`.
+- `PORTAL_DATE_RANGE_EXCEEDED`: hard query limit rejected a date range over the configured maximum.
+- `PORTAL_DEEP_PAGINATION_REJECTED`: hard query limit rejected page-based pagination whose computed offset exceeded the configured maximum.
+
+## Rate Limit Security Event
+
+When `/portal/*` rate limiting blocks a request, the generic request audit still records the request with `response_status=429`. In addition, `portal_security_events` receives a semantic detection event:
+
+```text
+event_type=PORTAL_RATE_LIMIT_EXCEEDED
+severity=medium
+endpoint=/portal/contents/{content_id}/comment-analysis
+request_count=11
+metadata_json.rate_limit_scope=USER_ENDPOINT
+metadata_json.limit=10
+metadata_json.window_seconds=60
+metadata_json.current_count=11
+```
+
+`rate_limit_scope` can be:
+
+- `USER_ENDPOINT`: primary quota for one user and one normalized endpoint.
+- `GLOBAL_IP`: secondary high-ceiling guard for one client IP across portal requests.
+
+The event metadata may also include `request_id`, `method`, `resource_id`, and `user_agent` when already available on the request. Sensitive headers, cookies, tokens, request bodies, and response bodies are not stored in this metadata.
+
+Dedicated rate-limit security events are deduplicated in Redis for the limiter window. The target is one security event per limiter bucket per window, while the generic request audit can still contain each individual 429 request. If security event persistence fails, the 429 response is still returned to the client and the failure is logged best-effort. This event is detection-only and does not auto-ban, disable, or log out users.
+
+## Hard Query Limit Security Events
+
+When `/portal/*` hard query validation rejects a request, the generic request audit records the request with `response_status=422`. The query-limit guard also creates a dedicated security event when the authenticated portal user is known:
+
+```text
+event_type=PORTAL_QUERY_LIMIT_EXCEEDED
+severity=medium
+endpoint=/portal/contents
+request_count=1
+metadata_json.violation_type=QUERY_LIMIT_EXCEEDED
+metadata_json.requested_value=1000000
+metadata_json.allowed_value=100
+```
+
+The same path emits `PORTAL_DATE_RANGE_EXCEEDED` for ranges above `PORTAL_MAX_DATE_RANGE_DAYS` and `PORTAL_DEEP_PAGINATION_REJECTED` for offsets above `PORTAL_MAX_OFFSET`. Metadata is limited to safe operational fields and does not include sensitive query parameters, auth headers, cookies, tokens, or request bodies. Persistence failures are logged best-effort and do not change the client rejection response.
 
 ## Configuration
 

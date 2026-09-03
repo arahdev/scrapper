@@ -151,7 +151,7 @@ def count_recent_expensive_requests(
                 where user_id = %s
                   and endpoint = %s
                   and timestamp >= %s
-                  and (%s is null or resource_id = %s)
+                  and (%s::text is null or resource_id = %s::text)
                 """,
                 (user_id, endpoint, since, resource_id, resource_id),
             )

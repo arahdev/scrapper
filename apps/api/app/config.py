@@ -190,6 +190,14 @@ class Settings(BaseSettings):
     portal_rate_limit_wordcloud_per_minute: int = 20
     portal_rate_limit_comment_analysis_per_minute: int = 10
     portal_rate_limit_global_ip_per_minute: int = 1000
+    portal_max_page_size: int = 100
+    portal_max_limit: int = 100
+    portal_default_date_range_days: int = 7
+    portal_max_date_range_days: int = 90
+    portal_max_geographic_points: int = 2000
+    portal_max_comments_per_page: int = 100
+    portal_max_comment_analysis_items: int = 1000
+    portal_max_offset: int = 10000
 
     model_config = SettingsConfigDict(
         env_file=".env",
@@ -367,6 +375,24 @@ class Settings(BaseSettings):
             raise ValueError("PORTAL_RATE_LIMIT_COMMENT_ANALYSIS_PER_MINUTE minimal 1.")
         if self.portal_rate_limit_global_ip_per_minute < 1:
             raise ValueError("PORTAL_RATE_LIMIT_GLOBAL_IP_PER_MINUTE minimal 1.")
+        if self.portal_max_page_size < 1:
+            raise ValueError("PORTAL_MAX_PAGE_SIZE minimal 1.")
+        if self.portal_max_limit < 1:
+            raise ValueError("PORTAL_MAX_LIMIT minimal 1.")
+        if self.portal_default_date_range_days < 1:
+            raise ValueError("PORTAL_DEFAULT_DATE_RANGE_DAYS minimal 1.")
+        if self.portal_max_date_range_days < 1:
+            raise ValueError("PORTAL_MAX_DATE_RANGE_DAYS minimal 1.")
+        if self.portal_default_date_range_days > self.portal_max_date_range_days:
+            raise ValueError("PORTAL_DEFAULT_DATE_RANGE_DAYS tidak boleh lebih besar dari PORTAL_MAX_DATE_RANGE_DAYS.")
+        if self.portal_max_geographic_points < 1:
+            raise ValueError("PORTAL_MAX_GEOGRAPHIC_POINTS minimal 1.")
+        if self.portal_max_comments_per_page < 1:
+            raise ValueError("PORTAL_MAX_COMMENTS_PER_PAGE minimal 1.")
+        if self.portal_max_comment_analysis_items < 1:
+            raise ValueError("PORTAL_MAX_COMMENT_ANALYSIS_ITEMS minimal 1.")
+        if self.portal_max_offset < 0:
+            raise ValueError("PORTAL_MAX_OFFSET minimal 0.")
         if self.content_crawl_job_stale_after_hours < 1:
             raise ValueError("CONTENT_CRAWL_JOB_STALE_AFTER_HOURS minimal 1.")
         if not self.redis_key_prefix.strip():

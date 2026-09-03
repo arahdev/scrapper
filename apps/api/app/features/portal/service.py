@@ -50,12 +50,7 @@ from app.features.portal.schemas import (
     PortalTopicDetailResponse,
     PortalTopicListResponse,
 )
-from app.features.shared.date_policy import (
-    PORTAL_DEFAULT_DATE_RANGE_DAYS,
-    PORTAL_MAX_DATE_RANGE_DAYS,
-    EffectiveDateRange,
-    resolve_effective_date_range,
-)
+from app.features.shared.date_policy import EffectiveDateRange, resolve_effective_date_range
 from app.features.shared.privacy import mask_username, mask_username_fields
 
 NO_GEO_GROWTH_REASON = "Belum ada data wilayah pada periode pembanding yang dipilih."
@@ -381,8 +376,8 @@ def list_contents(
     effective_range = resolve_effective_date_range(
         date_from=published_from,
         date_to=published_to,
-        default_days=PORTAL_DEFAULT_DATE_RANGE_DAYS,
-        max_days=PORTAL_MAX_DATE_RANGE_DAYS,
+        default_days=settings.portal_default_date_range_days,
+        max_days=settings.portal_max_date_range_days,
     )
     response = content_management_service.list_social_contents(
         SocialContentManagementFilters(
@@ -474,8 +469,8 @@ def get_high_engagement_contents(
     effective_range = resolve_effective_date_range(
         date_from=published_from,
         date_to=published_to,
-        default_days=PORTAL_DEFAULT_DATE_RANGE_DAYS,
-        max_days=PORTAL_MAX_DATE_RANGE_DAYS,
+        default_days=settings.portal_default_date_range_days,
+        max_days=settings.portal_max_date_range_days,
     )
     return _high_engagement_payload(
         engagement_analytics_service.get_top_contents(
@@ -620,8 +615,8 @@ def _query_with_effective_dates(query: PortalQuery) -> tuple[PortalQuery, Effect
     effective_range = resolve_effective_date_range(
         date_from=query.date_from,
         date_to=query.date_to,
-        default_days=PORTAL_DEFAULT_DATE_RANGE_DAYS,
-        max_days=PORTAL_MAX_DATE_RANGE_DAYS,
+        default_days=settings.portal_default_date_range_days,
+        max_days=settings.portal_max_date_range_days,
     )
     return (
         query.model_copy(

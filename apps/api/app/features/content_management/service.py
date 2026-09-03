@@ -4,6 +4,7 @@ import logging
 import time
 from typing import Any
 
+from app.config import settings
 from app.features.content_management.comment_clustering import (
     COMMENT_CLUSTERING_VERSION,
     MIN_VALID_COMMENT_EMBEDDINGS,
@@ -103,6 +104,7 @@ def get_social_content_comment_analysis(
     analysis = get_content_comment_analysis(
         content_id=content_id,
         platform=filters.platform,
+        word_cloud_source_limit=settings.portal_max_comment_analysis_items,
     )
     cluster_result = _comment_cluster_result_for_analysis(content_id=content_id, platform=filters.platform)
     analysis["clusters"] = cluster_result["clusters"]
@@ -125,7 +127,12 @@ def get_social_content_comment_analysis(
 
 def get_social_content_comment_word_cloud_svg(content_id: int, filters: SocialContentManagementFilters) -> str | None:
     get_classified_social_content_detail(content_id=content_id, platform=filters.platform)
-    frequencies = get_content_comment_word_cloud(content_id=content_id, platform=filters.platform, limit=40)
+    frequencies = get_content_comment_word_cloud(
+        content_id=content_id,
+        platform=filters.platform,
+        limit=40,
+        source_limit=settings.portal_max_comment_analysis_items,
+    )
     return build_comment_word_cloud_svg(frequencies)
 
 
@@ -136,6 +143,7 @@ def _comment_cluster_result_for_analysis(*, content_id: int, platform: str) -> d
         platform=platform,
         clustering_version=COMMENT_CLUSTERING_VERSION,
         source_signature=snapshot["source_signature"],
+        point_limit=settings.portal_max_comment_analysis_items,
     )
     if cached is not None and _cached_comment_cluster_result_is_complete(cached):
         cached["source_signature"] = snapshot["source_signature"]
@@ -159,7 +167,11 @@ def _comment_cluster_result_for_analysis(*, content_id: int, platform: str) -> d
         )
         return empty_result
 
-    candidates = list_comment_clustering_candidates(content_id=content_id, platform=platform)
+    candidates = list_comment_clustering_candidates(
+        content_id=content_id,
+        platform=platform,
+        limit=settings.portal_max_comment_analysis_items,
+    )
     try:
         result = build_comment_cluster_result(candidates)
     except CommentClusteringError:

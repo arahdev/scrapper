@@ -14,6 +14,7 @@ from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.testclient import TestClient
 
 from app.features.portal.audit import detector
+from app.features.portal.audit import repository
 from app.features.portal.audit.middleware import portal_audit_middleware
 from app.features.portal.audit.models import PortalAuditEvent, PortalAuditSettings
 from app.response import success_response
@@ -237,6 +238,58 @@ class PortalAuditDetectorTests(unittest.TestCase):
         )
 
         self.assertEqual(events, [])
+
+
+class _FakeCursor:
+    def __init__(self) -> None:
+        self.sql = ""
+        self.params = ()
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, exc_type, exc, tb) -> None:
+        return None
+
+    def execute(self, sql, params) -> None:
+        self.sql = sql
+        self.params = params
+
+    def fetchone(self):
+        return (0, 0)
+
+
+class _FakeConnection:
+    def __init__(self, cursor: _FakeCursor) -> None:
+        self._cursor = cursor
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, exc_type, exc, tb) -> None:
+        return None
+
+    def cursor(self):
+        return self._cursor
+
+
+class PortalAuditRepositoryTests(unittest.TestCase):
+    def test_expensive_request_counter_casts_nullable_resource_filter(self) -> None:
+        cursor = _FakeCursor()
+
+        with patch("app.features.portal.audit.repository.db_connection", return_value=_FakeConnection(cursor)):
+            result = repository.count_recent_expensive_requests(
+                user_id=str(USER_ID),
+                endpoint="/portal/contents/{content_id}/comment-analysis",
+                resource_id=None,
+                since=datetime(2026, 9, 2, 8, 0, tzinfo=UTC),
+            )
+
+        self.assertEqual(result, {"request_count": 0, "distinct_resource_count": 0})
+        self.assertIn("%s::text is null", cursor.sql)
+        self.assertIn("resource_id = %s::text", cursor.sql)
+        self.assertIsNone(cursor.params[3])
+        self.assertIsNone(cursor.params[4])
 
 
 if __name__ == "__main__":

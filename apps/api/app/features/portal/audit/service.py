@@ -37,6 +37,42 @@ def cleanup_old_portal_audit_records(*, now: datetime | None = None) -> dict[str
     return repository.delete_audit_records_before(cutoff)
 
 
+def record_portal_rate_limit_security_event(event: PortalSecurityEvent) -> None:
+    if not settings.portal_audit_enabled:
+        return
+
+    try:
+        repository.insert_security_event(event)
+        _log_security_event(event)
+    except Exception:
+        logger.exception(
+            "Portal rate limit security event logging failed",
+            extra={
+                "event": "portal_rate_limit_security_event_logging_failed",
+                "user_id": event.user_id,
+                "endpoint": event.endpoint,
+            },
+        )
+
+
+def record_portal_query_limit_security_event(event: PortalSecurityEvent) -> None:
+    if not settings.portal_audit_enabled:
+        return
+
+    try:
+        repository.insert_security_event(event)
+        _log_security_event(event)
+    except Exception:
+        logger.exception(
+            "Portal query limit security event logging failed",
+            extra={
+                "event": "portal_query_limit_security_event_logging_failed",
+                "user_id": event.user_id,
+                "endpoint": event.endpoint,
+            },
+        )
+
+
 def _audit_settings() -> PortalAuditSettings:
     return PortalAuditSettings(
         pagination_threshold=settings.portal_audit_pagination_threshold,

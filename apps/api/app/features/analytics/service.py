@@ -2,17 +2,14 @@ from __future__ import annotations
 
 from typing import Any
 
+from app.config import settings
 from app.features.analytics import engagement_service, repository
 from app.features.analytics.schemas import AnalyticsFilters, AnalyticsQuery
-from app.features.shared.date_policy import (
-    PORTAL_DEFAULT_DATE_RANGE_DAYS,
-    PORTAL_MAX_DATE_RANGE_DAYS,
-    resolve_effective_date_range,
-)
+from app.features.shared.date_policy import resolve_effective_date_range
 
-DEFAULT_RANGE_DAYS = PORTAL_DEFAULT_DATE_RANGE_DAYS
-MAX_RANGE_DAYS = PORTAL_MAX_DATE_RANGE_DAYS
-MAX_PAGE_SIZE = 100
+DEFAULT_RANGE_DAYS = settings.portal_default_date_range_days
+MAX_RANGE_DAYS = settings.portal_max_date_range_days
+MAX_PAGE_SIZE = settings.portal_max_page_size
 
 
 def resolve_filters(query: AnalyticsQuery) -> AnalyticsFilters:
