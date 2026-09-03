@@ -1,5 +1,6 @@
 import json
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime, time, timedelta
+from typing import Literal, cast
 from uuid import UUID, uuid4
 
 from app.db import db_connection
@@ -12,6 +13,14 @@ from app.features.pipeline.schemas import (
     PipelineStatusResponse,
 )
 from app.features.shared.platforms import PlatformName
+from app.services.pipeline.schedule import (
+    fixed_time_schedule_label,
+    next_fixed_time_run_at,
+    normalize_fixed_execution_times,
+    parse_fixed_execution_times,
+)
+
+ScheduleMode = Literal["interval", "fixed_time"]
 
 
 def _format_duration(started_at: datetime, finished_at: datetime) -> str:
@@ -25,10 +34,72 @@ def _format_duration(started_at: datetime, finished_at: datetime) -> str:
     return f"{seconds}d"
 
 
+def _interval_schedule_label(interval_hours: int | None = None) -> str:
+    hours = interval_hours or settings.pipeline_auto_interval_hours
+    return f"every {hours} hour" if hours == 1 else f"every {hours} hours"
+
+
+def _default_schedule_mode() -> ScheduleMode:
+    return settings.schedule_mode
+
+
+def _default_fixed_execution_times() -> tuple[time, ...]:
+    if settings.schedule_mode != "fixed_time":
+        return ()
+    return parse_fixed_execution_times(settings.schedule_fixed_times)
+
+
+def _coerce_schedule_mode(value: object | None) -> ScheduleMode:
+    if value in ("interval", "fixed_time"):
+        return cast(ScheduleMode, value)
+    return _default_schedule_mode()
+
+
+def _coerce_interval_hours(value: object | None) -> int:
+    try:
+        interval_hours = int(value) if value is not None else settings.pipeline_auto_interval_hours
+    except (TypeError, ValueError):
+        interval_hours = settings.pipeline_auto_interval_hours
+    return interval_hours if interval_hours >= 1 else settings.pipeline_auto_interval_hours
+
+
+def _coerce_fixed_execution_times(value: object | None, schedule_mode: ScheduleMode) -> tuple[time, ...]:
+    if schedule_mode != "fixed_time":
+        return ()
+    if isinstance(value, list):
+        return normalize_fixed_execution_times([str(item) for item in value])
+    if isinstance(value, tuple):
+        return normalize_fixed_execution_times([str(item) for item in value])
+    if isinstance(value, str) and value.strip():
+        return parse_fixed_execution_times(value)
+    return _default_fixed_execution_times()
+
+
+def _schedule_label(
+    schedule_mode: ScheduleMode | None = None,
+    interval_hours: int | None = None,
+    fixed_execution_times: tuple[time, ...] | None = None,
+) -> str:
+    resolved_mode = schedule_mode or _default_schedule_mode()
+    if resolved_mode == "fixed_time":
+        return fixed_time_schedule_label(
+            fixed_execution_times or _default_fixed_execution_times(),
+            settings.celery_timezone,
+        )
+    return _interval_schedule_label(interval_hours)
+
+
 def _default_status() -> PipelineStatusResponse:
+    schedule_mode = _default_schedule_mode()
+    fixed_execution_times = _default_fixed_execution_times()
+    interval_hours = settings.pipeline_auto_interval_hours
     return PipelineStatusResponse(
         mode="stopped",
-        interval_label=f"every {settings.pipeline_auto_interval_hours} hours",
+        interval_label=_schedule_label(schedule_mode, interval_hours, fixed_execution_times),
+        schedule_mode=schedule_mode,
+        schedule_interval_hours=interval_hours,
+        schedule_fixed_times=[item.strftime("%H:%M") for item in fixed_execution_times],
+        schedule_timezone=settings.celery_timezone,
         message="Auto Pipeline belum dijalankan.",
     )
 
@@ -36,12 +107,19 @@ def _default_status() -> PipelineStatusResponse:
 def _row_to_status(row: tuple[object, ...] | None) -> PipelineStatusResponse:
     if row is None:
         return _default_status()
+    schedule_mode = _coerce_schedule_mode(row[6] if len(row) > 6 else None)
+    interval_hours = _coerce_interval_hours(row[7] if len(row) > 7 else None)
+    fixed_execution_times = _coerce_fixed_execution_times(row[8] if len(row) > 8 else None, schedule_mode)
     return PipelineStatusResponse(
         mode=str(row[0]),
         started_at=row[1],
         last_scheduled_run_at=row[2],
         next_scheduled_run_at=row[3],
-        interval_label=row[4],
+        interval_label=row[4] or _schedule_label(schedule_mode, interval_hours, fixed_execution_times),
+        schedule_mode=schedule_mode,
+        schedule_interval_hours=interval_hours,
+        schedule_fixed_times=[item.strftime("%H:%M") for item in fixed_execution_times],
+        schedule_timezone=settings.celery_timezone,
         message=row[5],
     )
 
@@ -53,8 +131,31 @@ class DatabasePipelineStore:
 
     @property
     def _auto_interval_label(self) -> str:
-        hours = settings.pipeline_auto_interval_hours
-        return f"every {hours} hour" if hours == 1 else f"every {hours} hours"
+        return _interval_schedule_label()
+
+    @property
+    def _fixed_execution_times(self) -> tuple[time, ...]:
+        return _default_fixed_execution_times()
+
+    @property
+    def _schedule_label(self) -> str:
+        return _schedule_label()
+
+    def _next_auto_run_at(
+        self,
+        reference: datetime,
+        schedule_mode: ScheduleMode | None = None,
+        interval_hours: int | None = None,
+        fixed_execution_times: tuple[time, ...] | None = None,
+    ) -> datetime:
+        resolved_mode = schedule_mode or _default_schedule_mode()
+        if resolved_mode == "fixed_time":
+            return next_fixed_time_run_at(
+                reference,
+                fixed_execution_times or self._fixed_execution_times,
+                settings.celery_timezone,
+            )
+        return reference + timedelta(hours=interval_hours or settings.pipeline_auto_interval_hours)
 
     def get_status(self, platform: PlatformName) -> PipelineStatusResponse:
         with db_connection() as connection:
@@ -62,7 +163,7 @@ class DatabasePipelineStore:
                 cursor.execute(
                     """
                     select mode, started_at, last_scheduled_run_at, next_scheduled_run_at,
-                           interval_label, message
+                           interval_label, message, schedule_mode, schedule_interval_hours, schedule_fixed_times
                     from pipeline_statuses
                     where platform = %s
                     """,
@@ -85,19 +186,23 @@ class DatabasePipelineStore:
                     """
                     insert into pipeline_statuses (
                         platform, mode, started_at, last_scheduled_run_at, next_scheduled_run_at,
-                        interval_label, message, auto_payload_json, created_at, updated_at
-                    ) values (%s, %s, %s, %s, %s, %s, %s, %s::jsonb, %s, %s)
+                        interval_label, schedule_mode, schedule_interval_hours, schedule_fixed_times, message,
+                        auto_payload_json, created_at, updated_at
+                    ) values (%s, %s, %s, %s, %s, %s, %s, %s, %s::text[], %s, %s::jsonb, %s, %s)
                     on conflict (platform) do update
                     set mode = excluded.mode,
                         started_at = excluded.started_at,
                         last_scheduled_run_at = excluded.last_scheduled_run_at,
                         next_scheduled_run_at = excluded.next_scheduled_run_at,
                         interval_label = excluded.interval_label,
+                        schedule_mode = excluded.schedule_mode,
+                        schedule_interval_hours = excluded.schedule_interval_hours,
+                        schedule_fixed_times = excluded.schedule_fixed_times,
                         message = excluded.message,
                         auto_payload_json = coalesce(excluded.auto_payload_json, pipeline_statuses.auto_payload_json),
                         updated_at = excluded.updated_at
                     returning mode, started_at, last_scheduled_run_at, next_scheduled_run_at,
-                              interval_label, message
+                              interval_label, message, schedule_mode, schedule_interval_hours, schedule_fixed_times
                     """,
                     (
                         platform,
@@ -106,6 +211,9 @@ class DatabasePipelineStore:
                         status.last_scheduled_run_at,
                         status.next_scheduled_run_at,
                         status.interval_label,
+                        status.schedule_mode,
+                        status.schedule_interval_hours,
+                        status.schedule_fixed_times,
                         status.message,
                         json.dumps(auto_payload.model_dump(mode="json")) if auto_payload is not None else None,
                         timestamp,
@@ -119,10 +227,19 @@ class DatabasePipelineStore:
     def mark_manual_activity(self, platform: PlatformName, message: str | None = None) -> PipelineStatusResponse:
         current = self.get_status(platform)
         keep_auto_running = current.mode == "auto_running" or current.next_scheduled_run_at is not None
+        fixed_execution_times = _coerce_fixed_execution_times(
+            current.schedule_fixed_times,
+            current.schedule_mode,
+        )
+        interval_hours = _coerce_interval_hours(current.schedule_interval_hours)
         next_status = current.model_copy(
             update={
                 "mode": "auto_running" if keep_auto_running else "manual",
-                "interval_label": self._auto_interval_label if keep_auto_running else current.interval_label,
+                "interval_label": (
+                    _schedule_label(current.schedule_mode, interval_hours, fixed_execution_times)
+                    if keep_auto_running
+                    else current.interval_label
+                ),
                 "message": message or current.message,
             }
         )
@@ -134,16 +251,60 @@ class DatabasePipelineStore:
         auto_payload: PipelineActionRequest,
         message: str | None = None,
     ) -> PipelineStatusResponse:
+        current = self.get_status(platform)
+        fixed_execution_times = _coerce_fixed_execution_times(
+            current.schedule_fixed_times,
+            current.schedule_mode,
+        )
+        interval_hours = _coerce_interval_hours(current.schedule_interval_hours)
         now = datetime.now(UTC)
         status = PipelineStatusResponse(
             mode="auto_running",
             started_at=now,
             last_scheduled_run_at=None,
-            next_scheduled_run_at=now + self._auto_interval,
-            interval_label=self._auto_interval_label,
+            next_scheduled_run_at=self._next_auto_run_at(
+                now,
+                current.schedule_mode,
+                interval_hours,
+                fixed_execution_times,
+            ),
+            interval_label=_schedule_label(current.schedule_mode, interval_hours, fixed_execution_times),
+            schedule_mode=current.schedule_mode,
+            schedule_interval_hours=interval_hours,
+            schedule_fixed_times=current.schedule_fixed_times,
+            schedule_timezone=settings.celery_timezone,
             message=message or "Auto Pipeline aktif.",
         )
         return self._upsert_status(platform, status, auto_payload=auto_payload)
+
+    def update_auto_schedule(
+        self,
+        platform: PlatformName,
+        *,
+        schedule_mode: ScheduleMode,
+        interval_hours: int | None,
+        fixed_execution_times: tuple[time, ...],
+    ) -> PipelineStatusResponse:
+        current = self.get_status(platform)
+        resolved_interval_hours = _coerce_interval_hours(interval_hours or current.schedule_interval_hours)
+        now = datetime.now(UTC)
+        next_scheduled_run_at = (
+            self._next_auto_run_at(now, schedule_mode, resolved_interval_hours, fixed_execution_times)
+            if current.next_scheduled_run_at is not None
+            else None
+        )
+        status = current.model_copy(
+            update={
+                "next_scheduled_run_at": next_scheduled_run_at,
+                "interval_label": _schedule_label(schedule_mode, resolved_interval_hours, fixed_execution_times),
+                "schedule_mode": schedule_mode,
+                "schedule_interval_hours": resolved_interval_hours,
+                "schedule_fixed_times": [item.strftime("%H:%M") for item in fixed_execution_times],
+                "schedule_timezone": settings.celery_timezone,
+                "message": "Jadwal Auto Pipeline berhasil diperbarui.",
+            }
+        )
+        return self._upsert_status(platform, status)
 
     def stop_auto(self, platform: PlatformName, message: str | None = None) -> PipelineStatusResponse:
         current = self.get_status(platform)
@@ -159,10 +320,19 @@ class DatabasePipelineStore:
     def mark_error(self, platform: PlatformName, message: str) -> PipelineStatusResponse:
         current = self.get_status(platform)
         keep_auto_running = current.next_scheduled_run_at is not None
+        fixed_execution_times = _coerce_fixed_execution_times(
+            current.schedule_fixed_times,
+            current.schedule_mode,
+        )
+        interval_hours = _coerce_interval_hours(current.schedule_interval_hours)
         status = current.model_copy(
             update={
                 "mode": "auto_running" if keep_auto_running else "error",
-                "interval_label": self._auto_interval_label if keep_auto_running else current.interval_label,
+                "interval_label": (
+                    _schedule_label(current.schedule_mode, interval_hours, fixed_execution_times)
+                    if keep_auto_running
+                    else current.interval_label
+                ),
                 "message": message,
             }
         )
@@ -173,9 +343,34 @@ class DatabasePipelineStore:
         platform: PlatformName,
     ) -> tuple[PipelineStatusResponse, PipelineActionRequest] | None:
         now = datetime.now(UTC)
-        next_run_at = now + self._auto_interval
         with db_connection() as connection:
             with connection.cursor() as cursor:
+                cursor.execute(
+                    """
+                    select mode, started_at, last_scheduled_run_at, next_scheduled_run_at,
+                           interval_label, message, auto_payload_json, schedule_mode, schedule_interval_hours, schedule_fixed_times
+                    from pipeline_statuses
+                    where platform = %s
+                      and mode in ('auto_running', 'error')
+                      and next_scheduled_run_at is not null
+                      and next_scheduled_run_at <= %s
+                      and auto_payload_json is not null
+                    for update
+                    """,
+                    (
+                        platform,
+                        now,
+                    ),
+                )
+                row = cursor.fetchone()
+                if row is None:
+                    connection.commit()
+                    return None
+
+                schedule_mode = _coerce_schedule_mode(row[7])
+                interval_hours = _coerce_interval_hours(row[8])
+                fixed_execution_times = _coerce_fixed_execution_times(row[9], schedule_mode)
+                next_run_at = self._next_auto_run_at(now, schedule_mode, interval_hours, fixed_execution_times)
                 cursor.execute(
                     """
                     update pipeline_statuses
@@ -183,32 +378,31 @@ class DatabasePipelineStore:
                         last_scheduled_run_at = %s,
                         next_scheduled_run_at = %s,
                         interval_label = %s,
+                        schedule_mode = %s,
+                        schedule_interval_hours = %s,
+                        schedule_fixed_times = %s::text[],
                         message = %s,
                         updated_at = %s
                     where platform = %s
-                      and mode in ('auto_running', 'error')
-                      and next_scheduled_run_at is not null
-                      and next_scheduled_run_at <= %s
-                      and auto_payload_json is not null
                     returning mode, started_at, last_scheduled_run_at, next_scheduled_run_at,
-                              interval_label, message, auto_payload_json
+                              interval_label, message, schedule_mode, schedule_interval_hours, schedule_fixed_times
                     """,
                     (
                         now,
                         next_run_at,
-                        self._auto_interval_label,
+                        _schedule_label(schedule_mode, interval_hours, fixed_execution_times),
+                        schedule_mode,
+                        interval_hours,
+                        [item.strftime("%H:%M") for item in fixed_execution_times],
                         f"Scheduled run dimulai pada {now.isoformat()}",
                         now,
                         platform,
-                        now,
                     ),
                 )
-                row = cursor.fetchone()
+                status_row = cursor.fetchone()
             connection.commit()
-        if row is None:
-            return None
         payload = row[6] if isinstance(row[6], dict) else json.loads(row[6])
-        return _row_to_status(row[:6]), PipelineActionRequest.model_validate(payload)
+        return _row_to_status(status_row), PipelineActionRequest.model_validate(payload)
 
     def finish_auto_run(
         self,
@@ -219,10 +413,15 @@ class DatabasePipelineStore:
         current = self.get_status(platform)
         if current.mode != "auto_running":
             return current
+        fixed_execution_times = _coerce_fixed_execution_times(
+            current.schedule_fixed_times,
+            current.schedule_mode,
+        )
+        interval_hours = _coerce_interval_hours(current.schedule_interval_hours)
         status = current.model_copy(
             update={
                 "mode": "auto_running",
-                "interval_label": self._auto_interval_label,
+                "interval_label": _schedule_label(current.schedule_mode, interval_hours, fixed_execution_times),
                 "message": message,
             }
         )

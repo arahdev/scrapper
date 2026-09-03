@@ -5,6 +5,7 @@ import type {
   PipelineCycleSummary,
   PipelineDispatchResponse,
   PipelineExecutionSummary,
+  PipelineScheduleUpdatePayload,
   PipelineStatus,
   PlatformName,
   WorkerPoolSessionStatus,
@@ -85,6 +86,17 @@ export function startAutoPipeline(payload: PipelineActionPayload) {
 export function stopAutoPipeline(platform: PlatformName) {
   return request<any>(withPlatform("/pipelines/instagram/auto/stop", platform), {
     method: "POST",
+  });
+}
+
+export function updateAutoPipelineSchedule(
+  platform: PlatformName,
+  payload: PipelineScheduleUpdatePayload,
+) {
+  return request<PipelineStatus>(withPlatform("/pipelines/instagram/auto/schedule", platform), {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
   });
 }
 

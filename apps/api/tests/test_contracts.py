@@ -88,6 +88,7 @@ class ApiRouteContractTests(unittest.TestCase):
             "/pipelines/instagram/run-full-pipeline-once",
             "/pipelines/instagram/auto/start",
             "/pipelines/instagram/auto/stop",
+            "/pipelines/instagram/auto/schedule",
         }
 
         self.assertTrue(expected_routes.issubset(routes))
@@ -429,23 +430,42 @@ class AutoPipelineServiceTests(unittest.TestCase):
         connection.cursor.return_value.__enter__.return_value = cursor
         payload = self._payload()
         now = datetime.now(UTC)
-        cursor.fetchone.return_value = (
-            "auto_running",
-            now - timedelta(days=1),
-            now,
-            now + timedelta(hours=6),
-            "every 6 hours",
-            "Scheduled run dimulai",
-            payload.model_dump(mode="json"),
-        )
+        cursor.fetchone.side_effect = [
+            (
+                "auto_running",
+                now - timedelta(days=1),
+                None,
+                now - timedelta(minutes=1),
+                "every 6 hours",
+                "Auto Pipeline aktif.",
+                payload.model_dump(mode="json"),
+                "interval",
+                6,
+                [],
+            ),
+            (
+                "auto_running",
+                now - timedelta(days=1),
+                now,
+                now + timedelta(hours=6),
+                "every 6 hours",
+                "Scheduled run dimulai",
+                "interval",
+                6,
+                [],
+            ),
+        ]
 
         claimed = DatabasePipelineStore().claim_due_auto_run("instagram")
 
-        query, params = cursor.execute.call_args.args
+        select_query, select_params = cursor.execute.call_args_list[0].args
+        update_query, update_params = cursor.execute.call_args_list[1].args
         self.assertIsNotNone(claimed)
-        self.assertIn("set mode = 'auto_running'", query.lower())
-        self.assertIn("mode in ('auto_running', 'error')", query.lower())
-        self.assertEqual(params[5], "instagram")
+        self.assertIn("for update", select_query.lower())
+        self.assertIn("mode in ('auto_running', 'error')", select_query.lower())
+        self.assertIn("set mode = 'auto_running'", update_query.lower())
+        self.assertEqual(select_params[0], "instagram")
+        self.assertEqual(update_params[8], "instagram")
         connection.commit.assert_called_once()
 
 

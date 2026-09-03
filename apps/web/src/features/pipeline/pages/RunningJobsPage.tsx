@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Alert, Button, Card, Col, Descriptions, Flex, Form, Input, Modal, Row, Select, Space, Statistic, Switch, Table, Tabs, Tag, Tooltip, Typography } from "antd";
 import type { ColumnsType } from "antd/es/table";
 import {
@@ -9,6 +9,7 @@ import {
   RedoOutlined,
   ReloadOutlined,
   RetweetOutlined,
+  SettingOutlined,
   SyncOutlined,
 } from "@ant-design/icons";
 
@@ -17,6 +18,8 @@ import type {
   ExtractionJobDetailList,
   ExtractionConfig,
   PipelineCycleSummary,
+  PipelineScheduleMode,
+  PipelineScheduleUpdatePayload,
   PipelineStatus,
   PipelineStatusMode,
   PlatformName,
@@ -84,7 +87,9 @@ export type RunningJobsPageProps = {
   runCommentStage: boolean;
   onRunCommentStageChange: (value: boolean) => void;
   isSubmitting: boolean;
+  isUpdatingSchedule: boolean;
   onExecuteAction: (action: ActionKind) => Promise<void>;
+  onUpdateSchedule: (payload: PipelineScheduleUpdatePayload) => Promise<void>;
   onSync: () => Promise<void>;
   workerBrowserStatus: "online" | "stopped";
   workerRuntimeLabel: string;
@@ -125,6 +130,14 @@ function renderStatusTag(status: string) {
     return <Tag>{status}</Tag>;
   }
   return <Tag color="default">{status}</Tag>;
+}
+
+function normalizeScheduleTimes(values: string[]): string[] {
+  const normalized = values
+    .flatMap((value) => value.split(","))
+    .map((value) => value.trim())
+    .filter(Boolean);
+  return Array.from(new Set(normalized)).sort();
 }
 
 function buildJobColumns(
@@ -369,7 +382,9 @@ export default function RunningJobsPage({
   runCommentStage,
   onRunCommentStageChange,
   isSubmitting,
+  isUpdatingSchedule,
   onExecuteAction,
+  onUpdateSchedule,
   onSync,
   workerBrowserStatus,
   workerRuntimeLabel,
@@ -395,6 +410,11 @@ export default function RunningJobsPage({
   onCopyError,
 }: RunningJobsPageProps) {
   const [isDetailModalOpen, setIsDetailModalOpen] = useState(false);
+  const [isScheduleModalOpen, setIsScheduleModalOpen] = useState(false);
+  const [scheduleMode, setScheduleMode] = useState<PipelineScheduleMode>("interval");
+  const [scheduleIntervalHours, setScheduleIntervalHours] = useState("6");
+  const [scheduleFixedTimes, setScheduleFixedTimes] = useState<string[]>([]);
+  const [scheduleFormError, setScheduleFormError] = useState<string | null>(null);
   const [selectedWorkerTab, setSelectedWorkerTab] = useState<string>("");
   const selectedJobId = isDetailModalOpen ? selectedExecution?.job_id || "" : "";
 
@@ -433,6 +453,46 @@ export default function RunningJobsPage({
   function handleViewDetail(jobId: string) {
     onSelectExecutionJob(jobId);
     setIsDetailModalOpen(true);
+  }
+
+  useEffect(() => {
+    if (!isScheduleModalOpen) {
+      return;
+    }
+    setScheduleMode(pipelineStatus?.schedule_mode || "interval");
+    setScheduleIntervalHours(String(pipelineStatus?.schedule_interval_hours || 6));
+    setScheduleFixedTimes(pipelineStatus?.schedule_fixed_times || []);
+    setScheduleFormError(null);
+  }, [isScheduleModalOpen, pipelineStatus]);
+
+  async function handleScheduleSubmit() {
+    const fixedTimes = normalizeScheduleTimes(scheduleFixedTimes);
+    const intervalHours = Number(scheduleIntervalHours);
+    if (!Number.isInteger(intervalHours) || intervalHours < 1) {
+      setScheduleFormError("Interval hours minimal 1.");
+      return;
+    }
+    if (scheduleMode === "fixed_time") {
+      if (!fixedTimes.length) {
+        setScheduleFormError("Fixed Time membutuhkan minimal satu jam eksekusi.");
+        return;
+      }
+      const invalidTime = fixedTimes.find((value) => !/^\d{2}:\d{2}$/.test(value));
+      if (invalidTime) {
+        setScheduleFormError(`Format jam tidak valid: ${invalidTime}`);
+        return;
+      }
+    }
+    try {
+      await onUpdateSchedule({
+        schedule_mode: scheduleMode,
+        schedule_interval_hours: intervalHours,
+        schedule_fixed_times: scheduleMode === "fixed_time" ? fixedTimes : [],
+      });
+      setIsScheduleModalOpen(false);
+    } catch (error) {
+      setScheduleFormError(error instanceof Error ? error.message : String(error));
+    }
   }
 
   return (
@@ -880,7 +940,22 @@ export default function RunningJobsPage({
                 />
               </Card>
 
-              <Card className="panel-card" title="Pipeline Status">
+              <Card
+                className="panel-card"
+                title={
+                  <Flex justify="space-between" align="center" gap={12}>
+                    <span>Pipeline Status</span>
+                    <Tooltip title="Edit Schedule">
+                      <Button
+                        shape="circle"
+                        icon={<SettingOutlined />}
+                        aria-label="Edit Schedule"
+                        onClick={() => setIsScheduleModalOpen(true)}
+                      />
+                    </Tooltip>
+                  </Flex>
+                }
+              >
                 <Descriptions size="small" column={1} bordered>
                   <Descriptions.Item label="Mode">
                     {renderStatusTag(formatPipelineMode(effectivePipelineMode))}
@@ -894,8 +969,17 @@ export default function RunningJobsPage({
                   <Descriptions.Item label="Next scheduled run">
                     {formatDate(pipelineStatus?.next_scheduled_run_at || null)}
                   </Descriptions.Item>
-                  <Descriptions.Item label="Interval">
-                    {pipelineStatus?.interval_label || "every 3 hours (TODO backend)"}
+                  <Descriptions.Item label="Schedule mode">
+                    {pipelineStatus?.schedule_mode === "fixed_time" ? "Fixed Time" : "Interval"}
+                  </Descriptions.Item>
+                  <Descriptions.Item label="Interval hours">
+                    {pipelineStatus?.schedule_interval_hours || 6}
+                  </Descriptions.Item>
+                  <Descriptions.Item label="Schedule">
+                    {pipelineStatus?.interval_label || "-"}
+                  </Descriptions.Item>
+                  <Descriptions.Item label="Timezone">
+                    {pipelineStatus?.schedule_timezone || "-"}
                   </Descriptions.Item>
                 </Descriptions>
                 <Alert
@@ -1006,6 +1090,75 @@ export default function RunningJobsPage({
           </Card>
         </Flex>
       </section>
+
+      <Modal
+        open={isScheduleModalOpen}
+        title="Auto Pipeline Schedule"
+        okText="Save Schedule"
+        confirmLoading={isUpdatingSchedule}
+        onOk={() => void handleScheduleSubmit()}
+        onCancel={() => setIsScheduleModalOpen(false)}
+      >
+        <Form layout="vertical">
+          <Form.Item label="Schedule mode">
+            <Select
+              value={scheduleMode}
+              options={[
+                { value: "interval", label: "Interval" },
+                { value: "fixed_time", label: "Fixed Time" },
+              ]}
+              onChange={(value) => {
+                setScheduleMode(value as PipelineScheduleMode);
+                setScheduleFormError(null);
+              }}
+            />
+          </Form.Item>
+          <Form.Item label="Interval hours">
+            <Input
+              value={scheduleIntervalHours}
+              inputMode="numeric"
+              disabled={scheduleMode !== "interval"}
+              onChange={(event) => {
+                setScheduleIntervalHours(event.target.value);
+                setScheduleFormError(null);
+              }}
+            />
+          </Form.Item>
+          <Form.Item label="Execution times" style={{ marginBottom: 8 }}>
+            <Select
+              mode="tags"
+              value={scheduleFixedTimes}
+              tokenSeparators={[","]}
+              placeholder="09:00, 12:00, 15:00, 18:00"
+              disabled={scheduleMode !== "fixed_time"}
+              options={(pipelineStatus?.schedule_fixed_times || []).map((value) => ({
+                value,
+                label: value,
+              }))}
+              onChange={(values) => {
+                setScheduleFixedTimes(normalizeScheduleTimes(values));
+                setScheduleFormError(null);
+              }}
+            />
+          </Form.Item>
+          <Descriptions size="small" column={1} bordered>
+            <Descriptions.Item label="Timezone">
+              {pipelineStatus?.schedule_timezone || "Asia/Jakarta"}
+            </Descriptions.Item>
+            <Descriptions.Item label="Current schedule">
+              {pipelineStatus?.interval_label || "-"}
+            </Descriptions.Item>
+          </Descriptions>
+          {scheduleFormError ? (
+            <Alert
+              style={{ marginTop: 12 }}
+              type="error"
+              showIcon
+              message={scheduleFormError}
+            />
+          ) : null}
+        </Form>
+      </Modal>
 
       <Modal
         open={isDetailModalOpen}

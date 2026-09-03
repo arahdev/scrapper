@@ -269,7 +269,10 @@ Data utama:
 - `platform`: primary key.
 - `mode`: status scheduler, misalnya stopped/manual/auto_running/error.
 - `started_at`, `last_scheduled_run_at`, `next_scheduled_run_at`.
-- `interval_label`: label interval scheduler.
+- `interval_label`: label jadwal scheduler. Untuk mode interval berisi cadence seperti `every 6 hours`; untuk fixed-time berisi daftar jam seperti `at 09:00, 12:00 Asia/Jakarta`.
+- `schedule_mode`: mode jadwal auto pipeline, `interval` atau `fixed_time`.
+- `schedule_interval_hours`: interval auto pipeline saat `schedule_mode = interval`.
+- `schedule_fixed_times`: daftar jam harian untuk mode `fixed_time`, format `HH:MM`.
 - `message`: pesan status untuk UI.
 - `auto_payload_json`: payload yang dipakai scheduled run berikutnya.
 
@@ -280,6 +283,7 @@ Relasi:
 Catatan database manager:
 
 - Jika auto pipeline tidak jalan, cek `mode`, `next_scheduled_run_at`, dan `auto_payload_json`.
+- Jadwal auto pipeline dapat diubah dari UI `Running Jobs`. Jika belum pernah diubah, env aplikasi menjadi default/fallback: `SCHEDULE_MODE=interval` memakai `PIPELINE_AUTO_INTERVAL_HOURS`, sedangkan `SCHEDULE_MODE=fixed_time` memakai `SCHEDULE_FIXED_TIMES` dengan timezone `CELERY_TIMEZONE`.
 - Perubahan manual pada `auto_payload_json` bisa mengubah target dan behavior run otomatis berikutnya.
 
 ### `pipeline_runs`

@@ -345,6 +345,13 @@ export type PipelineDispatchResponse = {
 };
 
 export type PipelineStatusMode = "manual" | "auto_running" | "stopped" | "error";
+export type PipelineScheduleMode = "interval" | "fixed_time";
+
+export type PipelineScheduleUpdatePayload = {
+  schedule_mode: PipelineScheduleMode;
+  schedule_interval_hours?: number | null;
+  schedule_fixed_times: string[];
+};
 
 export type PipelineStatus = {
   mode: PipelineStatusMode;
@@ -352,6 +359,10 @@ export type PipelineStatus = {
   last_scheduled_run_at: string | null;
   next_scheduled_run_at: string | null;
   interval_label: string | null;
+  schedule_mode?: PipelineScheduleMode;
+  schedule_interval_hours?: number;
+  schedule_fixed_times?: string[];
+  schedule_timezone?: string | null;
   message?: string | null;
 };
 

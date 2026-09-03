@@ -5,9 +5,11 @@ from uuid import UUID
 from pydantic import BaseModel, model_validator
 
 from app.features.shared.platforms import PlatformName
+from app.services.pipeline.schedule import normalize_fixed_execution_times
 
 PipelineStatusMode = Literal["manual", "auto_running", "stopped", "error"]
 PipelineExecutionType = Literal["manual_once", "scheduled"]
+PipelineScheduleMode = Literal["interval", "fixed_time"]
 
 
 class PipelineCrawlSettings(BaseModel):
@@ -68,7 +70,30 @@ class PipelineStatusResponse(BaseModel):
     last_scheduled_run_at: datetime | None = None
     next_scheduled_run_at: datetime | None = None
     interval_label: str | None = None
+    schedule_mode: PipelineScheduleMode = "interval"
+    schedule_interval_hours: int = 6
+    schedule_fixed_times: list[str] = []
+    schedule_timezone: str | None = None
     message: str | None = None
+
+
+class PipelineScheduleUpdateRequest(BaseModel):
+    schedule_mode: PipelineScheduleMode
+    schedule_interval_hours: int | None = None
+    schedule_fixed_times: list[str] = []
+
+    @model_validator(mode="after")
+    def validate_schedule(self) -> "PipelineScheduleUpdateRequest":
+        if self.schedule_interval_hours is not None and self.schedule_interval_hours < 1:
+            raise ValueError("schedule_interval_hours minimal 1.")
+        if self.schedule_mode == "fixed_time":
+            times = normalize_fixed_execution_times(self.schedule_fixed_times)
+            if not times:
+                raise ValueError("schedule_fixed_times wajib diisi saat schedule_mode=fixed_time.")
+            self.schedule_fixed_times = [item.strftime("%H:%M") for item in times]
+        else:
+            self.schedule_fixed_times = []
+        return self
 
 
 class PipelineStage1Progress(BaseModel):

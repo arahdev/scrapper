@@ -13,12 +13,14 @@ from app.features.pipeline.schemas import (
     PipelineDispatchResponse,
     PipelineExecutionListResponse,
     PipelineExecutionSummary,
+    PipelineScheduleUpdateRequest,
     PipelineStatusResponse,
     WorkerPoolSessionListResponse,
 )
 from app.clients.worker_client import list_platform_session_statuses
 from app.services.pipeline.execution import payload_for_target, resolve_targets, submit_discover_once, submit_full_pipeline_once
 from app.tasks.pipeline import enqueue_continue_full_pipeline, enqueue_discover_once
+from app.services.pipeline.schedule import normalize_fixed_execution_times
 from app.services.pipeline.validation import validate_pipeline_payload
 
 
@@ -196,6 +198,19 @@ def start_auto_pipeline(payload: PipelineActionRequest) -> PipelineStatusRespons
 
 def stop_auto_pipeline(platform) -> PipelineStatusResponse:
     return pipeline_store.stop_auto(platform)
+
+
+def update_auto_pipeline_schedule(
+    platform,
+    payload: PipelineScheduleUpdateRequest,
+) -> PipelineStatusResponse:
+    fixed_execution_times = normalize_fixed_execution_times(payload.schedule_fixed_times)
+    return pipeline_store.update_auto_schedule(
+        platform,
+        schedule_mode=payload.schedule_mode,
+        interval_hours=payload.schedule_interval_hours,
+        fixed_execution_times=fixed_execution_times,
+    )
 
 
 def retry_pipeline_job(

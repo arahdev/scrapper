@@ -65,6 +65,19 @@ Untuk content existing:
 
 Jadi post yang baru ditemukan tidak langsung masuk proses detail/comments.
 
+## Auto Pipeline Scheduler
+
+Auto pipeline dijalankan oleh `celery beat` yang memanggil pengecekan due schedule secara periodik. Eksekusi crawling tetap berjalan lewat pipeline dan worker yang sama.
+
+Mode jadwal:
+
+- `SCHEDULE_MODE=interval`: mode default dan behavior existing. Auto pipeline berikutnya dijadwalkan `now + PIPELINE_AUTO_INTERVAL_HOURS`, default `6` jam.
+- `SCHEDULE_MODE=fixed_time`: auto pipeline berjalan pada daftar jam harian di `SCHEDULE_FIXED_TIMES`, contoh `09:00,12:00,15:00,18:00`.
+
+Semua jam fixed-time memakai timezone aplikasi dari `CELERY_TIMEZONE`. Setelah satu jadwal due diklaim, backend langsung menyimpan `next_scheduled_run_at` ke slot berikutnya yang strict lebih besar dari waktu claim, sehingga poll scheduler berikutnya tidak mengeksekusi slot jam yang sama lagi.
+
+Nilai env menjadi default awal/fallback. Jadwal aktif per platform dapat diubah dari halaman `Running Jobs` melalui tombol schedule pada panel `Pipeline Status`; perubahan tersebut disimpan di tabel `pipeline_statuses`.
+
 ## Run Full Pipeline Once
 
 `Run Full Pipeline Once` tetap memulai dari `Job 1`, tetapi `Job 2` dan `Job 3` tidak lagi memakai langsung daftar hasil `Job 1`.
@@ -350,6 +363,8 @@ Flow crawling saat ini:
 3. `Job 2` hanya mengambil content yang sudah due untuk detail
 4. `Job 3` hanya mengambil content yang sudah due untuk comments
 5. `Job 3` memakai scrolling worker dan target `comment_count`
+
+Auto pipeline yang memulai cycle crawling dapat memakai interval 6 jam atau daftar fixed-time harian. Ini hanya mengatur kapan cycle dimulai; pemilihan content Job 2 dan Job 3 tetap mengikuti kolom `next_detail_crawl_at` dan `next_comment_crawl_at`.
 
 Kesimpulan penting:
 
