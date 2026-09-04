@@ -10,6 +10,7 @@ from app.features.analytics.schemas import (
     AnalyticsBreakdownResponse,
     AnalyticsEngagementResponse,
     AnalyticsSourcesResponse,
+    TimeSeriesGranularity,
 )
 from app.features.comment_enrichment.schemas import CommentEnrichmentStatisticsResponse
 from app.features.geo_intelligence.schemas import GeoContentsResponse, GeoPointsResponse, GeoRegionLevel
@@ -148,9 +149,12 @@ def get_portal_analytics_sources(
 
 
 @router.get("/analytics/engagement", response_model=ApiSuccessResponse[AnalyticsEngagementResponse])
-def get_portal_analytics_engagement(query: PortalQuery = Depends(portal_query)):
+def get_portal_analytics_engagement(
+    query: PortalQuery = Depends(portal_query),
+    granularity: TimeSeriesGranularity = Query(default="day"),
+):
     return success_response(
-        service.get_analytics_engagement(query),
+        service.get_analytics_engagement(query, granularity=granularity),
         message="Engagement analytics portal berhasil diambil.",
     )
 

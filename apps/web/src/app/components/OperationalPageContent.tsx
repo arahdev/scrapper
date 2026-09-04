@@ -25,6 +25,9 @@ import GeoIntelligencePage, {
 import UserManagementPage, {
   type UserManagementPageProps,
 } from "../../features/user-management/pages/UserManagementPage";
+import AdminSettingsPage, {
+  type AdminSettingsPageProps,
+} from "../../features/admin-settings/pages/AdminSettingsPage";
 
 type OperationalPageContentProps = {
   activePage: PageId;
@@ -37,6 +40,7 @@ type OperationalPageContentProps = {
   labPageProps: PlatformLabPageProps;
   runningJobsPageProps: RunningJobsPageProps;
   targetsPageProps: PlatformTargetAccountsPageProps;
+  adminSettingsPageProps: AdminSettingsPageProps;
   userManagementPageProps: UserManagementPageProps;
 };
 
@@ -51,6 +55,7 @@ export default function OperationalPageContent({
   labPageProps,
   runningJobsPageProps,
   targetsPageProps,
+  adminSettingsPageProps,
   userManagementPageProps,
 }: OperationalPageContentProps) {
   if (activePage === "running-jobs") {
@@ -59,6 +64,10 @@ export default function OperationalPageContent({
 
   if (activePage === "user-management") {
     return <UserManagementPage {...userManagementPageProps} />;
+  }
+
+  if (activePage === "admin-settings") {
+    return <AdminSettingsPage {...adminSettingsPageProps} />;
   }
 
   if (activePage === "content-enrichment") {

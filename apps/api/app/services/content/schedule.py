@@ -1,6 +1,6 @@
 from datetime import UTC, datetime, timedelta
 
-MIN_CONTENT_MATURITY_HOURS = 6
+DEFAULT_CONTENT_MATURITY_HOURS = 2
 UNKNOWN_DETAIL_RETRY_MINUTES = 30
 MaturityStatus = str
 
@@ -13,13 +13,16 @@ def _as_utc(value: datetime | None) -> datetime | None:
     return value.astimezone(UTC)
 
 
-def maturity_deadline(now: datetime) -> datetime:
-    return now + timedelta(hours=MIN_CONTENT_MATURITY_HOURS)
+def maturity_deadline(
+    now: datetime,
+    maturity_hours: int = DEFAULT_CONTENT_MATURITY_HOURS,
+) -> datetime:
+    return now + timedelta(hours=maturity_hours)
 
 
 def calculate_mature_at(
     published_at: datetime | None,
-    maturity_hours: int = MIN_CONTENT_MATURITY_HOURS,
+    maturity_hours: int = DEFAULT_CONTENT_MATURITY_HOURS,
 ) -> datetime | None:
     published_at_utc = _as_utc(published_at)
     if published_at_utc is None:
@@ -30,7 +33,7 @@ def calculate_mature_at(
 def calculate_maturity_status(
     published_at: datetime | None,
     now: datetime,
-    maturity_hours: int = MIN_CONTENT_MATURITY_HOURS,
+    maturity_hours: int = DEFAULT_CONTENT_MATURITY_HOURS,
 ) -> MaturityStatus:
     mature_at = calculate_mature_at(published_at, maturity_hours)
     if mature_at is None:
@@ -42,7 +45,7 @@ def calculate_next_comment_crawl_at(
     published_at: datetime | None,
     first_discovered_at: datetime | None,
     now: datetime,
-    maturity_hours: int = MIN_CONTENT_MATURITY_HOURS,
+    maturity_hours: int = DEFAULT_CONTENT_MATURITY_HOURS,
 ) -> datetime | None:
     mature_at = calculate_mature_at(published_at, maturity_hours)
     if mature_at is None:
@@ -55,11 +58,13 @@ def initial_maturity_due_at(
     published_at: datetime | None,
     first_discovered_at: datetime | None,
     now: datetime,
+    maturity_hours: int = DEFAULT_CONTENT_MATURITY_HOURS,
 ) -> datetime | None:
     return calculate_next_comment_crawl_at(
         published_at,
         first_discovered_at,
         now,
+        maturity_hours,
     )
 
 
@@ -77,11 +82,12 @@ def schedule_next_detail_crawl(
     published_at: datetime | None,
     first_discovered_at: datetime | None,
     now: datetime,
+    maturity_hours: int = DEFAULT_CONTENT_MATURITY_HOURS,
 ) -> tuple[datetime, bool]:
     published_at_utc = _as_utc(published_at)
     if published_at_utc is None:
         return now + timedelta(minutes=UNKNOWN_DETAIL_RETRY_MINUTES), False
-    mature_at = calculate_mature_at(published_at_utc)
+    mature_at = calculate_mature_at(published_at_utc, maturity_hours)
     if mature_at is not None and mature_at > now:
         return mature_at, False
     base = crawl_age_base(

@@ -29,6 +29,7 @@ import {
   Typography,
 } from "antd";
 import {
+  ArrowLeftOutlined,
   ArrowRightOutlined,
   ClockCircleOutlined,
   CommentOutlined,
@@ -54,7 +55,13 @@ import {
   listManagedSocialContentComments,
   listManagedSocialContents,
 } from "@/lib/api/content-management";
-import { getAnalyticsSources, getPortalTopicDetail, getPortalTopics, type AnalyticsQuery } from "@/lib/api/analytics";
+import {
+  getAnalyticsEngagement,
+  getAnalyticsSources,
+  getPortalTopicDetail,
+  getPortalTopics,
+  type AnalyticsQuery,
+} from "@/lib/api/analytics";
 import {
   getGeoIntelligenceContents,
   getGeoIntelligencePoints,
@@ -72,6 +79,7 @@ import {
 import { LEAFLET_TILE_ATTRIBUTION, LEAFLET_TILE_MAX_ZOOM, LEAFLET_TILE_SUBDOMAINS, LEAFLET_TILE_URL } from "@/lib/map-config";
 import type {
   AnalyticsOverview,
+  AnalyticsPoint,
   ConversationListItem,
   GeoContentsResponse,
   GeoRegionIssuesResponse,
@@ -138,6 +146,8 @@ type IssueDrawerTab = "overview" | "audience" | "geographic";
 type RegionInsightTab = "issues" | "contents";
 type IssueTrendMode = "share" | "volume";
 type CommentClusterColorMode = "cluster" | "sentiment" | "emotion";
+type ActivityMetric = Extract<VolumeMetric, "contents" | "engagement">;
+type ChartClickEvent = { dataIndex?: number };
 
 const COMMENT_CLUSTER_COLORS = ["#2563eb", "#16a34a", "#f97316", "#dc2626", "#0891b2", "#9333ea", "#ca8a04", "#0d9488"];
 const COMMENT_SENTIMENT_COLORS: Record<string, string> = {
@@ -295,7 +305,6 @@ function OverviewPage({
   portalData: PortalData;
   query: AnalyticsQuery;
 }) {
-  const [activityMetric, setActivityMetric] = useState<Extract<VolumeMetric, "contents" | "engagement">>("contents");
   const [selectedTopic, setSelectedTopic] = useState<TopicMetricItem | null>(null);
   const [topicList, setTopicList] = useState<{
     error: string | null;
@@ -394,29 +403,7 @@ function OverviewPage({
 
       <Row gutter={[16, 16]} className="si-dashboard-grid">
         <Col xs={24} xl={14}>
-          <Card
-            className="si-panel"
-            title="Conversation Activity"
-            extra={
-              <Segmented
-                className="chart-segmented"
-                options={[
-                  { label: "Contents", value: "contents" },
-                  { label: "Engagement", value: "engagement" },
-                ]}
-                value={activityMetric}
-                onChange={(value) => setActivityMetric(value as Extract<VolumeMetric, "contents" | "engagement">)}
-              />
-            }
-          >
-            <ReactECharts
-              className="dashboard-chart"
-              option={lineOption(overview.content_volume, activityMetric, volumeMetricColors[activityMetric])}
-            />
-            <Typography.Text type="secondary">
-              {activityMetric === "contents" ? "Monitored contents over time." : "Engagement activity over time."}
-            </Typography.Text>
-          </Card>
+          <ConversationActivityCard overview={overview} query={query} />
         </Col>
         <Col xs={24} xl={10}>
           <Card className="si-panel" title="Top Topics">
@@ -532,6 +519,175 @@ function OverviewPage({
       />
     </div>
   );
+}
+
+function ConversationActivityCard({ overview, query }: { overview: AnalyticsOverview; query: AnalyticsQuery }) {
+  const [activityMetric, setActivityMetric] = useState<ActivityMetric>("contents");
+  const [selectedActivityDate, setSelectedActivityDate] = useState<string | null>(null);
+  const [hourlyPoints, setHourlyPoints] = useState<AnalyticsPoint[]>([]);
+  const [hourlyLoading, setHourlyLoading] = useState(false);
+  const [hourlyError, setHourlyError] = useState<string | null>(null);
+  const dateWindow = useMemo(() => buildDateWindow(query), [query.dateRange]);
+  const isTodayRange = Number(query.dateRange || 7) <= 1;
+  const hourlyDate = isTodayRange ? dateWindow.dateTo : selectedActivityDate;
+  const dateOptions = useMemo(() => buildActivityDateOptions(overview.content_volume), [overview.content_volume]);
+
+  useEffect(() => {
+    setSelectedActivityDate(null);
+  }, [query.dateRange, query.entity, query.issueId, query.location, query.platform, query.search, query.topic]);
+
+  useEffect(() => {
+    if (!hourlyDate) {
+      setHourlyPoints([]);
+      setHourlyError(null);
+      setHourlyLoading(false);
+      return;
+    }
+
+    let cancelled = false;
+    setHourlyLoading(true);
+    setHourlyError(null);
+    setHourlyPoints([]);
+
+    getAnalyticsEngagement(query, { dateFrom: hourlyDate, dateTo: hourlyDate, granularity: "hour" })
+      .then((response) => {
+        if (!cancelled) {
+          setHourlyPoints(response.items);
+        }
+      })
+      .catch((requestError) => {
+        if (!cancelled) {
+          setHourlyError(requestError instanceof Error ? requestError.message : "Conversation activity gagal dimuat.");
+        }
+      })
+      .finally(() => {
+        if (!cancelled) {
+          setHourlyLoading(false);
+        }
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [hourlyDate, query]);
+
+  const chartPoints = hourlyDate ? hourlyPoints : overview.content_volume;
+  const chartLabels = hourlyDate ? hourlyPoints.map((point) => formatHourBucket(point.date)) : undefined;
+  const chartEvents = useMemo<Record<string, (params: ChartClickEvent) => void> | undefined>(() => {
+    if (hourlyDate || isTodayRange) {
+      return undefined;
+    }
+    return {
+      click: (params) => {
+        const point = overview.content_volume[Number(params.dataIndex)];
+        if (point) {
+          setSelectedActivityDate(toDateKey(point.date));
+        }
+      },
+    };
+  }, [hourlyDate, isTodayRange, overview.content_volume]);
+  const activityLabel = activityMetric === "contents" ? "Monitored contents" : "Engagement activity";
+  const description = hourlyDate
+    ? `${activityLabel} by hour on ${formatActivityDate(hourlyDate)}.`
+    : activityMetric === "contents"
+      ? "Monitored contents over time."
+      : "Engagement activity over time.";
+
+  return (
+    <Card
+      className="si-panel"
+      title="Conversation Activity"
+      extra={
+        <Space size={8} wrap>
+          {hourlyDate && !isTodayRange ? (
+            <Button size="small" icon={<ArrowLeftOutlined />} onClick={() => setSelectedActivityDate(null)}>
+              Back
+            </Button>
+          ) : null}
+          {!isTodayRange ? (
+            <Select<string>
+              allowClear
+              className="si-activity-date-select"
+              options={dateOptions}
+              placeholder="Select date"
+              size="small"
+              value={selectedActivityDate ?? undefined}
+              onChange={(value) => setSelectedActivityDate(value ?? null)}
+            />
+          ) : null}
+          <Segmented
+            className="chart-segmented"
+            options={[
+              { label: "Contents", value: "contents" },
+              { label: "Engagement", value: "engagement" },
+            ]}
+            value={activityMetric}
+            onChange={(value) => setActivityMetric(value as ActivityMetric)}
+          />
+        </Space>
+      }
+    >
+      {hourlyError ? <Alert className="si-inline-alert" message={hourlyError} type="warning" showIcon /> : null}
+      <ReactECharts
+        className="dashboard-chart"
+        onEvents={chartEvents ?? {}}
+        option={lineOption(chartPoints, activityMetric, volumeMetricColors[activityMetric], {
+          seriesName: activityLabel,
+          xAxisLabels: chartLabels,
+        })}
+        showLoading={hourlyLoading}
+      />
+      <Typography.Text type="secondary">{description}</Typography.Text>
+    </Card>
+  );
+}
+
+function buildActivityDateOptions(points: AnalyticsPoint[]) {
+  const seen = new Set<string>();
+  return points
+    .map((point) => toDateKey(point.date))
+    .filter((value) => {
+      if (seen.has(value)) {
+        return false;
+      }
+      seen.add(value);
+      return true;
+    })
+    .map((value) => ({ value, label: formatActivityDate(value) }));
+}
+
+function toDateKey(value: string) {
+  const directDate = value.match(/^\d{4}-\d{2}-\d{2}/)?.[0];
+  if (directDate) {
+    return directDate;
+  }
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) {
+    return value;
+  }
+  const month = `${date.getMonth() + 1}`.padStart(2, "0");
+  const day = `${date.getDate()}`.padStart(2, "0");
+  return `${date.getFullYear()}-${month}-${day}`;
+}
+
+function formatActivityDate(value: string) {
+  return new Intl.DateTimeFormat("id-ID", { day: "2-digit", month: "short", year: "numeric" }).format(localDateFromKey(value));
+}
+
+function formatHourBucket(value: string) {
+  const directHour = value.match(/T(\d{2})/)?.[1];
+  if (directHour) {
+    return `${directHour}:00`;
+  }
+  return new Intl.DateTimeFormat("id-ID", { hour: "2-digit", minute: "2-digit" }).format(new Date(value));
+}
+
+function localDateFromKey(value: string) {
+  const directDate = value.match(/^(\d{4})-(\d{2})-(\d{2})/);
+  if (directDate) {
+    return new Date(Number(directDate[1]), Number(directDate[2]) - 1, Number(directDate[3]));
+  }
+  return new Date(value);
 }
 
 function GeographicHotspotsPreview({

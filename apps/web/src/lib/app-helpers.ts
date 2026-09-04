@@ -32,6 +32,7 @@ export type PageId =
   | "comment-enrichment"
   | "issue-detection"
   | "geo-intelligence"
+  | "admin-settings"
   | "user-management"
   | "instagram-auth"
   | "instagram-targets"
@@ -125,6 +126,9 @@ export function pageTitle(page: PageId, platform: PlatformName, platforms: Socia
   }
   if (page === "geo-intelligence") {
     return "Geo Intelligence";
+  }
+  if (page === "admin-settings") {
+    return "Admin Settings";
   }
   if (page === "instagram-auth") {
     return `${platformLabel(platform, platforms)} Account Session Manager`;

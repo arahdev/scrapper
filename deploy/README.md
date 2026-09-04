@@ -87,6 +87,11 @@ Auto pipeline scheduler tidak lagi berjalan di dalam proses FastAPI. Sekarang:
 
 - `celery-worker` memproses full pipeline background dan task pipeline lain
 - `celery-beat` memicu pengecekan scheduled auto pipeline secara periodik
+- `SCHEDULE_MODE=interval` adalah default dan memakai `PIPELINE_AUTO_INTERVAL_HOURS` untuk cadence existing, misalnya setiap 6 jam
+- `SCHEDULE_MODE=fixed_time` memakai `SCHEDULE_FIXED_TIMES` untuk beberapa jam eksekusi harian, misalnya `09:00,12:00,15:00,18:00`
+- Env schedule hanya menjadi default awal/fallback. Operator bisa mengubah jadwal dari halaman `Running Jobs` lewat tombol schedule di panel `Pipeline Status`, tanpa edit env atau restart service
+- Fixed time dihitung dengan timezone aplikasi dari `CELERY_TIMEZONE`; scheduler menyimpan `next_scheduled_run_at` berikutnya setelah claim agar satu slot jam tidak dieksekusi dua kali
+- `CONTENT_MATURE_HOURS=2` adalah default/fallback masa tunggu konten baru; runtime bisa diubah dari halaman `Admin Settings` tanpa edit env atau restart service
 - Redis infra dipakai bersama, tetapi semua broker/result key scraping dibedakan dengan `REDIS_KEY_PREFIX`
 - MinIO infra dipakai bersama saat `MEDIA_USE_MINIO=true`, sedangkan media Job 1 disimpan di bucket `MINIO_BUCKET` dengan prefix object per platform/target/shortcode
 - `instagram-worker-1` bertindak sebagai worker utama untuk flow interaktif seperti auth/lab/session

@@ -13,6 +13,7 @@ from app.response import (
     success_response,
     unhandled_exception_handler,
 )
+from app.features.admin_settings.router import router as admin_settings_router
 from app.features.analytics.router import public_router as public_analytics_router, router as analytics_router
 from app.features.accounts.router import router as accounts_router
 from app.features.auth.router import router as auth_router
@@ -31,7 +32,7 @@ from app.features.targets.router import public_router as public_targets_router, 
 from app.features.users.router import router as users_router
 from app.routers.health import router as health_router
 from app.routers.platforms import router as platforms_router
-from app.features.auth.dependencies import get_current_user
+from app.features.auth.dependencies import require_admin_user
 
 logger = logging.getLogger(__name__)
 
@@ -47,24 +48,25 @@ app.add_middleware(
 app.middleware("http")(portal_audit_middleware)
 
 app.include_router(auth_router)
-app.include_router(accounts_router, dependencies=[Depends(get_current_user)])
+app.include_router(admin_settings_router)
+app.include_router(accounts_router, dependencies=[Depends(require_admin_user)])
 app.include_router(public_analytics_router)
-app.include_router(analytics_router, dependencies=[Depends(get_current_user)])
+app.include_router(analytics_router, dependencies=[Depends(require_admin_user)])
 app.include_router(public_content_management_router)
-app.include_router(content_management_router, dependencies=[Depends(get_current_user)])
-app.include_router(content_enrichment_router, dependencies=[Depends(get_current_user)])
-app.include_router(comment_enrichment_router, dependencies=[Depends(get_current_user)])
-app.include_router(extraction_configs_router, dependencies=[Depends(get_current_user)])
-app.include_router(geo_intelligence_router, dependencies=[Depends(get_current_user)])
-app.include_router(issue_detection_router, dependencies=[Depends(get_current_user)])
+app.include_router(content_management_router, dependencies=[Depends(require_admin_user)])
+app.include_router(content_enrichment_router, dependencies=[Depends(require_admin_user)])
+app.include_router(comment_enrichment_router, dependencies=[Depends(require_admin_user)])
+app.include_router(extraction_configs_router, dependencies=[Depends(require_admin_user)])
+app.include_router(geo_intelligence_router, dependencies=[Depends(require_admin_user)])
+app.include_router(issue_detection_router, dependencies=[Depends(require_admin_user)])
 app.include_router(health_router)
-app.include_router(jobs_router, dependencies=[Depends(get_current_user)])
-app.include_router(lab_router, dependencies=[Depends(get_current_user)])
-app.include_router(pipelines_router, dependencies=[Depends(get_current_user)])
-app.include_router(platforms_router, dependencies=[Depends(get_current_user)])
+app.include_router(jobs_router, dependencies=[Depends(require_admin_user)])
+app.include_router(lab_router, dependencies=[Depends(require_admin_user)])
+app.include_router(pipelines_router, dependencies=[Depends(require_admin_user)])
+app.include_router(platforms_router, dependencies=[Depends(require_admin_user)])
 app.include_router(portal_router)
 app.include_router(public_targets_router)
-app.include_router(targets_router, dependencies=[Depends(get_current_user)])
+app.include_router(targets_router, dependencies=[Depends(require_admin_user)])
 app.include_router(users_router)
 
 

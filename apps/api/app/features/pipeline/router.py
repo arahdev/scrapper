@@ -10,6 +10,7 @@ from app.features.pipeline.schemas import (
     PipelineDispatchResponse,
     PipelineExecutionListResponse,
     PipelineExecutionSummary,
+    PipelineScheduleUpdateRequest,
     PipelineStatusResponse,
     WorkerPoolSessionListResponse,
 )
@@ -29,6 +30,7 @@ from app.features.pipeline.service import (
     run_full_pipeline_once as run_full_pipeline_once_service,
     start_auto_pipeline as start_auto_pipeline_service,
     stop_auto_pipeline as stop_auto_pipeline_service,
+    update_auto_pipeline_schedule as update_auto_pipeline_schedule_service,
 )
 from app.features.shared.platforms import PlatformName
 from app.features.shared.response import ApiSuccessResponse, STANDARD_ERROR_RESPONSES
@@ -152,6 +154,20 @@ def stop_auto_pipeline(platform: PlatformName = "instagram"):
         stop_auto_pipeline_service(platform),
         message="Auto pipeline berhasil dihentikan.",
     )
+
+
+@router.put("/auto/schedule", response_model=ApiSuccessResponse[PipelineStatusResponse])
+def update_auto_pipeline_schedule(
+    payload: PipelineScheduleUpdateRequest,
+    platform: PlatformName = "instagram",
+):
+    try:
+        return success_response(
+            update_auto_pipeline_schedule_service(platform, payload),
+            message="Jadwal auto pipeline berhasil diperbarui.",
+        )
+    except (PipelineBadRequestError, PipelineNotFoundError, PipelineConflictError) as exc:
+        _raise_pipeline_http_error(exc)
 
 
 @router.post("/jobs/{job_id}/retry", response_model=ApiSuccessResponse[PipelineExecutionSummary])

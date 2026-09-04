@@ -143,6 +143,11 @@ export type PortalTopicDetailResponse = {
   reason?: string | null;
 };
 
+export type AnalyticsEngagementResponse = {
+  filters: AnalyticsFilters;
+  items: AnalyticsPoint[];
+};
+
 export type SourceAccountItem = {
   account: string;
   platform?: string | null;

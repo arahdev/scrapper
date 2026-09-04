@@ -1048,6 +1048,14 @@ button {
   max-width: 100%;
 }
 
+.si-activity-date-select {
+  width: 134px;
+}
+
+.si-inline-alert {
+  margin-bottom: 10px;
+}
+
 .chart-checks {
   display: inline-flex;
   gap: 8px 12px;
@@ -2323,6 +2331,13 @@ button {
   width: min(var(--portal-page-max), calc(100% - (var(--portal-page-gutter) * 2)));
   margin: 0 auto;
   padding: 24px 0 76px;
+}
+
+.si-footer {
+  width: min(var(--portal-page-max), calc(100% - (var(--portal-page-gutter) * 2)));
+  margin: 0 auto;
+  padding: 0 0 24px;
+  background: transparent;
 }
 
 .si-page-header {
@@ -4058,6 +4073,7 @@ button {
   .si-landing-section,
   .si-landing-cta,
   .si-content,
+  .si-footer,
   .si-topbar-inner {
     width: min(100% - 28px, var(--page-max));
   }

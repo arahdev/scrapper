@@ -1,6 +1,7 @@
 export type * from "./types";
 
 export * from "./accounts";
+export * from "./admin-settings";
 export * from "./auth";
 export {
   AUTH_TOKEN_STORAGE_KEY,

@@ -1,9 +1,12 @@
 from __future__ import annotations
 
 from typing import Literal
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from pydantic import model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+from app.services.pipeline.schedule import parse_fixed_execution_times
 
 
 class Settings(BaseSettings):
@@ -39,6 +42,7 @@ class Settings(BaseSettings):
     google_tokeninfo_timeout_seconds: float = 5.0
     worker_request_timeout_seconds: int = 1500
     content_crawl_job_stale_after_hours: int = 6
+    content_mature_hours: int = 2
     instagram_worker_url: str = "http://localhost:8010"
     instagram_worker_urls: str = ""
     media_use_minio: bool = True
@@ -52,6 +56,8 @@ class Settings(BaseSettings):
     media_proxy_max_bytes: int = 10 * 1024 * 1024
     media_image_max_dimension: int = 1600
     media_image_quality: int = 85
+    schedule_mode: Literal["interval", "fixed_time"] = "interval"
+    schedule_fixed_times: str = ""
     pipeline_auto_interval_hours: int = 6
     pipeline_scheduler_poll_seconds: int = 60
     pipeline_max_comment_crawl_target: int = 1000
@@ -294,6 +300,14 @@ class Settings(BaseSettings):
             raise ValueError("TOTP_ENCRYPTION_KEY minimal 32 karakter jika diisi.")
         if self.google_tokeninfo_timeout_seconds <= 0:
             raise ValueError("GOOGLE_TOKENINFO_TIMEOUT_SECONDS harus lebih besar dari 0.")
+        try:
+            ZoneInfo(self.celery_timezone)
+        except ZoneInfoNotFoundError as exc:
+            raise ValueError("CELERY_TIMEZONE harus berisi nama timezone IANA yang valid.") from exc
+        if self.schedule_mode == "fixed_time":
+            if not self.schedule_fixed_times.strip():
+                raise ValueError("SCHEDULE_FIXED_TIMES wajib diisi saat SCHEDULE_MODE=fixed_time.")
+            parse_fixed_execution_times(self.schedule_fixed_times)
         if self.pipeline_auto_interval_hours < 1:
             raise ValueError("PIPELINE_AUTO_INTERVAL_HOURS minimal 1.")
         if self.pipeline_scheduler_poll_seconds < 1:
@@ -396,6 +410,8 @@ class Settings(BaseSettings):
             raise ValueError("PORTAL_MAX_OFFSET minimal 0.")
         if self.content_crawl_job_stale_after_hours < 1:
             raise ValueError("CONTENT_CRAWL_JOB_STALE_AFTER_HOURS minimal 1.")
+        if not 1 <= self.content_mature_hours <= 24:
+            raise ValueError("CONTENT_MATURE_HOURS harus berada di rentang 1 sampai 24.")
         if not self.redis_key_prefix.strip():
             raise ValueError("REDIS_KEY_PREFIX wajib diisi.")
         if self.llm_request_timeout_seconds <= 0:

@@ -179,6 +179,16 @@ export function AnalyticsShell({
         {children}
       </Layout.Content>
 
+      <Layout.Footer className="si-footer">
+        <div className="footer-bottom">
+          © 2026{" "}
+          <a href="https://arahdev.com/" target="_blank" rel="noreferrer">
+            Arahdev
+          </a>{" "}
+          - All rights reserved.
+        </div>
+      </Layout.Footer>
+
       <PortalDrawer
         className="si-mobile-drawer"
         title="Menu Portal"

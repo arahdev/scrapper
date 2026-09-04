@@ -14,6 +14,7 @@ from app.services.content.schedule import (
 from app.services.content.caption_cleaner import clean_caption
 from app.services.media_storage import store_instagram_media_for_content
 from app.repositories.platform_repository import require_social_platform
+from app.repositories.app_settings_repository import get_content_mature_hours
 
 DETAIL_RETRY_STATUSES = ("WAITING", "PENDING", "PARTIAL", "FAILED")
 COMMENT_DETAIL_READY_STATUSES = ("DONE", "PARTIAL")
@@ -144,6 +145,7 @@ def _comment_crawl_state_for_count(
     published_at: datetime | None,
     first_discovered_at: datetime | None,
     now: datetime,
+    maturity_hours: int,
 ) -> tuple[str, str | None, datetime | None]:
     if comment_count == 0:
         return "DONE", "no_comments", None
@@ -152,6 +154,7 @@ def _comment_crawl_state_for_count(
         published_at,
         first_discovered_at,
         now,
+        maturity_hours,
     )
     if comment_count is None:
         return "SKIPPED", COMMENT_COUNT_UNAVAILABLE_REASON, next_comment_crawl_at
@@ -442,12 +445,18 @@ def upsert_post_details(
             existing_target_account_id = existing[6] if existing else None
             existing_comment_count = existing[7] if existing else None
             effective_target_account_id = target_account_id or existing_target_account_id
-            maturity_status = _calculate_maturity_status(effective_published_at, now)
-            mature_at = _calculate_mature_at(effective_published_at)
+            content_mature_hours = get_content_mature_hours(cursor)
+            maturity_status = _calculate_maturity_status(
+                effective_published_at,
+                now,
+                content_mature_hours,
+            )
+            mature_at = _calculate_mature_at(effective_published_at, content_mature_hours)
             next_detail_crawl_at, scheduled_is_engagement_final = _schedule_next_detail_crawl(
                 published_at=effective_published_at,
                 first_discovered_at=first_discovered_at,
                 now=now,
+                maturity_hours=content_mature_hours,
             )
             effective_comment_count = (
                 parsed_comment_count
@@ -479,6 +488,7 @@ def upsert_post_details(
                     published_at=effective_published_at,
                     first_discovered_at=first_discovered_at,
                     now=now,
+                    maturity_hours=content_mature_hours,
                 )
             else:
                 comment_status = existing_comment_status or "WAITING"
@@ -653,6 +663,7 @@ def list_due_detail_contents(
 ) -> list[dict[str, Any]]:
     with db_connection() as connection:
         with connection.cursor() as cursor:
+            content_mature_hours = get_content_mature_hours(cursor)
             cursor.execute(
                 """
                 select id, target_account_id, content_url, content_type, author_username, caption,
@@ -670,11 +681,13 @@ def list_due_detail_contents(
                     )
                     or (
                       maturity_status = 'IMMATURE'
-                      and mature_at is not null
-                      and mature_at <= now()
+                      and published_at is not null
+                      and published_at + (%s::integer * interval '1 hour') <= now()
                     )
                     or (
                       maturity_status = 'MATURE'
+                      and published_at is not null
+                      and published_at + (%s::integer * interval '1 hour') <= now()
                       and next_detail_crawl_at <= now()
                       and coalesce(is_engagement_final, false) = false
                     )
@@ -686,6 +699,8 @@ def list_due_detail_contents(
                 (
                     platform,
                     list(DETAIL_RETRY_STATUSES),
+                    content_mature_hours,
+                    content_mature_hours,
                     target_account_id,
                     target_account_id,
                     limit,
@@ -717,6 +732,7 @@ def list_due_comment_contents(
     )
     with db_connection() as connection:
         with connection.cursor() as cursor:
+            content_mature_hours = get_content_mature_hours(cursor)
             cursor.execute(
                 """
                 select id, target_account_id, content_url, content_type, author_username, caption,
@@ -729,6 +745,8 @@ def list_due_comment_contents(
                 where platform = %s
                   and detail_status = any(%s::text[])
                   and maturity_status = %s
+                  and published_at is not null
+                  and published_at + (%s::integer * interval '1 hour') <= now()
                   and comment_status = any(%s::text[])
                   and coalesce(comment_count, 0) > 0
                   and next_comment_crawl_at <= now()
@@ -744,6 +762,7 @@ def list_due_comment_contents(
                     platform,
                     list(COMMENT_DETAIL_READY_STATUSES),
                     MATURE_READY_STATUS,
+                    content_mature_hours,
                     list(COMMENT_PENDING_STATUSES),
                     effective_comments_crawl_mode,
                     effective_comments_min_count,

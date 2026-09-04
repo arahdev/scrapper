@@ -22,10 +22,12 @@ import {
   selectPlatformAccount,
   startAutoPipeline,
   stopAutoPipeline,
+  updateAutoPipelineSchedule,
   type ExtractionConfig,
   type ExtractionJobDetailList,
   type PipelineCycleSummary,
   type PipelineExecutionSummary,
+  type PipelineScheduleUpdatePayload,
   type PipelineStatus,
   type PipelineStatusMode,
   type PlatformName,
@@ -83,6 +85,7 @@ export function usePipelineDashboard({
   const [minDelay, setMinDelay] = useState(String(CRAWL_SETTINGS_DEFAULTS.min_delay));
   const [maxDelay, setMaxDelay] = useState(String(CRAWL_SETTINGS_DEFAULTS.max_delay));
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [isUpdatingSchedule, setIsUpdatingSchedule] = useState(false);
   const [pipelineStatus, setPipelineStatus] = useState<PipelineStatus | null>(null);
   const [latestExecution, setLatestExecution] = useState<PipelineExecutionSummary | null>(null);
   const [recentExecutions, setRecentExecutions] = useState<PipelineExecutionSummary[]>([]);
@@ -364,6 +367,23 @@ export function usePipelineDashboard({
     }
   }
 
+  async function handleUpdateSchedule(payload: PipelineScheduleUpdatePayload) {
+    setIsUpdatingSchedule(true);
+    setError(null);
+    setStatusMessage(null);
+    try {
+      const status = await updateAutoPipelineSchedule(activePlatform, payload);
+      setPipelineStatus(status);
+      setStatusMessage("Jadwal Auto Pipeline berhasil diperbarui.");
+      await loadPipelineWorkspace();
+    } catch (scheduleError) {
+      setError(scheduleError instanceof Error ? scheduleError.message : String(scheduleError));
+      throw scheduleError;
+    } finally {
+      setIsUpdatingSchedule(false);
+    }
+  }
+
   const visibleJobs = jobs.filter((job) => job.service === activePlatform);
   const stats = useMemo(() => derivePipelineStats(visibleJobs), [visibleJobs]);
 
@@ -519,12 +539,14 @@ export function usePipelineDashboard({
     handleCopyError,
     handleRetryJob,
     handleSelectAccount,
+    handleUpdateSchedule,
     hasLastCrawledAtField,
     health,
     incrementalMaxPosts,
     initialMaxPosts,
     isExecutionHistoryAutoRefreshing,
     isSubmitting,
+    isUpdatingSchedule,
     loadDashboard,
     maxDelay,
     maxScroll,

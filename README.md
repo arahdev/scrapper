@@ -193,6 +193,20 @@ celery -A app.celery_app.celery_app beat --loglevel=INFO
 `alembic` akan membaca `DATABASE_URL` dari environment atau `apps/api/.env`, jadi migration bisa dijalankan tanpa perlu import konfigurasi aplikasi.
 Scheduler auto pipeline sekarang dijalankan lewat `celery beat`, sedangkan eksekusi pipeline background dan content enrichment dijalankan lewat `celery worker`. Keduanya memakai Redis broker/backend dengan prefix key per project.
 
+Konfigurasi jadwal auto pipeline:
+
+- `SCHEDULE_MODE=interval` mempertahankan behavior existing: scheduler menjalankan auto pipeline setiap `PIPELINE_AUTO_INTERVAL_HOURS`, default `6` jam.
+- `SCHEDULE_MODE=fixed_time` menjalankan auto pipeline pada daftar jam harian di `SCHEDULE_FIXED_TIMES`, contoh `09:00,12:00,15:00,18:00`.
+- Env di atas adalah default awal/fallback. Setelah aplikasi berjalan, jadwal bisa diubah dari halaman `Running Jobs` lewat tombol schedule pada panel `Pipeline Status`; perubahan disimpan per platform di database.
+- Fixed time memakai timezone aplikasi dari `CELERY_TIMEZONE` dan menghitung slot berikutnya secara strict setelah waktu run terakhir, sehingga satu slot jam tidak diklaim dua kali oleh poll scheduler yang sama.
+- `PIPELINE_SCHEDULER_POLL_SECONDS` tetap hanya mengatur seberapa sering Celery beat mengecek apakah jadwal sudah due.
+
+Konfigurasi content maturity:
+
+- `CONTENT_MATURE_HOURS=2` adalah default/fallback env untuk masa tunggu konten baru sebelum eligible diproses Job 2/Job 3.
+- Nilai runtime dapat diubah tanpa restart dari halaman `Admin Settings`; backend menyimpan `content_mature_hours` di tabel `app_settings`.
+- Validasi nilai maturity adalah `1` sampai `24` jam, dan pipeline membaca nilai terbaru dari database saat memilih/menjadwalkan content due.
+
 Catatan manual run:
 
 - `uvicorn app.main:app --host 0.0.0.0 --port 8000` hanya menjalankan API HTTP.
