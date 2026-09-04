@@ -19,6 +19,11 @@ import {
 type AuthStatus = "loading" | "authenticated" | "anonymous" | "totp_setup" | "totp_verification";
 
 const TWO_FACTOR_CHALLENGE_STORAGE_KEY = "analytics_two_factor_challenge";
+const ADMIN_ONLY_ERROR = "Hanya admin yang boleh mengakses dashboard operasional.";
+
+function isAdminUser(user: AuthUser): boolean {
+  return user.role.trim().toLowerCase() === "admin";
+}
 
 function isTwoFactorRequiredResponse(
   response: AuthLoginResponse,
@@ -86,6 +91,20 @@ export function useAuthSession() {
       if (token) {
         try {
           const currentUser = await fetchCurrentUser();
+          if (!isAdminUser(currentUser)) {
+            try {
+              await logoutRequest(null);
+            } catch {
+              // Local sign-out still completes even if the API is unavailable.
+            }
+            clearStoredAuthTokens();
+            clearStoredTwoFactorChallenge();
+            setTwoFactorChallenge(null);
+            setUser(null);
+            setError(ADMIN_ONLY_ERROR);
+            setStatus("anonymous");
+            return;
+          }
           clearStoredTwoFactorChallenge();
           setTwoFactorChallenge(null);
           setUser(currentUser);
@@ -115,6 +134,9 @@ export function useAuthSession() {
   }, []);
 
   function completeAuthSession(response: { access_token: string; user: AuthUser }) {
+    if (!isAdminUser(response.user)) {
+      throw new Error(ADMIN_ONLY_ERROR);
+    }
     clearStoredTwoFactorChallenge();
     setTwoFactorChallenge(null);
     persistAuthSession(response);
@@ -140,6 +162,20 @@ export function useAuthSession() {
       setStatus(statusForChallenge(response.challenge));
       setError(null);
       return;
+    }
+    if (!isAdminUser(response.user)) {
+      try {
+        await logoutRequest(response.refresh_token);
+      } catch {
+        // Local sign-out still completes even if the API is unavailable.
+      }
+      clearStoredAuthTokens();
+      clearStoredTwoFactorChallenge();
+      setTwoFactorChallenge(null);
+      setUser(null);
+      setStatus("anonymous");
+      setError(ADMIN_ONLY_ERROR);
+      throw new Error(ADMIN_ONLY_ERROR);
     }
     completeAuthSession(response);
   }
