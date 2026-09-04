@@ -2333,6 +2333,13 @@ button {
   padding: 24px 0 76px;
 }
 
+.si-footer {
+  width: min(var(--portal-page-max), calc(100% - (var(--portal-page-gutter) * 2)));
+  margin: 0 auto;
+  padding: 0 0 24px;
+  background: transparent;
+}
+
 .si-page-header {
   margin-bottom: 14px;
 }
@@ -4066,6 +4073,7 @@ button {
   .si-landing-section,
   .si-landing-cta,
   .si-content,
+  .si-footer,
   .si-topbar-inner {
     width: min(100% - 28px, var(--page-max));
   }
