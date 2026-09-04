@@ -1048,6 +1048,14 @@ button {
   max-width: 100%;
 }
 
+.si-activity-date-select {
+  width: 134px;
+}
+
+.si-inline-alert {
+  margin-bottom: 10px;
+}
+
 .chart-checks {
   display: inline-flex;
   gap: 8px 12px;

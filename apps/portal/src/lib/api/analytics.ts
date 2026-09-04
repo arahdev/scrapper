@@ -1,6 +1,7 @@
 import { request } from "./client";
 import type {
   AnalyticsBreakdownResponse,
+  AnalyticsEngagementResponse,
   AnalyticsOverview,
   AnalyticsSourcesResponse,
   PortalTopicDetailResponse,
@@ -16,6 +17,8 @@ export type AnalyticsQuery = {
   location: string;
   search: string;
 };
+
+export type TimeSeriesGranularity = "day" | "hour";
 
 function toISODate(date: Date) {
   const month = `${date.getMonth() + 1}`.padStart(2, "0");
@@ -50,6 +53,23 @@ export function buildAnalyticsParams(query: AnalyticsQuery) {
 
 export function getAnalyticsOverview(query: AnalyticsQuery) {
   return request<AnalyticsOverview>(`/portal/overview?${buildAnalyticsParams(query).toString()}`);
+}
+
+export function getAnalyticsEngagement(
+  query: AnalyticsQuery,
+  options?: { dateFrom?: string; dateTo?: string; granularity?: TimeSeriesGranularity },
+) {
+  const params = buildAnalyticsParams(query);
+  if (options?.dateFrom) {
+    params.set("date_from", options.dateFrom);
+  }
+  if (options?.dateTo) {
+    params.set("date_to", options.dateTo);
+  }
+  if (options?.granularity) {
+    params.set("granularity", options.granularity);
+  }
+  return request<AnalyticsEngagementResponse>(`/portal/analytics/engagement?${params.toString()}`);
 }
 
 export function getAnalyticsBreakdown(

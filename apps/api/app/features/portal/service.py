@@ -14,7 +14,13 @@ from app.features.analytics import (
     repository as analytics_repository,
     service as analytics_service,
 )
-from app.features.analytics.schemas import AnalyticsQuery, CommentAnalyticsSummary, GeoGrowthMetric, IssueGrowthMetric
+from app.features.analytics.schemas import (
+    AnalyticsQuery,
+    CommentAnalyticsSummary,
+    GeoGrowthMetric,
+    IssueGrowthMetric,
+    TimeSeriesGranularity,
+)
 from app.features.comment_enrichment import service as comment_enrichment_service
 from app.features.content_management import service as content_management_service
 from app.features.content_management.schemas import SocialContentManagementFilters
@@ -139,8 +145,8 @@ def get_analytics_sources(query: PortalQuery, *, page: int, page_size: int) -> d
     return analytics_service.get_sources(_analytics_query(query), page=page, page_size=page_size)
 
 
-def get_analytics_engagement(query: PortalQuery) -> dict[str, Any]:
-    return analytics_service.get_engagement(_analytics_query(query))
+def get_analytics_engagement(query: PortalQuery, *, granularity: TimeSeriesGranularity = "day") -> dict[str, Any]:
+    return analytics_service.get_engagement(_analytics_query(query), granularity=granularity)
 
 
 def get_topics(query: PortalQuery, *, limit: int = 8) -> PortalTopicListResponse:

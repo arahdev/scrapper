@@ -4,7 +4,7 @@ from typing import Any
 
 from app.config import settings
 from app.features.analytics import engagement_service, repository
-from app.features.analytics.schemas import AnalyticsFilters, AnalyticsQuery
+from app.features.analytics.schemas import AnalyticsFilters, AnalyticsQuery, TimeSeriesGranularity
 from app.features.shared.date_policy import resolve_effective_date_range
 
 DEFAULT_RANGE_DAYS = settings.portal_default_date_range_days
@@ -57,8 +57,12 @@ def get_sources(query: AnalyticsQuery, *, page: int, page_size: int) -> dict[str
     return {**response, "page": normalized_page, "page_size": normalized_page_size}
 
 
-def get_engagement(query: AnalyticsQuery) -> dict[str, Any]:
-    return engagement_service.get_time_series(resolve_filters(query))
+def get_engagement(
+    query: AnalyticsQuery,
+    *,
+    granularity: TimeSeriesGranularity = "day",
+) -> dict[str, Any]:
+    return engagement_service.get_time_series(resolve_filters(query), granularity=granularity)
 
 
 def get_top_topics(query: AnalyticsQuery, *, limit: int) -> dict[str, Any]:

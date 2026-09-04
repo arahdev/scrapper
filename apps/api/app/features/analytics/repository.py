@@ -133,10 +133,10 @@ def get_sources(filters: AnalyticsFilters, *, limit: int = 20, offset: int = 0) 
     return {"filters": filters, "items": items, "total": total}
 
 
-def get_engagement(filters: AnalyticsFilters) -> dict[str, Any]:
+def get_engagement(filters: AnalyticsFilters, *, granularity: str = "day") -> dict[str, Any]:
     with db_connection() as connection:
         with connection.cursor() as cursor:
-            items = _fetch_time_series(cursor, filters)
+            items = _fetch_time_series(cursor, filters, granularity=granularity)
     return {"filters": filters, "items": items}
 
 
@@ -292,8 +292,35 @@ def _fetch_summary(cursor: Any, filters: AnalyticsFilters) -> dict[str, Any]:
     }
 
 
-def _fetch_time_series(cursor: Any, filters: AnalyticsFilters) -> list[dict[str, Any]]:
+def _fetch_time_series(cursor: Any, filters: AnalyticsFilters, *, granularity: str = "day") -> list[dict[str, Any]]:
     cte, params = _filtered_cte(filters)
+    if granularity == "hour":
+        cursor.execute(
+            cte
+            + """
+            select
+                buckets.bucket::timestamp,
+                count(f.id)::integer,
+                count(f.id) filter (where f.should_enrich is true)::integer,
+                coalesce(sum(f.comments), 0)::integer,
+                coalesce(sum(f.likes + f.comments + f.shares + f.views + f.reposts), 0)::integer,
+                coalesce(sum(f.likes), 0)::integer,
+                coalesce(sum(f.views), 0)::integer,
+                coalesce(sum(f.shares), 0)::integer,
+                coalesce(sum(f.reposts), 0)::integer
+            from generate_series(
+                %s::date::timestamp,
+                (%s::date + interval '23 hours')::timestamp,
+                interval '1 hour'
+            ) buckets(bucket)
+            left join filtered f on date_trunc('hour', f.published_at)::timestamp = buckets.bucket
+            group by buckets.bucket
+            order by buckets.bucket
+            """,
+            [*params, filters.date_from, filters.date_to],
+        )
+        return [_time_series_point_from_row(row) for row in cursor.fetchall()]
+
     cursor.execute(
         cte
         + """
@@ -314,20 +341,21 @@ def _fetch_time_series(cursor: Any, filters: AnalyticsFilters) -> list[dict[str,
         """,
         [*params, filters.date_from, filters.date_to],
     )
-    return [
-        {
-            "date": row[0],
-            "contents": int(row[1] or 0),
-            "relevant": int(row[2] or 0),
-            "comments": int(row[3] or 0),
-            "engagement": int(row[4] or 0),
-            "likes": int(row[5] or 0),
-            "views": int(row[6] or 0),
-            "shares": int(row[7] or 0),
-            "reposts": int(row[8] or 0),
-        }
-        for row in cursor.fetchall()
-    ]
+    return [_time_series_point_from_row(row) for row in cursor.fetchall()]
+
+
+def _time_series_point_from_row(row: tuple[Any, ...]) -> dict[str, Any]:
+    return {
+        "date": row[0],
+        "contents": int(row[1] or 0),
+        "relevant": int(row[2] or 0),
+        "comments": int(row[3] or 0),
+        "engagement": int(row[4] or 0),
+        "likes": int(row[5] or 0),
+        "views": int(row[6] or 0),
+        "shares": int(row[7] or 0),
+        "reposts": int(row[8] or 0),
+    }
 
 
 def _fetch_breakdown(cursor: Any, filters: AnalyticsFilters, field: str, limit: int) -> list[dict[str, Any]]:

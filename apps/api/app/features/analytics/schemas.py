@@ -26,7 +26,7 @@ class AnalyticsKpi(BaseModel):
 
 
 class AnalyticsPoint(BaseModel):
-    date: date
+    date: datetime | date
     contents: int = 0
     relevant: int = 0
     comments: int = 0
@@ -148,6 +148,7 @@ class AnalyticsEngagementResponse(BaseModel):
 
 
 AnalyticsDimension = Literal["topics", "entities", "locations"]
+TimeSeriesGranularity = Literal["day", "hour"]
 
 
 class AnalyticsQuery(BaseModel):

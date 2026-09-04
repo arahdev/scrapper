@@ -8,6 +8,7 @@ from app.features.analytics.schemas import (
     AnalyticsFilters,
     EngagementContentItem,
     HighEngagementContents,
+    TimeSeriesGranularity,
     TopContentResponse,
     TopContentSort,
 )
@@ -15,8 +16,12 @@ from app.features.analytics.schemas import (
 MAX_HIGH_ENGAGEMENT_LIMIT = 50
 
 
-def get_time_series(filters: AnalyticsFilters) -> dict[str, Any]:
-    return repository.get_engagement(filters)
+def get_time_series(
+    filters: AnalyticsFilters,
+    *,
+    granularity: TimeSeriesGranularity = "day",
+) -> dict[str, Any]:
+    return repository.get_engagement(filters, granularity=granularity)
 
 
 def get_high_engagement_contents(

@@ -12,6 +12,7 @@ from app.features.analytics.schemas import (
     AnalyticsQuery,
     AnalyticsSourcesResponse,
     PublicLandingSummaryResponse,
+    TimeSeriesGranularity,
 )
 from app.features.shared.response import ApiSuccessResponse, STANDARD_ERROR_RESPONSES
 from app.response import success_response
@@ -87,5 +88,11 @@ def sources(
 
 
 @router.get("/engagement", response_model=ApiSuccessResponse[AnalyticsEngagementResponse])
-def engagement(query: AnalyticsQuery = Depends(analytics_query)) -> Response:
-    return success_response(service.get_engagement(query), message="Engagement analytics berhasil diambil.")
+def engagement(
+    query: AnalyticsQuery = Depends(analytics_query),
+    granularity: TimeSeriesGranularity = Query(default="day"),
+) -> Response:
+    return success_response(
+        service.get_engagement(query, granularity=granularity),
+        message="Engagement analytics berhasil diambil.",
+    )

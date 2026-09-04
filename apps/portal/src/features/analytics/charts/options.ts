@@ -3,14 +3,19 @@ import type { AnalyticsPoint, EnrichmentCoverage, TopicTrendSeries } from "@/lib
 import type { EngagementMetric } from "../constants";
 import { formatLabel, formatNumber, formatShortDate } from "../formatters";
 
-export function lineOption(points: AnalyticsPoint[], key: keyof AnalyticsPoint, color: string) {
+export function lineOption(
+  points: AnalyticsPoint[],
+  key: keyof AnalyticsPoint,
+  color: string,
+  options?: { xAxisLabels?: string[]; seriesName?: string },
+) {
   return {
     grid: { top: 18, right: 14, bottom: 28, left: 42 },
     tooltip: { trigger: "axis" },
     xAxis: {
       type: "category",
       boundaryGap: false,
-      data: points.map((point) => formatShortDate(point.date)),
+      data: options?.xAxisLabels ?? points.map((point) => formatShortDate(point.date)),
       axisLabel: { color: "#66708b" },
       axisLine: { lineStyle: { color: "#dfe7f6" } },
     },
@@ -22,6 +27,7 @@ export function lineOption(points: AnalyticsPoint[], key: keyof AnalyticsPoint, 
     series: [
       {
         type: "line",
+        name: options?.seriesName,
         smooth: true,
         data: points.map((point) => Number(point[key]) || 0),
         symbolSize: 7,
