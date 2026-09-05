@@ -592,6 +592,63 @@ def mark_comment_step_failed(*, comment_ids: list[int], step: CommentEnrichmentS
         connection.commit()
 
 
+def mark_comment_steps_skipped(
+    *,
+    comment_ids: list[int],
+    steps: list[CommentEnrichmentStep],
+    reason: str,
+) -> None:
+    if not comment_ids or not steps:
+        return
+    assignments: list[str] = []
+    for step in dict.fromkeys(steps):
+        if step == "sentiment":
+            assignments.extend(
+                [
+                    "sentiment = null",
+                    "sentiment_score = null",
+                    "sentiment_model = null",
+                    "sentiment_status = 'SKIPPED'",
+                    "sentiment_error_message = %s",
+                ]
+            )
+        elif step == "emotion":
+            assignments.extend(
+                [
+                    "emotion = null",
+                    "emotion_score = null",
+                    "emotion_model = null",
+                    "emotion_status = 'SKIPPED'",
+                    "emotion_error_message = %s",
+                ]
+            )
+        elif step == "embedding":
+            assignments.extend(
+                [
+                    "embedding = null",
+                    "embedding_model = null",
+                    "embedding_status = 'SKIPPED'",
+                    "embedding_error_message = %s",
+                ]
+            )
+    if not assignments:
+        return
+    now = datetime.now(UTC)
+    set_clause = ",\n                    ".join([*assignments, "processed_at = %s", "updated_at = %s"])
+    reason_params = [reason[:2000] for _step in dict.fromkeys(steps)]
+    with db_connection() as connection:
+        with connection.cursor() as cursor:
+            cursor.execute(
+                f"""
+                update social_comment_enrichments
+                set {set_clause}
+                where comment_id = any(%s::bigint[])
+                """,
+                (*reason_params, now, now, comment_ids),
+            )
+        connection.commit()
+
+
 def get_comment_enrichment_summary(*, platform: PlatformName) -> dict[str, Any]:
     with db_connection() as connection:
         with connection.cursor() as cursor:
@@ -613,9 +670,9 @@ def get_comment_enrichment_summary(*, platform: PlatformName) -> dict[str, Any]:
                 select
                     count(*)::integer as total_comments,
                     count(*) filter (
-                        where sentiment_status <> 'DONE'
-                           or emotion_status <> 'DONE'
-                           or embedding_status <> 'DONE'
+                        where sentiment_status not in ('DONE', 'SKIPPED')
+                           or emotion_status not in ('DONE', 'SKIPPED')
+                           or embedding_status not in ('DONE', 'SKIPPED')
                     )::integer as pending_enrichment,
                     count(*) filter (
                         where sentiment_status = 'DONE'
@@ -627,15 +684,23 @@ def get_comment_enrichment_summary(*, platform: PlatformName) -> dict[str, Any]:
                            or emotion_status = 'FAILED'
                            or embedding_status = 'FAILED'
                     )::integer as failed,
-                    count(*) filter (where sentiment_status not in ('DONE', 'FAILED'))::integer as sentiment_pending,
+                    count(*) filter (
+                        where sentiment_status = 'SKIPPED'
+                           or emotion_status = 'SKIPPED'
+                           or embedding_status = 'SKIPPED'
+                    )::integer as skipped,
+                    count(*) filter (where sentiment_status not in ('DONE', 'FAILED', 'SKIPPED'))::integer as sentiment_pending,
                     count(*) filter (where sentiment_status = 'DONE')::integer as sentiment_done,
                     count(*) filter (where sentiment_status = 'FAILED')::integer as sentiment_failed,
-                    count(*) filter (where emotion_status not in ('DONE', 'FAILED'))::integer as emotion_pending,
+                    count(*) filter (where sentiment_status = 'SKIPPED')::integer as sentiment_skipped,
+                    count(*) filter (where emotion_status not in ('DONE', 'FAILED', 'SKIPPED'))::integer as emotion_pending,
                     count(*) filter (where emotion_status = 'DONE')::integer as emotion_done,
                     count(*) filter (where emotion_status = 'FAILED')::integer as emotion_failed,
-                    count(*) filter (where embedding_status not in ('DONE', 'FAILED'))::integer as embedding_pending,
+                    count(*) filter (where emotion_status = 'SKIPPED')::integer as emotion_skipped,
+                    count(*) filter (where embedding_status not in ('DONE', 'FAILED', 'SKIPPED'))::integer as embedding_pending,
                     count(*) filter (where embedding_status = 'DONE')::integer as embedding_done,
-                    count(*) filter (where embedding_status = 'FAILED')::integer as embedding_failed
+                    count(*) filter (where embedding_status = 'FAILED')::integer as embedding_failed,
+                    count(*) filter (where embedding_status = 'SKIPPED')::integer as embedding_skipped
                 from base
                 """,
                 (platform,),
@@ -648,20 +713,24 @@ def get_comment_enrichment_summary(*, platform: PlatformName) -> dict[str, Any]:
         "pending_enrichment": int(row[1] or 0),
         "processed": int(row[2] or 0),
         "failed": int(row[3] or 0),
+        "skipped": int(row[4] or 0),
         "sentiment": {
-            "pending": int(row[4] or 0),
-            "done": int(row[5] or 0),
-            "failed": int(row[6] or 0),
+            "pending": int(row[5] or 0),
+            "done": int(row[6] or 0),
+            "failed": int(row[7] or 0),
+            "skipped": int(row[8] or 0),
         },
         "emotion": {
-            "pending": int(row[7] or 0),
-            "done": int(row[8] or 0),
-            "failed": int(row[9] or 0),
+            "pending": int(row[9] or 0),
+            "done": int(row[10] or 0),
+            "failed": int(row[11] or 0),
+            "skipped": int(row[12] or 0),
         },
         "embedding": {
-            "pending": int(row[10] or 0),
-            "done": int(row[11] or 0),
-            "failed": int(row[12] or 0),
+            "pending": int(row[13] or 0),
+            "done": int(row[14] or 0),
+            "failed": int(row[15] or 0),
+            "skipped": int(row[16] or 0),
         },
     }
 

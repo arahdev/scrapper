@@ -766,12 +766,13 @@ export type GeoContentsResponse = {
   total_pages: number;
 };
 
-export type CommentEnrichmentStepStatus = "PENDING" | "PROCESSING" | "DONE" | "FAILED";
+export type CommentEnrichmentStepStatus = "PENDING" | "PROCESSING" | "DONE" | "FAILED" | "SKIPPED";
 
 export type CommentEnrichmentStepBreakdown = {
   pending: number;
   done: number;
   failed: number;
+  skipped: number;
 };
 
 export type CommentEnrichmentSummary = {
@@ -779,6 +780,7 @@ export type CommentEnrichmentSummary = {
   pending_enrichment: number;
   processed: number;
   failed: number;
+  skipped: number;
   sentiment: CommentEnrichmentStepBreakdown;
   emotion: CommentEnrichmentStepBreakdown;
   embedding: CommentEnrichmentStepBreakdown;

@@ -7,6 +7,7 @@ from typing import Any
 from uuid import UUID
 
 from app.config import settings
+from app.features.comment_enrichment.comment_filter import PROCESSABLE_COMMENT_CLASSES, classify_comment
 from app.features.comment_enrichment.embedding import encode_comment_embeddings
 from app.features.comment_enrichment.emotion import build_emotion_provider
 from app.features.comment_enrichment.schemas import (
@@ -34,6 +35,7 @@ from app.repositories.comment_enrichment_repository import (
     mark_comment_enrichment_job_started,
     mark_comment_enrichment_job_succeeded,
     mark_comment_step_failed,
+    mark_comment_steps_skipped,
     save_comment_embedding_results,
     save_comment_emotion_results,
     save_comment_sentiment_results,
@@ -114,8 +116,15 @@ def run_comment_enrichment(
         force_reprocess=payload.force_reprocess,
         retry_failed=retry_failed,
     )
+    skipped_count = _skip_non_processable_candidates(candidates)
+    if skipped_count:
+        candidates = [
+            item
+            for item in candidates
+            if classify_comment(str(item.get("comment_text") or "")) in PROCESSABLE_COMMENT_CLASSES
+        ]
     selected = len(candidates)
-    logger.warning("[Job6] selected=%s", selected)
+    logger.warning("[Job6] selected=%s skipped_non_processable=%s", selected, skipped_count)
     if job_id is not None:
         update_comment_enrichment_job_progress(
             job_id=job_id,
@@ -258,6 +267,31 @@ def _run_step(
         completed_comment_ids=completed_comment_ids,
         failed_comment_ids=failed_comment_ids,
     )
+
+
+def _skip_non_processable_candidates(candidates: list[dict[str, Any]]) -> int:
+    skipped_by_reason_and_steps: dict[tuple[str, tuple[CommentEnrichmentStep, ...]], list[int]] = {}
+    for item in candidates:
+        comment_class = classify_comment(str(item.get("comment_text") or ""))
+        if comment_class in PROCESSABLE_COMMENT_CLASSES:
+            continue
+        plan_steps = tuple(item["plan_steps"])
+        key = (comment_class, plan_steps)
+        skipped_by_reason_and_steps.setdefault(key, []).append(int(item["id"]))
+
+    for (comment_class, plan_steps), comment_ids in skipped_by_reason_and_steps.items():
+        mark_comment_steps_skipped(
+            comment_ids=comment_ids,
+            steps=list(plan_steps),
+            reason=f"Skipped comment enrichment: {comment_class}",
+        )
+        logger.warning(
+            "[Job6] skipped non-processable comments: class=%s count=%s steps=%s",
+            comment_class,
+            len(comment_ids),
+            list(plan_steps),
+        )
+    return sum(len(comment_ids) for comment_ids in skipped_by_reason_and_steps.values())
 
 
 def _run_sentiment_step(
