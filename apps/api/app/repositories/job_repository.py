@@ -86,7 +86,7 @@ def _summarize_job_result(result: Any) -> dict[str, Any] | None:
         if key in result:
             summary[key] = result.get(key)
 
-    for key in ("rows", "raw_rows", "source_raw_rows", "transform_debug"):
+    for key in ("rows", "raw_rows", "source_raw_rows", "processing_rows", "transform_debug"):
         if key in result and isinstance(result.get(key), list):
             summary[f"{key}_count"] = len(result.get(key) or [])
 

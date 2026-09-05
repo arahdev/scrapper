@@ -2,6 +2,7 @@ from pathlib import Path
 from typing import Any
 from concurrent.futures import ThreadPoolExecutor
 import json
+import logging
 
 from playwright.sync_api import TimeoutError as PlaywrightTimeoutError
 from playwright.sync_api import sync_playwright
@@ -35,6 +36,7 @@ LOGIN_PENDING = "LOGIN_PENDING"
 COOKIE_DOMAIN = ".instagram.com"
 COOKIE_PATH = "/"
 HTTP_ONLY_COOKIE_NAMES = {"sessionid"}
+logger = logging.getLogger(__name__)
 
 
 def _launch_browser(playwright, headless: bool):
@@ -182,17 +184,32 @@ class InstagramAuthRuntime:
         self._run(self._close_login_browser)
 
     def _close_login_browser(self) -> None:
-        if self.context is not None:
-            self.context.close()
-        if self.browser is not None:
-            self.browser.close()
-        if self.playwright is not None:
-            self.playwright.stop()
-
-        self.playwright = None
-        self.browser = None
-        self.context = None
-        self.page = None
+        try:
+            if self.page is not None:
+                try:
+                    self.page.close()
+                except Exception:
+                    logger.exception("Failed to close Instagram login page.")
+            if self.context is not None:
+                try:
+                    self.context.close()
+                except Exception:
+                    logger.exception("Failed to close Instagram login context.")
+            if self.browser is not None:
+                try:
+                    self.browser.close()
+                except Exception:
+                    logger.exception("Failed to close Instagram login browser.")
+            if self.playwright is not None:
+                try:
+                    self.playwright.stop()
+                except Exception:
+                    logger.exception("Failed to stop Instagram login Playwright.")
+        finally:
+            self.playwright = None
+            self.browser = None
+            self.context = None
+            self.page = None
 
     def check_saved_session(self) -> dict[str, Any]:
         return self._run(self._check_saved_session)

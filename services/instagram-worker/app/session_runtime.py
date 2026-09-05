@@ -32,6 +32,7 @@ class SessionRuntime:
                 base_dir=ROOT_DIR,
                 storage_state_path=settings.storage_state_path,
                 playwright_timeout_ms=settings.playwright_timeout_ms,
+                max_preview_rows=settings.preview_row_limit,
             )
         )
         self._executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="instagram-session")
@@ -124,6 +125,9 @@ class SessionRuntime:
 
     def close(self) -> None:
         self._run("close", self._session.close)
+
+    def close_page(self) -> None:
+        self._run("close_page", self._session.close_page)
 
     def start_browser(self, headless: bool = True) -> dict:
         return self._run("start_browser", self._session.start_browser, headless)

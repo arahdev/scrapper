@@ -219,6 +219,10 @@ def _normalize_content_url(platform: PlatformName, url: Any) -> str:
     return urljoin(base_url.rstrip("/") + "/", text.lstrip("/"))
 
 
+def normalize_content_url(platform: PlatformName, url: Any) -> str:
+    return _normalize_content_url(platform, url)
+
+
 def _detail_status_for_row(row: dict[str, Any]) -> str:
     has_published_at = bool(_clean(row.get("posted_at")))
     has_supporting_data = bool(
@@ -653,6 +657,41 @@ def list_content_urls(
             )
             rows = cursor.fetchall()
     return [_normalize_content_url(platform, row[0]) for row in rows if _clean(row[0])]
+
+
+def list_existing_content_urls(
+    platform: PlatformName,
+    urls: list[str],
+    *,
+    target_account_id: int | None = None,
+    batch_size: int = 500,
+) -> set[str]:
+    normalized_urls = sorted({_normalize_content_url(platform, url) for url in urls if _clean(url)})
+    if not normalized_urls:
+        return set()
+
+    existing: set[str] = set()
+    effective_batch_size = max(1, int(batch_size))
+    with db_connection() as connection:
+        with connection.cursor() as cursor:
+            for index in range(0, len(normalized_urls), effective_batch_size):
+                batch = normalized_urls[index : index + effective_batch_size]
+                cursor.execute(
+                    """
+                    select content_url
+                    from social_contents
+                    where platform = %s
+                      and (%s::bigint is null or target_account_id = %s::bigint)
+                      and content_url = any(%s::text[])
+                    """,
+                    (platform, target_account_id, target_account_id, batch),
+                )
+                existing.update(
+                    _normalize_content_url(platform, row[0])
+                    for row in cursor.fetchall()
+                    if _clean(row[0])
+                )
+    return existing
 
 
 def list_due_detail_contents(

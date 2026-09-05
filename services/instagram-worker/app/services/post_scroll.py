@@ -1,6 +1,7 @@
 from collections.abc import Callable
 from typing import Any
 
+from app.config import settings
 from app.session_runtime import SESSION
 
 
@@ -43,6 +44,17 @@ def _merge_rows(
     return appended, new_posts, existing_streak
 
 
+def _processing_rows(preview: dict[str, Any] | None) -> list[dict[str, Any]]:
+    if not preview:
+        return []
+    return list(preview.get("processing_rows") or preview.get("raw_rows") or [])
+
+
+def _preview_rows(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    limit = max(0, int(settings.preview_row_limit))
+    return rows[:limit]
+
+
 def run_post_scroll_loop(
     initial_preview: dict[str, Any],
     execution_options: dict[str, Any] | None,
@@ -69,7 +81,7 @@ def run_post_scroll_loop(
     stop_reason = "max_scroll_reached"
 
     appended, discovered_new_posts, existing_streak = _merge_rows(
-        (initial_preview or {}).get("raw_rows") or [],
+        _processing_rows(initial_preview),
         merged_rows=merged_rows,
         seen_urls=seen_urls,
         known_post_urls=known_post_urls,
@@ -98,7 +110,7 @@ def run_post_scroll_loop(
         preview = SESSION.scroll_once(min_delay=min_delay, max_delay=max_delay)
         scroll_attempts += 1
         appended, discovered_new_posts, existing_streak = _merge_rows(
-            (preview or {}).get("raw_rows") or [],
+            _processing_rows(preview),
             merged_rows=merged_rows,
             seen_urls=seen_urls,
             known_post_urls=known_post_urls,
@@ -120,8 +132,10 @@ def run_post_scroll_loop(
         final_rows = final_rows[:max_posts]
 
     result = dict(preview or initial_preview)
-    result["raw_rows"] = final_rows
-    result["rows"] = final_rows
+    preview_rows = _preview_rows(final_rows)
+    result["processing_rows"] = final_rows
+    result["raw_rows"] = preview_rows
+    result["rows"] = preview_rows
     result["extracted_row_count"] = len(final_rows)
     result["source_row_count"] = len(final_rows)
     result["candidate_count"] = len(final_rows)

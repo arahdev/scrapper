@@ -221,11 +221,6 @@ export type AnalyticsSourcesResponse = {
   page_size: number;
 };
 
-export type AnalyticsEngagementResponse = {
-  filters: AnalyticsFilters;
-  items: AnalyticsPoint[];
-};
-
 export type ConversationSort = "most_discussed" | "most_negative" | "most_positive" | "most_polarized" | "recent";
 
 export type ConversationDistributionItem = {
