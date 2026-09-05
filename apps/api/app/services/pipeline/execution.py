@@ -1,16 +1,18 @@
 from __future__ import annotations
 
 from datetime import UTC, datetime
+from typing import Any
 from uuid import UUID, uuid4
 
 from app.clients.worker_client import WorkerClientError
 from app.config import settings
 from app.repositories.content_repository import (
     finalize_comment_crawl,
-    list_content_urls,
+    list_existing_content_urls,
     list_due_comment_contents,
     list_due_detail_contents,
     mark_detail_crawl_failed,
+    normalize_content_url,
     upsert_comments,
     upsert_discovered_posts,
     upsert_post_details,
@@ -83,6 +85,8 @@ def run_stage(
     target_account_id=None,
     execution_options: dict[str, object] | None = None,
 ):
+    worker_execution_options = dict(execution_options or {})
+    worker_execution_options["include_processing_rows"] = True
     return run_platform_job(
         account_id=payload.account_id,
         service=payload.platform,
@@ -91,7 +95,7 @@ def run_stage(
         extraction_config_id=extraction_config_id,
         pipeline_job_id=pipeline_job_id,
         target_account_id=target_account_id,
-        execution_options=execution_options,
+        execution_options=worker_execution_options,
     )
 
 
@@ -117,18 +121,40 @@ def discover_execution_options(
 
     execution_options: dict[str, object] = {
         "max_scroll": crawl_settings.max_scroll,
-        "max_new_posts": payload.incremental_limits.max_posts,
-        "stop_after_existing_items": DEFAULT_INCREMENTAL_EXISTING_LIMIT,
+        "max_posts": payload.incremental_limits.max_posts + DEFAULT_INCREMENTAL_EXISTING_LIMIT,
         "stop_after_no_new_items": crawl_settings.stop_after_no_new_items,
         "min_delay": crawl_settings.min_delay,
         "max_delay": crawl_settings.max_delay,
     }
-    if target_account_id is not None:
-        execution_options["known_post_urls"] = list_content_urls(
-            payload.platform,
-            target_account_id=target_account_id,
-        )
     return execution_options
+
+
+def _result_rows(result: dict[str, Any] | None) -> list[dict[str, Any]]:
+    if not result:
+        return []
+    return list(result.get("processing_rows") or result.get("raw_rows") or [])
+
+
+def _new_discovered_rows(
+    *,
+    platform: str,
+    target_account_id: int | None,
+    rows: list[dict[str, Any]],
+) -> tuple[list[dict[str, Any]], int]:
+    post_urls = [normalize_content_url(platform, row.get("post_url")) for row in rows]
+    existing_urls = list_existing_content_urls(
+        platform,
+        post_urls,
+        target_account_id=target_account_id,
+    )
+    if not existing_urls:
+        return rows, 0
+    new_rows = [
+        row
+        for row in rows
+        if normalize_content_url(platform, row.get("post_url")) not in existing_urls
+    ]
+    return new_rows, len(rows) - len(new_rows)
 
 
 def followup_content_limit(processed_count: int | None) -> int:
@@ -232,11 +258,19 @@ def _run_stage1_discover(
             target_account_id=target_account_id,
         ),
     )
+    discovered_rows = _result_rows(job.result)
+    new_rows, prechecked_existing = _new_discovered_rows(
+        platform=payload.platform,
+        target_account_id=target_account_id,
+        rows=discovered_rows,
+    )
     persist_metrics = upsert_discovered_posts(
         platform=payload.platform,
         target_account_id=target_account_id,
-        rows=(job.result or {}).get("raw_rows") or [],
+        rows=new_rows,
     )
+    persist_metrics["processed"] += prechecked_existing
+    persist_metrics["existing"] += prechecked_existing
     if job.status == "succeeded" and target_account_id == target.id:
         update_target_account_last_crawled_at(target.id, platform=payload.platform)
     stage_finished_at = datetime.now(UTC)
@@ -275,7 +309,7 @@ def _run_stage2_details(
                 pipeline_job_id=pipeline_job_id,
                 target_account_id=target_account_id,
             )
-            rows = (job.result or {}).get("raw_rows") or []
+            rows = _result_rows(job.result)
             row = rows[0] if rows else {}
             if row:
                 metrics = upsert_post_details(
@@ -360,7 +394,7 @@ def _run_stage3_comments(
         metrics = upsert_comments(
             platform=payload.platform,
             content_id=content["id"],
-            rows=(job.result or {}).get("raw_rows") or [],
+            rows=_result_rows(job.result),
             label_map=label_map,
         )
         finalize_comment_crawl(

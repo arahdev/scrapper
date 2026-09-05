@@ -10,6 +10,7 @@ class Settings(BaseSettings):
     database_url: str = "postgresql://postgres:postgres@localhost:5432/analytics"
     storage_state_path: str = "storage/instagram/storage_state.json"
     playwright_timeout_ms: int = 30000
+    preview_row_limit: int = 100
     worker_port: int = 8010
 
     model_config = SettingsConfigDict(

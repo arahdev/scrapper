@@ -50,6 +50,7 @@ from app.services.content.schedule import (
 )
 from app.repositories.content_repository import (
     finalize_comment_crawl,
+    list_existing_content_urls,
     list_due_comment_contents,
     list_due_detail_contents,
     upsert_comments,
@@ -65,6 +66,7 @@ from app.services.pipeline.execution import (
     discover_execution_options as _discover_execution_options,
     execute_full_pipeline_once,
     followup_content_limit as _followup_content_limit,
+    _new_discovered_rows,
     try_finalize_issue_detection_cycle,
     try_finalize_pipeline_cycle,
 )
@@ -738,20 +740,42 @@ class PipelineOrchestratorOptionTests(unittest.TestCase):
             updated_at=datetime.now(UTC),
         )
 
-        with patch(
-            "app.services.pipeline.execution.list_content_urls",
-            return_value=["https://instagram.com/p/abc"],
-        ):
-            options = _discover_execution_options(
-                payload,
-                target,
-                target_account_id=payload.target_account_id,
-            )
+        options = _discover_execution_options(
+            payload,
+            target,
+            target_account_id=payload.target_account_id,
+        )
 
         self.assertEqual(options["max_scroll"], payload.crawl_settings.max_scroll)
-        self.assertEqual(options["max_new_posts"], payload.incremental_limits.max_posts)
-        self.assertEqual(options["stop_after_existing_items"], 15)
-        self.assertEqual(options["known_post_urls"], ["https://instagram.com/p/abc"])
+        self.assertEqual(options["max_posts"], payload.incremental_limits.max_posts + 15)
+        self.assertNotIn("max_new_posts", options)
+        self.assertNotIn("stop_after_existing_items", options)
+        self.assertNotIn("known_post_urls", options)
+
+    def test_new_discovered_rows_checks_only_candidate_urls(self) -> None:
+        rows = [
+            {"post_url": "https://instagram.com/p/abc"},
+            {"post_url": "https://instagram.com/p/def"},
+            {"post_url": ""},
+        ]
+
+        with patch(
+            "app.services.pipeline.execution.list_existing_content_urls",
+            return_value={"https://instagram.com/p/abc"},
+        ) as list_existing:
+            new_rows, existing_count = _new_discovered_rows(
+                platform="instagram",
+                target_account_id=101,
+                rows=rows,
+            )
+
+        list_existing.assert_called_once_with(
+            "instagram",
+            ["https://instagram.com/p/abc", "https://instagram.com/p/def", ""],
+            target_account_id=101,
+        )
+        self.assertEqual(new_rows, [{"post_url": "https://instagram.com/p/def"}, {"post_url": ""}])
+        self.assertEqual(existing_count, 1)
 
     def test_comment_execution_options_use_configured_target_cap(self) -> None:
         payload = self._payload()
@@ -988,6 +1012,23 @@ class CommentCrawlCandidateSelectionTests(unittest.TestCase):
         db_connection.return_value.__enter__.return_value = connection
         connection.cursor.return_value.__enter__.return_value = cursor
         return cursor
+
+    @patch("app.repositories.content_repository.db_connection")
+    def test_existing_content_url_lookup_is_bounded_to_candidate_urls(self, db_connection) -> None:
+        cursor = self._mock_cursor(db_connection)
+        cursor.fetchall.return_value = [("https://instagram.com/p/abc",)]
+
+        existing = list_existing_content_urls(
+            "instagram",
+            ["https://instagram.com/p/abc", "https://instagram.com/p/def"],
+            target_account_id=101,
+            batch_size=500,
+        )
+
+        sql, params = cursor.execute.call_args.args
+        self.assertIn("content_url = any(%s::text[])", sql)
+        self.assertEqual(params[3], ["https://instagram.com/p/abc", "https://instagram.com/p/def"])
+        self.assertEqual(existing, {"https://instagram.com/p/abc"})
 
     @patch("app.repositories.content_repository.db_connection")
     def test_all_mode_keeps_threshold_filter_disabled(self, db_connection) -> None:

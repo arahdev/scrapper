@@ -2,6 +2,7 @@ import random
 import re
 import threading
 import time
+import logging
 from collections import Counter
 from dataclasses import dataclass
 from datetime import datetime, timedelta
@@ -11,6 +12,8 @@ from zoneinfo import ZoneInfo
 
 from playwright.sync_api import TimeoutError as PlaywrightTimeoutError
 from playwright.sync_api import sync_playwright
+
+logger = logging.getLogger(__name__)
 
 ExtractionMode = Literal[
     "comment",
@@ -27,7 +30,7 @@ class BrowserSessionSettings:
     base_dir: Path
     storage_state_path: str
     playwright_timeout_ms: int = 30000
-    max_preview_rows: int | None = None
+    max_preview_rows: int | None = 100
     max_candidates: int = 8
     max_columns: int = 16
 
@@ -97,6 +100,10 @@ class BrowserTableSession:
             self._discard_context_and_page()
             self._teardown_browser()
 
+    def close_page(self) -> None:
+        with self._lock:
+            self._close_page()
+
     def start_browser(self, headless: bool = True) -> dict[str, Any]:
         with self._lock:
             requested_headless = bool(headless)
@@ -122,15 +129,22 @@ class BrowserTableSession:
             return self.status()
 
     def _teardown_browser(self) -> None:
-        if self.browser is not None:
-            self.browser.close()
-        if self.playwright is not None:
-            self.playwright.stop()
-
-        self.playwright = None
-        self.browser = None
-        self.context = None
-        self.page = None
+        try:
+            if self.browser is not None:
+                try:
+                    self.browser.close()
+                except Exception:
+                    logger.exception("Failed to close Chromium browser.")
+            if self.playwright is not None:
+                try:
+                    self.playwright.stop()
+                except Exception:
+                    logger.exception("Failed to stop Playwright.")
+        finally:
+            self.playwright = None
+            self.browser = None
+            self.context = None
+            self.page = None
 
     def _clear_page_state(self) -> None:
         self.url = ""
@@ -142,13 +156,29 @@ class BrowserTableSession:
         self.extraction_mode = "comment"
         self.current_extraction_profile = None
 
-    def _discard_context_and_page(self) -> None:
-        if self.context is not None:
-            self.context.close()
+    def _close_page(self) -> None:
+        try:
+            if self.page is not None:
+                try:
+                    self.page.close()
+                except Exception:
+                    logger.exception("Failed to close Chromium page.")
+        finally:
+            self.page = None
+            self._clear_page_state()
 
-        self.context = None
-        self.page = None
-        self._clear_page_state()
+    def _discard_context_and_page(self) -> None:
+        try:
+            self._close_page()
+            if self.context is not None:
+                try:
+                    self.context.close()
+                except Exception:
+                    logger.exception("Failed to close Chromium context.")
+        finally:
+            self.context = None
+            self.page = None
+            self._clear_page_state()
 
     def _ensure_browser(self, headless: bool | None = None) -> None:
         requested_headless = self.headless if headless is None else bool(headless)
@@ -172,15 +202,16 @@ class BrowserTableSession:
         if self.context is not None and self.page is not None:
             return
 
-        if self.storage_state_file.exists():
+        if self.context is None and self.storage_state_file.exists():
             self.context = self.browser.new_context(
                 storage_state=str(self.storage_state_file)
             )
-        else:
+        elif self.context is None:
             self.context = self.browser.new_context()
 
-        self.page = self.context.new_page()
-        self.page.set_default_timeout(self.settings.playwright_timeout_ms)
+        if self.page is None:
+            self.page = self.context.new_page()
+            self.page.set_default_timeout(self.settings.playwright_timeout_ms)
 
     def open(
         self,
@@ -379,7 +410,9 @@ class BrowserTableSession:
                 "active_candidate": None,
                 "columns": [],
                 "rows": [],
+                "processing_rows": [],
                 "raw_rows": [],
+                "source_raw_rows": [],
                 "message": "Tidak ada area yang mirip tabel/list ditemukan di halaman ini.",
             }
 
@@ -420,16 +453,9 @@ class BrowserTableSession:
             "columns": columns,
             "column_paths": column_paths,
             "rows": rows,
-            "raw_rows": (
-                transformed_rows
-                if self.settings.max_preview_rows is None
-                else transformed_rows[: self.settings.max_preview_rows]
-            ),
-            "source_raw_rows": (
-                raw_rows
-                if self.settings.max_preview_rows is None
-                else raw_rows[: self.settings.max_preview_rows]
-            ),
+            "processing_rows": transformed_rows,
+            "raw_rows": _limit_rows(transformed_rows, self.settings.max_preview_rows),
+            "source_raw_rows": _limit_rows(raw_rows, self.settings.max_preview_rows),
             "extracted_row_count": len(transformed_rows),
             "source_row_count": len(raw_rows),
             "next_button_selector": self.next_button_selector,
@@ -488,8 +514,9 @@ class BrowserTableSession:
             "columns": columns,
             "column_paths": column_paths,
             "rows": rows,
-            "raw_rows": transformed_rows,
-            "source_raw_rows": normalized_rows,
+            "processing_rows": transformed_rows,
+            "raw_rows": _limit_rows(transformed_rows, self.settings.max_preview_rows),
+            "source_raw_rows": _limit_rows(normalized_rows, self.settings.max_preview_rows),
             "extracted_row_count": len(transformed_rows),
             "source_row_count": len(normalized_rows),
             "next_button_selector": self.next_button_selector,
@@ -594,7 +621,8 @@ class BrowserTableSession:
             "columns": columns,
             "column_paths": column_paths,
             "rows": rows,
-            "raw_rows": transformed_rows,
+            "processing_rows": transformed_rows,
+            "raw_rows": _limit_rows(transformed_rows, self.settings.max_preview_rows),
             "source_raw_rows": [],
             "extracted_row_count": len(transformed_rows),
             "source_row_count": 1,
@@ -609,6 +637,12 @@ class BrowserTableSession:
 
 def _clean_value(value: Any) -> str:
     return str(value or "").strip()
+
+
+def _limit_rows(rows: list[dict[str, Any]], max_rows: int | None) -> list[dict[str, Any]]:
+    if max_rows is None:
+        return rows
+    return rows[:max(0, max_rows)]
 
 
 def _column_label(path: str) -> str:
