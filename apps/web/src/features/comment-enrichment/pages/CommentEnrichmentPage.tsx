@@ -43,6 +43,9 @@ function statusColor(status: CommentEnrichmentStepStatus | string) {
   if (status === "FAILED") {
     return "error";
   }
+  if (status === "SKIPPED") {
+    return "default";
+  }
   if (status === "PROCESSING" || status === "RUNNING" || status === "QUEUED") {
     return "processing";
   }
@@ -266,6 +269,12 @@ export default function CommentEnrichmentPage({
             <Title level={3}>{summary?.failed ?? 0}</Title>
           </Card>
         </Col>
+        <Col xs={24} sm={12} lg={6}>
+          <Card className="panel-card">
+            <Text type="secondary">Skipped</Text>
+            <Title level={3}>{summary?.skipped ?? 0}</Title>
+          </Card>
+        </Col>
       </Row>
 
       <Row gutter={[16, 16]} style={{ marginTop: 16 }}>
@@ -278,6 +287,7 @@ export default function CommentEnrichmentPage({
                   <Descriptions.Item label="Pending">{item?.pending ?? 0}</Descriptions.Item>
                   <Descriptions.Item label="Done">{item?.done ?? 0}</Descriptions.Item>
                   <Descriptions.Item label="Failed">{item?.failed ?? 0}</Descriptions.Item>
+                  <Descriptions.Item label="Skipped">{item?.skipped ?? 0}</Descriptions.Item>
                 </Descriptions>
               </Card>
             </Col>

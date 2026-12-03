@@ -1,13 +1,17 @@
 import json
+import os
 import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import MagicMock, Mock, patch
 
+os.environ.setdefault("TOTP_ENCRYPTION_KEY", "test-suite-totp-encryption-key-0123456789abcdef")
+
 from app.features.comment_enrichment.emotion import (
     EmotionResult,
     emotion_result_from_prediction,
 )
+from app.features.comment_enrichment.comment_filter import classify_comment, has_emoji
 from app.features.comment_enrichment.onnx_text_classification import (
     ClassificationPrediction,
     _load_tokenizer,
@@ -28,6 +32,7 @@ from app.features.pipeline.schemas import PipelineStageProgress
 from app.repositories.comment_enrichment_repository import (
     PROCESSING_STALE_INTERVAL,
     claim_comment_enrichment_candidates,
+    mark_comment_steps_skipped,
 )
 from app.services.pipeline.helpers import stage6_progress
 
@@ -58,6 +63,31 @@ class CommentEnrichmentSchemaTests(unittest.TestCase):
 
 
 class CommentEnrichmentProviderTests(unittest.TestCase):
+    def test_comment_text_classifier_matches_enrichment_eligibility_examples(self) -> None:
+        cases = {
+            "pelayanannya bagus": "TEXT",
+            "pelayanannya bagus 👍🔥": "TEXT_WITH_EMOJI",
+            "😂😂🔥": "EMOJI_ONLY",
+            "❤️": "EMOJI_ONLY",
+            "👨‍👩‍👧‍👦": "EMOJI_ONLY",
+            "👍🏽👍🏽": "EMOJI_ONLY",
+            "!!!...": "INVALID",
+            "   ": "INVALID",
+            None: "INVALID",
+            "": "INVALID",
+            "100%": "TEXT",
+            "123 👍": "TEXT_WITH_EMOJI",
+        }
+
+        for value, expected in cases.items():
+            with self.subTest(value=value):
+                self.assertEqual(classify_comment(value), expected)
+
+    def test_emoji_detection_covers_common_unicode_sequences(self) -> None:
+        for value in ["❤️", "👍🏽", "🇮🇩", "👨‍👩‍👧‍👦", "👩‍💻"]:
+            with self.subTest(value=value):
+                self.assertTrue(has_emoji(value))
+
     def test_sentiment_mapping_follows_local_config(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             config_path = _write_config(
@@ -170,8 +200,69 @@ class CommentEnrichmentRepositoryTests(unittest.TestCase):
         self.assertIn("c.id asc", normalized)
         self.assertEqual(params, ("instagram", PROCESSING_STALE_INTERVAL, 30))
 
+    @patch("app.repositories.comment_enrichment_repository.db_connection")
+    def test_mark_comment_steps_skipped_uses_terminal_skipped_status(self, db_connection) -> None:
+        connection = MagicMock()
+        cursor = MagicMock()
+        db_connection.return_value.__enter__.return_value = connection
+        connection.cursor.return_value.__enter__.return_value = cursor
+
+        mark_comment_steps_skipped(
+            comment_ids=[10, 11],
+            steps=["sentiment", "embedding"],
+            reason="Skipped comment enrichment: EMOJI_ONLY",
+        )
+
+        query, params = cursor.execute.call_args.args
+        normalized = query.lower()
+        self.assertIn("sentiment_status = 'skipped'", normalized)
+        self.assertIn("embedding_status = 'skipped'", normalized)
+        self.assertNotIn("emotion_status = 'skipped'", normalized)
+        self.assertEqual(params[0], "Skipped comment enrichment: EMOJI_ONLY")
+        self.assertEqual(params[1], "Skipped comment enrichment: EMOJI_ONLY")
+        self.assertEqual(params[-1], [10, 11])
+
 
 class CommentEnrichmentServiceLifecycleTests(unittest.TestCase):
+    def test_non_processable_comments_are_skipped_before_provider_batches(self) -> None:
+        class FakeSentimentProvider:
+            model_name = "fake-sentiment"
+
+            def predict(self, texts: list[str]) -> list[SentimentResult]:
+                self.seen_texts = texts
+                return [SentimentResult("POSITIVE", 0.91, self.model_name) for _ in texts]
+
+            def close(self) -> None:
+                return None
+
+        provider = FakeSentimentProvider()
+        mark_skipped = Mock()
+        result = _run_service_with_candidates(
+            [
+                {"id": 1, "comment_text": "😂😂🔥", "plan_steps": ["sentiment"]},
+                {"id": 2, "comment_text": "bagus 👍", "plan_steps": ["sentiment"]},
+                {"id": 3, "comment_text": "!!!...", "plan_steps": ["sentiment"]},
+            ],
+            steps=["sentiment"],
+            patches=[
+                patch(
+                    "app.features.comment_enrichment.service.build_sentiment_provider",
+                    return_value=provider,
+                ),
+                patch("app.features.comment_enrichment.service.mark_comment_steps_skipped", mark_skipped),
+            ],
+        )
+
+        self.assertEqual(result.selected, 1)
+        self.assertEqual(result.failed, 0)
+        self.assertEqual(provider.seen_texts, ["bagus 👍"])
+        self.assertEqual(mark_skipped.call_count, 2)
+        skipped_comment_ids = {
+            call.kwargs["comment_ids"][0]
+            for call in mark_skipped.call_args_list
+        }
+        self.assertEqual(skipped_comment_ids, {1, 3})
+
     def test_sentiment_provider_closes_before_emotion_loads(self) -> None:
         events: list[str] = []
 

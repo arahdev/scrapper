@@ -9,7 +9,7 @@ from pydantic import BaseModel, Field, model_validator
 from app.features.shared.platforms import PlatformName
 
 CommentEnrichmentStep = Literal["sentiment", "emotion", "embedding"]
-CommentEnrichmentStepStatus = Literal["PENDING", "PROCESSING", "DONE", "FAILED"]
+CommentEnrichmentStepStatus = Literal["PENDING", "PROCESSING", "DONE", "FAILED", "SKIPPED"]
 CommentEnrichmentRunMode = Literal["AUTO", "MANUAL"]
 CommentEnrichmentJobState = Literal["QUEUED", "RUNNING", "SUCCEEDED", "FAILED"]
 CommentSentimentLabel = Literal["POSITIVE", "NEUTRAL", "NEGATIVE"]
@@ -42,6 +42,7 @@ class CommentEnrichmentStepBreakdown(BaseModel):
     pending: int = 0
     done: int = 0
     failed: int = 0
+    skipped: int = 0
 
 
 class CommentEnrichmentSummary(BaseModel):
@@ -49,6 +50,7 @@ class CommentEnrichmentSummary(BaseModel):
     pending_enrichment: int = 0
     processed: int = 0
     failed: int = 0
+    skipped: int = 0
     sentiment: CommentEnrichmentStepBreakdown = Field(default_factory=CommentEnrichmentStepBreakdown)
     emotion: CommentEnrichmentStepBreakdown = Field(default_factory=CommentEnrichmentStepBreakdown)
     embedding: CommentEnrichmentStepBreakdown = Field(default_factory=CommentEnrichmentStepBreakdown)
